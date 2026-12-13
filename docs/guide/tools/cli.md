@@ -37,6 +37,56 @@ the library only when the program imports `ffi:<alias>`; see the
 `--inspect` may precede only `<file>`, `-e`, or the REPL; see
 [Inspection](#inspection) below.
 
+### Cooperative standalone interruption
+
+Select `--cooperative-interrupt` once before a SOURCE filename or `-e`, or
+before the logical MODULE entry of ordinary `run`. For `run`, either side of
+the subcommand is accepted. After the filename, inline source or MODULE entry,
+the token is an ordinary `process.args()` element:
+
+```sh
+protos --cooperative-interrupt app.protos
+protos --cooperative-interrupt -e 'print("hello")'
+protos --cooperative-interrupt run Main
+protos run --cooperative-interrupt Main
+```
+
+The option is valueless and default-off. Duplicates, attached values and REPL,
+debug, services, bundled Tools (including the interactive Test Tool), help,
+version or programmatic CLI selection are usage errors (2). Polyglot embedding
+is unaffected. Initial support is Linux x86-64 JVM and Native; an unavailable
+selected policy fails before application execution (1), without fallback.
+
+SIGINT from real Ctrl+C or external delivery (also without a controlling
+terminal) requests cancellation of the exact application RootTask. The policy
+starts after preparation and package preflight, seals at terminal application
+observation before resource retirement, ignores subsequent signals during
+retirement and restores the previous handler. Repeated requests do not escalate.
+No capability or native-library grant is implied.
+The option composes with `--assure-filesystem-ordinary-access-profile` for ordinary
+application execution. Assurance still requires an explicit Filesystem root and
+`--filesystem-mode=reinforced`; neither option implies the other or grants Entropy.
+Assurance alone retains its REPL, debug and service admission; selecting cooperative
+interruption excludes those modes.
+
+Accepted interruption with completed/cancelled guest outcome returns 130.
+Application, provisioning or cleanup failure prevails (1), unrelated cancellation
+is 1, and internal toolchain or handler-restoration failure is 70. Guest Error
+identity and diagnostic traces are retained, including earlier diagnostics if
+restoration fails.
+
+Applications choose actual suspension boundaries. Non-suspending CPU execution
+is not preempted; observing an already-resolved Future does not guarantee a
+checkpoint. See the runnable [cooperative Screen example](../../../protos/examples/terminal/cooperative-interruption.protos):
+`readEvent.future().value()` composes ordinary Task/Future execution in the same
+Actor, and `ensure` observes the exact close Future. Screen/native-library grants
+remain independent; the portable JVM also needs its trusted FFM provider.
+
+External interruption is distinct from normal Quit confirmation and can abandon
+unsaved in-memory edits. It adds no rollback, retry, autosave, forced termination,
+cleanup deadline or restoration guarantee under forced process termination.
+Committed operation outcomes and publication receipts must still be observed.
+
 ### Foreign providers with `run` and `debug`
 
 Portable JVM, with an external provider JAR:

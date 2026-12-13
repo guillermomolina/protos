@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Actor-local cooperative scheduling domain.
@@ -173,8 +174,21 @@ public final class ProtosActorExecutionDomain {
      * continues with {@link #dispatchUntilTerminal} for any remaining work.
      */
     public ProtosTask runFreshRootTaskDirectly(ProtosTask.Continuation continuation) {
+        return runFreshRootTaskDirectly(continuation, null);
+    }
+
+    /**
+     * Associates the exact fresh Task with its host caller before registration or dispatch.
+     * The optional association runs outside the domain monitor; if it fails, no live Task has
+     * been registered. It may retain an ordinary cancellation request for first execution.
+     */
+    public ProtosTask runFreshRootTaskDirectly(
+            ProtosTask.Continuation continuation, Consumer<ProtosTask> association) {
         Objects.requireNonNull(continuation, "continuation");
         ProtosTask task = new ProtosTask(this, null, null, continuation);
+        if (association != null) {
+            association.accept(task);
+        }
         boolean cancelOnStart = registerNewTask(task, null);
         if (cancelOnStart) {
             task.requestCancellation();

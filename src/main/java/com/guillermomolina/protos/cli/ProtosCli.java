@@ -36,6 +36,7 @@ import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.runtime.diagnostics.ProtosDiagnosticTrace;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.source.Source;
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -44,6 +45,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Instant;
+import java.util.function.Consumer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -206,7 +208,8 @@ public final class ProtosCli {
     public int run(String[] args, InputStream in, PrintStream out, PrintStream err) {
         if (args.length > 0 && args[0].equals("lint")) {
             if (Arrays.stream(args).anyMatch(
-                    value -> value.equals("--allow-network")
+                    value -> isCooperativeInterruptOption(value)
+                            || value.equals("--allow-network")
                             || value.equals("--allow-resolver")
                             || value.startsWith("--allow-resolver=")
                             || value.equals("--allow-entropy")
@@ -273,6 +276,7 @@ public final class ProtosCli {
             boolean providerPathsRequested = false;
             Map<String, String> libraries = new LinkedHashMap<>();
             boolean inspect = false;
+            boolean cooperativeInterrupt = false;
             boolean allowNetwork = false;
             boolean allowResolver = false;
             boolean allowEntropy = false;
@@ -287,7 +291,8 @@ public final class ProtosCli {
             String requestedService = null;
             int first = 0;
             while (first < args.length
-                    && (args[first].equals("--foreign-provider-path")
+                    && (isCooperativeInterruptOption(args[first])
+                            || args[first].equals("--foreign-provider-path")
                             || args[first].equals(ALLOW_LIBRARY_OPTION)
                             || args[first].equals("--inspect")
                             || args[first].equals("--allow-network")
@@ -309,6 +314,20 @@ public final class ProtosCli {
                         return usage(err, FILESYSTEM_ASSURANCE_OPTION + " may be given only once");
                     }
                     ordinaryAccessProfileAssured = true;
+                    first++;
+                    continue;
+                }
+                if (isCooperativeInterruptOption(args[first])) {
+                    if (!args[first].equals("--cooperative-interrupt")) {
+                        return usage(err, "--cooperative-interrupt accepts no value");
+                    }
+                    if (cooperativeInterrupt) {
+                        return usage(err, "--cooperative-interrupt may be given only once");
+                    }
+                    if (!executableEntry) {
+                        return usage(err, "--cooperative-interrupt is executable-only");
+                    }
+                    cooperativeInterrupt = true;
                     first++;
                     continue;
                 }
@@ -435,6 +454,13 @@ public final class ProtosCli {
             }
             if (first > 0) {
                 args = Arrays.copyOfRange(args, first, args.length);
+                if (cooperativeInterrupt
+                        && (args.length == 0
+                                || (!args[0].equals("run") && !args[0].equals("-e")
+                                        && (args[0].startsWith("-")
+                                                || SUBCOMMANDS.contains(args[0]))))) {
+                    return usage(err, "--cooperative-interrupt requires SOURCE, -e or ordinary run");
+                }
                 boolean notFileExecution =
                         args.length > 0
                                 && !args[0].equals("-e")
@@ -502,7 +528,8 @@ public final class ProtosCli {
                             || ordinaryAccessProfileAssured
                             || requestedService != null
                             || Arrays.stream(args).anyMatch(
-                                    value -> (!testToolCommand
+                                    value -> isCooperativeInterruptOption(value)
+                                            || (!testToolCommand
                                                     && (value.equals("--allow-network")
                                                             || value.equals("--allow-resolver")
                                                             || value.startsWith("--allow-resolver=")))
@@ -576,7 +603,8 @@ public final class ProtosCli {
             if (args[0].equals("debug") || args[0].equals("run")) {
                 int entry = 1;
                 while (entry < args.length
-                        && (args[entry].equals("--foreign-provider-path")
+                        && (isCooperativeInterruptOption(args[entry])
+                                || args[entry].equals("--foreign-provider-path")
                                 || args[entry].equals(ALLOW_LIBRARY_OPTION)
                                 || args[entry].equals("--allow-network")
                                 || args[entry].equals("--allow-resolver")
@@ -589,7 +617,18 @@ public final class ProtosCli {
                                 || isFilesystemOption(args[entry])
                                 || args[entry].equals("--service")
                                 || args[entry].startsWith("--service="))) {
-                    if (args[entry].equals("--foreign-provider-path")) {
+                    if (isCooperativeInterruptOption(args[entry])) {
+                        if (!args[entry].equals("--cooperative-interrupt")) {
+                            return usage(err, "--cooperative-interrupt accepts no value");
+                        }
+                        if (cooperativeInterrupt) {
+                            return usage(err, "--cooperative-interrupt may be given only once");
+                        }
+                        if (!executableEntry) {
+                            return usage(err, "--cooperative-interrupt is executable-only");
+                        }
+                        cooperativeInterrupt = true;
+                    } else if (args[entry].equals("--foreign-provider-path")) {
                         String invalidProviderPath = addProviderPaths(providerPaths, args, entry);
                         if (invalidProviderPath != null) {
                             return usage(err, invalidProviderPath);
@@ -691,6 +730,10 @@ public final class ProtosCli {
                     return usage(err, "unknown option: " + args[entry]);
                 }
 
+                if (cooperativeInterrupt
+                        && (args[0].equals("debug") || requestedService != null)) {
+                    return usage(err, "--cooperative-interrupt is unavailable to debug and services");
+                }
                 // Both option positions are merged before any RuntimeHost is opened.
                 foreignProviderPaths = List.copyOf(providerPaths);
                 allowedLibraries = Map.copyOf(libraries);
@@ -729,7 +772,8 @@ public final class ProtosCli {
                         in,
                         out,
                         err,
-                        requestedService);
+                        requestedService, filesystemGrant,
+                        cooperativeInterrupt ? new StandaloneInterruption() : null);
             }
             if (args[0].equals("package")) {
                 return runBundledPackageTool(args, in, out, err);
@@ -743,6 +787,9 @@ public final class ProtosCli {
                 }
                 return formatDocument(args.length == 2 ? args[1] : null, in, out, err);
             }
+            if (cooperativeInterrupt && requestedService != null) {
+                return usage(err, "--cooperative-interrupt is unavailable to services");
+            }
             if (args[0].equals("-e")) {
                 if (requestedService != null) {
                     return usage(err, "--service is not supported by -e");
@@ -753,7 +800,7 @@ public final class ProtosCli {
                         applicationArguments(args, 2),
                         in,
                         out,
-                        err);
+                        err, cooperativeInterrupt ? new StandaloneInterruption() : null);
             }
             if (args[0].startsWith("-")) {
                 return usage(err, "unknown option: " + args[0]);
@@ -786,7 +833,7 @@ public final class ProtosCli {
                     applicationArguments(args, 1),
                     in,
                     out,
-                    err);
+                    err, cooperativeInterrupt ? new StandaloneInterruption() : null);
         } catch (ProtosStandaloneHostedExecution.FilesystemGrantProvisioningException failure) {
             // Expected host provisioning failure before any guest source ran: application exit 1.
             err.println("protos: " + failure.getMessage());
@@ -794,6 +841,11 @@ public final class ProtosCli {
         } catch (Throwable e) {
             return internalError(err, e);
         }
+    }
+
+    private static boolean isCooperativeInterruptOption(String value) {
+        return value.equals("--cooperative-interrupt")
+                || value.startsWith("--cooperative-interrupt=");
     }
 
     private static boolean isFilesystemGrantOption(String value) {
@@ -1156,62 +1208,132 @@ public final class ProtosCli {
             PrintStream err,
             String serviceBinding,
             FilesystemGrant applicationFilesystemGrant) {
+        return runWorkspaceApplication(projectRoot, entryLogicalModule, applicationArguments,
+                in, out, err, serviceBinding, applicationFilesystemGrant, null);
+    }
+
+    int runWorkspaceApplication(
+            Path projectRoot,
+            String entryLogicalModule,
+            List<String> applicationArguments,
+            InputStream in,
+            PrintStream out,
+            PrintStream err,
+            String serviceBinding,
+            FilesystemGrant applicationFilesystemGrant,
+            StandaloneInterruption interruption) {
         Objects.requireNonNull(applicationFilesystemGrant, "applicationFilesystemGrant");
-        try {
-            Path core = core();
-            Path distributionRoot = core.getParent().getParent();
-            ProtosWorkspaceRunDriver.Request request =
-                    new ProtosWorkspaceRunDriver.Request(
-                            core,
-                            distributionRoot.resolve("tools").resolve("package"),
-                            projectRoot,
-                            new ProtosStandardLibraryModuleResolver(core.getParent()),
-                            entryLogicalModule,
-                            applicationArguments,
-                            ProtosStandaloneHostedExecution.HOST_ENVIRONMENT_NAME_DOMAIN,
-                            ProtosStandaloneHostedExecution.hostEnvironmentEntries(),
-                            ProtosStandaloneHostedExecution.readableBackend(in),
-                            ProtosStandaloneHostedExecution.writableBackend(out),
-                            ProtosStandaloneHostedExecution.writableBackend(err),
-                            "UTF8",
-                            "UTF8",
-                            "UTF8",
-                            applicationFilesystemGrant);
-            ProtosExactPackageMaterializationProvider provider =
-                    exactPackageMaterializationProviderFactory.create(distributionRoot);
-            if (serviceBinding != null) {
-                boolean normal =
-                        ProtosPackageRunDriver.executeService(
-                                request,
-                                provider,
-                                applicationNetworkGrant(),
-                                applicationResolverGrant(),
-                                applicationEntropyGrant(),
-                                applicationClockGrant(),
-                                applicationExecutionGrant(), applicationTimingGrant(),
-                                serviceBinding,
-                                this::openApplicationRuntimeHost);
-                if (!normal) {
-                    err.println(
-                            "Error: RootActor package service failed during bootstrap "
-                                    + "or terminated with an unhandled failure");
-                    return 1;
+        try (interruption) {
+            try {
+                Path core = core();
+                Path distributionRoot = core.getParent().getParent();
+                ProtosWorkspaceRunDriver.Request request =
+                        new ProtosWorkspaceRunDriver.Request(
+                                core,
+                                distributionRoot.resolve("tools").resolve("package"),
+                                projectRoot,
+                                new ProtosStandardLibraryModuleResolver(core.getParent()),
+                                entryLogicalModule,
+                                applicationArguments,
+                                ProtosStandaloneHostedExecution.HOST_ENVIRONMENT_NAME_DOMAIN,
+                                ProtosStandaloneHostedExecution.hostEnvironmentEntries(),
+                                ProtosStandaloneHostedExecution.readableBackend(in),
+                                ProtosStandaloneHostedExecution.writableBackend(out),
+                                ProtosStandaloneHostedExecution.writableBackend(err),
+                                "UTF8",
+                                "UTF8",
+                                "UTF8",
+                                applicationFilesystemGrant);
+                ProtosExactPackageMaterializationProvider provider =
+                        exactPackageMaterializationProviderFactory.create(distributionRoot);
+                if (serviceBinding != null) {
+                    boolean normal =
+                            ProtosPackageRunDriver.executeService(
+                                    request,
+                                    provider,
+                                    applicationNetworkGrant(),
+                                    applicationResolverGrant(),
+                                    applicationEntropyGrant(),
+                                    applicationClockGrant(),
+                                    applicationExecutionGrant(), applicationTimingGrant(),
+                                    serviceBinding,
+                                    this::openApplicationRuntimeHost);
+                    if (!normal) {
+                        err.println(
+                                "Error: RootActor package service failed during bootstrap "
+                                        + "or terminated with an unhandled failure");
+                        return 1;
+                    }
+                    return 0;
                 }
-                return 0;
+
+                ProtosExecutionOutcome outcome =
+                        ProtosPackageRunDriver.execute(
+                                request, provider, applicationNetworkGrant(),
+                                applicationResolverGrant(),
+                                applicationEntropyGrant(), applicationClockGrant(),
+                                applicationExecutionGrant(), applicationTimingGrant(),
+                                this::openApplicationRuntimeHost,
+                                interruption == null ? null : interruption::install,
+                                interruption == null ? null : interruption::associate,
+                                interruption == null ? null : interruption::seal);
+
+                return interruption == null ? workspaceOutcomeExitCode(outcome, err)
+                        : standaloneOutcomeExitCode(outcome, interruption, err);
+            } catch (IOException failure) {
+                reportRetainedGuestFailure(interruption, err);
+                if (retainedHostFailure(interruption) != null
+                        || (interruption != null && interruption.target() != null
+                                && failure.getCause() instanceof RuntimeException cause
+                                && !(cause instanceof ParseError) && !(cause instanceof ProtosSignalException))) {
+                    return internalError(err, failure);
+                }
+                if (interruption != null) failure.printStackTrace(err);
+                return workspaceHostFailureExitCode(failure, err);
+            } catch (RuntimeException | Error failure) {
+                reportRetainedGuestFailure(interruption, err);
+                throw failure;
+            } finally {
+                if (interruption != null) interruption.seal();
             }
-
-            ProtosExecutionOutcome outcome =
-                    ProtosPackageRunDriver.execute(
-                            request, provider, applicationNetworkGrant(),
-                            applicationResolverGrant(),
-                            applicationEntropyGrant(), applicationClockGrant(),
-                            applicationExecutionGrant(), applicationTimingGrant(),
-                            this::openApplicationRuntimeHost);
-
-            return workspaceOutcomeExitCode(outcome, err);
-        } catch (IOException failure) {
-            return workspaceHostFailureExitCode(failure, err);
+        } catch (RuntimeException | Error failure) {
+            if (interruption != null && interruption.restorationFailed()) {
+                return internalError(err, failure);
+            }
+            throw failure;
         }
+    }
+
+    private int standaloneOutcomeExitCode(
+            ProtosExecutionOutcome outcome, StandaloneInterruption interruption, PrintStream err) {
+        if (outcome.state() == ProtosExecutionOutcome.State.FAILED) {
+            reportUncaughtError(outcome, err);
+            return 1;
+        }
+        if (interruption.requested()) return INTERRUPTED_EXIT_CODE;
+        if (outcome.state() == ProtosExecutionOutcome.State.CANCELLED) {
+            err.println("Runtime error: application root task was cancelled before entry completion");
+            return 1;
+        }
+        return 0;
+    }
+
+    private static Throwable retainedHostFailure(StandaloneInterruption interruption) {
+        ProtosTask task = interruption == null ? null : interruption.target();
+        return task != null && task.state() == ProtosTask.State.FAILED
+                && task.failure().orElse(null) instanceof Throwable failure ? failure : null;
+    }
+
+    /** Keep an already terminal guest failure visible if later host retirement fails. */
+    private boolean reportRetainedGuestFailure(StandaloneInterruption interruption, PrintStream err) {
+        ProtosTask task = interruption == null ? null : interruption.target();
+        if (task != null && task.state() == ProtosTask.State.FAILED
+                && task.failure().orElse(null) instanceof ProtosObjectValue error) {
+            reportUncaughtError(ProtosExecutionOutcome.failed(
+                    error, task.failureDiagnosticTraceForRuntime().orElse(null)), err);
+            return true;
+        }
+        return false;
     }
 
     int workspaceOutcomeExitCode(
@@ -1448,6 +1570,103 @@ public final class ProtosCli {
         return interruption != null
                 && interruption.requested()
                 && state != ProtosExecutionOutcome.State.FAILED;
+    }
+
+    /**
+     * Invocation-local SIGINT custody. Requests and association share one monitor, while Task
+     * cancellation runs outside it. Sealing precedes retirement; restoration follows retirement.
+     */
+    private static final class StandaloneInterruption implements AutoCloseable {
+        private ProtosTask rootTask;
+        private boolean requested;
+        private boolean sealed;
+        private boolean handlerInstalled;
+        private boolean restorationFailed;
+        private sun.misc.SignalHandler previousHandler;
+
+        @TruffleBoundary
+        synchronized void install() {
+            if (handlerInstalled || sealed) {
+                throw new IllegalStateException("standalone interruption extent already started");
+            }
+            String architecture = System.getProperty("os.arch", "");
+            if (!System.getProperty("os.name", "").equalsIgnoreCase("Linux")
+                    || !(architecture.equals("amd64") || architecture.equals("x86_64"))) {
+                throw new IllegalArgumentException(
+                        "--cooperative-interrupt requires Linux x86-64");
+            }
+            previousHandler = sun.misc.Signal.handle(new sun.misc.Signal("INT"), signal -> request());
+            handlerInstalled = true;
+        }
+
+        void associate(ProtosTask task) {
+            boolean cancel;
+            synchronized (this) {
+                Objects.requireNonNull(task, "task");
+                if (sealed || (rootTask != null && rootTask != task)) {
+                    throw new IllegalStateException("standalone RootTask association is closed");
+                }
+                rootTask = task;
+                cancel = requested;
+            }
+            if (cancel) task.requestCancellation();
+        }
+
+        void request() {
+            ProtosTask target;
+            synchronized (this) {
+                if (sealed || requested) return;
+                requested = true;
+                target = rootTask;
+            }
+            if (target != null) target.requestCancellation();
+        }
+
+        synchronized void seal() {
+            sealed = true;
+        }
+
+        synchronized boolean requested() {
+            return requested;
+        }
+
+        synchronized boolean restorationFailed() {
+            return restorationFailed;
+        }
+
+        synchronized ProtosTask target() {
+            return rootTask;
+        }
+
+        /** Retirement has finished; restore the exact handler once, including on failure. */
+        @Override
+        @TruffleBoundary
+        public void close() {
+            sun.misc.SignalHandler previous;
+            synchronized (this) {
+                sealed = true;
+                if (!handlerInstalled) {
+                    rootTask = null;
+                    return;
+                }
+                handlerInstalled = false;
+                previous = previousHandler;
+                previousHandler = null;
+            }
+            try {
+                sun.misc.Signal.handle(new sun.misc.Signal("INT"),
+                        Objects.requireNonNull(previous, "previous SIGINT handler"));
+            } catch (RuntimeException | Error failure) {
+                synchronized (this) {
+                    restorationFailed = true;
+                }
+                throw new IllegalStateException("cannot restore standalone SIGINT handler", failure);
+            } finally {
+                synchronized (this) {
+                    rootTask = null;
+                }
+            }
+        }
     }
 
     /**
@@ -2624,10 +2843,20 @@ public final class ProtosCli {
             List<String> applicationArguments,
             InputStream in,
             PrintStream out,
-            PrintStream err)
+            PrintStream err, StandaloneInterruption interruption)
             throws IOException {
-        try (Session session = session(applicationArguments, in, out, err)) {
-            return eval(source, session, err);
+        try (interruption; Session session = session(applicationArguments, in, out, err)) {
+            return eval(source, session, err, interruption);
+        } catch (RuntimeException | Error failure) {
+            if (interruption != null && interruption.restorationFailed()) {
+                return internalError(err, failure);
+            }
+            throw failure;
+        } catch (IOException failure) {
+            if (interruption == null) throw failure;
+            if (interruption.restorationFailed()) return internalError(err, failure);
+            err.println("Runtime error: " + failure.getMessage());
+            return 1;
         }
     }
 
@@ -2637,10 +2866,10 @@ public final class ProtosCli {
             List<String> applicationArguments,
             InputStream in,
             PrintStream out,
-            PrintStream err)
+            PrintStream err, StandaloneInterruption interruption)
             throws IOException {
         Path core = core();
-        try (ProtosDirectFileModuleResolver resolver =
+        try (interruption; ProtosDirectFileModuleResolver resolver =
                         new ProtosDirectFileModuleResolver(
                                 sourcePath,
                                 characters,
@@ -2661,7 +2890,17 @@ public final class ProtosCli {
                                 filesystemGrant)) {
             ProtosCliPrintFacility.install(
                     session.activation(), session.process(), renderer);
-            return evalCanonicalDirectFile(resolver, session, err);
+            return evalCanonicalDirectFile(resolver, session, err, interruption);
+        } catch (RuntimeException | Error failure) {
+            if (interruption != null && interruption.restorationFailed()) {
+                return internalError(err, failure);
+            }
+            throw failure;
+        } catch (IOException failure) {
+            if (interruption == null) throw failure;
+            if (interruption.restorationFailed()) return internalError(err, failure);
+            err.println("Runtime error: " + failure.getMessage());
+            return 1;
         }
     }
 
@@ -3403,8 +3642,19 @@ public final class ProtosCli {
     }
 
     private int eval(Source source, Session s, PrintStream err) {
+        return eval(source, s, err, null);
+    }
+
+    private int eval(Source source, Session s, PrintStream err,
+            StandaloneInterruption interruption) {
         try {
-            ProtosExecutionOutcome outcome = s.execute(source);
+            if (interruption != null) interruption.install();
+            ProtosExecutionOutcome outcome = s.execute(
+                    source, interruption == null ? null : interruption::associate);
+            if (interruption != null) {
+                interruption.seal();
+                return standaloneOutcomeExitCode(outcome, interruption, err);
+            }
             if (outcome.state() == ProtosExecutionOutcome.State.FAILED) {
                 reportUncaughtError(outcome, err);
                 return 1;
@@ -3412,14 +3662,28 @@ public final class ProtosCli {
             executeStandaloneRootTask(outcome);
             return 0;
         } catch (ParseError e) {
+            if (retainedHostFailure(interruption) != null) return internalError(err, e);
             err.println("Syntax error: " + e.getMessage());
             return 1;
         } catch (ProtosSignalException e) {
+            if (retainedHostFailure(interruption) != null) return internalError(err, e);
             reportUncaughtError(e, err);
             return 1;
         } catch (RuntimeException e) {
+            if (interruption != null) {
+                reportRetainedGuestFailure(interruption, err);
+                if (retainedHostFailure(interruption) != null
+                        || !(e instanceof IllegalArgumentException && interruption.target() == null)) {
+                    return internalError(err, e);
+                }
+            }
             err.println("Runtime error: " + e.getMessage());
             return 1;
+        } catch (Error failure) {
+            reportRetainedGuestFailure(interruption, err);
+            throw failure;
+        } finally {
+            if (interruption != null) interruption.seal();
         }
     }
 
@@ -3427,10 +3691,22 @@ public final class ProtosCli {
             ProtosDirectFileModuleResolver resolver,
             Session s,
             PrintStream err) {
+        return evalCanonicalDirectFile(resolver, s, err, null);
+    }
+
+    private int evalCanonicalDirectFile(
+            ProtosDirectFileModuleResolver resolver, Session s, PrintStream err,
+            StandaloneInterruption interruption) {
         try {
+            if (interruption != null) interruption.install();
             ProtosExecutionOutcome outcome =
                     ProtosStandaloneHostedExecution.executeDirectFile(
-                            resolver, s.activation());
+                            resolver, s.activation(),
+                            interruption == null ? null : interruption::associate);
+            if (interruption != null) {
+                interruption.seal();
+                return standaloneOutcomeExitCode(outcome, interruption, err);
+            }
             if (outcome.state() == ProtosExecutionOutcome.State.FAILED) {
                 reportUncaughtError(outcome, err);
                 return 1;
@@ -3438,24 +3714,42 @@ public final class ProtosCli {
             executeStandaloneRootTask(outcome);
             return 0;
         } catch (IOException e) {
+            if (retainedHostFailure(interruption) != null) return internalError(err, e);
+            boolean guestReported = reportRetainedGuestFailure(interruption, err);
             Throwable cause = e.getCause();
             if (cause instanceof ParseError parseError) {
                 err.println("Syntax error: " + parseError.getMessage());
             } else if (cause instanceof ProtosSignalException signal) {
-                reportUncaughtError(signal, err);
+                if (!guestReported) reportUncaughtError(signal, err);
             } else {
+                if (interruption != null && interruption.target() != null
+                        && cause instanceof RuntimeException) return internalError(err, e);
                 err.println("Runtime error: " + e.getMessage());
             }
             return 1;
         } catch (ParseError e) {
+            if (retainedHostFailure(interruption) != null) return internalError(err, e);
             err.println("Syntax error: " + e.getMessage());
             return 1;
         } catch (ProtosSignalException e) {
+            if (retainedHostFailure(interruption) != null) return internalError(err, e);
             reportUncaughtError(e, err);
             return 1;
         } catch (RuntimeException e) {
+            if (interruption != null) {
+                reportRetainedGuestFailure(interruption, err);
+                if (retainedHostFailure(interruption) != null
+                        || !(e instanceof IllegalArgumentException && interruption.target() == null)) {
+                    return internalError(err, e);
+                }
+            }
             err.println("Runtime error: " + e.getMessage());
             return 1;
+        } catch (Error failure) {
+            reportRetainedGuestFailure(interruption, err);
+            throw failure;
+        } finally {
+            if (interruption != null) interruption.seal();
         }
     }
 
@@ -3552,7 +3846,19 @@ public final class ProtosCli {
                         + "  protos run [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] <entry> [args...]\n"
                         + "  protos debug [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] <file> [args...]\n"
                         + "  protos [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] run|debug ...\n\n"
+                        + "  protos --cooperative-interrupt <file> [args...]\n"
+                        + "  protos --cooperative-interrupt -e <source> [args...]\n"
+                        + "  protos --cooperative-interrupt run <entry> [args...]\n"
+                        + "  protos run --cooperative-interrupt <entry> [args...]\n\n"
                         + "Options:\n"
+                        + "  --cooperative-interrupt (default off; valueless; executable SOURCE, -e or ordinary run only)\n"
+                        + "      Select once before entry; for run, before or after the subcommand.\n"
+                        + "      After entry it is an application argument. Linux x86-64 JVM/Native SIGINT.\n"
+                        + "      Requests existing cooperative RootTask cancellation at existing boundaries;\n"
+                        + "      grants no authority and cannot force CPU-bound execution or cleanup to end.\n"
+                        + "      Accepted interruption returns 130 unless application/provision/cleanup failure\n"
+                        + "      prevails (1); usage is 2, internal/handler restoration failure is 70.\n"
+                        + "      Unavailable to REPL, debug, services, Tools, help/version and programmatic CLI.\n"
                         + "  -e <source> [args...]\n"
                         + "  --foreign-provider-path <paths> (before <file>, -e, REPL, or the run/debug entry)\n"
                         + "  --allow-library <alias>=<target> (repeatable; before <file>, -e, REPL, or the run/debug entry)\n"
@@ -3712,12 +4018,16 @@ public final class ProtosCli {
             ProtosPolyglotRuntimeHost runtimeHost,
             ProtosPolyglotProcessContext processContext) implements AutoCloseable {
         ProtosExecutionOutcome execute(Source source) {
+            return execute(source, null);
+        }
+
+        ProtosExecutionOutcome execute(Source source, Consumer<ProtosTask> association) {
             if (processContext == null) {
                 throw new IllegalStateException(
                         "session is not bound to a Polyglot Process Context");
             }
             return processContext.execute(
-                    Objects.requireNonNull(source, "source"), activation);
+                    Objects.requireNonNull(source, "source"), activation, association);
         }
 
         ProtosExecutionOutcome executeModuleSource(ProtosModuleSource source) {
@@ -3752,7 +4062,9 @@ public final class ProtosCli {
         }
 
         void terminate() {
-            if (processContext != null) {
+            if (processContext != null
+                    && process.lifecycleState()
+                            != ProtosProcessRuntime.LifecycleState.TERMINATED) {
                 processContext.callForRuntime(
                         () -> {
                             process.requestTerminationForRuntime();

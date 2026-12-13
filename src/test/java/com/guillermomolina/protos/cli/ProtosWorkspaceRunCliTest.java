@@ -116,6 +116,187 @@ final class ProtosWorkspaceRunCliTest {
 
 
     @Test
+    void cooperativeOptionPositionsAndServiceExclusionAreUsageOnlyInProgrammaticCli() throws Exception {
+        for (String[] args : new String[][] {
+                {"--cooperative-interrupt", "run", "Main"},
+                {"run", "--cooperative-interrupt", "Main"},
+                {"--cooperative-interrupt", "run", "--cooperative-interrupt", "Main"},
+                {"run", "--cooperative-interrupt=true", "Main"},
+                {"run", "--allow-entropy", "--cooperative-interrupt", "Main"},
+                {"run", "--cooperative-interrupt", "--service=main", "Main"}}) {
+            Result result = runPublic(args);
+            assertEquals(2, result.code(), java.util.Arrays.toString(args));
+            String expected = java.util.Arrays.stream(args).anyMatch(
+                    value -> value.startsWith("--cooperative-interrupt="))
+                    ? "accepts no value" : "executable-only";
+            assertTrue(result.stderr().contains(expected), result.stderr());
+        }
+        for (String[] row : new String[][] {
+                {"may be given only once", "--cooperative-interrupt", "run", "--cooperative-interrupt", "Main"},
+                {"accepts no value", "run", "--cooperative-interrupt=1", "Main"},
+                {"run requires a root-package logical entry", "run", "--cooperative-interrupt"},
+                {"run requires a root-package logical entry", "--cooperative-interrupt", "run"},
+                {"unavailable to debug and services", "run", "--cooperative-interrupt", "--service=main", "Main"}}) {
+            var result = ProtosI211StandaloneInterruptionTest.executable(null,
+                    java.util.Arrays.copyOfRange(row, 1, row.length));
+            assertEquals(2, result.code(), result.stderr());
+            assertTrue(result.stderr().contains(row[0]), result.stderr());
+        }
+    }
+
+    @Test
+    void actualExecutableMergesIndependentAssuranceAndInterruptionOptions() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").equals("Linux"));
+        Path project = materializeProject();
+        assumeSecureConfinement(project);
+        Files.writeString(project.resolve("Main/module.protos"), """
+                out: TextWriter(process.stdout(), process.stdoutEncoding())
+                out.writeLine(process.args().at(0)).value()
+                out.writeLine(process.args().at(1)).value()
+                if(context.hasSlot("filesystem") || context.hasSlot("entropy")) { Error().signal() }
+                null
+                """);
+        String interrupt = "--cooperative-interrupt";
+        String assure = "--assure-filesystem-ordinary-access-profile";
+        for (String[] args : new String[][] {
+                {interrupt, "run", "Main", interrupt, assure},
+                {"run", interrupt, "Main", interrupt, assure}}) {
+            var result = ProtosI211StandaloneInterruptionTest.executable(project, args);
+            assertEquals(0, result.code(), result.stderr());
+            assertEquals(interrupt + "\n" + assure + "\n", result.stdout());
+        }
+        Files.writeString(project.resolve("Main/module.protos"), """
+                if(!context.hasSlot("filesystem") || context.hasSlot("entropy")) { Error().signal() }
+                out: TextWriter(process.stdout(), process.stdoutEncoding())
+                out.writeLine("independent grants").value()
+                null
+                """);
+        String root = "--allow-filesystem=" + project;
+        String mode = "--filesystem-mode=reinforced";
+        for (String[] args : new String[][] {
+                {assure, interrupt, "run", root, mode, "Main"},
+                {root, "run", mode, interrupt, assure, "Main"}}) {
+            var result = ProtosI211StandaloneInterruptionTest.executable(project, args);
+            assertEquals(0, result.code(), result.stderr());
+            assertEquals("independent grants\n", result.stdout());
+        }
+        for (String[] row : new String[][] {
+                {"requires --allow-filesystem", interrupt, "run", assure, mode, "Main"},
+                {"requires --filesystem-mode=reinforced", interrupt, root, "run", assure, "Main"},
+                {"may be given only once", assure, root, "run", mode, interrupt, assure, "Main"},
+                {"does not accept a value", interrupt, root, mode, "run", assure + "=true", "Main"}}) {
+            var result = ProtosI211StandaloneInterruptionTest.executable(project,
+                    java.util.Arrays.copyOfRange(row, 1, row.length));
+            assertEquals(2, result.code(), result.stderr());
+            assertTrue(result.stderr().contains(row[0]), result.stderr());
+        }
+    }
+
+    @Test
+    void workspaceAndExternalApplicationLifecycleStartsAfterPreflightAndSealsBeforeRetirement()
+            throws Exception {
+        Path project = materializeProject();
+        assumeSecureConfinement(project);
+        Files.writeString(project.resolve("Main/module.protos"), """
+                writer: TextWriter(process.stdout(), process.stdoutEncoding())
+                writer.writeLine(process.args().at(0)).value()
+                null
+                """);
+        var absentProvider = (com.guillermomolina.protos.execution.ProtosExactPackageMaterializationProvider)
+                identity -> { throw new AssertionError("workspace-only route consulted external provider"); };
+        lifecycleApplication(project, absentProvider, false, false);
+        lifecycleApplication(project, absentProvider, true, false);
+        lifecycleApplication(project, absentProvider, false, true);
+        Path manifest = project.resolve("package.toml");
+        String originalManifest = Files.readString(manifest);
+        try {
+            Files.writeString(manifest, "not valid package metadata");
+            lifecycleApplication(project, absentProvider, false, false, true);
+        } finally {
+            Files.writeString(manifest, originalManifest);
+        }
+
+        MixedProject mixed = materializeMixedProject("interrupt-external");
+        ProtosLocalExactPackageMaterializationProvider provider =
+                new ProtosLocalExactPackageMaterializationProvider(temp.resolve("interrupt-store"));
+        Path selected = provider.locationFor(mixed.identity());
+        copyTree(mixed.externalSource(), selected);
+        assumeSecureConfinement(selected);
+        lifecycleApplication(mixed.project(), provider, false, false);
+        lifecycleApplication(mixed.project(), provider, true, false);
+    }
+
+    private void lifecycleApplication(Path project,
+            com.guillermomolina.protos.execution.ProtosExactPackageMaterializationProvider provider,
+            boolean cancelBeforeStart, boolean failStart) throws Exception {
+        lifecycleApplication(project, provider, cancelBeforeStart, failStart, false);
+    }
+
+    private void lifecycleApplication(Path project,
+            com.guillermomolina.protos.execution.ProtosExactPackageMaterializationProvider provider,
+            boolean cancelBeforeStart, boolean failStart, boolean preflightFailure) throws Exception {
+        var events = new java.util.ArrayList<String>();
+        var task = new java.util.concurrent.atomic.AtomicReference<com.guillermomolina.protos.runtime.ProtosTask>();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        var request = new com.guillermomolina.protos.execution.ProtosWorkspaceRunDriver.Request(
+                Path.of("protos/lib/core"), Path.of("protos/tools/package"), project,
+                new com.guillermomolina.protos.execution.ProtosStandardLibraryModuleResolver(Path.of("protos/lib")),
+                "Main", List.of("--cooperative-interrupt"),
+                com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.HOST_ENVIRONMENT_NAME_DOMAIN,
+                List.of(),
+                com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.readableBackend(InputStream.nullInputStream()),
+                com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.writableBackend(output),
+                com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.writableBackend(new ByteArrayOutputStream()),
+                "UTF8", "UTF8", "UTF8");
+        java.util.concurrent.Callable<ProtosExecutionOutcome> execute = () ->
+                com.guillermomolina.protos.execution.ProtosPackageRunDriver.execute(request, provider,
+                        com.guillermomolina.protos.execution.ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
+                        com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ResolverGrant.NONE,
+                        com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.EntropyGrant.NONE,
+                        com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ClockGrant.NONE,
+                        com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ExecutionGrant.NONE,
+                        com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant.NONE,
+                        com.guillermomolina.protos.execution.ProtosPolyglotRuntimeHost::open,
+                        () -> {
+                            events.add("start");
+                            if (failStart) throw new IllegalArgumentException("selected policy unavailable");
+                        },
+                        root -> {
+                            assertEquals(List.of("start"), events);
+                            events.add("associate");
+                            task.set(root);
+                            assertEquals(0, root.owner().liveTaskCount());
+                            if (cancelBeforeStart) root.requestCancellation();
+                        },
+                        () -> {
+                            events.add("terminal");
+                            if (task.get() != null) {
+                                assertTrue(task.get().state() == com.guillermomolina.protos.runtime.ProtosTask.State.COMPLETED
+                                        || task.get().state() == com.guillermomolina.protos.runtime.ProtosTask.State.CANCELLED);
+                                assertEquals(com.guillermomolina.protos.runtime.ProtosProcessRuntime.LifecycleState.RUNNING,
+                                        task.get().owner().currentActorForRuntime().orElseThrow()
+                                                .processForRuntime().orElseThrow().lifecycleState());
+                            }
+                        });
+        if (preflightFailure) {
+            assertThrows(IOException.class, execute::call);
+            assertEquals(List.of(), events, "preflight must receive no standalone lifecycle actions");
+        } else if (failStart) {
+            assertThrows(IOException.class, execute::call);
+            assertEquals(List.of("start", "terminal"), events);
+            assertEquals("", output.toString(StandardCharsets.UTF_8));
+        } else {
+            ProtosExecutionOutcome outcome = execute.call();
+            assertEquals(cancelBeforeStart ? ProtosExecutionOutcome.State.CANCELLED
+                    : ProtosExecutionOutcome.State.COMPLETED, outcome.state());
+            assertEquals(List.of("start", "associate", "terminal"), events);
+            assertEquals(0, task.get().owner().liveTaskCount());
+            if (cancelBeforeStart) assertEquals("", output.toString(StandardCharsets.UTF_8));
+            else assertTrue(output.toString(StandardCharsets.UTF_8).startsWith("--cooperative-interrupt\n"));
+        }
+    }
+
+    @Test
     void resolverAndNetworkMatrixReachesOnlyWorkspaceApplication() throws Exception {
         Path project = materializeProject();
         assumeSecureConfinement(project);

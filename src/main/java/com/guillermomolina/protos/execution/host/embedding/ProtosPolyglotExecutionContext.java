@@ -19,6 +19,7 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosExternalExecutionCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.oracle.truffle.api.CallTarget;
@@ -29,6 +30,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
@@ -185,13 +187,19 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
      * inert {@link ProtosExecutionOutcome}; I026-D still owns any Polyglot-visible value model.
      */
     public ProtosExecutionOutcome execute(Source source, ProtosActivation activation) {
+        return execute(source, activation, null);
+    }
+
+    /** Forwards an optional association of the initial application RootTask. */
+    public ProtosExecutionOutcome execute(
+            Source source, ProtosActivation activation, Consumer<ProtosTask> association) {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(activation, "activation");
         return callEntered(
                 () -> {
                     // An arbitrary host Source keeps Truffle's ordinary source cache.
                     CallTarget target = ProtosLanguageContext.current().parsePublic(source);
-                    return ProtosRootTaskExecution.execute(target, activation);
+                    return ProtosRootTaskExecution.execute(target, activation, association);
                 });
     }
 
@@ -214,6 +222,12 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
     ProtosExecutionOutcome executeModuleSource(
             ProtosModuleSource moduleSource,
             ProtosActivation activation) {
+        return executeModuleSource(moduleSource, activation, null);
+    }
+
+    ProtosExecutionOutcome executeModuleSource(
+            ProtosModuleSource moduleSource,
+            ProtosActivation activation, Consumer<ProtosTask> association) {
         Objects.requireNonNull(moduleSource, "moduleSource");
         Objects.requireNonNull(activation, "activation");
         return callEntered(
@@ -221,7 +235,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                     ProtosLanguageContext languageContext = ProtosLanguageContext.current();
                     Source source = languageContext.materializeModuleSource(moduleSource);
                     CallTarget target = languageContext.compileAdmittedSource(source);
-                    return ProtosRootTaskExecution.execute(target, activation);
+                    return ProtosRootTaskExecution.execute(target, activation, association);
                 });
     }
 

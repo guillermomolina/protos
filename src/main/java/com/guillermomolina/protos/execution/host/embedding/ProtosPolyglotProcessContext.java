@@ -17,6 +17,7 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosActorScheduler;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
@@ -28,6 +29,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.concurrent.locks.ReentrantLock;
@@ -87,11 +89,17 @@ public final class ProtosPolyglotProcessContext implements ProtosProcessExecutio
     }
 
     public ProtosExecutionOutcome execute(Source source, ProtosActivation activation) {
+        return execute(source, activation, null);
+    }
+
+    /** Forwards an optional association of the initial application RootTask. */
+    public ProtosExecutionOutcome execute(
+            Source source, ProtosActivation activation, Consumer<ProtosTask> association) {
         Objects.requireNonNull(source, "source");
         requireActivationProcess(activation);
         boolean registered = beginDirectRootEntry(activation);
         try {
-            return context.execute(source, activation);
+            return context.execute(source, activation, association);
         } finally {
             if (registered) {
                 endDirectRootEntry();

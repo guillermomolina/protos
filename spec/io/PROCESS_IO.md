@@ -563,7 +563,74 @@ Exact physical-release timing and backend consequences after custody has transfe
 
 External OS children created under `EXTERNAL_PROCESS.md` expose stdin/stdout/stderr endpoints that use the I/O protocols defined here and in `BYTE_IO.md`. Live children and endpoints held exclusively on behalf of a terminating Process are resources in the sense of this section: termination revokes guest access and transfers them to host-only cleanup custody, including the best-effort termination and reap obligation of `EXTERNAL_PROCESS.md` §8. A Filesystem capability, including a confined or virtual one, does not confine an external OS child.
 
-A future host-signal facility must integrate with the Actor/concurrency model rather than asynchronously executing arbitrary Protos code inside an Actor turn. The exact signal API is outside this document.
+### 28.1. Opt-in standalone cooperative interruption (D297-C1-R1)
+
+The standalone executable provides the valueless, default-off option
+`--cooperative-interrupt`, accepted once before a direct SOURCE filename, before
+`-e` and its source, or before the logical MODULE entry of ordinary `run`.
+For `run` it may precede or follow the subcommand, always before the entry.
+After the entry the identical token is an ordinary application argument.
+Duplicates, attached values and incompatible modes are usage errors (status 2).
+The policy excludes programmatic CLI calls, Polyglot embedding, RootActor
+service mode, REPL, Debug Adapter, bundled Tools, help and version.
+
+Initial support is Linux x86-64 on JVM and Native distributions. The host source
+is SIGINT, including Ctrl+C from a real controlling terminal and external SIGINT
+without a controlling terminal. Explicit selection that cannot be established
+fails visibly before application execution, without fallback.
+
+Acceptance begins after ordinary host preparation, application provisioning and
+package preflight, before the first guest expression. The exact existing
+application RootTask is associated before its first ordinary guest instruction.
+At most one accepted interruption before association is retained and delivered
+through existing pre-start cancellation. An accepted interruption requests only
+that Task's existing cooperative cancellation. Repeated interruption is idempotent:
+it adds no stronger request, timeout, escalation, Task, scheduler or Actor.
+
+The launcher-side application execution boundary seals acceptance when observing
+the terminal application outcome, before Process, Context, RuntimeHost and package
+resource retirement; exceptional exit seals the extent as well. A request accepted
+after Task terminalization but before sealing may affect launcher status without
+rewriting the Task outcome. Requests after sealing are ignored throughout
+retirement until the exact previous host handler is restored, once, including
+exceptional exit paths.
+
+Exit status is 0 for ordinary completion without accepted interruption; 1 for an
+ordinary application, provisioning or cleanup failure, or unrelated cancellation;
+2 for usage; 70 for internal toolchain failure, including failure to restore the
+previous handler; and 130 for accepted interruption with completed or cancelled
+guest outcome and no prevailing failure. A failed guest outcome always retains
+failure precedence, Error identity and terminal diagnostic trace. A restoration
+failure preserves earlier diagnostics. Status 130 is a launcher classification,
+not a new Future state or proof of operating-system signal termination.
+
+The policy grants no Filesystem, Entropy, Clock, Timing, Network, Screen,
+Clipboard, native-library or other authority and creates no guest selector,
+bootstrap slot, prototype, Error family, public signal API or signal object.
+It never executes arbitrary guest code in a signal handler, injects asynchronous
+exceptions, preempts ordinary execution or cancels an entire Context or Actor.
+The option is independent of the standalone Filesystem ordinary-access-profile
+assurance selector: neither enables the other, and each retains its own admission
+rules when both are selected for ordinary application execution.
+
+Existing cancellation boundaries and producer/consumer independence in
+`../concurrency/FUTURES_AND_TASKS.md` §23, structured ownership and cancellation
+unwind in §24, `ensure` in `../semantics/EXECUTION_AND_CONTROL.md`, cleanup
+precedence in `../semantics/ERRORS.md` and commitment/custody in `IO_CORE.md`
+remain authoritative. Observing an already-resolved Future acquires no new
+cancellation boundary. Applications may deliberately compose a bounded operation
+with ordinary `future().value()` to reach actual suspension in the same Actor.
+
+Screen and Clipboard restoration remain ordinary application cleanup under
+`TERMINAL.md` and `CLIPBOARD.md`; Filesystem commitment and publication receipts
+remain governed by `FILESYSTEM.md`. Interruption provides no implicit close,
+rollback, retry, autosave, deadline, forced termination or guaranteed cleanup.
+Non-suspending CPU execution and unfinished cleanup have no bounded liveness
+promise. External interruption is distinct from an application's normal Quit
+confirmation and may abandon unsaved in-memory data without reversing committed
+effects. This bounded launcher policy does not change the distinction between
+Protos Process termination and operating-system process control, and is not a
+portable POSIX signal API. Any broader host-signal API remains outside this document.
 
 ---
 

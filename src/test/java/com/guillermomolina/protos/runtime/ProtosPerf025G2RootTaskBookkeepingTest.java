@@ -16,11 +16,17 @@
  */
 package com.guillermomolina.protos.runtime;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /** PERF025-G2 structural evidence for fixed-cost physical RootTask bookkeeping compaction. */
@@ -70,6 +76,80 @@ final class ProtosPerf025G2RootTaskBookkeepingTest {
         assertTrue(rootDispatch.contains("task.beginDirectDispatch()"));
         assertTrue(rootDispatch.contains("task.runContinuation()"));
         assertFalse(rootDispatch.contains("task.runFreshRootFirstSegmentDirectly()"));
+    }
+
+    @Test
+    void associationPrecedesRegistrationAndDirectExecutionOfTheExactTask() {
+        ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+        AtomicReference<ProtosTask> associated = new AtomicReference<>();
+        List<String> executionOrder = new ArrayList<>();
+        domain.createTask(null, task -> {
+            executionOrder.add("queued");
+            task.complete("queued");
+        });
+
+        ProtosTask root = domain.runFreshRootTaskDirectly(
+                task -> {
+                    assertSame(associated.get(), task);
+                    executionOrder.add("root");
+                    task.complete("completed");
+                },
+                task -> {
+                    assertFalse(Thread.holdsLock(domain));
+                    assertEquals(1, domain.liveTaskCount(), "only the queued Task is registered");
+                    assertEquals(ProtosTask.State.RUNNABLE, task.state());
+                    associated.set(task);
+                });
+
+        assertSame(associated.get(), root);
+        assertEquals(ProtosTask.State.COMPLETED, root.state());
+        assertEquals("completed", root.result().orElseThrow());
+        assertEquals(List.of("root"), executionOrder);
+        assertTrue(domain.dispatchOne());
+        assertEquals(List.of("root", "queued"), executionOrder);
+        assertEquals(0, domain.liveTaskCount());
+        assertFalse(domain.dispatchOne(), "direct execution must not enqueue a duplicate root");
+    }
+
+    @Test
+    void associationCancellationUsesTheExistingFirstExecutionBoundary() {
+        ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+        AtomicReference<ProtosTask> associated = new AtomicReference<>();
+
+        ProtosTask root = domain.runFreshRootTaskDirectly(
+                task -> {
+                    throw new AssertionError("cancelled fresh Task must not enter ordinary code");
+                },
+                task -> {
+                    associated.set(task);
+                    assertTrue(task.requestCancellation());
+                });
+
+        assertSame(associated.get(), root);
+        assertEquals(ProtosTask.State.CANCELLED, root.state());
+        assertEquals(0, domain.liveTaskCount());
+        assertFalse(domain.dispatchOne());
+    }
+
+    @Test
+    void failedAssociationPreservesHostFailureAndRegistersNoTask() {
+        ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+        IllegalArgumentException original = new IllegalArgumentException("host provisioning failed");
+
+        assertSame(original, assertThrows(
+                IllegalArgumentException.class,
+                () -> domain.runFreshRootTaskDirectly(
+                        task -> {
+                            throw new AssertionError("failed association must prevent execution");
+                        },
+                        task -> {
+                            assertFalse(Thread.holdsLock(domain));
+                            assertEquals(0, domain.liveTaskCount());
+                            throw original;
+                        })));
+
+        assertEquals(0, domain.liveTaskCount());
+        assertFalse(domain.dispatchOne());
     }
 
     @Test

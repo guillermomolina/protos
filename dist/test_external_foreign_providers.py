@@ -197,6 +197,13 @@ I202_KEYS = (
     "I202_TEST_TOOL_TUI_NO_TTY",
 )
 
+I211_KEYS = tuple("I211_STANDALONE_" + name.upper().replace("-", "_")
+                  for name in terminal_screen_pty.STANDALONE_SCENARIOS)
+
+I211_NONTERMINAL_KEYS = tuple("I211_STANDALONE_" + name.upper().replace("-", "_")
+                              for name in terminal_screen_pty.STANDALONE_NONTERMINAL)
+I211_TERMINAL_KEYS = tuple(key for key in I211_KEYS if key not in I211_NONTERMINAL_KEYS)
+
 RESULT_KEYS = (
     "PROTOS_CLASSFILE_BASELINE",
     "EXTERNAL_JAR_COMPILE",
@@ -253,6 +260,7 @@ RESULT_KEYS = (
     "LIB034_SCREEN_HOST_HANDLER",
     "I201_UI_PTY",
     *I202_KEYS,
+    *I211_KEYS,
     "I205_CLIPBOARD_DENIED",
     "I205_CLIPBOARD_PROTOCOL",
     "I205_CLIPBOARD_PUBLISH",
@@ -653,9 +661,9 @@ def native_keys() -> list[str]:
     """Result keys that need the native FFM provider (Linux x86_64, JDK 25)."""
     return [key for key in RESULT_KEYS
             if (key.startswith(("I144_", "I169_", "I174_", "I195_", "DOC024_", "LIB030_", "LIB031_",
-                                "LIB032_", "LIB034_", "I201_", "I202_", "I205_"))
+                                "LIB032_", "LIB034_", "I201_", "I202_", "I205_", "I211_"))
                 or (key.startswith("LIB029_") and key != "LIB029_MISSING"))
-            and key not in I169_PARSE_KEYS]
+            and key not in (*I169_PARSE_KEYS, *I211_NONTERMINAL_KEYS)]
 
 
 def check_i169_baseline(runner: Runner, install: Path) -> bool:
@@ -824,6 +832,28 @@ def plan_i205(runner: Runner, install: Path, provider: Path, plan: list) -> None
                       runner.work, runner.environment()))))
 
 
+def plan_standalone_nonterminal(runner: Runner, install: Path, plan: list) -> None:
+    """Ordinary standalone cases need Linux x86-64, but no FFM provider or ncurses."""
+    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
+        for key in I211_NONTERMINAL_KEYS:
+            runner.record(key, UNSUPPORTED, "standalone interruption requires Linux x86-64")
+        return
+    launcher = [str(install / "bin/protos")]
+    for scenario in terminal_screen_pty.STANDALONE_NONTERMINAL:
+        key = "I211_STANDALONE_" + scenario.upper().replace("-", "_")
+
+        def run_case(scenario=scenario, key=key):
+            result = terminal_screen_pty.run_standalone(
+                launcher, scenario, CASES / "terminal/cooperative-interruption.protos",
+                runner.work, runner.environment(), install, launcher)
+            (runner.evidence / f"{key.lower()}.log").write_text(result.diagnostics(), encoding="utf-8")
+            report(key, [], result.problems)
+            runner.record(key, PASS if result.ok else FAIL,
+                          "; ".join(result.problems) if result.problems else None)
+
+        plan.append((key, run_case))
+
+
 def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> None:
     """std:terminal/screen over the system ncursesw and libc through the FFM provider.
 
@@ -836,7 +866,7 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     if terminal_screen_pty.system_ncursesw() is None:
         for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY", "LIB032_SCREEN_MOUSE_UNSUPPORTED",
                     "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER",
-                    "I201_UI_PTY", *I202_KEYS):
+                    "I201_UI_PTY", *I202_KEYS, *I211_TERMINAL_KEYS):
             runner.record(key, UNSUPPORTED,
                           f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
         return
@@ -882,6 +912,12 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
                os.pathsep.join((str(install / "lib/protos.jar"), str(install / "lib/runtime/*"))),
                "com.guillermomolina.protos.cli.ProtosCli",
                "--foreign-provider-path", str(provider)]
+    for scenario in terminal_screen_pty.STANDALONE_TERMINAL:
+        key = "I211_STANDALONE_" + scenario.upper().replace("-", "_")
+        plan.append((key, lambda scenario=scenario, key=key: screen_case(
+            key, lambda: terminal_screen_pty.run_standalone(
+                launcher, scenario, CASES / "terminal/cooperative-interruption.protos",
+                runner.work, runner.environment(), install, payload))))
     plan.append(("I202_TEST_TOOL_TUI_REPOSITORY_ROUTES", lambda: screen_case("I202_TEST_TOOL_TUI_REPOSITORY_ROUTES",
                   lambda: terminal_screen_pty.run_test_tool_repository(
                       payload, install, runner.work, runner.environment()))))
@@ -1244,6 +1280,7 @@ FOREIGN_PARTITIONS = {
         *("DEFAULT_ZERO_DISCOVERY",) * 4,
         "UNUSED_PROVIDER_NO_SESSION",
         "LIB029_MISSING",
+        *I211_NONTERMINAL_KEYS,
         *("I169_CLI_INVALID_OPTIONS",) * 25,
         *("I169_TOOLS_DENIED",) * 5,
     ),
@@ -1278,6 +1315,7 @@ FOREIGN_PARTITIONS = {
         "LIB032_SCREEN_PTY",
         "LIB032_SCREEN_MOUSE_UNSUPPORTED",
         "I201_UI_PTY",
+        *I211_TERMINAL_KEYS,
         "LIB034_SCREEN_IGNORED_WINCH",
         "LIB034_SCREEN_HOST_HANDLER",
     ),
@@ -1714,6 +1752,7 @@ def run_foreign_plan(args: argparse.Namespace, archive: Path, runner: Runner) ->
     # LIB029_MISSING loads no provider or library and does not depend on the I169 launcher.
     plan.append(("LIB029_MISSING", lambda: check_program(runner, "LIB029_MISSING", install, "sqlite-missing.protos",
                                      [], "LIB029-MISSING-PASS", [])))
+    plan_standalone_nonterminal(runner, install, plan)
     if check_i169_baseline(runner, install):
         plan_i169_cli(runner, install, plan)
         plan_i144(runner, install, protos_jar, plugins, native_supported, native_reason, plan)

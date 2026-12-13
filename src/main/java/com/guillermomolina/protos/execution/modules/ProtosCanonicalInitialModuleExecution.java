@@ -17,6 +17,7 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosActorModuleState;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -27,6 +28,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /** Executes one already-canonical initial module in an already-created RootActor context. */
 public final class ProtosCanonicalInitialModuleExecution {
@@ -38,17 +40,10 @@ public final class ProtosCanonicalInitialModuleExecution {
             ProtosModuleKey key,
             ProtosActivation initialActivation)
             throws IOException {
-        Objects.requireNonNull(prelude, "prelude");
-        Objects.requireNonNull(resolver, "resolver");
-        Objects.requireNonNull(key, "key");
-        Objects.requireNonNull(initialActivation, "initialActivation");
-        return initialize(prelude, resolver, key, initialActivation, null);
+        return execute(prelude, resolver, key, initialActivation, null, null);
     }
 
-    /**
-     * Explicit placement: the preparation and the declaration both run inside the supplied
-     * Context, which owns the compiled executable through its Engine. No other Context is opened.
-     */
+    /** Explicit placement retains the supplied Context and its Engine-owned executable. */
     static ProtosExecutionOutcome execute(
             ProtosPrelude prelude,
             ProtosModuleResolver resolver,
@@ -56,17 +51,35 @@ public final class ProtosCanonicalInitialModuleExecution {
             ProtosActivation initialActivation,
             ProtosPolyglotExecutionContext executionContext)
             throws IOException {
+        Objects.requireNonNull(executionContext, "executionContext");
+        return execute(prelude, resolver, key, initialActivation, executionContext, null);
+    }
+
+    /**
+     * Forwards a host association only through this initial entry. An explicit Context owns both
+     * preparation and execution; otherwise the existing hosted Process route remains authoritative.
+     */
+    public static ProtosExecutionOutcome execute(
+            ProtosPrelude prelude,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey key,
+            ProtosActivation initialActivation,
+            ProtosPolyglotExecutionContext executionContext,
+            Consumer<ProtosTask> association)
+            throws IOException {
         Objects.requireNonNull(prelude, "prelude");
         Objects.requireNonNull(resolver, "resolver");
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(initialActivation, "initialActivation");
-        Objects.requireNonNull(executionContext, "executionContext");
+        if (executionContext == null) {
+            return initialize(prelude, resolver, key, initialActivation, null, association);
+        }
         try {
             return executionContext.callEntered(
                     () -> {
                         try {
                             return initialize(
-                                    prelude, resolver, key, initialActivation, executionContext);
+                                    prelude, resolver, key, initialActivation, executionContext, association);
                         } catch (IOException failure) {
                             throw new UncheckedIOException(failure);
                         }
@@ -81,7 +94,8 @@ public final class ProtosCanonicalInitialModuleExecution {
             ProtosModuleResolver resolver,
             ProtosModuleKey key,
             ProtosActivation initialActivation,
-            ProtosPolyglotExecutionContext executionContext)
+            ProtosPolyglotExecutionContext executionContext,
+            Consumer<ProtosTask> association)
             throws IOException {
         ProtosActorModuleState state = initialActivation.actorModuleState();
         if (state.lookup(key).isPresent()) {
@@ -133,8 +147,8 @@ public final class ProtosCanonicalInitialModuleExecution {
         try {
             ProtosExecutionOutcome outcome =
                     executionContext != null
-                            ? executionContext.executeModuleSource(source, activation)
-                            : executeSource(source, activation);
+                            ? executionContext.executeModuleSource(source, activation, association)
+                            : executeSource(source, activation, association);
             if (outcome.state() == ProtosExecutionOutcome.State.COMPLETED) {
                 record.markReady();
             } else {
@@ -157,13 +171,17 @@ public final class ProtosCanonicalInitialModuleExecution {
      */
     private static ProtosExecutionOutcome executeSource(
             ProtosModuleSource source,
-            ProtosActivation activation) {
+            ProtosActivation activation, Consumer<ProtosTask> association) {
         ProtosProcessRuntime process =
                 activation.executionDomain()
                         .currentActorForRuntime()
                         .flatMap(actor -> actor.processForRuntime())
                         .orElse(null);
         if (process == null || process.executionHostForRuntime().isEmpty()) {
+            if (association != null) {
+                throw new IllegalArgumentException(
+                        "initial RootTask association requires an existing execution host");
+            }
             try (ProtosPolyglotExecutionContext executionContext =
                     ProtosPolyglotExecutionContext.open(
                             InputStream.nullInputStream(),
@@ -178,7 +196,7 @@ public final class ProtosCanonicalInitialModuleExecution {
                     return ProtosRootTaskExecution.execute(
                             languageContext.compileAdmittedSource(
                                     languageContext.materializeModuleSource(source)),
-                            activation);
+                            activation, association);
                 });
     }
 }

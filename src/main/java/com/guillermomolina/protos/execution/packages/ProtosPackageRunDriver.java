@@ -23,11 +23,13 @@ import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.Exec
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
+import com.guillermomolina.protos.runtime.ProtosTask;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -245,9 +247,28 @@ public final class ProtosPackageRunDriver {
             TimingGrant timingGrant,
             Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
             throws IOException {
+        return execute(request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, runtimeHostFactory, null, null, null);
+    }
+
+    /**
+     * Forwards optional launcher actions only to the final application extent. Start follows
+     * preflight and provisioning; terminal observation precedes Process and resource retirement.
+     * Null actions preserve the ordinary application route without allocating policy callbacks.
+     */
+    public static ProtosExecutionOutcome execute(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory,
+            Runnable applicationStart, Consumer<ProtosTask> association, Runnable applicationTerminal)
+            throws IOException {
         return execute(
                 request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
-                PRODUCTION_STAGES, runtimeHostFactory);
+                PRODUCTION_STAGES, runtimeHostFactory, applicationStart, association, applicationTerminal);
     }
 
     static ProtosExecutionOutcome execute(
@@ -456,6 +477,22 @@ public final class ProtosPackageRunDriver {
             Stages stages,
             Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
             throws IOException {
+        return execute(request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, stages, runtimeHostFactory, null, null, null);
+    }
+
+    static ProtosExecutionOutcome execute(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            Stages stages,
+            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory,
+            Runnable applicationStart, Consumer<ProtosTask> association, Runnable applicationTerminal)
+            throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
@@ -477,7 +514,7 @@ public final class ProtosPackageRunDriver {
             try (ProtosPolyglotRuntimeHost runtimeHost = runtimeHostFactory.get()) {
                 return ProtosWorkspaceRunDriver.execute(
                         request, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
-                        runtimeHost);
+                        runtimeHost, applicationStart, association, applicationTerminal);
             }
         }
 
@@ -497,7 +534,7 @@ public final class ProtosPackageRunDriver {
         try (scope) {
             return executeApplication(
                     request, plan, scope, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
-                    stages, runtimeHostFactory);
+                    stages, runtimeHostFactory, applicationStart, association, applicationTerminal);
         }
     }
 
@@ -821,7 +858,7 @@ public final class ProtosPackageRunDriver {
             throws IOException {
         return executeApplication(
                 request, plan, scope, networkGrant, ResolverGrant.NONE, entropyGrant, clockGrant, executionGrant, timingGrant,
-                stages, ProtosPolyglotRuntimeHost::open);
+                stages, ProtosPolyglotRuntimeHost::open, null, null, null);
     }
 
     private static ProtosExecutionOutcome executeApplication(
@@ -835,7 +872,8 @@ public final class ProtosPackageRunDriver {
             ExecutionGrant executionGrant,
             TimingGrant timingGrant,
             Stages stages,
-            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
+            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory,
+            Runnable applicationStart, Consumer<ProtosTask> association, Runnable applicationTerminal)
             throws IOException {
         ProtosPackageExecutionPlanV2ModuleResolver resolver =
                 new ProtosPackageExecutionPlanV2ModuleResolver(
@@ -866,7 +904,7 @@ public final class ProtosPackageRunDriver {
                     true,
                     "package application Process failed",
                     stages::applicationProcessHosted,
-                    runtimeHost);
+                    runtimeHost, applicationStart, association, applicationTerminal);
         }
     }
 

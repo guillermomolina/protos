@@ -362,7 +362,10 @@ class PrebuiltProviderTests(unittest.TestCase):
             stack.enter_context(patch.object(foreign, "java_major", return_value=25))
             stack.enter_context(patch.object(foreign, "build_plugin", return_value=self.runner.tested_provider))
             stack.enter_context(patch.object(foreign, "check_i169_baseline", return_value=True))
-            for name in ("check_program", "check_failure", "plan_i144", "plan_i169_cli"):
+            for name in (
+                "check_program", "check_failure", "plan_i144",
+                "plan_i169_cli", "plan_standalone_nonterminal",
+            ):
                 stack.enter_context(patch.object(foreign, name))
             validator = stack.enter_context(patch.object(foreign, "validate_prebuilt_provider"))
             diagnostics = stack.enter_context(patch.object(foreign, "retain_failure_diagnostics"))
@@ -396,7 +399,10 @@ class PrebuiltProviderTests(unittest.TestCase):
             stack.enter_context(patch.object(foreign, "java_major", return_value=25))
             stack.enter_context(patch.object(foreign, "build_plugin", return_value=self.runner.tested_provider))
             stack.enter_context(patch.object(foreign, "check_i169_baseline", return_value=True))
-            for name in ("check_program", "check_failure", "plan_i144", "plan_i169_cli"):
+            for name in (
+                "check_program", "check_failure", "plan_i144",
+                "plan_i169_cli", "plan_standalone_nonterminal",
+            ):
                 stack.enter_context(patch.object(foreign, name))
             cleanup = stack.enter_context(patch.object(foreign.shutil, "rmtree"))
             stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
@@ -573,11 +579,11 @@ class ForeignPlanTests(unittest.TestCase):
         plan, groups = self.build_plan(compositor_available)
 
         counts = {
-            "providers-cli": 44,
+            "providers-cli": 44 + len(foreign.I211_NONTERMINAL_KEYS),
             "sqlite": 24,
             "sqlite-durable": 9,
             "ffi": 20,
-            "screen": 7,
+            "screen": 7 + len(foreign.I211_TERMINAL_KEYS),
             "tui-results": 7,
             "tui-control": 19,
             "tui-repository": 1,
@@ -590,7 +596,7 @@ class ForeignPlanTests(unittest.TestCase):
         })
 
         self.assertEqual(
-            136 if compositor_available else 135,
+            (136 if compositor_available else 135) + len(foreign.I211_KEYS),
             len(plan),
         )
 

@@ -262,17 +262,20 @@ final class ProtosTestToolPresentationCliTest {
     }
 
     @Test
-    void onlyTheExecutableEntryOfTheInteractiveTestToolOwnsTheInterruptHandler()
+    void interactiveTestToolRetainsItsPrivateExecutableOnlyInterruptHandler()
             throws Exception {
         String cli =
                 Files.readString(
                         Path.of(
                                 "src/main/java/com/guillermomolina/protos/cli/ProtosCli.java"),
                         StandardCharsets.UTF_8);
-        // Installed once and restored once, both inside the invocation-local state.
-        assertEquals(2, occurrences(cli, "sun.misc.Signal.handle("));
+        // Each separate executable policy installs and restores within its own invocation state.
+        assertEquals(4, occurrences(cli, "sun.misc.Signal.handle("));
         int state = cli.indexOf("static final class TestToolInterruption");
-        assertTrue(state > 0 && cli.indexOf("sun.misc.Signal.handle(") > state);
+        int stateEnd = cli.indexOf("static final String REPOSITORY_TEST_ACQUISITION_SLOT", state);
+        assertTrue(state > 0 && stateEnd > state);
+        String toolState = cli.substring(state, stateEnd);
+        assertEquals(2, occurrences(toolState, "sun.misc.Signal.handle("));
         // Only main() marks the executable entry; programmatic run() never does.
         assertEquals(1, occurrences(cli, "cli.executableEntry = true;"));
         assertTrue(

@@ -1,0 +1,97 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Isolated standalone acceptance only. Stage lines use stdout, never the Screen.
+args: process.args()
+mode: args.at(0)
+out: TextWriter(process.stdout(), process.stdoutEncoding())
+stage: (name) => { out.writeLine("STAGE " + name).value(); null }
+if((mode == "no-tty") || (mode == "cpu") || (mode == "unrelated")) {
+    if(mode == "cpu") {
+        count: 0
+        (() => {
+            ready: out.writeLine("STAGE cpu")
+            // No Future observation occurs during the finite calculation.
+            while(count < 20000000) { count = count + 1 }
+            ready.value()
+            pending: timing.atNanoseconds(timing.monotonicNanoseconds() + 30000000000)
+            pending.value()
+        }).ensure(() => {
+            if(count == 20000000) { stage("cpu-done") }
+        })
+    } else {
+        if(mode == "unrelated") {
+            Assertions: import("std:test/assertions")
+            child: (() => 42).future()
+            child.cancel()
+            caught: Assertions.signals(Cancelled, () => child.value())
+            stage("unrelated-cancellation")
+            caught.signal()
+        } else {
+            pending: timing.atNanoseconds(timing.monotonicNanoseconds() + 30000000000)
+            (() => {
+                stage("body-entry")
+                // The consumer has suspended on this producer's Future before it can run.
+                read: (() => { stage("body-waiting"); pending.value() }).future()
+                read.value()
+            }).ensure(() => stage("closed"))
+        }
+    }
+} else {
+    Screen: import("std:terminal/screen")
+    screen: Screen.openControlling()
+    waitKey: (waitingMarker) => {
+        first: true
+        readEvent: () => {
+            notification: null
+            if(first) {
+                first = false
+                notification = out.writeLine("STAGE " + waitingMarker)
+            }
+            // No suspension between notification admission and this bounded Screen access.
+            // If observing notification suspends, no later continuation accesses the Screen.
+            event: screen.nextEvent(100)
+            if(notification !== null) { notification.value() }
+            event
+        }
+        found: false
+        while(!found) {
+            // The producer emits readiness after this consumer really suspends.
+            event: readEvent.future().value()
+            if(event !== null) {
+                if(event.kind == "key") { found = event.key == "escape" }
+                if(event.kind == "text") { found = event.text == "g" }
+            }
+        }
+    }
+    (() => {
+        (() => {
+            screen.put(0, 0, "Standalone cooperative interruption")
+            screen.present()
+            stage("body-entry")
+            waitKey("body-waiting")
+        }).ensure(() => {
+            stage("cleanup-entry")
+            if((mode == "repeat") || (mode == "normal-cleanup")) {
+                waitKey("cleanup-waiting")
+            }
+            if(mode == "failure") { Error { message: "standalone cleanup failure" }.signal() }
+        })
+    }).ensure(() => {
+        close: screen.close()
+        close.value()
+        stage("closed")
+    })
+}
