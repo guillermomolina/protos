@@ -61,7 +61,9 @@ final class ProtosCliPolyglotRoutingArchitectureTest {
         assertFalse(source.contains("legacyToolSession("));
         assertFalse(source.contains("ProtosSourceCompiler"));
         assertTrue(source.contains("implements AutoCloseable"));
-        assertTrue(source.contains("try (Session session = session("));
+        // The Session retires before the interruption policy restores its handler.
+        assertTrue(source.contains("try (interruption; Session session = session("));
+        assertTrue(source.contains("try (interruption; ProtosDirectFileModuleResolver resolver ="));
         assertFalse(source.contains("s.compiler.compile(input).call"));
         assertFalse(source.contains("s.compiler.compile(src)"));
         assertTrue(source.contains("Source.newBuilder(ProtosLanguage.ID"));
@@ -76,7 +78,9 @@ final class ProtosCliPolyglotRoutingArchitectureTest {
         assertTrue(
                 source.matches(
                         "(?s).*void terminate\\(\\) \\{"
-                                + ".*if \\(processContext != null\\)"
+                                + "\\s*if \\(processContext != null"
+                                + "\\s*&& process\\.lifecycleState\\(\\)"
+                                + "\\s*!= ProtosProcessRuntime\\.LifecycleState\\.TERMINATED\\)"
                                 + ".*processContext\\.callForRuntime\\("
                                 + ".*process\\.requestTerminationForRuntime\\(\\);"
                                 + ".*process\\.rootActorForRuntime\\(\\)"
