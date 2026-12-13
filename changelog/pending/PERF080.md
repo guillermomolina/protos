@@ -1,1 +1,0 @@
-- Eliminate repeated structural selection for primitive numeric operators whose standard selection is immutable, preserving dynamic behavior for uncertified selections and shared executable ownership.

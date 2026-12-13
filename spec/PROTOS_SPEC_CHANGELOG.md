@@ -31,6 +31,93 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.527] - 2026-12-13
+
+### D280-P2 — Portable default for the standalone application Filesystem grant
+
+- Reconcile `io/FILESYSTEM.md` §20.1 so an ordinary controlled-namespace authorization may be read-only or writable, fixed by the host at provisioning, and record that the standalone application grant selects a writable ordinary authorization by default without equating it with reinforced confinement or making it a fallback in either direction.
+- Reconcile `io/FILESYSTEM.md` §20.5 provider admission to include a genuine ordinary writable provider that actually implements exclusive creation, one atomic namespace replacement and nonrecursive removal under that authorization, with no safe-publication assurance and optional File capabilities only where actually established.
+- Add the standalone application Filesystem grant provider policy to `io/PROCESS_IO.md`: one host-selected policy per grant, portable by default in the standalone CLI, reinforced on explicit CLI selection, no fallback, no implicit authority or inheritance; Context embedding policy is unchanged.
+- Preserve §18 acquisition, commitment and stable File identity, metadata absence/failure distinction, strict reads, the I207 publication assurance requirement and the descriptor-bound timestamp mutation restrictions.
+
+### D288-C1 — Explicit Actor-local observables and on-demand computed values
+
+- Add `semantics/OBSERVABLES.md` as the normative owner of the ordinary Standard Library MODULE `std:observable`: exactly the `Observable` and `Computed` prototypes, receiver-local state, primitive semantic identity (`===`) change detection, commit-before-notify synchronous delivery in registration order over an IdentityMap-style logical snapshot, Closure-only callback admission, fresh-identity idempotent subscriptions that release their references, a per-source emission guard rejecting every write while emitting (including from interleaved Actor-local Tasks), fail-fast Error/non-local return/cancellation propagation without rollback, ordinary per-instance state records unaffected by shallow exterior freezing, separation of callback admission from invocation-time failures, explicit frozen Computed sources whose library state records are retained at construction and captured without sending messages to the sources (admission uses ordinary, overridable reflection), evaluated on every request without caching, invalidation instead of result-change notification, grouped subscriptions, and ordinary Actor/P transfer rules without implicit propagation.
+- Add a navigation reference in `PROTOS_LANGUAGE_SPEC.md`. No Core type, Prelude binding, syntax, slot interception or authority is added.
+
+### D289-C1-R1 — Portable Protos-first internationalization
+
+- `semantics/INTERNATIONALIZATION.md` (new normative owner): the authority-free ordinary Standard Library MODULEs `std:i18n/locale` (`normalize`), `std:i18n/catalog` (`Catalog(locale, messages)`), `std:i18n/translator` (`Translator(catalogs)` with `translate` and `translatePlural`) and `std:i18n/plural` (`category`, `requiredCategories`, read-only `dataVersion` `"49"`); no aggregate `std:i18n` module, Core type, Prelude binding or authority.
+- Exact bounded language-tag profile `language[-Script][-REGION](-variant)*` over 2–128 ASCII scalars with ASCII-only canonical casing; extensions, private use, extlang, underscores and duplicate variants are rejected; no registry validation.
+- Catalogs are fresh frozen ordinary records with exactly `locale` and `messages`; only normal standard Maps are admitted, messages are a String template or a Map of cardinal categories requiring `other` and every reachable category, and every captured Map is individually frozen without retaining caller collections.
+- Translators search catalogs in supplied order and select the first containing the exact identifier; wrong kind, missing arguments and failures never fall back; plural categories use the selected catalog's locale; the Integer count selects grammar only and no count argument is injected.
+- Strict templates: literal scalars, `{{`/`}}` escapes and `{name}` placeholders with ASCII names of 1–64 scalars; arguments are normal Maps of name to String validated in full; substitutions are opaque literal data.
+- Exact Unicode CLDR 49 cardinal rules and explicit non-root parent locales specialized to nonnegative Integers, with explicit parent and subtag-removal resolution and no root or ambient fallback.
+- Inclusive deterministic resource limits with fresh ordinary generic `Error` on violation; number/date presentation, decimal and ordinal plurals, aliases, negotiation, catalog formats, rich messages, collation, segmentation, normalization, bidi and shaping are excluded.
+- `PROTOS_LANGUAGE_SPEC.md`: navigation reference to the new owner.
+
+### D292-C1-R1 — Forced Screen redraw and interactive Test Tool presentation authority
+
+- `io/TERMINAL.md`: `screen.present(forceRedraw: false)` gains one optional exact Boolean argument. Lifecycle and failed-render state are checked before argument admission; a non-Boolean signals ordinary `Error` before any output. `true` requests complete physical publication of the unchanged pending image without changing cells, styles, geometry, input or ownership; failure and cleanup are those of an ordinary presentation; no atomicity against concurrent external terminal output is promised and no backend mechanism is made normative.
+- `io/PROCESS_IO.md`: the explicitly selected bundled Test Tool interactive presentation (`protos test --tui`) may hold the fixed `ncursesw`/`libc` native libraries and the existing Timing grant for its own Process only; Case discovery, rematerialization, execution and snapshots never receive them, and explicit Case grants stay independent. No general bundled Tool authority mechanism is introduced.
+
+### D293 — Rich interactive Test Tool and borrowed regional widgets
+
+- Extend `ui/WIDGETS.md` with Panel, ProgressBar and guarded borrowed regional presentation, preserving modal behavior and Screen custody.
+- Reconcile the Standard Library catalogue and `io/PROCESS_IO.md` interactive Tool authority with shared pause Timing, without new Core or Screen operations or grants.
+
+### D294-C1-R3 — Bounded regular-file reads
+
+- Extend the Standard Library file operations in `spec/io/FILESYSTEM.md`
+  with `readBoundedBytes`.
+- Require an explicit inclusive byte limit, strict existing-file selection,
+  bounded reads with at most one extra octet, and existing File custody and
+  cancellation semantics.
+- Preserve the Core Filesystem surface and all existing library operations.
+
+### D294-R3-R4 — Shared graphemes and ordinary borrowed editing
+
+Define std:text/graphemes in VALUES_AND_COLLECTIONS, the ordinary bounded
+Editor model and editorOn in WIDGETS, and opt-in representability measurement
+and editing keys in TERMINAL. Preserve scalar String semantics, strict put,
+existing widgets, Screen custody and operational Error/locale precedence.
+
+### D295-C1-R1 — Modern terminal appearance and bounded adaptive composition
+
+- `ui/WIDGETS.md` §1, §8: `showModal`, `showOn`, `confirm`, `message` and `presentationOn` gain the optional `appearance` argument admitting exactly `"modern"` (default) or `"plain"`, validated inside the Actor-local guard before widget construction, structural preflight or Screen acquisition; `editorOn` is unchanged.
+- `ui/WIDGETS.md` §6.1, §6.4: application text stays admitted whole with strict one-argument `textWidth`; independent lazy Box and Progress decoration families probe each modern glyph with `textWidth(glyph, allowUnsupported: true)`, select the plain family on `null` or any other nonnegative non-unit width, signal on other results, propagate failures and commit only completed selections; plain never probes.
+- `ui/WIDGETS.md` §6.4: exact plain and modern Button and footer strings with disabled-over-focused precedence, maximum-width reservation over every eligible variant, and unchanged CheckBox, TextBox, Panel and ProgressBar geometry.
+- `ui/WIDGETS.md` §7.1: plain keeps the structural Screen protocol; modern adds decoration probes and styled `put` with exact initial styles, focus over checked precedence and neutral disabled Buttons.
+- `ui/WIDGETS.md` §10: regional `measure()` answers a fresh frozen four-slot extent object without Screen size, writes, publication, polling, callbacks, focus change or geometry change; explicit `setStyle` triples replace initial styles completely, neutral reset stays explicit, nothing is inherited, and the regional overwrite caveat, draw and handle validation are preserved.
+
+### D297-C1-R1 — Standalone cooperative interruption
+
+- PROCESS_IO §28 defines default-off executable-only SIGINT selection, exact application RootTask cancellation, policy lifetime, terminal sealing, handler restoration and exit precedence on Linux x86-64 JVM/Native.
+- Preserve existing Task/Future, structured cleanup, authority, I/O commitment and resource-custody contracts; no portable guest signal API or forced termination guarantee.
+
+### D298-C2-R1 — Persistent REPL RootActor progress and command-input authority
+
+- `concurrency/FUTURES_AND_TASKS.md` §29: new "Persistent CLI REPL execution and suspension" subsection, independent of HOST-FUT-1 (rules 7 and 9 unchanged) and of Actor initialization suspension: one Process, RootActor incarnation and persistent non-importable lexical context per session over terminal, stream and programmatic routes; no service-initialization sequence or READY cutover; incomplete or invalid input executes no guest code; no implicit Task, RootTask, synthetic Closure or structured scope; Taskless asynchronous work joins the root asynchronous scope; returned Futures are not implicitly observed, cancelled, detached or awaited; eligible Actor-local work may progress while awaiting input under existing weak fairness, without latency guarantee or preemption; a pending observation suspends the submitted unit, which keeps exclusive submission custody but releases execution exclusivity of its suspended segment so other same-RootActor segments run serially; exactly-once resumption preserving result identity, Error re-signaling, fresh `Cancelled`, return homes, `ensure` and Future ownership; no unwind on suspension; synchronous foreign callbacks still never suspend; termination invalidates the suspended unit and its wait registration; terminal results and final Errors are observed under the producing segment's Actor-local admission and leave it only as inert diagnostic presentation.
+- `concurrency/ACTORS.md` §24C: bounded CLI REPL submitted-unit recovery boundary reporting the exact final guest `Error` after normal unwind and cleanup, preserving committed effects and persistent bindings; not extended to Actor turns, service initialization, standard embedding or host failures. §32 references the REPL contract; no READY transition.
+- `io/PROCESS_IO.md` §22, §25.1, §25.2, §28: the host command-input channel belongs exclusively to the CLI REPL; guest stdin and `stdinEncoding` are absent from bootstrap and fail under the existing unavailable-standard-stream capability acquisition error rules, without prescribed Error identity or wording, never EOF, `null`, empty readable, revocation or busy; delegated views gain no input authority; stdout/stderr and other provisioning unchanged; REPL termination excludes new ordinary execution beyond required cancellation and cleanup and invalidates suspended units, preserving committed guest cleanup and residual host resource custody.
+- `semantics/MODULES.md`: REPL submitted units evaluate in the existing persistent non-importable lexical context; no import, `ModuleKey` or synthetic module instance; standard `Context.eval` namespace unchanged.
+- **Compatibility:** guest `process.stdin()` and `process.stdinEncoding()` are unavailable in persistent CLI REPL sessions.
+
+### D287 — Minimal Wayland clipboard (I205)
+
+- Add `io/CLIPBOARD.md` as the normative owner of the ordinary Standard Library MODULE `std:clipboard`: exactly `openWayland(socketPath, seatName, mode, maxBytes, timeoutMs)` with no defaults and no environment discovery, and the four Clipboard operations `readText()`, `writeText(text)`, `poll()` and `close()`. Import acquires nothing; acquisition requires the RootActor and the host `libc` grant and connects only to the explicit socket, seat and `ext_data_control_manager_v1` version 1, without fallback backends. Reading distinguishes absence (`null`), empty text and incompatible MIME types, rejects over-limit text without truncation and decodes strict UTF-8 without normalization or replacement. Each operation has one absolute deadline that fragments and unrelated events never extend, and a late result is not accepted. Writing publishes a fresh single-use source, confirms only after the compositor barrier and never reports an unconfirmed publication as success. Published text is served cooperatively by `poll()` and the other operations, with no Task, thread or process; requests whose receiver cannot be served without waiting are refused without data, and a receiver that abandons a transfer ends only that transfer. `close()` is synchronous, idempotent, releases everything once and reports an unreported release failure once. Closing stops that Clipboard from serving its text; it never clears another client's selection and guarantees neither disappearance nor persistence of the text. A transport failure is never reported as a recoverable timeout.
+- `io/IO_CORE.md`: list `CLIPBOARD.md` among the modular I/O documents and record the explicit synchronous exception for `std:clipboard` only: its operations wait at most the acquisition timeout or never, its `close()` answers the receiver, it is not a `Closable` and promises no asynchronous cancellation; it reuses `InvalidIOArgument`, `IOLifecycleError`, `EncodingError` and `IOError`.
+- Add a navigation reference in `PROTOS_LANGUAGE_SPEC.md`. No Core type, Prelude binding or ambient authority is added.
+
+### I207 — Safe byte publication
+
+- Extend `io/FILESYSTEM.md` §20.5 with the selected D294-C1-R3 `publishBytes` contract: synchronous admission and snapshots, explicit grant-bound host assurance, private staging identity, ordinary access profiles, no-clobber publication, replacement, exact operation Future custody and observable cleanup. The module has 23 operations; existing Filesystem, Future and Task semantics are unchanged.
+
+### I210 — Explicit standalone Filesystem publication assurance
+
+- Extend `io/PROCESS_IO.md` with the explicitly asserted ordinary-access-profile assurance for one reinforced standalone application Filesystem grant, including CLI admission, option placement, failure and authority isolation.
+- Cross-reference the existing safe-publication assurance contract in `io/FILESYSTEM.md` §20.5 without changing publication semantics, provider guarantees or independent Entropy authority.
+
 ## [0.1.526] - 2026-12-09
 
 ### D260 — Publish the interactive terminal Screen contract
