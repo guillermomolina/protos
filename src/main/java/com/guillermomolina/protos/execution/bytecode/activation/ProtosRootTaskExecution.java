@@ -25,6 +25,7 @@ import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.RootCallTarget;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * Mechanical execution of one exact entry as a real RootActor-local cooperative task.
@@ -39,6 +40,14 @@ public final class ProtosRootTaskExecution {
     public static ProtosExecutionOutcome execute(
             CallTarget target,
             ProtosActivation activation) {
+        return execute(target, activation, null);
+    }
+
+    /** Executes with an optional host association before the exact RootTask first runs. */
+    public static ProtosExecutionOutcome execute(
+            CallTarget target,
+            ProtosActivation activation,
+            Consumer<ProtosTask> association) {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(activation, "activation");
         if (!isProductionBytecodeRoot(target)) {
@@ -48,7 +57,8 @@ public final class ProtosRootTaskExecution {
 
         return runRootTask(
                 activation,
-                task -> ProtosBytecodeTaskExecution.execute(task, target, activation));
+                task -> ProtosBytecodeTaskExecution.execute(task, target, activation),
+                association);
     }
 
     /**
@@ -67,11 +77,13 @@ public final class ProtosRootTaskExecution {
         Objects.requireNonNull(creator, "creator");
         return runRootTask(
                 creator,
-                task -> ProtosClosureInvoker.executeInTaskForRuntime(closure, supplied, creator, task));
+                task -> ProtosClosureInvoker.executeInTaskForRuntime(closure, supplied, creator, task),
+                null);
     }
 
     private static ProtosExecutionOutcome runRootTask(
-            ProtosActivation activation, ProtosTask.Continuation continuation) {
+            ProtosActivation activation, ProtosTask.Continuation continuation,
+            Consumer<ProtosTask> association) {
         // Number construction is bound once to this language Context.
         // No arithmetic node needs to recover a Protos caller/Prelude chain.
         ProtosLanguageContext languageContext =
@@ -81,7 +93,7 @@ public final class ProtosRootTaskExecution {
         }
         ProtosActorExecutionDomain domain = activation.executionDomain();
         // The first segment runs directly; only later runnable re-entries use the Actor queue.
-        ProtosTask rootTask = domain.runFreshRootTaskDirectly(continuation);
+        ProtosTask rootTask = domain.runFreshRootTaskDirectly(continuation, association);
 
         domain.dispatchUntilTerminal(rootTask, () -> false);
 

@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import hashlib
 import fcntl
 import os
 import re
@@ -1855,6 +1856,250 @@ def main() -> int:
                         dict(os.environ))
     sys.stdout.write(result.diagnostics())
     return 0 if result.ok else 1
+
+
+
+# One shared standalone application matrix for JVM and rebuilt Native acceptance.
+# (entry route, guest mode, signal source, expected status, selected policy)
+STANDALONE_SCENARIOS = {
+    "source-keyboard": ("source", "poll", "keyboard", 130, True),
+    "source-signal": ("source", "poll", "signal", 130, True),
+    "inline-signal": ("inline", "poll", "signal", 130, True),
+    "workspace-signal": ("workspace", "poll", "signal", 130, True),
+    "external-signal": ("external", "poll", "signal", 130, True),
+    "workspace-before-signal": ("workspace-before", "poll", "signal", 130, True),
+    "external-before-signal": ("external-before", "poll", "signal", 130, True),
+    "repeat-cleanup": ("source", "repeat", "signal", 130, True),
+    "cleanup-failure": ("source", "failure", "signal", 1, True),
+    "normal-cleanup": ("source", "normal-cleanup", "signal", 130, True),
+    "normal": ("source", "normal", None, 0, True),
+    "unselected": ("source", "normal", None, 0, False),
+    "no-tty": ("source", "no-tty", "signal", 130, True),
+    "unselected-signal": ("source", "no-tty", "signal", None, False),
+    "cpu": ("source", "cpu", "signal", 130, True),
+    "unrelated": ("source", "unrelated", None, 1, True),
+}
+
+
+STANDALONE_NONTERMINAL = tuple(
+    name for name, (_, mode, _, _, _) in STANDALONE_SCENARIOS.items()
+    if mode in ("no-tty", "cpu", "unrelated"))
+STANDALONE_TERMINAL = tuple(name for name in STANDALONE_SCENARIOS
+                            if name not in STANDALONE_NONTERMINAL)
+
+
+def standalone_stages(mode: str, selected: bool = True) -> tuple[str, ...]:
+    if mode == "cpu":
+        return ("cpu", "cpu-done")
+    if mode == "unrelated":
+        return ("unrelated-cancellation",)
+    if mode == "no-tty":
+        return ("body-entry", "body-waiting", "closed") if selected else ("body-entry", "body-waiting")
+    return ("body-entry", "body-waiting", "cleanup-entry",
+            *(("cleanup-waiting",) if mode in ("repeat", "normal-cleanup") else ()), "closed")
+
+
+class _StandaloneSession(_Session):
+    """Ordinary application on the existing PTY/pipe substrate, never the Test Tool."""
+
+    def __init__(self, result: Result, timeout: float, mode: str, route: str | None,
+                 selected: bool = True) -> None:
+        super().__init__(result, timeout, marker=None)
+        self.mode, self.route, self.selected = mode, route, selected
+        self.interrupted_at: float | None = None
+        self.interrupt_offset: int | None = None
+        self.deliveries: list[tuple[str, tuple[str, ...], float, int]] = []
+
+    def fresh(self) -> None:
+        self.pump(0)
+        if self.mode == "cpu" and b"STAGE cpu-done" in self.result.stdout:
+            raise RuntimeError("CPU completion was already observed before signal delivery")
+
+    def interrupt(self, route: str) -> bool:
+        # Drain first: a CPU completion already in stdout cannot count as post-delivery work.
+        self.fresh()
+        first_time, first_offset = self.interrupted_at, self.interrupt_offset
+        accepted = _TestToolSession.interrupt(self, route)
+        if accepted:
+            self.deliveries.append((route, tuple(self.result.stages),
+                                    self.interrupted_at, self.interrupt_offset))
+        if first_time is not None:
+            self.interrupted_at, self.interrupt_offset = first_time, first_offset
+        return accepted
+
+    def start_without_terminal(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
+        self.process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        start_new_session=True)
+        self.selector = selectors.DefaultSelector()
+        for name in ("stdout", "stderr"):
+            self.selector.register(getattr(self.process, name).fileno(), selectors.EVENT_READ, name)
+        self.open_streams = 2
+
+    def stage(self, name: str) -> None:
+        expected = standalone_stages(self.mode, self.selected)
+        position = len(self.result.stages) - 1
+        if position >= len(expected) or name != expected[position]:
+            self.problem(f"unexpected standalone stage {name!r} at {position}; expected {expected}")
+            return
+        if name in ("body-waiting", "cpu"):
+            if self.mode == "normal-cleanup" or self.route is None:
+                self.send(ESCAPE)
+            else:
+                self.interrupt(self.route)
+        elif name == "cleanup-waiting":
+            self.interrupt("signal")
+            self.send(b"g")
+
+
+def standalone_problems(session: _StandaloneSession, result: Result,
+                        expected: int | None, mode: str, interrupted: bool) -> list[str]:
+    problems = []
+    if expected is None:
+        # Host signal exit representations differ between executable distribution planes.
+        if result.returncode not in (-signal.SIGINT, 128 + signal.SIGINT):
+            problems.append(
+                f"unselected SIGINT did not terminate the host: {result.returncode}")
+        if b"Error:" in result.stderr or b"Internal error:" in result.stderr:
+            problems.append("unselected SIGINT was replaced by a guest/toolchain failure")
+    elif result.returncode != expected:
+        problems.append(f"exit {result.returncode}, expected {expected}")
+    stages = standalone_stages(mode, session.selected)
+    if tuple(result.stages) != stages:
+        problems.append(f"standalone stages {result.stages!r}, expected {stages!r}")
+    wanted = 2 if mode == "repeat" else 1 if interrupted else 0
+    if len(session.deliveries) != wanted:
+        problems.append(f"standalone signal deliveries {len(session.deliveries)}, expected {wanted}")
+    if interrupted and session.interrupted_at is None:
+        problems.append("standalone interruption was never delivered")
+    if mode == "repeat" and len(session.deliveries) == 2:
+        second = session.deliveries[1][1]
+        if "cleanup-entry" not in second or "cleanup-waiting" not in second or "closed" in second:
+            problems.append("second SIGINT was not delivered while cleanup was waiting")
+    if mode == "cpu":
+        if not session.deliveries or session.deliveries[0][1] != ("cpu",):
+            problems.append("CPU signal delivery did not precede finite completion")
+        if "cpu-done" not in result.stages:
+            problems.append("finite CPU workload did not complete after the request")
+    if session.forced_kill:
+        problems.append("standalone application required forced kill")
+    if session.slave is not None:
+        acquired = result.screen.find(b"\x1b[?1049h")
+        left = result.screen.rfind(ALTERNATE_SCREEN_EXIT)
+        if acquired < 0:
+            problems.append("alternate screen was never acquired")
+        if left <= acquired or left < (session.interrupt_offset or 0):
+            problems.append("no alternate-screen exit after interruption/completion")
+    if mode == "failure" and b"standalone cleanup failure" not in result.stderr:
+        problems.append("cleanup failure diagnostic was lost")
+    if mode == "unrelated":
+        if (b"Error:" not in result.stderr
+                or b"\n  at " not in result.stderr
+                or b"Internal error:" in result.stderr):
+            problems.append("unrelated cancellation diagnostic was lost")
+    if b"\x1b" in result.stdout:
+        problems.append("terminal control output reached application stdout")
+    return problems
+
+
+def _standalone_external(home: Path, project: Path) -> None:
+    """Prepare the same exact local materialization fixture as the Java package CLI tests.
+
+    This is test data framing, not a resolver: production preflight and F2E2 still
+    derive, capture and verify the identity before the application starts.
+    """
+    manifest = ('manifest-version = 1\n\n[package]\nid = "external-a"\n'
+                'version = "1.0.0"\n\n[exports]\nApi = "Api"\n')
+    files = {"package.toml": manifest, "Api/module.protos": 'this.value: "external-module"\n'}
+
+    def varuint(value: int) -> bytes:
+        out = bytearray()
+        while value >= 128:
+            out.append((value & 127) | 128)
+            value >>= 7
+        out.append(value)
+        return bytes(out)
+
+    framed = bytearray(b"protos-package-tree-v2\0")
+    for name, text in sorted(files.items()):
+        key, value = name.encode(), text.encode()
+        framed += b"\x01" + varuint(len(key)) + key + varuint(len(value)) + value
+    framed += b"\0"
+    content = hashlib.sha256(framed).hexdigest()
+    digest = hashlib.sha256()
+    for field in ("protos-private-exact-materialization", "registry", "external-a", "1.0.0",
+                  "protos-package-tree-v2", "sha256", content):
+        encoded = field.encode()
+        digest.update(len(encoded).to_bytes(4, "big") + encoded)
+    selected = home / "protos" / ".package-materializations" / digest.hexdigest()
+    for name, text in files.items():
+        target = selected / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    (project / "package.toml").write_text(
+        'manifest-version = 1\n\n[package]\nid = "root"\nversion = "1.0.0"\n\n'
+        '[dependencies.reg]\nauthority = "public"\npackage = "pkg"\nversion = "1.0.0"\n',
+        encoding="utf-8")
+    (project / "protos.lock").write_text(
+        'lock-format 1\nresolver-version 1\nresolution-input protos-resolution-input-v1 sha256:'
+        '6f2526d30fdc07e44c319bdb194eb0e7fafadcd61768eb36fc13917abf2fc2c5\n\n'
+        'root workspace "root"\nregistry-node registry "external-a" "1.0.0" '
+        'locator "pkg" authority "public" content protos-package-tree-v2 sha256:' + content + '\n'
+        'dependency workspace "root" alias "reg" target registry "external-a" "1.0.0"\n',
+        encoding="utf-8")
+
+
+def run_standalone(launcher: list[str], scenario: str, program: Path, cwd: Path,
+                   env: dict[str, str], install: Path, payload: list[str],
+                   timeout: float = 180) -> Result:
+    route, mode, delivery, expected, selected = STANDALONE_SCENARIOS[scenario]
+    result = Result()
+    session = _StandaloneSession(result, timeout, mode, delivery, selected)
+    with tempfile.TemporaryDirectory(prefix="protos-standalone-") as raw:
+        root = Path(raw)
+        try:
+            options = ["--cooperative-interrupt"] if selected else []
+            options += ["--allow-timing"] if mode in ("no-tty", "cpu") else []
+            terminal = mode not in ("no-tty", "cpu", "unrelated")
+            if terminal:
+                options += grant_options()
+            source = program.read_text(encoding="utf-8")
+            work, child_env, command = cwd, dict(env), list(launcher)
+            if route in ("workspace", "external", "workspace-before", "external-before"):
+                work = root / "project"
+                if route.startswith("workspace"):
+                    fixture = (Path(__file__).resolve().parents[1]
+                               / "protos/tests/package-tool/execution-plan/cases/workspace")
+                    shutil.copytree(fixture, work)
+                else:
+                    (work / "Main").mkdir(parents=True)
+                if route.startswith("external"):
+                    home, _ = prepare_private_toolchain(install, root)
+                    _standalone_external(home, work)
+                    child_env["PROTOS_HOME"] = str(home)
+                    command = list(payload)
+                    source = 'Api: import("dep:reg/Api")\n' + source
+                entry_source = work / "Main/module.protos"
+                entry_source.parent.mkdir(parents=True, exist_ok=True)
+                entry_source.write_text(source, encoding="utf-8")
+                entry = ([*options, "run", "Main", mode] if route.endswith("-before")
+                         else ["run", *options, "Main", mode])
+            elif route == "inline":
+                entry = [*options, "-e", source, mode]
+            else:
+                entry = [*options, str(program.resolve()), mode]
+            if terminal:
+                session.start([*command, *entry], work, child_env)
+            else:
+                session.start_without_terminal([*command, *entry], work, child_env)
+            session.run()
+        except Exception as error:  # noqa: BLE001 - report and always reap the child.
+            result.problems.append(
+                f"standalone harness failure: {type(error).__name__}: {error}")
+        finally:
+            session.close()
+    result.problems.extend(standalone_problems(session, result, expected, mode, delivery is not None))
+    return result
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.Timi
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosProcessStandardStreamBinding;
+import com.guillermomolina.protos.runtime.ProtosTask;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -301,6 +302,20 @@ public final class ProtosWorkspacePackageApplicationExecution {
             ExecutionGrant executionGrant,
             TimingGrant timingGrant,
             ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
+        return execute(request, processObserver, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, runtimeHost, null, null, null);
+    }
+
+    static ProtosExecutionOutcome execute(
+            Request request,
+            Consumer<ProtosProcessRuntime> processObserver,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Runnable applicationStart, Consumer<ProtosTask> association, Runnable applicationTerminal) throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
@@ -328,7 +343,7 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 false,
                 "workspace package application Process failed",
                 processObserver,
-                runtimeHost);
+                runtimeHost, applicationStart, association, applicationTerminal);
     }
 
     /**
@@ -599,6 +614,25 @@ public final class ProtosWorkspacePackageApplicationExecution {
             String failureMessage,
             Consumer<ProtosProcessRuntime> processObserver,
             ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
+        return executeEntry(coreRoot, resolver, entryKey, authority, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, awaitTermination, failureMessage, processObserver, runtimeHost, null, null, null);
+    }
+
+    static ProtosExecutionOutcome executeEntry(
+            Path coreRoot,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey entryKey,
+            ApplicationAuthority authority,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            boolean awaitTermination,
+            String failureMessage,
+            Consumer<ProtosProcessRuntime> processObserver,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Runnable applicationStart, Consumer<ProtosTask> association, Runnable applicationTerminal) throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
@@ -662,7 +696,7 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 }
                 return executeBootstrappedEntry(
                         prelude, resolver, entryKey, bootstrap, filesystem,
-                        awaitTermination, failureMessage, processObserver, runtimeHost);
+                        awaitTermination, failureMessage, processObserver, runtimeHost, applicationStart, association, applicationTerminal);
             }
         } finally {
             if (!resolverHandedToProcess && resolverCapability != null) {
@@ -709,9 +743,11 @@ public final class ProtosWorkspacePackageApplicationExecution {
             boolean awaitTermination,
             String failureMessage,
             Consumer<ProtosProcessRuntime> processObserver,
-            ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Runnable applicationStart, Consumer<ProtosTask> association, Runnable applicationTerminal) throws IOException {
         ProtosProcessRuntime process = bootstrap.process();
         ProtosPolyglotProcessContext processContext = null;
+        Throwable executionFailure = null;
 
         try {
             // Same marker/bootstrap/operation binding as a standalone SOURCE entry; the Process is
@@ -724,20 +760,47 @@ public final class ProtosWorkspacePackageApplicationExecution {
                             OutputStream.nullOutputStream(),
                             OutputStream.nullOutputStream());
             processObserver.accept(process);
+            if (applicationStart != null) applicationStart.run();
             return ProtosCanonicalInitialModuleExecution.execute(
                     prelude,
                     resolver,
                     entryKey,
-                    bootstrap.activation());
+                    bootstrap.activation(), null, association);
         } catch (IOException failure) {
+            executionFailure = failure;
             throw failure;
         } catch (RuntimeException failure) {
-            throw new IOException(failureMessage, failure);
+            IOException wrapped = new IOException(failureMessage, failure);
+            executionFailure = wrapped;
+            throw wrapped;
+        } catch (Error failure) {
+            executionFailure = failure;
+            throw failure;
         } finally {
-            process.requestTerminationForRuntime();
-            if (awaitTermination && processContext != null) {
-                process.awaitTerminationForRuntime();
-                processContext.awaitTerminalDispositionForRuntime();
+            try {
+                Throwable sealingFailure = null;
+                try {
+                    if (applicationTerminal != null) applicationTerminal.run();
+                } catch (RuntimeException | Error failure) {
+                    sealingFailure = failure;
+                    throw failure;
+                } finally {
+                    try {
+                        process.requestTerminationForRuntime();
+                        if (awaitTermination && processContext != null) {
+                            process.awaitTerminationForRuntime();
+                            processContext.awaitTerminalDispositionForRuntime();
+                        }
+                    } catch (RuntimeException | Error retirementFailure) {
+                        if (sealingFailure != null) {
+                            if (sealingFailure != retirementFailure) sealingFailure.addSuppressed(retirementFailure);
+                        } else throw retirementFailure;
+                    }
+                }
+            } catch (RuntimeException | Error retirementFailure) {
+                if (executionFailure != null) {
+                    if (executionFailure != retirementFailure) executionFailure.addSuppressed(retirementFailure);
+                } else throw retirementFailure;
             }
         }
     }

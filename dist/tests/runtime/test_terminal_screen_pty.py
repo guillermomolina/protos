@@ -52,7 +52,7 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
                                   return_value=result) as screen, \
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
-            self.assertEqual(7 + len(self.harness_scenarios()), len(plan))
+            self.assertEqual(7 + len(self.harness_scenarios()) + len(validate_native.terminal_screen_pty.STANDALONE_TERMINAL), len(plan))
             dict(plan)["LIB034_SCREEN_IGNORED_WINCH"]()
             self.assertTrue(screen.call_args.kwargs["ignore_winch"])
             dict(plan)["LIB034_SCREEN_HOST_HANDLER"]()
@@ -1130,6 +1130,213 @@ class TerminalUiHarnessTest(unittest.TestCase):
                                          dict(os.environ), timeout=10)
             self.assertFalse(result.ok)
             self.assertEqual(before, len(os.listdir("/proc/self/fd")))
+
+
+
+class StandaloneInterruptionHarnessTest(unittest.TestCase):
+    harness = validate_native.terminal_screen_pty
+
+    def test_jvm_registers_each_case_with_its_actual_dependencies(self) -> None:
+        provider = test_external_foreign_providers
+        runner = mock.MagicMock()
+        runner.environment.return_value = {}
+        runner.tool.return_value = "java"
+        plan = []
+        with mock.patch.object(provider.platform, "system", return_value="Linux"), \
+                mock.patch.object(provider.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(self.harness, "system_ncursesw", return_value="libncursesw.so.6"), \
+                mock.patch.object(self.harness, "run_standalone", return_value=self.harness.Result()) as run, \
+                mock.patch.object(provider, "report"):
+            provider.plan_standalone_nonterminal(runner, Path("/installed"), plan)
+            provider.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
+            operations = dict(plan)
+            for name in self.harness.STANDALONE_SCENARIOS:
+                key = "I211_STANDALONE_" + name.upper().replace("-", "_")
+                self.assertIn(key, provider.RESULT_KEYS)
+                operations[key]()
+                self.assertEqual(name, run.call_args.args[1])
+                if name in self.harness.STANDALONE_NONTERMINAL:
+                    self.assertNotIn(key, provider.native_keys())
+                    self.assertNotIn("--foreign-provider-path", run.call_args.args[0])
+                    self.assertIn(key, provider.FOREIGN_PARTITIONS["providers-cli"])
+                else:
+                    self.assertIn(key, provider.native_keys())
+                    self.assertIn("--foreign-provider-path", run.call_args.args[0])
+                    self.assertIn(key, provider.FOREIGN_PARTITIONS["screen"])
+
+    def test_ncurses_absence_does_not_remove_nonterminal_acceptance(self) -> None:
+        provider = test_external_foreign_providers
+        runner = mock.MagicMock()
+        plan = []
+        with mock.patch.object(provider.platform, "system", return_value="Linux"), \
+                mock.patch.object(provider.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(self.harness, "system_ncursesw", return_value=None):
+            provider.plan_standalone_nonterminal(runner, Path("/installed"), plan)
+            provider.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
+        self.assertTrue(set(provider.I211_NONTERMINAL_KEYS).issubset(dict(plan)))
+        for key in provider.I211_NONTERMINAL_KEYS:
+            self.assertFalse(any(call.args[0] == key for call in runner.record.call_args_list))
+        for key in provider.I211_TERMINAL_KEYS:
+            self.assertTrue(any(call.args[:2] == (key, provider.UNSUPPORTED)
+                                for call in runner.record.call_args_list))
+
+    def test_native_registers_the_same_split_standalone_matrix(self) -> None:
+        class EndOfStandalone(Exception):
+            pass
+        result = self.harness.Result()
+        with mock.patch.object(validate_native, "bundled_shared_objects", return_value=[]), \
+                mock.patch.object(validate_native, "run_ffm_case"), \
+                mock.patch.object(self.harness, "system_ncursesw", return_value="libncursesw.so.6"), \
+                mock.patch.object(self.harness, "run_without_terminal", return_value=result), \
+                mock.patch.object(self.harness, "run_screen", return_value=result), \
+                mock.patch.object(self.harness, "run_unsupported", return_value=result), \
+                mock.patch.object(self.harness, "run_ui", return_value=result), \
+                mock.patch.object(self.harness, "run_standalone", return_value=result) as run, \
+                mock.patch.object(self.harness, "run_test_tool_tui", side_effect=EndOfStandalone), \
+                mock.patch("builtins.print"):
+            validate_native.validate_native_standalone_nonterminal(
+                Path("/installed/bin/protos"), Path("/installed"), Path("/work"), {})
+            with self.assertRaises(EndOfStandalone):
+                validate_native.validate_native_terminal(
+                    Path("/installed/bin/protos"), Path("/installed"), "", Path("/work"), {})
+            self.assertEqual([*self.harness.STANDALONE_NONTERMINAL, *self.harness.STANDALONE_TERMINAL],
+                             [call.args[1] for call in run.call_args_list])
+            for call in run.call_args_list:
+                self.assertEqual(["/installed/libexec/protos-native"], call.args[6])
+
+    def evidence(self, mode="poll", selected=True):
+        result = self.harness.Result()
+        result.returncode = 130
+        result.stages = list(self.harness.standalone_stages(mode, selected))
+        result.screen = b"\x1b[?1049hframe\x1b[?1049l"
+        session = self.harness._StandaloneSession(result, 10, mode, "signal", selected)
+        session.slave = 9 if mode not in ("cpu", "no-tty", "unrelated") else None
+        session.interrupted_at, session.interrupt_offset = 1.0, 8
+        first = ("cpu",) if mode == "cpu" else ("body-entry", "body-waiting")
+        session.deliveries = [("signal", first, 1.0, 8)]
+        if mode == "repeat":
+            session.deliveries.append(("signal", tuple(result.stages[:-1]), 2.0, 10))
+        return session, result
+
+    def test_workspace_materializes_application_entry_before_launch(self) -> None:
+        program = DIST.parent / "protos/tests/foreign-provider/terminal/cooperative-interruption.protos"
+        for scenario in ("workspace-signal", "workspace-before-signal"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+
+                def verify(command, cwd, env):
+                    self.assertTrue((cwd / "package.toml").is_file())
+                    self.assertEqual(program.read_text(encoding="utf-8"),
+                                     (cwd / "Main/module.protos").read_text(encoding="utf-8"))
+
+                with (
+                    mock.patch.object(self.harness._StandaloneSession, "start", side_effect=verify) as start,
+                    mock.patch.object(self.harness._StandaloneSession, "run"),
+                    mock.patch.object(self.harness._StandaloneSession, "close"),
+                ):
+                    result = self.harness.run_standalone(
+                        ["protos"], scenario, program, root, {}, root, ["protos"])
+                start.assert_called_once()
+                self.assertFalse(any("harness failure" in item for item in result.problems),
+                                 result.problems)
+
+    def test_exact_stages_reject_missing_duplicate_reordered_and_unexpected_evidence(self) -> None:
+        session, result = self.evidence()
+        check = lambda: self.harness.standalone_problems(session, result, 130, "poll", True)
+        self.assertEqual([], check())
+        expected = list(result.stages)
+        for altered in (expected[:-1], [*expected, "closed"], list(reversed(expected)),
+                        [*expected[:-1], "unexpected", "closed"]):
+            result.stages = altered
+            self.assertTrue(any("standalone stages" in item for item in check()))
+        result.stages = expected
+        session.forced_kill = True
+        self.assertIn("standalone application required forced kill", check())
+        session.forced_kill = False
+        session.interrupted_at = None
+        self.assertIn("standalone interruption was never delivered", check())
+        result.screen = b"frame"
+        self.assertIn("alternate screen was never acquired", check())
+        self.assertIn("no alternate-screen exit after interruption/completion", check())
+
+    def test_keyboard_and_repeated_delivery_wait_for_actual_consumer_suspension(self) -> None:
+        result = self.harness.Result()
+        session = self.harness._StandaloneSession(result, 10, "repeat", "keyboard")
+        with mock.patch.object(session, "interrupt", return_value=True) as interrupt, \
+                mock.patch.object(session, "send") as send:
+            for name in ("body-entry", "body-waiting", "cleanup-entry"):
+                result.stages.append(name)
+                session.stage(name)
+            interrupt.assert_called_once_with("keyboard")
+            send.assert_not_called()
+            result.stages.append("cleanup-waiting")
+            session.stage("cleanup-waiting")
+            self.assertEqual([mock.call("keyboard"), mock.call("signal")], interrupt.call_args_list)
+            send.assert_called_once_with(b"g")
+
+    def test_first_delivery_is_not_overwritten_by_the_repeated_signal(self) -> None:
+        session, result = self.evidence("repeat")
+        session.deliveries = []
+        session.interrupted_at = session.interrupt_offset = None
+        def deliver(owner, route):
+            owner.interrupted_at = float(len(owner.deliveries) + 1)
+            owner.interrupt_offset = len(owner.deliveries) + 8
+            return True
+        with mock.patch.object(session, "fresh"), \
+                mock.patch.object(self.harness._TestToolSession, "interrupt", new=deliver):
+            session.interrupt("signal")
+            session.interrupt("signal")
+        self.assertEqual((1.0, 8), (session.interrupted_at, session.interrupt_offset))
+        self.assertEqual(2, len(session.deliveries))
+        self.assertEqual(2.0, session.deliveries[1][2])
+
+    def test_repeated_delivery_outside_cleanup_cannot_pass(self) -> None:
+        session, result = self.evidence("repeat")
+        self.assertEqual([], self.harness.standalone_problems(session, result, 130, "repeat", True))
+        session.deliveries[1] = ("signal", ("closed",), 2.0, 10)
+        self.assertTrue(any("second SIGINT" in item for item in
+                            self.harness.standalone_problems(session, result, 130, "repeat", True)))
+
+    def test_cpu_requires_readiness_then_delivery_then_finite_completion(self) -> None:
+        session, result = self.evidence("cpu")
+        self.assertEqual([], self.harness.standalone_problems(session, result, 130, "cpu", True))
+        result.stdout = b"STAGE cpu\nSTAGE cpu-done\n"
+        with mock.patch.object(session, "pump"):
+            with self.assertRaisesRegex(RuntimeError, "already observed"):
+                session.interrupt("signal")
+        result.stages = ["cpu"]
+        self.assertIn("finite CPU workload did not complete after the request",
+                      self.harness.standalone_problems(session, result, 130, "cpu", True))
+
+    def test_unrelated_failure_and_default_host_signal_need_distinct_evidence(self) -> None:
+        session, result = self.evidence("unrelated")
+        session.deliveries = []
+        result.returncode = 1
+        self.assertIn("unrelated cancellation diagnostic was lost",
+                      self.harness.standalone_problems(session, result, 1, "unrelated", False))
+        for diagnostic in (
+                b"Error: Object {}\n",
+                b"Internal error: unexpected failure\n  at fixture:1:1\n"):
+            result.stderr = diagnostic
+            self.assertIn("unrelated cancellation diagnostic was lost",
+                          self.harness.standalone_problems(
+                              session, result, 1, "unrelated", False))
+        result.stderr = b"Error: Object {}\n  at fixture:1:1\n"
+        self.assertEqual([], self.harness.standalone_problems(
+            session, result, 1, "unrelated", False))
+        session, result = self.evidence("no-tty", False)
+        for code in (-2, 130):
+            result.returncode = code
+            self.assertEqual([], self.harness.standalone_problems(session, result, None, "no-tty", True))
+        for code in (None, 0, 1, 70, -9, -11, 139):
+            result.returncode = code
+            self.assertTrue(any("unselected SIGINT did not terminate" in item for item in
+                                self.harness.standalone_problems(
+                                    session, result, None, "no-tty", True)))
+        result.returncode = 130
+        result.stages.append("closed")
+        self.assertTrue(any("standalone stages" in item for item in
+                            self.harness.standalone_problems(session, result, None, "no-tty", True)))
 
 
 if __name__ == "__main__":

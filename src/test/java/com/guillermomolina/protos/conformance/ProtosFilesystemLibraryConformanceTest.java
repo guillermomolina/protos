@@ -248,6 +248,148 @@ final class ProtosFilesystemLibraryConformanceTest {
         publicationCancellationCase("directoryCreate", true, false, false, "", "", true);
     }
 
+    @Test
+    void standaloneRootCancellationPreservesPublicationReceiptAndIndependentCommittedProducer()
+            throws Exception {
+        for (boolean beforeEffect : List.of(true, false)) {
+            ProtosActivation activation = publicationActivation();
+            ProtosObjectValue control = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            AtomicReference<ProtosFutureValue> producer = new AtomicReference<>();
+            AtomicReference<Object> produced = new AtomicReference<>();
+            AtomicInteger cancellations = new AtomicInteger();
+            control.createLocalSlot("pending", ProtosClosureValue.externalClosure((current, supplied) -> {
+                ProtosFutureValue operation = new ProtosFutureValue(
+                        prelude.futurePrototype(), activation.executionDomain());
+                operation.attachCancellationProducer(() -> {
+                    cancellations.incrementAndGet();
+                    if (beforeEffect) operation.cancelTerminal();
+                });
+                producer.set(operation);
+                produced.set(supplied.get(0));
+                return operation;
+            }));
+            activation.context().createLocalSlot("control", control);
+            String source = Files.readString(CASE_ROOT.resolve("publication/fixtures.protos")) + "\n"
+                    + "f: fixture()\nf.config.pauseAt = \"commit\"\n"
+                    + "f.config.beforeEffect = " + beforeEffect + "\n"
+                    + "root: (() => {\n"
+                    + "  receipt: f.publish(null, bytes(\"new\"), 3)\n"
+                    + "  control.receipt: receipt\n"
+                    + "  receipt.completion.value()\n"
+                    + "}).future()\nroot\n";
+            ProtosFutureValue root = assertInstanceOf(ProtosFutureValue.class,
+                    evaluateStandalonePublication("setup", source, activation));
+            Class<?> policyClass = Class.forName(
+                    "com.guillermomolina.protos.cli.ProtosCli$StandaloneInterruption");
+            var constructor = policyClass.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            Object policy = constructor.newInstance();
+            var associate = policyClass.getDeclaredMethod("associate", com.guillermomolina.protos.runtime.ProtosTask.class);
+            var request = policyClass.getDeclaredMethod("request");
+            associate.setAccessible(true);
+            request.setAccessible(true);
+            var applicationTask = root.producerTask().orElseThrow();
+            associate.invoke(policy, applicationTask);
+            var domain = activation.executionDomain();
+            try {
+                com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
+                ProtosObjectValue receipt = assertInstanceOf(ProtosObjectValue.class,
+                        control.readLocalSlot("receipt").orElseThrow());
+                ProtosFutureValue completion = assertInstanceOf(ProtosFutureValue.class,
+                        receipt.readLocalSlot("completion").orElseThrow());
+                var publicationTask = completion.producerTask().orElseThrow();
+                assertSame(applicationTask, publicationTask.parent().orElseThrow());
+                assertTrue(producer.get().producerTask().isEmpty());
+                assertTrue(producer.get().isPending());
+                request.invoke(policy);
+                request.invoke(policy);
+                com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
+                if (!beforeEffect) {
+                    assertTrue(producer.get().isPending(), "committed producer custody must remain observable");
+                    assertTrue(root.isPending(), "structured cancellation must await committed outcome cleanup");
+                    assertTrue(completion.isPending());
+                    assertTrue(producer.get().resolve(produced.get(), activation));
+                    com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
+                    assertEquals(ProtosFutureValue.State.RESOLVED, producer.get().state());
+                    assertSame(produced.get(), producer.get().resolvedValue().orElseThrow());
+                } else {
+                    assertEquals(ProtosFutureValue.State.CANCELLED, producer.get().state());
+                }
+                assertSame(receipt, control.readLocalSlot("receipt").orElseThrow());
+                assertSame(completion, receipt.readLocalSlot("completion").orElseThrow());
+                assertSame(publicationTask, completion.producerTask().orElseThrow());
+                assertEquals(com.guillermomolina.protos.runtime.ProtosTask.State.CANCELLED, applicationTask.state());
+                assertEquals(com.guillermomolina.protos.runtime.ProtosTask.State.CANCELLED, publicationTask.state());
+                assertEquals(ProtosFutureValue.State.CANCELLED, root.state());
+                assertEquals(ProtosFutureValue.State.CANCELLED, completion.state());
+                List<String> checks = List.of(
+                        "control.receipt.outcome().published == " + !beforeEffect,
+                        beforeEffect
+                                ? "f.state.publishedContent === null"
+                                : "f.state.publishedContent.size() == 3",
+                        beforeEffect
+                                ? "f.state.publishedContent === null"
+                                : "f.state.publishedContent[0] == 110",
+                        beforeEffect
+                                ? "f.state.publishedContent === null"
+                                : "f.state.publishedContent[1] == 101",
+                        beforeEffect
+                                ? "f.state.publishedContent === null"
+                                : "f.state.publishedContent[2] == 119",
+                        "control.receipt.outcome().cleanupError === null",
+                        "control.receipt.outcome().stagingPath === null",
+                        "!f.state.sourceExists && !f.state.directoryExists",
+                        "f.state.commits == 1",
+                        "f.state.stageCloses == 1",
+                        "f.state.targetCloses == 0",
+                        "f.state.directoryAttempts == 1",
+                        "f.state.entropyRequests == 1",
+                        "f.state.directoryRemovals == 1",
+                        "f.state.sourceRemovals == 1");
+                org.junit.jupiter.api.Assertions.assertAll(
+                        "Publication beforeEffect=" + beforeEffect,
+                        checks.stream().map(expression ->
+                                (org.junit.jupiter.api.function.Executable) () ->
+                                        assertSame(Boolean.TRUE,
+                                                evaluateStandalonePublication(
+                                                        expression, expression, activation),
+                                                expression)));
+                assertEquals(1, cancellations.get(), "no retry or duplicate cancellation of publication producer");
+                assertEquals(0, producer.get().waiterCountForTesting());
+                assertEquals(0, domain.liveTaskCount());
+            } finally {
+                ProtosFutureValue outstanding = producer.get();
+                if (outstanding != null && outstanding.isPending()) {
+                    outstanding.resolve(produced.get(), activation);
+                }
+                applicationTask.requestCancellation();
+                com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
+                var seal = policyClass.getDeclaredMethod("seal");
+                seal.setAccessible(true);
+                seal.invoke(policy);
+                ((AutoCloseable) policy).close();
+            }
+        }
+    }
+
+    private static Object evaluateStandalonePublication(
+            String phase, String source, ProtosActivation activation) {
+        try {
+            return com.guillermomolina.protos.execution.ProtosTestExecutionSupport
+                    .evaluate(source, activation);
+        } catch (ProtosSignalException signal) {
+            Object message = signal.error()
+                    .readLocalSlot("message").orElse(null);
+            String detail = message instanceof ProtosStringValue string
+                    ? string.value()
+                    : String.valueOf(message);
+            throw new AssertionError(
+                    "Publication " + phase + " failed: " + detail
+                            + "; trace=" + signal.terminalDiagnosticTrace(),
+                    signal);
+        }
+    }
+
     private static ProtosActivation publicationActivation() {
         ProtosActivation owner = prelude.newModuleActivation();
         return prelude.newModuleActivation(

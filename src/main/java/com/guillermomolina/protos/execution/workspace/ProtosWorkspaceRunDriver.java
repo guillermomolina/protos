@@ -23,10 +23,12 @@ import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.Exec
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.runtime.ProtosEnvironmentValue;
 import com.guillermomolina.protos.runtime.ProtosProcessStandardStreamBinding;
+import com.guillermomolina.protos.runtime.ProtosTask;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * CLI-neutral host driver for one workspace-only package-backed application run.
@@ -577,6 +579,20 @@ public final class ProtosWorkspaceRunDriver {
             TimingGrant timingGrant,
             ProtosPolyglotRuntimeHost runtimeHost)
             throws IOException {
+        return execute(request, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, runtimeHost, null, null, null);
+    }
+
+    static ProtosExecutionOutcome execute(
+            Request request,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Runnable applicationStart, Consumer<ProtosTask> association, Runnable applicationTerminal)
+            throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
@@ -615,6 +631,6 @@ public final class ProtosWorkspaceRunDriver {
                 networkGrant,
                 resolverGrant,
                 entropyGrant, clockGrant, executionGrant, timingGrant,
-                runtimeHost);
+                runtimeHost, applicationStart, association, applicationTerminal);
     }
 }

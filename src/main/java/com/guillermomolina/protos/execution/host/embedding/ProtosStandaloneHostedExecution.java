@@ -18,6 +18,7 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.execution.ProtosWorkspacePackageApplicationExecution.NetworkGrant;
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosEncodingValue;
 import com.guillermomolina.protos.runtime.ProtosEnvironmentValue;
@@ -41,6 +42,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
@@ -989,6 +991,13 @@ public final class ProtosStandaloneHostedExecution {
     public static ProtosExecutionOutcome executeDirectFile(
             ProtosDirectFileModuleResolver resolver, ProtosActivation activation)
             throws IOException {
+        return executeDirectFile(resolver, activation, null);
+    }
+
+    /** Executes the initial SOURCE with an optional exact RootTask association. */
+    public static ProtosExecutionOutcome executeDirectFile(
+            ProtosDirectFileModuleResolver resolver, ProtosActivation activation,
+            Consumer<ProtosTask> association) throws IOException {
         ProtosPrelude prelude =
                 activation
                         .prelude()
@@ -997,7 +1006,7 @@ public final class ProtosStandaloneHostedExecution {
                                         new IllegalStateException(
                                                 "direct-file entry requires an owning Core prelude"));
         return ProtosCanonicalInitialModuleExecution.execute(
-                prelude, resolver, resolver.entryModule(), activation);
+                prelude, resolver, resolver.entryModule(), activation, null, association);
     }
 
     /**

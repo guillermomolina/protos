@@ -168,3 +168,29 @@ editing keys. The caller owns focus, event dispatch, clear/present and `ensure`
 close. Editor and editorOn acquire no Screen and own no loop. Tab and unsupported
 text are projected without changing the model; Escape exits the example. There
 is no persistence, clipboard or application menu in these lessons.
+
+## Cooperative interruption exercise
+
+Run the [cooperative Screen example](../../examples/terminal/cooperative-interruption.protos)
+with explicit independent grants on Linux x86-64:
+
+```sh
+protos --cooperative-interrupt --allow-library ncursesw=libncursesw.so.6 \
+       --allow-library libc=libc.so.6 \
+       protos/examples/terminal/cooperative-interruption.protos
+echo $?
+```
+
+For portable JVM, use `bin/protos --foreign-provider-path
+target/ffm-provider/protos-ffm-provider.jar` in place of `protos`.
+First press Escape: expect normal completion (0). Run again and press Ctrl+C:
+expect cooperative cancellation (130), with Screen close observed in `ensure`.
+A cleanup/application failure prevails (1); handler-restoration failure is 70.
+The option alone grants no library or I/O authority.
+
+The bounded `screen.nextEvent(100)` runs through `readEvent.future().value()`
+in the same Actor. An already-resolved Future is not a reliable suspension, and
+CPU-bound code has no implicit checkpoint. Repeated Ctrl+C does not pierce
+cleanup. External interruption differs from normal Quit confirmation and can
+abandon unsaved in-memory data; it does not roll back committed operations,
+autosave or guarantee restoration under forced termination.

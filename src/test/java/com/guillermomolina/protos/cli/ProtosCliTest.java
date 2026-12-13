@@ -66,6 +66,90 @@ final class ProtosCliTest {
     }
 
     @Test
+    void cooperativeInterruptionUsageAndLiteralApplicationArguments() throws Exception {
+        assertTrue(run("--help").o.contains("--cooperative-interrupt"));
+        assertTrue(run("--help").o.contains("default off"));
+        assertTrue(run("--help").o.contains("130"));
+        for (String[] args : new String[][] {
+                {"--cooperative-interrupt"},
+                {"--cooperative-interrupt", "-e", "null"},
+                {"--cooperative-interrupt=true", "-e", "null"},
+                {"--cooperative-interrupt", "--cooperative-interrupt", "-e", "null"},
+                {"--cooperative-interrupt", "--help"},
+                {"--cooperative-interrupt", "--version"},
+                {"--cooperative-interrupt", "debug", "missing.protos"},
+                {"--cooperative-interrupt", "--service=main", "missing.protos"},
+                {"--cooperative-interrupt", "test", "--tui"},
+                {"test", "--tui", "--cooperative-interrupt"},
+                {"package", "--cooperative-interrupt"},
+                {"format", "--cooperative-interrupt"},
+                {"lint", "--cooperative-interrupt"},
+                {"lint", "--cooperative-interrupt=1"},
+                {"language-server", "--cooperative-interrupt"}}) {
+            R result = run(args);
+            assertEquals(2, result.c, java.util.Arrays.toString(args));
+            String expected = args[0].startsWith("--cooperative-interrupt=")
+                    ? "accepts no value" : args[0].equals("--cooperative-interrupt")
+                            ? "executable-only" : "application permissions and service mode";
+            assertTrue(result.e.contains(expected), result.e);
+        }
+        String source = "print(process.args().at(0))";
+        assertEquals("--cooperative-interrupt\n", run("-e", source, "--cooperative-interrupt").o);
+        Path file = Files.createTempFile("protos-interrupt-arguments-", ".protos");
+        try {
+            Files.writeString(file, source);
+            R result = run(file.toString(), "--cooperative-interrupt");
+            assertEquals(0, result.c, result.e);
+            assertEquals("--cooperative-interrupt\n", result.o);
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    void executableRejectsIncompatibleInterruptionWithTheSpecificDiagnostic() throws Exception {
+        for (String[] row : new String[][] {
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt"},
+                {"-e requires a source argument", "--cooperative-interrupt", "-e"},
+                {"may be given only once", "--cooperative-interrupt", "--cooperative-interrupt", "-e", "null"},
+                {"accepts no value", "--cooperative-interrupt=", "-e", "null"},
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt", "--help"},
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt", "--version"},
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt", "debug", "missing.protos"},
+                {"unavailable to services", "--cooperative-interrupt", "--service=main", "missing.protos"},
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt", "test", "--tui"},
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt", "lint"},
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt", "package"},
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt", "format"},
+                {"requires SOURCE, -e or ordinary run", "--cooperative-interrupt", "language-server"},
+                {"unavailable to debug and services", "debug", "--cooperative-interrupt", "missing.protos"},
+                {"application permissions and service mode", "test", "--tui", "--cooperative-interrupt"}}) {
+            var result = ProtosI211StandaloneInterruptionTest.executable(null,
+                    java.util.Arrays.copyOfRange(row, 1, row.length));
+            assertEquals(2, result.code(), result.stderr());
+            assertTrue(result.stderr().contains(row[0]), result.stderr());
+        }
+    }
+
+    @Test
+    void executableInlineAndSourceKeepBothOptionsAfterEntryAsArguments(@TempDir Path directory)
+            throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").equals("Linux"));
+        String source = "print(process.args().at(0))\nprint(process.args().at(1))";
+        String option = "--cooperative-interrupt";
+        String assurance = "--assure-filesystem-ordinary-access-profile";
+        var inline = ProtosI211StandaloneInterruptionTest.executable(null,
+                option, "-e", source, option, assurance);
+        assertEquals(0, inline.code(), inline.stderr());
+        assertEquals(option + "\n" + assurance + "\n", inline.stdout());
+        Path file = Files.writeString(directory.resolve("application.protos"), source);
+        var direct = ProtosI211StandaloneInterruptionTest.executable(null,
+                option, file.toString(), option, assurance);
+        assertEquals(0, direct.code(), direct.stderr());
+        assertEquals(inline.stdout(), direct.stdout());
+    }
+
+    @Test
     void helpVersionAndNonInteractiveResultPolicy() {
         R help = run("--help");
         assertEquals(0, help.c);

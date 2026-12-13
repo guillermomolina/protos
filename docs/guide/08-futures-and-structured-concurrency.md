@@ -515,6 +515,25 @@ garbage collection
 A CPU-bound computation that never reaches a cancellation boundary may therefore
 finish normally after cancellation was requested.
 
+### Standalone host interruption
+
+The executable's opt-in `--cooperative-interrupt` policy requests cancellation
+of the existing application RootTask on SIGINT. It adds no hidden checkpoints:
+non-suspending CPU execution is not preempted, and an already-resolved Future
+is not a guaranteed suspension. For an ordinary bounded terminal operation:
+
+```protos
+readEvent: () => screen.nextEvent(100)
+event: readEvent.future().value()
+```
+
+This is ordinary Task/Future composition in the same Actor. Cancelling the
+suspended consumer does not automatically cancel an independent producer;
+structured children retain their existing ownership rules. Cleanup remains
+ordinary `ensure`, including observation of the exact `screen.close()` Future.
+See [CLI policy](tools/cli.md#cooperative-standalone-interruption) and the
+[runnable example](../../protos/examples/terminal/cooperative-interruption.protos).
+
 ## Cancellation never reverses completed effects
 
 This principle is fundamental:

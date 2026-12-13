@@ -983,6 +983,17 @@ def test_tool_check_name(scenario: str) -> str:
     return scenario.upper().replace("-", "_")
 
 
+def validate_native_standalone_nonterminal(launcher: Path, dist: Path, cwd: Path,
+                                          env: dict[str, str]) -> None:
+    for scenario in terminal_screen_pty.STANDALONE_NONTERMINAL:
+        result = terminal_screen_pty.run_standalone(
+            [str(launcher)], scenario, FFM_CASES / "terminal/cooperative-interruption.protos",
+            cwd, env, dist, [str(dist / "libexec/protos-native")])
+        if not result.ok:
+            fail(f"STANDALONE {scenario} failed:\n" + result.diagnostics())
+        print("NATIVE_DIST_I211_STANDALONE_" + scenario.upper().replace("-", "_") + "_CHECK: PASS")
+
+
 def validate_native_terminal(
     launcher: Path,
     dist: Path,
@@ -1036,6 +1047,13 @@ def validate_native_terminal(
     if not ui.ok:
         fail("TERMINAL_UI_PTY failed:\n" + ui.diagnostics())
     print("NATIVE_DIST_TERMINAL_UI_PTY_CHECK: PASS")
+    for scenario in terminal_screen_pty.STANDALONE_TERMINAL:
+        standalone = terminal_screen_pty.run_standalone(
+            [str(launcher)], scenario, FFM_CASES / "terminal/cooperative-interruption.protos",
+            cwd, env, dist, [str(dist / "libexec/protos-native")])
+        if not standalone.ok:
+            fail(f"STANDALONE {scenario} failed:\n" + standalone.diagnostics())
+        print("NATIVE_DIST_I211_STANDALONE_" + scenario.upper().replace("-", "_") + "_CHECK: PASS")
     # protos test --tui through the integrated provider: the interactive Tool
     # provisions its own libraries, so no --allow-library is passed.
     for scenario in terminal_screen_pty.TEST_TOOL_SCENARIOS:
@@ -2717,6 +2735,7 @@ def validate(archive: Path) -> None:
             env,
             ldconfig,
         )
+        validate_native_standalone_nonterminal(launcher, dist, unrelated_cwd, env)
         validate_native_terminal(
             launcher,
             dist,
