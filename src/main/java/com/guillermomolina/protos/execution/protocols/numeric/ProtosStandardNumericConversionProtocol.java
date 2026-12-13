@@ -49,8 +49,14 @@ public final class ProtosStandardNumericConversionProtocol {
     }
 
     enum FactoryKind {
-        INTEGER,
-        FLOAT
+        INTEGER(ProtosBuiltinDeclaration.INTEGER_CONSTRUCT),
+        FLOAT(ProtosBuiltinDeclaration.FLOAT_CONSTRUCT);
+
+        private final ProtosBuiltinDeclaration declaration;
+
+        FactoryKind(ProtosBuiltinDeclaration declaration) {
+            this.declaration = declaration;
+        }
     }
 
     private static void installFactory(
@@ -68,6 +74,7 @@ public final class ProtosStandardNumericConversionProtocol {
         prototype.createLocalSlot(
                 "construct",
                 ProtosClosureValue.nativeClosure(
+                        factoryKind.declaration,
                         (activation, supplied) -> {
                             if (activation.receiver() != prototype || supplied.size() != 1) {
                                 throw new ProtosSignalException(

@@ -410,12 +410,12 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
         withCanonicalPrelude(canonical -> {
             int[] operands = new int[1];
             int[] selected = new int[1];
-            ProtosClosureValue next = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue next = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         operands[0]++;
                         return Long.valueOf(operands[0]);
                     });
-            ProtosClosureValue mark = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue mark = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         selected[0]++;
                         return Long.valueOf(selected[0]);
@@ -492,12 +492,12 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
         withCanonicalPrelude(canonical -> {
             int[] operands = new int[1];
             int[] selected = new int[1];
-            ProtosClosureValue next = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue next = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         operands[0]++;
                         return Long.valueOf(operands[0] % 2 == 1 ? 1L : 2L);
                     });
-            ProtosClosureValue mark = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue mark = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         selected[0]++;
                         return Long.valueOf(selected[0]);
@@ -750,7 +750,7 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
                 assertEquals(entry.getValue()[0], standard, selector);
                 assertEquals(first, normalized(call(site, module, custom, 1L)), selector);
                 custom.assignLocalSlot(selector, ordering
-                        ? ProtosClosureValue.nativeClosure((activation, supplied) -> Boolean.TRUE)
+                        ? ProtosClosureValue.externalClosure( (activation, supplied) -> Boolean.TRUE)
                         : answering(42L));
                 assertEquals(second, normalized(call(site, module, custom, 1L)),
                         selector + ": the replaced selection is observed");
@@ -851,17 +851,17 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             int[] operands = new int[1];
             int[] firstCalls = new int[1];
             int[] secondCalls = new int[1];
-            ProtosClosureValue next = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue next = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         operands[0]++;
                         return Long.valueOf(operands[0] % 2 == 1 ? 1L : 2L);
                     });
-            ProtosClosureValue first = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue first = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         firstCalls[0]++;
                         return Long.valueOf(11L);
                     });
-            ProtosClosureValue second = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue second = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         secondCalls[0]++;
                         return Long.valueOf(22L);
@@ -928,17 +928,17 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             int[] operands = new int[1];
             int[] firstCalls = new int[1];
             int[] secondCalls = new int[1];
-            ProtosClosureValue next = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue next = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         operands[0]++;
                         return Long.valueOf(operands[0] % 2 == 1 ? 1L : 2L);
                     });
-            ProtosClosureValue first = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue first = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         firstCalls[0]++;
                         return Long.valueOf(11L);
                     });
-            ProtosClosureValue second = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue second = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         secondCalls[0]++;
                         return Long.valueOf(22L);
@@ -1189,12 +1189,12 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
         withCanonicalPrelude(canonical -> {
             int[] operands = new int[1];
             int[] selected = new int[1];
-            ProtosClosureValue next = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue next = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         operands[0]++;
                         return Long.valueOf(operands[0] % 2 == 1 ? 1L : 2L);
                     });
-            ProtosClosureValue mark = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue mark = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         selected[0]++;
                         return Long.valueOf(selected[0]);
@@ -1305,11 +1305,11 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
     private static final long ALTERNATIVE_PLUS_RESULT = 99L;
 
     private static ProtosClosureValue answering(long value) {
-        return ProtosClosureValue.nativeClosure((activation, supplied) -> Long.valueOf(value));
+        return ProtosClosureValue.externalClosure( (activation, supplied) -> Long.valueOf(value));
     }
 
     private static ProtosClosureValue answeringFalse() {
-        return ProtosClosureValue.nativeClosure((activation, supplied) -> Boolean.FALSE);
+        return ProtosClosureValue.externalClosure( (activation, supplied) -> Boolean.FALSE);
     }
 
     /**
@@ -1794,7 +1794,7 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             ProtosObjectValue failure = new ProtosObjectValue(ProtosObjectValue.rootObject());
             AlternativeIntegers alternative = alternativeIntegers(
                     canonical,
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         throw new ProtosSignalException(failure);
                     }),
                     true);
@@ -1948,12 +1948,12 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             ProtosActivation module = alternative.prelude().newModuleActivation();
             ProtosObjectValue integer = alternative.integer();
             int[] counts = new int[2];
-            ProtosClosureValue left = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue left = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         counts[0]++;
                         return Long.valueOf(6L);
                     });
-            ProtosClosureValue right = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue right = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         counts[1]++;
                         return Long.valueOf(3L);
@@ -1966,7 +1966,7 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
                 Object redefinedResult = ordering
                         ? Boolean.valueOf(!((Boolean) expected))
                         : Long.valueOf(1000L);
-                ProtosClosureValue redefined = ProtosClosureValue.nativeClosure(
+                ProtosClosureValue redefined = ProtosClosureValue.externalClosure(
                         (activation, supplied) -> redefinedResult);
                 ProtosClosureValue site =
                         closure("(l, r) => l() " + selector + " r()", module);
@@ -2072,7 +2072,7 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
                     ProtosClosureValue site = closure(program, module);
                     Object standardGreater = integer.readLocalSlot(">").orElse(null);
                     Object standardLess = integer.readLocalSlot("<").orElse(null);
-                    ProtosClosureValue answeringTrue = ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue answeringTrue = ProtosClosureValue.externalClosure(
                             (activation, supplied) -> Boolean.TRUE);
                     for (int round = 0; round < 5; round++) {
                         String where = mode(debug) + " round " + round;
@@ -2463,12 +2463,12 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
         withCanonicalPrelude(canonical -> {
             int[] operands = new int[1];
             int[] selected = new int[1];
-            ProtosClosureValue next = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue next = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         operands[0]++;
                         return Long.valueOf(operands[0]);
                     });
-            ProtosClosureValue mark = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue mark = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         selected[0]++;
                         return Long.valueOf(selected[0]);
@@ -2586,7 +2586,7 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
     void nonLocalReturnsThroughNumericOperandsAndSelections() throws Exception {
         withCore(module -> {
             int[] operands = new int[1];
-            ProtosClosureValue next = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue next = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         operands[0]++;
                         return Long.valueOf(operands[0]);

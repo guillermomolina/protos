@@ -21,6 +21,7 @@ import com.guillermomolina.protos.lexer.ProtosLexer;
 import com.guillermomolina.protos.parser.ParseError;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.oracle.truffle.api.CallTarget;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.Option;
@@ -31,10 +32,11 @@ import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.instrumentation.ProvidedTags;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.Source;
+import java.lang.invoke.VarHandle;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Function;
 import org.graalvm.options.OptionCategory;
 import org.graalvm.options.OptionDescriptors;
@@ -162,11 +164,21 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
     private final ConcurrentHashMap<ExecutionPlanKey, ProtosClosureExecutionPlan>
             sharedBytecodeExecutionPlans = new ConcurrentHashMap<>();
 
-    /** Builtin wrapper targets, keyed only by their executable kind. */
-    private final AtomicReferenceArray<RootCallTarget> builtinCallTargets =
-            new AtomicReferenceArray<>(ProtosBuiltinCallRootNode.Kind.values().length);
+    /**
+     * Builtin roots of this language, indexed by their static declaration. Created once, before
+     * the first Context of this language runs, and never replaced; a root retains no body,
+     * Closure, Context, activation, guest object or resource.
+     */
+    @CompilationFinal(dimensions = 1)
+    private final RootNode[] builtinRoots = new RootNode[ProtosBuiltinDeclaration.count()];
 
-    private volatile ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlan;
+    private volatile boolean builtinRootsInitialized;
+
+    @CompilationFinal(dimensions = 1)
+    private final ProtosTaskCPrimeEntryExecution.Plan[] taskCPrimeEntryPlans =
+            new ProtosTaskCPrimeEntryExecution.Plan[ProtosBuiltinDeclaration.count()];
+
+    private volatile boolean taskCPrimeEntryPlansInitialized;
     /** I158: lazy root of Task-free suspendible Actor initialization. */
     private volatile ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlan;
     private volatile ProtosTextWriterCPrimeExecution.Plan textWriterCPrimePlan;
@@ -367,38 +379,69 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
         return sharedBytecodeExecutionPlans.size();
     }
 
-    /** The shared builtin wrapper target of {@code kind}; it consumes the invocation's body. */
-    RootCallTarget builtinCallTarget(ProtosBuiltinCallRootNode.Kind kind) {
-        RootCallTarget existing = builtinCallTargets.get(kind.ordinal());
-        if (existing != null) {
-            return existing;
-        }
-        return createBuiltinCallTargetOnCacheMiss(kind);
+    /**
+     * The target of the builtin root of {@code declaration}, owned by this language: an indexed
+     * read of the root created for the declaration. Compatible Contexts reuse it; different
+     * declarations never share one.
+     */
+    RootCallTarget builtinCallTarget(ProtosBuiltinDeclaration declaration) {
+        return builtinRoot(declaration).getCallTarget();
     }
 
+    RootNode builtinRoot(ProtosBuiltinDeclaration declaration) {
+        RootNode root = builtinRoots[declaration.ordinal()];
+        assert root != null : declaration;
+        return root;
+    }
+
+    @Override
+    protected void initializeContext(ProtosLanguageContext context) {
+        if (!builtinRootsInitialized) {
+            initializeBuiltinRoots();
+        }
+    }
+
+    /* Creates only roots of inert code; no guest operation runs here. */
+    private synchronized void initializeBuiltinRoots() {
+        if (!builtinRootsInitialized) {
+            for (ProtosBuiltinDeclaration declaration : ProtosBuiltinDeclaration.values()) {
+                RootNode root = new ProtosBuiltinCallRootNode(this, declaration);
+                VarHandle.storeStoreFence();
+                builtinRoots[declaration.ordinal()] = root;
+            }
+            builtinRootsInitialized = true;
+        }
+    }
+
+
+    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime(
+            ProtosBuiltinDeclaration declaration) {
+        if (!taskCPrimeEntryPlansInitialized) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            initializeTaskCPrimeEntryPlans();
+        }
+        ProtosTaskCPrimeEntryExecution.Plan plan =
+                taskCPrimeEntryPlans[declaration.ordinal()];
+        if (plan == null) {
+            throw new IllegalArgumentException(
+                    "Not a structured declaration: " + declaration);
+        }
+        return plan;
+    }
+
+    /** Publishes the declaration-specific executable roots once per Language. */
     @TruffleBoundary
-    private synchronized RootCallTarget createBuiltinCallTargetOnCacheMiss(
-            ProtosBuiltinCallRootNode.Kind kind) {
-        RootCallTarget existing = builtinCallTargets.get(kind.ordinal());
-        if (existing == null) {
-            existing = new ProtosBuiltinCallRootNode(this, kind).getCallTarget();
-            builtinCallTargets.set(kind.ordinal(), existing);
+    private synchronized void initializeTaskCPrimeEntryPlans() {
+        if (!taskCPrimeEntryPlansInitialized) {
+            for (ProtosBuiltinDeclaration declaration :
+                    ProtosTaskCPrimeEntryExecution.structuredDeclarations()) {
+                ProtosTaskCPrimeEntryExecution.Plan plan =
+                        ProtosTaskCPrimeEntryExecution.createPlan(this, declaration);
+                VarHandle.storeStoreFence();
+                taskCPrimeEntryPlans[declaration.ordinal()] = plan;
+            }
+            taskCPrimeEntryPlansInitialized = true;
         }
-        return existing;
-    }
-
-    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime() {
-        ProtosTaskCPrimeEntryExecution.Plan existing = taskCPrimeEntryPlan;
-        return existing != null ? existing : createTaskCPrimeEntryPlanOnCacheMiss();
-    }
-
-    /** Lazy language-owned plan construction; kept out of partial evaluation on cache miss. */
-    @TruffleBoundary
-    private synchronized ProtosTaskCPrimeEntryExecution.Plan createTaskCPrimeEntryPlanOnCacheMiss() {
-        if (taskCPrimeEntryPlan == null) {
-            taskCPrimeEntryPlan = ProtosTaskCPrimeEntryExecution.createPlan(this);
-        }
-        return taskCPrimeEntryPlan;
     }
 
     ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlanForRuntime() {

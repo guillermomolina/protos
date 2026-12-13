@@ -46,19 +46,19 @@ public final class ProtosStandardObjectProtocol {
     private static final ProtosNativeClosureBody STANDARD_CALL_BODY =
             ProtosStandardObjectProtocol::call;
     private static final ProtosClosureValue STANDARD_CALL =
-            ProtosClosureValue.nativeClosure(STANDARD_CALL_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CALL, STANDARD_CALL_BODY);
     private static final ProtosNativeClosureBody STANDARD_CONSTRUCT_BODY =
             ProtosStandardObjectProtocol::construct;
     private static final ProtosClosureValue STANDARD_CONSTRUCT =
-            ProtosClosureValue.nativeClosure(STANDARD_CONSTRUCT_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CONSTRUCT, STANDARD_CONSTRUCT_BODY);
     private static final ProtosClosureValue STANDARD_PARENT =
-            ProtosClosureValue.nativeClosure(ProtosStandardObjectProtocol::parent);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_PARENT, ProtosStandardObjectProtocol::parent);
     private static final ProtosClosureValue STANDARD_FREEZE =
-            ProtosClosureValue.nativeClosure(ProtosStandardObjectProtocol::freeze);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_FREEZE, ProtosStandardObjectProtocol::freeze);
     private static final ProtosNativeClosureBody STANDARD_ENSURE_BODY =
             ProtosStandardObjectProtocol::ensure;
     private static final ProtosClosureValue STANDARD_ENSURE =
-            ProtosClosureValue.nativeClosure(STANDARD_ENSURE_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_ENSURE, STANDARD_ENSURE_BODY);
 
     /*
      * EXECUTION_AND_CONTROL: the four standard Closure loops reached by
@@ -104,13 +104,13 @@ public final class ProtosStandardObjectProtocol {
     private static final ProtosNativeClosureBody STANDARD_UNTIL_FALSE_BODY =
             (activation, supplied) -> loop(StandardLoop.UNTIL_FALSE, activation, supplied);
     private static final ProtosClosureValue STANDARD_WHILE_TRUE =
-            ProtosClosureValue.nativeClosure(STANDARD_WHILE_TRUE_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_TRUE, STANDARD_WHILE_TRUE_BODY);
     private static final ProtosClosureValue STANDARD_WHILE_FALSE =
-            ProtosClosureValue.nativeClosure(STANDARD_WHILE_FALSE_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_FALSE, STANDARD_WHILE_FALSE_BODY);
     private static final ProtosClosureValue STANDARD_UNTIL_TRUE =
-            ProtosClosureValue.nativeClosure(STANDARD_UNTIL_TRUE_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_TRUE, STANDARD_UNTIL_TRUE_BODY);
     private static final ProtosClosureValue STANDARD_UNTIL_FALSE =
-            ProtosClosureValue.nativeClosure(STANDARD_UNTIL_FALSE_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_FALSE, STANDARD_UNTIL_FALSE_BODY);
     private static final class StandardCaseOfBody implements ProtosNativeClosureBody {
         @Override
         public Object execute(ProtosActivation activation, List<?> arguments) {
@@ -121,7 +121,7 @@ public final class ProtosStandardObjectProtocol {
     private static final ProtosNativeClosureBody STANDARD_CASE_OF_BODY =
             new StandardCaseOfBody();
     private static final ProtosClosureValue STANDARD_CASE_OF =
-            ProtosClosureValue.nativeClosure(STANDARD_CASE_OF_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CASE_OF, STANDARD_CASE_OF_BODY);
 
     private ProtosStandardObjectProtocol() {}
 
@@ -320,30 +320,35 @@ public final class ProtosStandardObjectProtocol {
             object.createLocalSlot(
                     "hasSlot",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_HAS_SLOT,
                             ProtosStandardObjectProtocol::hasSlot));
         }
         if (!object.hasLocalSlot("slotValue")) {
             object.createLocalSlot(
                     "slotValue",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_SLOT_VALUE,
                             ProtosStandardObjectProtocol::slotValue));
         }
         if (!object.hasLocalSlot("slotNames")) {
             object.createLocalSlot(
                     "slotNames",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_SLOT_NAMES,
                             ProtosStandardObjectProtocol::slotNames));
         }
         if (!object.hasLocalSlot("removeSlot")) {
             object.createLocalSlot(
                     "removeSlot",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_REMOVE_SLOT,
                             ProtosStandardObjectProtocol::removeSlot));
         }
         if (!object.hasLocalSlot("close")) {
             object.createLocalSlot(
                     "close",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_CLOSE,
                             ProtosStandardObjectProtocol::close));
         }
         if (!object.hasLocalSlot("freeze")) {
@@ -355,12 +360,14 @@ public final class ProtosStandardObjectProtocol {
             object.createLocalSlot(
                     "without",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_WITHOUT,
                             ProtosStandardObjectProtocol::without));
         }
         if (!object.hasLocalSlot("alias")) {
             object.createLocalSlot(
                     "alias",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_ALIAS,
                             ProtosStandardObjectProtocol::alias));
         }
         if (!object.hasLocalSlot("parent")) {

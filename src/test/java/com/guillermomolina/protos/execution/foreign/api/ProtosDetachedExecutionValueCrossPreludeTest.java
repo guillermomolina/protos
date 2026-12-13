@@ -268,7 +268,7 @@ final class ProtosDetachedExecutionValueCrossPreludeTest {
         Object large = com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerFromHost(BigInteger.ONE.shiftLeft(64), pair.sourcePrelude);
         ProtosObjectValue graph = new ProtosObjectValue(ProtosObjectValue.rootObject());
         graph.createLocalSlot("large", large);
-        graph.createLocalSlot("code", ProtosClosureValue.nativeClosure((a, x) -> large));
+        graph.createLocalSlot("code", ProtosClosureValue.externalClosure( (a, x) -> large));
 
         // I115: a signed-64 Long and a double are the guest Integer and Float
         // themselves, transferred as the same values.
@@ -347,7 +347,7 @@ final class ProtosDetachedExecutionValueCrossPreludeTest {
     void referenceArrayStillRejectsUnsupportedElements() throws Exception {
         Pair pair = pair();
         ProtosArrayValue array = new ProtosArrayValue(ProtosObjectValue.rootObject(),
-                java.util.List.of(1L, ProtosClosureValue.nativeClosure((a, x) -> 1L)));
+                java.util.List.of(1L, ProtosClosureValue.externalClosure( (a, x) -> 1L)));
         ProtosSignalException signal = assertThrows(ProtosSignalException.class,
                 () -> ProtosDetachedExecutionValue.snapshot(array, pair.sourcePrelude, pair.destinationActivation));
         assertSame(ProtosCoreErrors.prototype(pair.destinationActivation,

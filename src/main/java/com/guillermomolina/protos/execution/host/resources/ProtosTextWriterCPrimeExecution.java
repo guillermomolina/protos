@@ -169,10 +169,14 @@ public final class ProtosTextWriterCPrimeExecution {
             if (!(invocation.result instanceof ProtosFutureValue lower)) {
                 return LowerOutcome.invalid();
             }
-            return ProtosStandardFutureProtocol.awaitFutureForIoOperationContinuationForRuntime(
+            Object wait = ProtosStandardFutureProtocol.awaitFutureForIoOperationContinuationForRuntime(
                     lower,
                     operation,
                     () -> LowerOutcome.fromFuture(lower));
+            if (wait instanceof ProtosFutureValue terminal) {
+                return LowerOutcome.fromFuture(terminal);
+            }
+            return wait;
         }
     }
 

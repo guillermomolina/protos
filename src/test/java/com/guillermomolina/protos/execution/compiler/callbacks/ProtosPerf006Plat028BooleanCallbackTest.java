@@ -58,7 +58,7 @@ final class ProtosPerf006Plat028BooleanCallbackTest {
             module.context().createLocalSlot("future", future);
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 prefixCalls.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
@@ -113,7 +113,7 @@ final class ProtosPerf006Plat028BooleanCallbackTest {
                 ProtosFutureValue lower = new ProtosFutureValue(prelude.futurePrototype(), domain);
                 AtomicInteger prefix = new AtomicInteger();
                 module.context().createLocalSlot("future", lower);
-                module.context().createLocalSlot("probe", ProtosClosureValue.nativeClosure(
+                module.context().createLocalSlot("probe", ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             prefix.incrementAndGet();
                             return ProtosNullValue.INSTANCE;

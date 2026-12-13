@@ -109,7 +109,7 @@ class ProtosAPlusExecutionProjectionTest {
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         receiver.createLocalSlot(
                 "==",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> Boolean.TRUE));
 
         ProtosObjectValue argument =
@@ -406,7 +406,7 @@ class ProtosAPlusExecutionProjectionTest {
         ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
         receiver.createLocalSlot(
                 "==",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             bothInEquality.countDown();
                             try {

@@ -248,7 +248,7 @@ class ProtosIdentityMapConformanceTest {
         put(map, Long.valueOf(2), "two", a);
 
         List<String> visited = new ArrayList<>();
-        ProtosClosureValue callback = ProtosClosureValue.nativeClosure((activation, arguments) -> {
+        ProtosClosureValue callback = ProtosClosureValue.externalClosure( (activation, arguments) -> {
             visited.add(arguments.get(0) + "="
                     + ((ProtosStringValue) arguments.get(1)).value());
             // Mutation during iteration does not affect the snapshot.
@@ -270,7 +270,7 @@ class ProtosIdentityMapConformanceTest {
         put(map, Long.valueOf(2), "two", a);
 
         List<Object> visited = new ArrayList<>();
-        ProtosClosureValue failing = ProtosClosureValue.nativeClosure((activation, arguments) -> {
+        ProtosClosureValue failing = ProtosClosureValue.externalClosure( (activation, arguments) -> {
             visited.add(arguments.get(0));
             throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
         });
@@ -285,13 +285,13 @@ class ProtosIdentityMapConformanceTest {
         ProtosPrelude prelude = core();
         ProtosActivation a = prelude.newModuleActivation();
         ProtosObjectValue custom = new ProtosObjectValue(prelude.identityMapPrototype());
-        custom.createLocalSlot("each", ProtosClosureValue.nativeClosure(
+        custom.createLocalSlot("each", ProtosClosureValue.externalClosure(
                 (activation, arguments) -> new ProtosStringValue("overridden")));
         ProtosIdentityMapValue map = new ProtosIdentityMapValue(custom);
         put(map, Long.valueOf(1), "one", a);
 
         List<Object> visited = new ArrayList<>();
-        ProtosClosureValue callback = ProtosClosureValue.nativeClosure((activation, arguments) -> {
+        ProtosClosureValue callback = ProtosClosureValue.externalClosure( (activation, arguments) -> {
             visited.add(arguments.get(0));
             return arguments.get(1);
         });

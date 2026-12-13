@@ -55,6 +55,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "read",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_READ,
                             (activation, arguments) ->
                                     arguments.size() == 1 && activation.receiver() == file
                                             ? flow.read(activation, arguments.get(0))
@@ -64,6 +65,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "write",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_WRITE,
                             (activation, arguments) ->
                                     arguments.size() == 1 && activation.receiver() == file
                                             ? flow.write(activation, arguments.get(0))
@@ -73,6 +75,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "position",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_POSITION,
                             (activation, arguments) ->
                                     arguments.isEmpty() && activation.receiver() == file
                                             ? flow.position(activation)
@@ -80,6 +83,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "seek",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_SEEK,
                             (activation, arguments) ->
                                     arguments.size() == 1 && activation.receiver() == file
                                             ? flow.seek(activation, arguments.get(0))
@@ -87,6 +91,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "seekBy",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_SEEK_BY,
                             (activation, arguments) ->
                                     arguments.size() == 1 && activation.receiver() == file
                                             ? flow.seekBy(activation, arguments.get(0))
@@ -94,6 +99,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "seekToEnd",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_SEEK_TO_END,
                             (activation, arguments) ->
                                     arguments.isEmpty() && activation.receiver() == file
                                             ? flow.seekToEnd(activation)
@@ -103,6 +109,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "size",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_SIZE,
                             (activation, arguments) ->
                                     arguments.isEmpty() && activation.receiver() == file
                                             ? flow.size(activation)
@@ -112,6 +119,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "truncate",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_TRUNCATE,
                             (activation, arguments) ->
                                     arguments.size() == 1 && activation.receiver() == file
                                             ? flow.truncate(activation, arguments.get(0))
@@ -121,6 +129,7 @@ public final class ProtosStandardFileProtocol {
             file.createLocalSlot(
                     "sync",
                     ProtosClosureValue.nativeClosure(
+                            ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_SYNC,
                             (activation, arguments) ->
                                     arguments.isEmpty() && activation.receiver() == file
                                             ? flow.sync(activation)
@@ -130,6 +139,7 @@ public final class ProtosStandardFileProtocol {
         file.createLocalSlot(
                 "close",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_FILE_PROTOCOL_CLOSE,
                         (activation, arguments) ->
                                 arguments.isEmpty() && activation.receiver() == file
                                         ? flow.close(activation)

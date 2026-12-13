@@ -160,6 +160,7 @@ public final class ProtosAsyncExactExecutionFacility implements AutoCloseable {
                 .createLocalSlot(
                         slotName,
                         ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
+                                ProtosBuiltinDeclaration.ASYNC_EXACT_EXECUTION_FACILITY_INSTALL,
                                 (callActivation, arguments) ->
                                         facility.execute(callActivation, arguments)));
         return facility;
@@ -199,6 +200,7 @@ public final class ProtosAsyncExactExecutionFacility implements AutoCloseable {
                 .createLocalSlot(
                         slotName,
                         ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
+                                ProtosBuiltinDeclaration.ASYNC_EXACT_EXECUTION_FACILITY_INSTALL_WITH_SOURCE_EXECUTION,
                                 (callActivation, arguments) ->
                                         facility.execute(callActivation, arguments)));
         return facility;
@@ -259,6 +261,7 @@ public final class ProtosAsyncExactExecutionFacility implements AutoCloseable {
                 .createLocalSlot(
                         slotName,
                         ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
+                                ProtosBuiltinDeclaration.ASYNC_EXACT_EXECUTION_FACILITY_INSTALL_INSPECTION,
                                 (callActivation, arguments) ->
                                         facility.inspect(callActivation, arguments)));
         return facility;

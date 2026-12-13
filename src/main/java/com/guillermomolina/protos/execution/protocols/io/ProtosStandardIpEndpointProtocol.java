@@ -57,6 +57,7 @@ public final class ProtosStandardIpEndpointProtocol {
         prototype.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_IP_ENDPOINT_PROTOCOL_RECOGNIZES,
                         (activation, supplied) ->
                                 recognizes(
                                         activation,

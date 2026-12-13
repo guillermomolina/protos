@@ -277,7 +277,7 @@ final class ProtosActorTerminationTest {
 
     private static ProtosObjectValue behavior() {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        behavior.createLocalSlot("echo", ProtosClosureValue.nativeClosure(
+        behavior.createLocalSlot("echo", ProtosClosureValue.externalClosure(
                 (activation, args) -> args.isEmpty() ? ProtosNullValue.INSTANCE : args.get(0)));
         return behavior;
     }

@@ -69,21 +69,21 @@ final class ProtosPerf006B2D2NestedArgumentCompositionTest {
 
                 recorder.createLocalSlot(
                         "first",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("first");
                                     return firstValue;
                                 }));
                 recorder.createLocalSlot(
                         "second",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("second");
                                     return secondValue;
                                 }));
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     captured.set(List.copyOf(supplied));
                                     return supplied.get(1);
@@ -148,14 +148,14 @@ final class ProtosPerf006B2D2NestedArgumentCompositionTest {
 
                 recorder.createLocalSlot(
                         "first",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("first");
                                     return firstValue;
                                 }));
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     captureCount.incrementAndGet();
                                     return supplied.get(1);
@@ -302,10 +302,10 @@ final class ProtosPerf006B2D2NestedArgumentCompositionTest {
                         ProtosObjectValue values = new ProtosObjectValue(ProtosObjectValue.rootObject());
                         ProtosObjectValue recorder = new ProtosObjectValue(ProtosObjectValue.rootObject());
                         List<String> order = new ArrayList<>();
-                        owner.createLocalSlot("consume", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        owner.createLocalSlot("consume", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                             throw new AssertionError("Selected the outer behavior before its argument completed");
                         }));
-                        decoy.createLocalSlot("consume", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        decoy.createLocalSlot("consume", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                             throw new AssertionError("Re-evaluated the completed receiver");
                         }));
                         holder.createLocalSlot("target", receiver);
@@ -321,17 +321,17 @@ final class ProtosPerf006B2D2NestedArgumentCompositionTest {
                                         ? "(value) => { recorder.outer(value); finish() }"
                                         : "(value) => { recorder.outer(value); value }",
                                 "composed-selected-consumer.protos");
-                        recorder.createLocalSlot("index", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        recorder.createLocalSlot("index", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                             order.add("index");
                             return ProtosNullValue.INSTANCE;
                         }));
-                        recorder.createLocalSlot("argument", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        recorder.createLocalSlot("argument", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                             order.add("argument");
                             owner.assignLocalSlot("consume", selected);
                             holder.assignLocalSlot("target", decoy);
                             return ProtosNullValue.INSTANCE;
                         }));
-                        recorder.createLocalSlot("outer", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        recorder.createLocalSlot("outer", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                             order.add("outer");
                             assertSame(marker, supplied.get(0));
                             return marker;

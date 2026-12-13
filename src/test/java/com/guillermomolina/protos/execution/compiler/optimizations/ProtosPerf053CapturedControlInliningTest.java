@@ -615,7 +615,7 @@ final class ProtosPerf053CapturedControlInliningTest {
                     new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 List<RootNode> stack = new ArrayList<>();
                                 Truffle.getRuntime().iterateFrames(frame -> {

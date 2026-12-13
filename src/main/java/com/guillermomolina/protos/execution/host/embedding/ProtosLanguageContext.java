@@ -302,8 +302,9 @@ final class ProtosLanguageContext {
      * compatible Contexts. Each invocation still carries its own Task, Actor, operation, buffers
      * and continuation state.
      */
-    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime() {
-        return language.taskCPrimeEntryPlanForRuntime();
+    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime(
+            ProtosBuiltinDeclaration declaration) {
+        return language.taskCPrimeEntryPlanForRuntime(declaration);
     }
 
     ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlanForRuntime() {
@@ -364,10 +365,13 @@ final class ProtosLanguageContext {
         return language.projectedBytecodeExecutionPlanCountForTesting();
     }
 
-    /** The language-owned builtin wrapper target of {@code body}'s executable kind. */
+    /**
+     * The builtin root target of the declaration {@code closure} carries, owned by this
+     * Context's language; the Context keeps no executable cache of its own.
+     */
     RootCallTarget builtinCallTarget(
-            com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody body) {
-        return language.builtinCallTarget(ProtosBuiltinCallRootNode.kindOf(body));
+            com.guillermomolina.protos.runtime.ProtosClosureValue closure) {
+        return language.builtinCallTarget(closure.builtinDeclarationOrNullForRuntime());
     }
 
     ProtosLanguage languageForRuntime() {

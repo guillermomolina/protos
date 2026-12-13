@@ -74,12 +74,12 @@ public final class ProtosHmacSha256Facility {
 
         operation(
                 facility,
-                "digest",
+                "digest", ProtosBuiltinDeclaration.HMAC_SHA256_FACILITY_DIGEST,
                 2,
                 (activation, supplied) -> digest(activation, supplied, factory));
         operation(
                 facility,
-                "verify",
+                "verify", ProtosBuiltinDeclaration.HMAC_SHA256_FACILITY_VERIFY,
                 3,
                 (activation, supplied) -> verify(activation, supplied, factory));
 
@@ -88,12 +88,13 @@ public final class ProtosHmacSha256Facility {
 
     private static void operation(
             ProtosObjectValue facility,
-            String name,
+            String name, ProtosBuiltinDeclaration declaration,
             int arity,
             ProtosNativeClosureBody body) {
         facility.createLocalSlot(
                 name,
                 ProtosClosureValue.nativeClosure(
+                        declaration,
                         (activation, supplied) -> {
                             if (activation.receiver() != facility
                                     || supplied.size() != arity) {

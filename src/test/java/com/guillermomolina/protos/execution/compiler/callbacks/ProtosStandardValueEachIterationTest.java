@@ -41,9 +41,11 @@ import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosVectorValue;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
+import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
+import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.source.Source;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -125,7 +127,7 @@ final class ProtosStandardValueEachIterationTest {
             for (int family = 0; family < RECEIVERS.size(); family++) {
                 Module module = new Module(null);
                 Object receiver = module.run(IMPORTS + RECEIVERS.get(family));
-                ProtosClosureValue callback = ProtosClosureValue.nativeClosure((caller, supplied) -> {
+                ProtosClosureValue callback = ProtosClosureValue.externalClosure( (caller, supplied) -> {
                     assertEquals(1, supplied.size());
                     module.visits.add(supplied.get(0));
                     return ProtosNullValue.INSTANCE;
@@ -341,30 +343,61 @@ final class ProtosStandardValueEachIterationTest {
     void cancellationUnwindsEnsureWithoutAnotherCallback() throws Exception {
         inContext(() -> {
             for (int family = 0; family < RECEIVERS.size(); family++) {
-                Module module = new Module(null);
-                ProtosFutureValue gate = module.future();
-                module.bind("gate", gate);
-                module.run(IMPORTS + "values: " + RECEIVERS.get(family) + "\ncleaned: { count: 0 }");
-                ProtosFutureValue producer = module.future();
-                ProtosTask task = module.start("""
-                        (() => values.each(n => { hook(n); gate.value() })).ensure(() => {
-                            cleaned.count = cleaned.count + 1
-                        })
-                        """, producer);
-                producer.attachProducerTask(task, module.activation);
-                assertTrue(module.domain.dispatchOne());
-                assertEquals(ProtosTask.State.SUSPENDED, task.state());
-                assertEquals(0L, module.run("cleaned.count"));
-                assertTrue(producer.cancelRequest());
-                assertTrue(module.domain.dispatchOne());
-                assertEquals(ProtosTask.State.CANCELLED, task.state());
-                assertEquals(ProtosFutureValue.State.CANCELLED, producer.state());
-                assertEquals(1L, module.run("cleaned.count"));
-                assertEquals(EXPECTED.get(family).subList(0, 1), module.observed());
-                assertTrue(module.sawStructuredLoop);
-                assertTrue(gate.resolve(ProtosNullValue.INSTANCE, module.activation));
-                assertFalse(module.domain.dispatchOne());
-                assertEquals(1L, module.run("cleaned.count"));
+                for (boolean dynamic : List.of(false, true)) {
+                    Module module = new Module(null);
+                    String scenario = RECEIVERS.get(family) + ", dynamic=" + dynamic;
+
+                    ProtosFutureValue gate = module.future();
+                    module.bind("gate", gate);
+                    module.run(IMPORTS + "values: " + RECEIVERS.get(family)
+                            + "\ncleaned: { count: 0 }");
+
+                    String program = dynamic
+                            ? """
+                              (() => {
+                                  callback: n => { hook(n); gate.value() }
+                                  values.each({ call: callback })
+                              }).ensure(() => {
+                                  cleaned.count = cleaned.count + 1
+                              })
+                              """
+                            : """
+                              (() => values.each(n => { hook(n); gate.value() })).ensure(() => {
+                                  cleaned.count = cleaned.count + 1
+                              })
+                              """;
+
+                    ProtosFutureValue producer = module.future();
+                    ProtosTask task = module.start(program, producer);
+                    producer.attachProducerTask(task, module.activation);
+
+                    assertTrue(module.domain.dispatchOne(), scenario);
+                    assertEquals(ProtosTask.State.SUSPENDED, task.state(), scenario);
+                    assertEquals(0L, module.run("cleaned.count"), scenario);
+
+                    assertTrue(module.sawStructuredEnsure,
+                            "ensure must own the cleanup extent: " + scenario);
+
+                    if (dynamic || family == 0) {
+                        assertTrue(module.sawStructuredLoop,
+                                "structured each must own the iteration: " + scenario);
+                    }
+
+                    assertTrue(producer.cancelRequest(), scenario);
+                    assertTrue(module.domain.dispatchOne(), scenario);
+                    assertEquals(ProtosTask.State.CANCELLED, task.state(), scenario);
+                    assertEquals(ProtosFutureValue.State.CANCELLED, producer.state(), scenario);
+                    assertEquals(1L, module.run("cleaned.count"), scenario);
+                    assertEquals(EXPECTED.get(family).subList(0, 1),
+                            module.observed(), scenario);
+
+                    assertTrue(gate.resolve(ProtosNullValue.INSTANCE, module.activation),
+                            scenario);
+                    assertFalse(module.domain.dispatchOne(), scenario);
+                    assertEquals(1L, module.run("cleaned.count"), scenario);
+                    assertEquals(EXPECTED.get(family).subList(0, 1),
+                            module.observed(), scenario);
+                }
             }
         });
     }
@@ -681,22 +714,42 @@ final class ProtosStandardValueEachIterationTest {
         private final ProtosPrelude prelude;
         private final ProtosActivation activation;
         private boolean sawStructuredLoop;
+        private boolean sawStructuredEnsure;
 
         Module(BiConsumer<ProtosActivation, Object> effect) throws Exception {
             prelude = new ProtosCoreBootstrap().bootstrap(
                     CORE, new ProtosStandardLibraryModuleResolver(Path.of("protos", "lib")));
             activation = prelude.newModuleActivation(
                     new ProtosActorModuleState(), null, prelude.newExecutionContext(), domain);
-            bind("hook", ProtosClosureValue.nativeClosure((caller, supplied) -> {
+            bind("hook", ProtosClosureValue.externalClosure( (caller, supplied) -> {
                 assertEquals(1, supplied.size());
                 Object element = supplied.get(0);
                 visits.add(element);
-                RootCallTarget structuredTarget =
-                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext();
+                List<RootCallTarget> structuredTargets = List.of(
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
+                                ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_EACH),
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
+                                ProtosBuiltinDeclaration.VECTOR_EACH),
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
+                                ProtosBuiltinDeclaration.MATRIX_EACH));
+                RootCallTarget ensureTarget =
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
+                                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_ENSURE);
+
+                CallTarget[] preceding = {null};
                 Truffle.getRuntime().iterateFrames(frame -> {
-                    if (frame.getCallTarget() == structuredTarget) {
+                    CallTarget observed = frame.getCallTarget();
+                    // The caller's call node describes the preceding (inner) callee.
+                    CallTarget original = frame.getCallNode() instanceof DirectCallNode direct
+                                    && direct.getCurrentCallTarget() == preceding[0]
+                            ? direct.getCallTarget() : null;
+                    if (structuredTargets.stream().anyMatch(target -> target == observed || target == original)) {
                         sawStructuredLoop = true;
                     }
+                    if (observed == ensureTarget || original == ensureTarget) {
+                        sawStructuredEnsure = true;
+                    }
+                    preceding[0] = observed;
                     return null;
                 });
                 if (effect != null) {

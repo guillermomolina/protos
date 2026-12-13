@@ -211,6 +211,29 @@ final class ProtosPerf025VirtualReturnHomeTest {
     }
 
     @Test
+    void customHashReturningFromEarlierMapEntrySkipsLaterEntries() throws Exception {
+        withCore(module -> {
+            // The hash of the second written key returns non-locally from
+            // run: the third entry's key and value are never evaluated.
+            assertSame(
+                    Boolean.TRUE,
+                    evaluate(
+                            "trail: \"\"\n"
+                                    + "note: (s) => {\n    trail = trail + s\n    s\n}\n"
+                                    + "run: () => {\n"
+                                    + "    escape: () => { ^42 }\n"
+                                    + "    k: Object {\n        hash: () => escape()\n    }\n"
+                                    + "    m: %{ note(\"a\"): note(\"1\"); k: note(\"2\");"
+                                    + " note(\"c\"): note(\"3\"); note(\"d\"): note(\"4\") }\n"
+                                    + "    0\n"
+                                    + "}\n"
+                                    + "r: run()\n"
+                                    + "(r == 42) && (trail == \"a12\")",
+                            module));
+        });
+    }
+
+    @Test
     void immediateMethodInvocationOwnsItsHomeDespiteACapturedHome() throws Exception {
         withCore(module -> {
             ProtosPrelude prelude = module.prelude().orElseThrow();
@@ -350,7 +373,7 @@ final class ProtosPerf025VirtualReturnHomeTest {
     void nativeAndUnpreparedClosuresKeepAFreshPhysicalHome() throws Exception {
         withCore(module -> {
             ProtosClosureValue nativeClosure =
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> ProtosNullValue.INSTANCE);
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> ProtosNullValue.INSTANCE);
             ProtosReturnHome nativeHome = nativeClosure.invocationReturnHomeForRuntime();
             assertTrue(nativeHome.isMaterialized());
             assertTrue(nativeHome.isActive());
@@ -395,7 +418,7 @@ final class ProtosPerf025VirtualReturnHomeTest {
             assertI115aHome(false, planOf(escaper).bytecodeActivationTargetForComposition(), escaper, context);
 
             ProtosClosureValue nativeClosure =
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> ProtosNullValue.INSTANCE);
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> ProtosNullValue.INSTANCE);
             assertFalse(nativeClosure.hasUnobservableInvocationReturnHomeForRuntime());
             // I115: a native Closure has no source CallTarget and is not a source function.
             assertEquals(null, ProtosClosureCallPreparation.functionCallTarget(nativeClosure, context));
@@ -651,6 +674,102 @@ final class ProtosPerf025VirtualReturnHomeTest {
             assertSame(failure, root.interceptInternalException(
                     failure, childFrame, root.getBytecodeNode(), 0));
             assertTrue(captured.isActive());
+        });
+    }
+
+    @Test
+    void sharedBuiltinTargetPreservesAlternatingErrorAndControlTransfers()
+            throws Exception {
+        withCore(module -> {
+            var prelude = module.prelude().orElseThrow();
+            var token = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            var outer = new ProtosReturnHome();
+
+            var raised =
+                    new java.util.concurrent.atomic.AtomicReference<RuntimeException>();
+
+            ProtosClosureValue closure = ProtosClosureValue.externalClosure(
+                    (activation, supplied) -> {
+                        RuntimeException transfer = raised.get();
+                        if (transfer != null) {
+                            throw transfer;
+                        }
+                        return token;
+                    });
+
+            RootCallTarget target =
+                    ProtosLanguageContext.current().builtinCallTarget(closure);
+
+            assertSame(
+                    ProtosBuiltinDeclaration.EXTERNAL_CALLABLE,
+                    ((ProtosBuiltinCallRootNode) target.getRootNode())
+                            .declarationForTesting());
+
+            try {
+                for (int round = 0; round < 32; round++) {
+                    var error =
+                            new com.guillermomolina.protos.runtime.ProtosSignalException(
+                                    com.guillermomolina.protos.runtime.ProtosCoreErrors
+                                            .newError(module));
+
+                    var returned =
+                            new com.guillermomolina.protos.runtime.control
+                                    .ProtosNonLocalReturnException(outer, token);
+
+                    var cancelled = new ProtosTaskCancellationException();
+
+                    for (RuntimeException transfer :
+                            java.util.List.of(error, returned, cancelled)) {
+                        raised.set(transfer);
+
+                        ProtosActivation activation =
+                                ProtosActivation.forClosureInvocation(
+                                        closure,
+                                        java.util.List.of(),
+                                        prelude,
+                                        module.actorModuleState(),
+                                        module.currentModuleKey().orElse(null),
+                                        module.executionDomain());
+
+                        ProtosReturnHome owned =
+                                activation.returnHome().orElseThrow();
+
+                        assertTrue(activation.ownsReturnHome());
+                        assertTrue(owned.isActive());
+
+                        assertSame(transfer,
+                                org.junit.jupiter.api.Assertions.assertThrows(
+                                        transfer.getClass(),
+                                        () -> target.call(activation, closure)));
+
+                        assertFalse(owned.isActive());
+                        assertTrue(outer.isActive());
+
+                        assertSame(target,
+                                ProtosLanguageContext.current().builtinCallTarget(closure));
+                    }
+
+                    raised.set(null);
+
+                    ProtosActivation normal =
+                            ProtosActivation.forClosureInvocation(
+                                    closure,
+                                    java.util.List.of(),
+                                    prelude,
+                                    module.actorModuleState(),
+                                    module.currentModuleKey().orElse(null),
+                                    module.executionDomain());
+
+                    ProtosReturnHome owned =
+                            normal.returnHome().orElseThrow();
+
+                    assertSame(token, target.call(normal, closure));
+                    assertFalse(owned.isActive());
+                    assertTrue(outer.isActive());
+                }
+            } finally {
+                outer.closeOwned();
+            }
         });
     }
 

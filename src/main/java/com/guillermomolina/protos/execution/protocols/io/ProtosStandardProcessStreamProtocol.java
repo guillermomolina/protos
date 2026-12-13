@@ -36,6 +36,7 @@ public final class ProtosStandardProcessStreamProtocol {
         prototype.createLocalSlot(
                 "read",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_PROCESS_STREAM_PROTOCOL_READ,
                         (activation, supplied) -> {
                             ProtosProcessStandardStreamValue stream =
                                     requireReceiver(
@@ -55,6 +56,7 @@ public final class ProtosStandardProcessStreamProtocol {
         prototype.createLocalSlot(
                 "write",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_PROCESS_STREAM_PROTOCOL_WRITE,
                         (activation, supplied) -> {
                             ProtosProcessStandardStreamValue stream =
                                     requireReceiver(

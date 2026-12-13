@@ -69,6 +69,7 @@ public final class ProtosTestToolCatalogAcquisitionFacility {
         activation.context().createLocalSlot(
                 BOOTSTRAP_SLOT,
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.TEST_TOOL_CATALOG_ACQUISITION_FACILITY_INSTALL,
                         (callActivation, supplied) ->
                                 acquire(
                                         callActivation,

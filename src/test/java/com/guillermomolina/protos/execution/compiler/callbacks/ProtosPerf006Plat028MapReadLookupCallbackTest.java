@@ -1,6 +1,18 @@
 /*
  * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
- * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. See LICENSE.TXT.
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
  */
 package com.guillermomolina.protos.execution;
 
@@ -58,7 +70,7 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
             module.context().createLocalSlot("conflictingKey", conflictingKey);
             module.context().createLocalSlot(
                     "hashProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 hashCalls.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
@@ -72,7 +84,7 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
                             "perf006-plat028-map-read-hash.protos"));
             query.createLocalSlot(
                     "==",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 assertSame(stored, supplied.get(0));
                                 return Boolean.TRUE;
@@ -137,13 +149,13 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
 
             skipped.createLocalSlot(
                     "==",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 throw new AssertionError("hash-mismatched stored key must not be compared");
                             }));
             stored.createLocalSlot(
                     "==",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 storedEqualityCalls.incrementAndGet();
                                 return Boolean.FALSE;
@@ -157,7 +169,7 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
             module.context().createLocalSlot("query", query);
             module.context().createLocalSlot(
                     "equalityProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 queryEqualityCalls.incrementAndGet();
                                 assertSame(stored, supplied.get(0));
@@ -165,7 +177,7 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
                             }));
             query.createLocalSlot(
                     "hash",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     Long.valueOf(7)));
             query.createLocalSlot(
@@ -223,7 +235,7 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
             module.context().createLocalSlot("query", query);
             query.createLocalSlot(
                     "hash",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     Long.valueOf(7)));
             query.createLocalSlot(
@@ -281,7 +293,7 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
 
             invalidHash.createLocalSlot(
                     "hash",
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> "bad-hash"));
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> "bad-hash"));
             ProtosTask hashTask =
                     execute(
                             domain,
@@ -296,12 +308,12 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
 
             invalidEquality.createLocalSlot(
                     "hash",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     Long.valueOf(7)));
             invalidEquality.createLocalSlot(
                     "==",
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> "bad-equality"));
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> "bad-equality"));
             ProtosActivation equalityModule = siblingActivation(module);
             ProtosTask equalityTask =
                     execute(
@@ -341,7 +353,7 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
             module.context().createLocalSlot("marker", marker);
             module.context().createLocalSlot(
                     "fallbackProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 fallbackCalls.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
@@ -349,7 +361,7 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
 
             query.createLocalSlot(
                     "hash",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 hashCalls.incrementAndGet();
                                 return Long.valueOf(7);
@@ -406,9 +418,9 @@ final class ProtosPerf006Plat028MapReadLookupCallbackTest {
         aliasHome.createLocalSlot("atIfAbsent", atIfAbsent);
         aliasHome.createLocalSlot("containsKey", containsKey);
         ProtosClosureValue copiedAt =
-                ProtosClosureValue.nativeClosure(at.nativeBody().orElseThrow());
+                ProtosClosureValue.nativeClosure(at.builtinDeclarationOrNullForRuntime(), at.nativeBody().orElseThrow());
         ProtosClosureValue copiedAtIfAbsent =
-                ProtosClosureValue.nativeClosure(atIfAbsent.nativeBody().orElseThrow());
+                ProtosClosureValue.nativeClosure(atIfAbsent.builtinDeclarationOrNullForRuntime(), atIfAbsent.nativeBody().orElseThrow());
 
         assertEquals(
                 ProtosStandardMapProtocol.StructuredReadLookupKind.AT,

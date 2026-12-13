@@ -74,7 +74,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
@@ -126,14 +126,14 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
                                 }));
                 module.context().createLocalSlot(
                         "entry",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> receiver));
                 module.context().createLocalSlot(
                         "items",
@@ -185,7 +185,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
@@ -194,7 +194,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
                 module.context().createLocalSlot("items", items);
                 module.context().createLocalSlot(
                         "mutate",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     items.indexedPut(
                                             0,
@@ -241,7 +241,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     methodCount.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
@@ -253,7 +253,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
                                 ProtosObjectValue.rootObject()));
                 module.context().createLocalSlot(
                         "later",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     laterCount.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
@@ -306,7 +306,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     methodCount.incrementAndGet();
                                     seen.set(List.copyOf(supplied));
@@ -314,7 +314,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
                                 }));
                 module.context().createLocalSlot(
                         "entry",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     receiverCount.incrementAndGet();
                                     return receiver;
@@ -328,7 +328,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
                                 "perf006-b2d5b-yielding-spread.protos"));
                 module.context().createLocalSlot(
                         "later",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     laterCount.incrementAndGet();
                                     return tail;
@@ -397,7 +397,7 @@ final class ProtosPerf006B2D5BBodySendSpreadTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;

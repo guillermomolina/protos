@@ -12,7 +12,7 @@
  *
  * Software distributed under the License is distributed on an "AS IS" basis,
  * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
- * the specific language governing rights and limitations under the LICENSE.
+ * the specific language governing rights and limitations under the License.
  */
 
 package com.guillermomolina.protos.execution;
@@ -170,6 +170,7 @@ final class ProtosTestResourcefulExecutionFacility implements AutoCloseable {
                 .createLocalSlot(
                         slotName,
                         ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
+                                ProtosBuiltinDeclaration.TEST_RESOURCEFUL_EXECUTION_FACILITY_INSTALL,
                                 (callActivation, arguments) ->
                                         inspection
                                                 ? facility.inspect(callActivation, arguments)

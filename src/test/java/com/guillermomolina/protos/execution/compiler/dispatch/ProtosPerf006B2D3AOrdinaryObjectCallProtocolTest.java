@@ -66,7 +66,7 @@ final class ProtosPerf006B2D3AOrdinaryObjectCallProtocolTest {
 
                 callable.createLocalSlot(
                         "call",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(activation);
                                     return supplied.get(0);
@@ -184,7 +184,7 @@ final class ProtosPerf006B2D3AOrdinaryObjectCallProtocolTest {
 
                 owner.createLocalSlot(
                         "call",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) ->
                                         ProtosNullValue.INSTANCE));
                 callable.createLocalSlot("call", nonClosure);
@@ -223,7 +223,7 @@ final class ProtosPerf006B2D3AOrdinaryObjectCallProtocolTest {
 
                 callable.createLocalSlot(
                         "call",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> marker));
                 module.context().createLocalSlot("callable", callable);
 

@@ -5350,8 +5350,8 @@ final class CanonicalToBytecodeLowerer {
         builder.endMakeMap();
         builder.endStoreLocal();
 
-        for (int entryPosition = 0; entryPosition < map.entries().size(); entryPosition++) {
-            CanonicalMapConstruction.Entry entry = map.entries().get(entryPosition);
+        int entryCount = map.entries().size();
+        if (entryCount > 0) {
             BytecodeLocal key =
                     builder.createLocal(
                             defaultContext
@@ -5377,112 +5377,244 @@ final class CanonicalToBytecodeLowerer {
                                     : "mapInitialDefinitionCallbackResult",
                             null);
 
-            boolean reusedAny = evaluatedAny != null && entryPosition == map.entries().size() - 1;
-            if (reusedAny) {
-                builder.beginIfThenElse();
-                builder.emitLoadLocal(anyEvaluated);
-                builder.beginStoreLocal(key);
-                builder.emitLoadLocal(evaluatedAny);
+            if (entryCount > 1) {
+                /*
+                 * One shared insertion region: the runtime ordinal selects
+                 * the written entry whose operands are evaluated next. The
+                 * selection leaf advances the ordinal before the region
+                 * runs; the region completes normally before the condition
+                 * is read again, so a failed or suspended insertion never
+                 * evaluates a later entry, and a suspension resumes inside
+                 * the region rather than reselecting an entry.
+                 */
+                BytecodeLocal entryIndex =
+                        builder.createLocal(
+                                defaultContext
+                                        ? "defaultMapConstructionEntryIndex"
+                                        : "mapConstructionEntryIndex",
+                                null);
+                builder.beginStoreLocal(entryIndex);
+                builder.emitLoadConstant(0L);
                 builder.endStoreLocal();
-            }
-            if (defaultContext) {
-                emitDefaultExpressionToLocal(builder, entry.key(), key,
-                        preparedCall, childResult, resumeValue);
+
+                builder.beginWhile();
+                builder.beginMapEntryIndexLessThan();
+                builder.emitLoadLocal(entryIndex);
+                builder.emitLoadConstant((long) entryCount);
+                builder.endMapEntryIndexLessThan();
+
+                builder.beginBlock();
+                emitMapEntrySelection(builder, map, 0, entryCount, entryIndex, key, value,
+                        preparedCall, childResult, resumeValue, defaultContext,
+                        retainedValues, evaluatedAny, anyEvaluated);
+                emitMapInitialDefinition(builder, mapValue, key, value, initialDefinition,
+                        callbackResult, preparedCall, childResult, resumeValue);
+                builder.endBlock();
+                builder.endWhile();
+
+                builder.emitClearLocal(entryIndex);
             } else {
-                emitBodyExpressionToLocal(builder, entry.key(), key,
-                        preparedCall, childResult, resumeValue);
-            }
-            if (reusedAny) {
-                builder.endIfThenElse();
-            }
-            if (defaultContext) {
-                emitDefaultExpressionToLocal(builder, entry.value(), value,
-                        preparedCall, childResult, resumeValue);
-            } else {
-                emitBodyExpressionToLocal(builder, entry.value(), value,
-                        preparedCall, childResult, resumeValue);
-            }
-            BytecodeLocal retained = retainedValues.get(entryPosition);
-            if (retained != null) {
-                builder.beginStoreLocal(retained);
-                builder.emitLoadLocal(value);
-                builder.endStoreLocal();
+                emitMapEntryOperands(builder, map, 0, key, value,
+                        preparedCall, childResult, resumeValue, defaultContext,
+                        retainedValues, evaluatedAny, anyEvaluated);
+                emitMapInitialDefinition(builder, mapValue, key, value, initialDefinition,
+                        callbackResult, preparedCall, childResult, resumeValue);
             }
 
-            builder.beginStoreLocal(initialDefinition);
-            builder.beginPrepareMapInitialDefinition();
-            emitCurrentActivation(builder);
-            builder.emitLoadLocal(mapValue);
-            builder.emitLoadLocal(key);
-            builder.emitLoadLocal(value);
-            builder.endPrepareMapInitialDefinition();
-            builder.endStoreLocal();
-
-            ProtosStructuredDispatchLowerer.emitMapKeyComparison(
-                    builder,
-                    ProtosStructuredPhase.HASH,
-                    initialDefinition,
-                    preparedCall,
-                    callbackResult,
-                    () -> {
-                        // As the end of emitRequestInvocation.
-                        builder.emitClearLocal(childResult);
-                        builder.emitClearLocal(resumeValue);
-                    },
-                    () -> emitRequestInvocation(
-                            builder,
-                            callbackResult,
-                            preparedCall,
-                            childResult,
-                            resumeValue));
-
-            builder.beginStructuredAcceptChildOutcome(ProtosStructuredPhase.HASH);
-            builder.emitLoadLocal(initialDefinition);
-            builder.emitLoadLocal(callbackResult);
-            builder.endStructuredAcceptChildOutcome();
-
-            builder.beginWhile();
-
-            builder.beginStructuredHasNext(ProtosStructuredPhase.EQUALITY);
-            builder.emitLoadLocal(initialDefinition);
-            builder.endStructuredHasNext();
-
-            builder.beginBlock();
-
-            ProtosStructuredDispatchLowerer.emitMapKeyComparison(
-                    builder,
-                    ProtosStructuredPhase.EQUALITY,
-                    initialDefinition,
-                    preparedCall,
-                    callbackResult,
-                    () -> {
-                        // As the end of emitRequestInvocation.
-                        builder.emitClearLocal(childResult);
-                        builder.emitClearLocal(resumeValue);
-                    },
-                    () -> emitRequestInvocation(
-                            builder,
-                            callbackResult,
-                            preparedCall,
-                            childResult,
-                            resumeValue));
-
-            builder.beginStructuredAcceptChildOutcome(ProtosStructuredPhase.EQUALITY);
-            builder.emitLoadLocal(initialDefinition);
-            builder.emitLoadLocal(callbackResult);
-            builder.endStructuredAcceptChildOutcome();
-
-            builder.endBlock();
-            builder.endWhile();
-
-            builder.beginStructuredAdvance(ProtosStructuredPhase.STEP);
-            builder.emitLoadLocal(initialDefinition);
-            builder.endStructuredAdvance();
+            builder.emitClearLocal(key);
+            builder.emitClearLocal(value);
+            builder.emitClearLocal(initialDefinition);
+            builder.emitClearLocal(callbackResult);
         }
 
         builder.beginStoreLocal(result);
         builder.emitLoadLocal(mapValue);
         builder.endStoreLocal();
+    }
+
+    /*
+     * A balanced decision tree over the written entries [first, end): the
+     * leaf for an entry evaluates its operands and advances the runtime
+     * ordinal past it. The recursion exists only in the lowerer.
+     */
+    private void emitMapEntrySelection(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            CanonicalMapConstruction map,
+            int first,
+            int end,
+            BytecodeLocal entryIndex,
+            BytecodeLocal key,
+            BytecodeLocal value,
+            BytecodeLocal preparedCall,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue,
+            boolean defaultContext,
+            java.util.Map<Integer, BytecodeLocal> retainedValues,
+            BytecodeLocal evaluatedAny,
+            BytecodeLocal anyEvaluated) {
+        if (end - first == 1) {
+            builder.beginBlock();
+            emitMapEntryOperands(builder, map, first, key, value,
+                    preparedCall, childResult, resumeValue, defaultContext,
+                    retainedValues, evaluatedAny, anyEvaluated);
+            builder.beginStoreLocal(entryIndex);
+            builder.emitLoadConstant((long) first + 1L);
+            builder.endStoreLocal();
+            builder.endBlock();
+            return;
+        }
+        int middle = (first + end) >>> 1;
+        builder.beginIfThenElse();
+        builder.beginMapEntryIndexLessThan();
+        builder.emitLoadLocal(entryIndex);
+        builder.emitLoadConstant((long) middle);
+        builder.endMapEntryIndexLessThan();
+        emitMapEntrySelection(builder, map, first, middle, entryIndex, key, value,
+                preparedCall, childResult, resumeValue, defaultContext,
+                retainedValues, evaluatedAny, anyEvaluated);
+        emitMapEntrySelection(builder, map, middle, end, entryIndex, key, value,
+                preparedCall, childResult, resumeValue, defaultContext,
+                retainedValues, evaluatedAny, anyEvaluated);
+        builder.endIfThenElse();
+    }
+
+    /*
+     * Evaluates the key and then the value of the written entry at
+     * {@code entryPosition} into the shared operand locals. The last entry
+     * reuses an already evaluated lexical Any key when {@code anyEvaluated}
+     * holds; a retained action local also receives the evaluated value.
+     */
+    private void emitMapEntryOperands(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            CanonicalMapConstruction map,
+            int entryPosition,
+            BytecodeLocal key,
+            BytecodeLocal value,
+            BytecodeLocal preparedCall,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue,
+            boolean defaultContext,
+            java.util.Map<Integer, BytecodeLocal> retainedValues,
+            BytecodeLocal evaluatedAny,
+            BytecodeLocal anyEvaluated) {
+        CanonicalMapConstruction.Entry entry = map.entries().get(entryPosition);
+        boolean reusedAny = evaluatedAny != null && entryPosition == map.entries().size() - 1;
+        if (reusedAny) {
+            builder.beginIfThenElse();
+            builder.emitLoadLocal(anyEvaluated);
+            builder.beginStoreLocal(key);
+            builder.emitLoadLocal(evaluatedAny);
+            builder.endStoreLocal();
+        }
+        if (defaultContext) {
+            emitDefaultExpressionToLocal(builder, entry.key(), key,
+                    preparedCall, childResult, resumeValue);
+        } else {
+            emitBodyExpressionToLocal(builder, entry.key(), key,
+                    preparedCall, childResult, resumeValue);
+        }
+        if (reusedAny) {
+            builder.endIfThenElse();
+        }
+        if (defaultContext) {
+            emitDefaultExpressionToLocal(builder, entry.value(), value,
+                    preparedCall, childResult, resumeValue);
+        } else {
+            emitBodyExpressionToLocal(builder, entry.value(), value,
+                    preparedCall, childResult, resumeValue);
+        }
+        BytecodeLocal retained = retainedValues.get(entryPosition);
+        if (retained != null) {
+            builder.beginStoreLocal(retained);
+            builder.emitLoadLocal(value);
+            builder.endStoreLocal();
+        }
+    }
+
+    /*
+     * The initial definition protocol of one association into the
+     * constructed Map: preparation, the hash comparison, the directed
+     * equality comparisons with the candidates, and the final step.
+     */
+    private void emitMapInitialDefinition(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            BytecodeLocal mapValue,
+            BytecodeLocal key,
+            BytecodeLocal value,
+            BytecodeLocal initialDefinition,
+            BytecodeLocal callbackResult,
+            BytecodeLocal preparedCall,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue) {
+        builder.beginStoreLocal(initialDefinition);
+        builder.beginPrepareMapInitialDefinition();
+        emitCurrentActivation(builder);
+        builder.emitLoadLocal(mapValue);
+        builder.emitLoadLocal(key);
+        builder.emitLoadLocal(value);
+        builder.endPrepareMapInitialDefinition();
+        builder.endStoreLocal();
+
+        ProtosStructuredDispatchLowerer.emitMapKeyComparison(
+                builder,
+                ProtosStructuredPhase.HASH,
+                initialDefinition,
+                preparedCall,
+                callbackResult,
+                () -> {
+                    // As the end of emitRequestInvocation.
+                    builder.emitClearLocal(childResult);
+                    builder.emitClearLocal(resumeValue);
+                },
+                () -> emitRequestInvocation(
+                        builder,
+                        callbackResult,
+                        preparedCall,
+                        childResult,
+                        resumeValue));
+
+        builder.beginStructuredAcceptChildOutcome(ProtosStructuredPhase.HASH);
+        builder.emitLoadLocal(initialDefinition);
+        builder.emitLoadLocal(callbackResult);
+        builder.endStructuredAcceptChildOutcome();
+
+        builder.beginWhile();
+
+        builder.beginStructuredHasNext(ProtosStructuredPhase.EQUALITY);
+        builder.emitLoadLocal(initialDefinition);
+        builder.endStructuredHasNext();
+
+        builder.beginBlock();
+
+        ProtosStructuredDispatchLowerer.emitMapKeyComparison(
+                builder,
+                ProtosStructuredPhase.EQUALITY,
+                initialDefinition,
+                preparedCall,
+                callbackResult,
+                () -> {
+                    // As the end of emitRequestInvocation.
+                    builder.emitClearLocal(childResult);
+                    builder.emitClearLocal(resumeValue);
+                },
+                () -> emitRequestInvocation(
+                        builder,
+                        callbackResult,
+                        preparedCall,
+                        childResult,
+                        resumeValue));
+
+        builder.beginStructuredAcceptChildOutcome(ProtosStructuredPhase.EQUALITY);
+        builder.emitLoadLocal(initialDefinition);
+        builder.emitLoadLocal(callbackResult);
+        builder.endStructuredAcceptChildOutcome();
+
+        builder.endBlock();
+        builder.endWhile();
+
+        builder.beginStructuredAdvance(ProtosStructuredPhase.STEP);
+        builder.emitLoadLocal(initialDefinition);
+        builder.endStructuredAdvance();
     }
 
     private void emitBodyObjectLiteral(

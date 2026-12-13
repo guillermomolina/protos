@@ -86,31 +86,32 @@ public final class ProtosTlsBackendFacility {
 
     public static ProtosObjectValue createFacility() {
         ProtosObjectValue facility = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        operation(facility, "failed", 1, ProtosHttpAsyncFacility::failed);
-        operation(facility, "resolved", 1, ProtosHttpAsyncFacility::resolved);
-        operation(facility, "provides", 2, ProtosHttpAsyncFacility::provides);
-        operation(facility, "closable", 1, ProtosHttpAsyncFacility::closable);
-        operation(facility, "ordinaryObject", 1, ProtosHttpAsyncFacility::ordinaryObject);
-        operation(facility, "isBytes", 1, ProtosHttpAsyncFacility::isBytes);
-        operation(facility, "startService", 1, ProtosHttpAsyncFacility::startService);
-        operation(facility, "enterService", 0, ProtosHttpAsyncFacility::enterService);
+        operation(facility, "failed", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_FAILED, 1, ProtosHttpAsyncFacility::failed);
+        operation(facility, "resolved", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_RESOLVED, 1, ProtosHttpAsyncFacility::resolved);
+        operation(facility, "provides", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_PROVIDES, 2, ProtosHttpAsyncFacility::provides);
+        operation(facility, "closable", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_CLOSABLE, 1, ProtosHttpAsyncFacility::closable);
+        operation(facility, "ordinaryObject", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_ORDINARY_OBJECT, 1, ProtosHttpAsyncFacility::ordinaryObject);
+        operation(facility, "isBytes", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_IS_BYTES, 1, ProtosHttpAsyncFacility::isBytes);
+        operation(facility, "startService", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_START_SERVICE, 1, ProtosHttpAsyncFacility::startService);
+        operation(facility, "enterService", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_ENTER_SERVICE, 0, ProtosHttpAsyncFacility::enterService);
         facility.createLocalSlot("trust", ProtosSealedFamilyFacility.createFacility());
-        operation(facility, "certificate", 1, ProtosTlsBackendFacility::certificate);
-        operation(facility, "javaCacerts", 0, ProtosTlsBackendFacility::javaCacerts);
-        operation(facility, "startEngine", 4, ProtosTlsBackendFacility::startEngine);
-        operation(facility, "settle", 3, ProtosTlsBackendFacility::settle);
-        operation(facility, "pending", 1, ProtosTlsBackendFacility::pending);
-        operation(facility, "failure", 1, ProtosTlsBackendFacility::failure);
-        operation(facility, "codePoint", 1, ProtosIdnaUnicodeFactsFacility::codePoint);
-        operation(facility, "isNfc", 1, ProtosIdnaUnicodeFactsFacility::isNfc);
+        operation(facility, "certificate", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_CERTIFICATE, 1, ProtosTlsBackendFacility::certificate);
+        operation(facility, "javaCacerts", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_JAVA_CACERTS, 0, ProtosTlsBackendFacility::javaCacerts);
+        operation(facility, "startEngine", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_START_ENGINE, 4, ProtosTlsBackendFacility::startEngine);
+        operation(facility, "settle", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_SETTLE, 3, ProtosTlsBackendFacility::settle);
+        operation(facility, "pending", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_PENDING, 1, ProtosTlsBackendFacility::pending);
+        operation(facility, "failure", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_FAILURE, 1, ProtosTlsBackendFacility::failure);
+        operation(facility, "codePoint", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_CODE_POINT, 1, ProtosIdnaUnicodeFactsFacility::codePoint);
+        operation(facility, "isNfc", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_IS_NFC, 1, ProtosIdnaUnicodeFactsFacility::isNfc);
         return facility.freeze();
     }
 
     private static void operation(
-            ProtosObjectValue receiver, String name, int arity, ProtosNativeClosureBody body) {
+            ProtosObjectValue receiver, String name, ProtosBuiltinDeclaration declaration, int arity, ProtosNativeClosureBody body) {
         receiver.createLocalSlot(
                 name,
                 ProtosClosureValue.nativeClosure(
+                        declaration,
                         (activation, supplied) -> {
                             if (activation.receiver() != receiver || supplied.size() != arity) {
                                 throw invalid(activation);
@@ -227,68 +228,69 @@ public final class ProtosTlsBackendFacility {
     private static ProtosObjectValue engineHandle(
             ProtosTlsClientEngine engine, ProtosActorExecutionDomain owner) {
         ProtosObjectValue handle = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        confined(handle, owner, "advance", 0, (a, x) -> advance(engine));
-        confined(handle, owner, "hasCiphertext", 0, (a, x) -> bool(engine.hasCiphertext()));
+        confined(handle, owner, "advance", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_ADVANCE, 0, (a, x) -> advance(engine));
+        confined(handle, owner, "hasCiphertext", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_HAS_CIPHERTEXT, 0, (a, x) -> bool(engine.hasCiphertext()));
         confined(
                 handle,
                 owner,
-                "takeCiphertext",
+                "takeCiphertext", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_TAKE_CIPHERTEXT,
                 0,
                 (a, x) -> bytes(a, engine.takeCiphertext(Integer.MAX_VALUE)));
         confined(
                 handle,
                 owner,
-                "receiveCapacity",
+                "receiveCapacity", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_RECEIVE_CAPACITY,
                 0,
                 (a, x) -> ProtosNumericValueSupport.integer(engine.receiveCapacity()));
-        confined(handle, owner, "offer", 1, (a, x) -> offer(engine, a, x.get(0)));
+        confined(handle, owner, "offer", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_OFFER, 1, (a, x) -> offer(engine, a, x.get(0)));
         confined(
                 handle,
                 owner,
-                "endOfInput",
+                "endOfInput", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_END_OF_INPUT,
                 0,
                 (a, x) -> {
                     engine.transportEndOfInput();
                     return ProtosNullValue.INSTANCE;
                 });
-        confined(handle, owner, "established", 0, (a, x) -> bool(engine.established()));
+        confined(handle, owner, "established", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_ESTABLISHED, 0, (a, x) -> bool(engine.established()));
         confined(
                 handle,
                 owner,
-                "plaintextAvailable",
+                "plaintextAvailable", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_PLAINTEXT_AVAILABLE,
                 0,
                 (a, x) -> ProtosNumericValueSupport.integer(engine.plaintextAvailable()));
         confined(
                 handle,
                 owner,
-                "takePlaintext",
+                "takePlaintext", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_TAKE_PLAINTEXT,
                 1,
                 (a, x) -> bytes(a, engine.takePlaintext(positiveInt(a, x.get(0)))));
-        confined(handle, owner, "peerClosed", 0, (a, x) -> bool(engine.peerClosed()));
-        confined(handle, owner, "seal", 1, (a, x) -> seal(engine, a, x.get(0)));
+        confined(handle, owner, "peerClosed", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_PEER_CLOSED, 0, (a, x) -> bool(engine.peerClosed()));
+        confined(handle, owner, "seal", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_SEAL, 1, (a, x) -> seal(engine, a, x.get(0)));
         confined(
                 handle,
                 owner,
-                "closeOutbound",
+                "closeOutbound", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_CLOSE_OUTBOUND,
                 0,
                 (a, x) -> {
                     engine.closeOutbound();
                     return ProtosNullValue.INSTANCE;
                 });
-        confined(handle, owner, "peerDnsNames", 0, (a, x) -> peerDnsNames(engine, a));
-        confined(handle, owner, "peerIpAddresses", 0, (a, x) -> peerIpAddresses(engine, a));
+        confined(handle, owner, "peerDnsNames", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_PEER_DNS_NAMES, 0, (a, x) -> peerDnsNames(engine, a));
+        confined(handle, owner, "peerIpAddresses", ProtosBuiltinDeclaration.TLS_BACKEND_FACILITY_PEER_IP_ADDRESSES, 0, (a, x) -> peerIpAddresses(engine, a));
         return handle.freeze();
     }
 
     private static void confined(
             ProtosObjectValue handle,
             ProtosActorExecutionDomain owner,
-            String name,
+            String name, ProtosBuiltinDeclaration declaration,
             int arity,
             ProtosNativeClosureBody body) {
         operation(
                 handle,
                 name,
+                declaration,
                 arity,
                 (activation, supplied) -> {
                     if (activation.executionDomain() != owner) {

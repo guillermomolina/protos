@@ -439,7 +439,7 @@ final class ProtosTextIoFinalConformanceTest {
         ScriptedSource(ProtosActivation constructionActivation) {
             source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 Step step = steps.pollFirst();
                                 if (step == null) throw new AssertionError("no scripted source step");
@@ -471,7 +471,7 @@ final class ProtosTextIoFinalConformanceTest {
         RecordingTarget(ProtosActivation constructionActivation) {
             target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosBytesValue value =
                                         assertInstanceOf(ProtosBytesValue.class, supplied.get(0));

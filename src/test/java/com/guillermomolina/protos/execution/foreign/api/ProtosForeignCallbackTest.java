@@ -245,7 +245,7 @@ class ProtosForeignCallbackTest {
             List<ProtosTask> tasks = new ArrayList<>();
             List<Integer> children = new ArrayList<>();
             setup.probe(
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosTask task = activation.task().orElseThrow();
                                 tasks.add(task);
@@ -268,7 +268,7 @@ class ProtosForeignCallbackTest {
             AtomicReference<ProtosForeignArgument> held = new AtomicReference<>();
             List<Throwable> rejected = new ArrayList<>();
             setup.probe(
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 // Guest code of the live callback is running: try to enter it again.
                                 rejected.add(fromThread(held.get()));
@@ -529,7 +529,7 @@ class ProtosForeignCallbackTest {
                 // The initialization runs synchronously inside an ordinary guest call, entered
                 // in the fixture's hosted Context, through the public bootstrap engine.
                 setup.probe(
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     com.guillermomolina.protos.runtime.ProtosActor actor =
                                             setup.fixture.bootstrap.process()

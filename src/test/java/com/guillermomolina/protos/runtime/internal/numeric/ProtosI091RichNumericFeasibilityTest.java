@@ -18,15 +18,20 @@ package com.guillermomolina.protos.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
+import com.guillermomolina.protos.execution.ProtosTestExecutionSupport;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.numeric.ProtosRichNumericFamily;
 import com.guillermomolina.protos.runtime.transfer.ProtosSemanticTransferPayload;
 import java.math.BigInteger;
+import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -70,6 +75,164 @@ final class ProtosI091RichNumericFeasibilityTest {
         assertFalse(ProtosIdentity.identical(a, c));
         assertFalse(ProtosIdentity.identical(a, foreignFamily));
         assertNotEquals(ProtosIdentity.identityHash(a), ProtosIdentity.identityHash(foreignFamily));
+    }
+
+    @Test
+    void bytecodeIdentityKeepsOrdinaryAndRichSelectionsAtTheSameSite() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
+        ProtosActivation module = prelude.newModuleActivation();
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        module.context().createLocalSlot("plain", new ProtosObjectValue(root));
+        module.context().createLocalSlot("other", new ProtosObjectValue(root));
+        module.context().createLocalSlot("first", RATIO.mint(root, BigInteger.ONE, BigInteger.TWO));
+        module.context().createLocalSlot("twin", RATIO.mint(root, BigInteger.ONE, BigInteger.TWO));
+        module.context().createLocalSlot("third", RATIO.mint(root, BigInteger.ONE, BigInteger.valueOf(3)));
+        module.context().createLocalSlot("foreign", OTHER.mint(root, BigInteger.ONE, BigInteger.TWO));
+        module.context().createLocalSlot("open", RATIO.mintOpen(root, BigInteger.ONE, BigInteger.TWO));
+        module.context().createLocalSlot("lookalike", new ProtosObjectValue(root).freeze());
+
+        ProtosArrayValue results = assertInstanceOf(ProtosArrayValue.class,
+                ProtosTestExecutionSupport.evaluate("rich-identity-selection.protos", """
+                        same: (a, b) => { a === b }
+                        different: (a, b) => { a !== b }
+                        [same(plain, other), same(first, twin), same(first, third),
+                         same(first, foreign), same(plain, plain), different(first, twin),
+                         different(first, third), same(first, open), same(open, open),
+                         same(first, lookalike)]
+                        """, module));
+        List<Boolean> expected = List.of(false, true, false, false, true,
+                false, true, false, true, false);
+        assertEquals(expected.size(), results.indexedSize());
+        for (int index = 0; index < expected.size(); index++) {
+            assertSame(expected.get(index), results.indexedAtNormalized(index), "identity case " + index);
+        }
+    }
+
+    @Test
+    void richIdentityHashAndOrdinaryKeysShareIdentityMapOperations()
+            throws Exception {
+        ProtosPrelude prelude =
+                new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
+        ProtosActivation module = prelude.newModuleActivation();
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+
+        module.context().createLocalSlot(
+                "first", RATIO.mint(root, BigInteger.ONE, BigInteger.TWO));
+        module.context().createLocalSlot(
+                "twin", RATIO.mint(root, BigInteger.TWO, BigInteger.valueOf(4)));
+        module.context().createLocalSlot(
+                "third", RATIO.mint(root, BigInteger.ONE, BigInteger.valueOf(3)));
+        module.context().createLocalSlot(
+                "foreign", OTHER.mint(root, BigInteger.ONE, BigInteger.TWO));
+        module.context().createLocalSlot(
+                "plain", new ProtosObjectValue(root));
+        module.context().createLocalSlot(
+                "open", RATIO.mintOpen(root, BigInteger.ONE, BigInteger.TWO));
+
+        ProtosArrayValue results = assertInstanceOf(
+                ProtosArrayValue.class,
+                ProtosTestExecutionSupport.evaluate(
+                        "rich-identity-map-selection.protos", """
+                        map: IdentityMap()
+                        put: (key, value) => { map[key] = value }
+                        find: (key) => { map.atIfAbsent(key, () => 99) }
+
+                        put(plain, 1)
+                        put(first, 2)
+                        put(twin, 3)
+                        put(third, 4)
+                        put(foreign, 5)
+                        put(open, 6)
+
+                        [first.hash() == twin.hash(),
+                         first === twin,
+                         first === foreign,
+                         find(first),
+                         find(twin),
+                         find(third),
+                         find(foreign),
+                         find(plain),
+                         find(open),
+                         find({}),
+                         map.size()]
+                        """, module));
+
+        List<Object> expected = List.of(
+                true, true, false,
+                3L, 3L, 4L, 5L, 1L, 6L, 99L, 5L);
+
+        assertEquals(expected.size(), results.indexedSize());
+
+        for (int index = 0; index < expected.size(); index++) {
+            assertEquals(
+                    expected.get(index),
+                    results.indexedAtNormalized(index),
+                    "mixed identity-map case " + index);
+        }
+    }
+
+    @Test
+    void identitySpecializationObservesLiveFreezeAndMixedRepresentations()
+            throws Exception {
+        ProtosPrelude prelude =
+                new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
+
+        ProtosActivation module = prelude.newModuleActivation();
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+
+        module.context().createLocalSlot(
+                "first", RATIO.mint(root, BigInteger.ONE, BigInteger.TWO));
+
+        module.context().createLocalSlot(
+                "open", RATIO.mintOpen(root, BigInteger.ONE, BigInteger.TWO));
+
+        module.context().createLocalSlot(
+                "openTwin", RATIO.mintOpen(root, BigInteger.ONE, BigInteger.TWO));
+
+        ProtosArrayValue results = assertInstanceOf(
+                ProtosArrayValue.class,
+                ProtosTestExecutionSupport.evaluate(
+                        "rich-identity-live-admission.protos", """
+                        same: (a, b) => { a === b }
+                        different: (a, b) => { a !== b }
+
+                        beforeFreeze: same(first, open)
+                        beforeOpenPair: same(open, openTwin)
+                        beforeSelf: same(open, open)
+
+                        open.freeze()
+
+                        afterOne: same(first, open)
+                        afterOnePair: same(open, openTwin)
+
+                        openTwin.freeze()
+
+                        [beforeFreeze, beforeOpenPair, beforeSelf,
+                         afterOne, afterOnePair,
+                         same(open, openTwin),
+                         different(open, openTwin),
+                         same(first, 1),
+                         same(1, first),
+                         same(first, null),
+                         same("text", "text"),
+                         same("text", first)]
+                        """, module));
+
+        List<Boolean> expected = List.of(
+                false, false, true,
+                true, false,
+                true, false,
+                false, false, false,
+                true, false);
+
+        assertEquals(expected.size(), results.indexedSize());
+
+        for (int index = 0; index < expected.size(); index++) {
+            assertSame(
+                    expected.get(index),
+                    results.indexedAtNormalized(index),
+                    "live identity case " + index);
+        }
     }
 
     @Test

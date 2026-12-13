@@ -316,7 +316,7 @@ final class ProtosSemanticTransferFamilyTest {
                 IllegalArgumentException.class,
                 () ->
                         ProtosSemanticTransferPayload.of(
-                                ProtosClosureValue.nativeClosure((a, args) -> ProtosNullValue.INSTANCE)));
+                                ProtosClosureValue.externalClosure( (a, args) -> ProtosNullValue.INSTANCE)));
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new FixtureFamily("user:plat051-fixture/NotStandard", Mode.PORTABLE));
@@ -353,7 +353,7 @@ final class ProtosSemanticTransferFamilyTest {
     @Test
     void closureExecutionAndResourceRulesAreUnchanged() {
         ProtosActivation activation = prelude.newModuleActivation();
-        ProtosClosureValue closure = ProtosClosureValue.nativeClosure((a, args) -> ProtosNullValue.INSTANCE);
+        ProtosClosureValue closure = ProtosClosureValue.externalClosure( (a, args) -> ProtosNullValue.INSTANCE);
         ProtosObjectValue holder = new ProtosObjectValue(ProtosObjectValue.rootObject());
         holder.createLocalSlot("callback", closure);
 
@@ -797,7 +797,7 @@ final class ProtosSemanticTransferFamilyTest {
             value.createLocalSlot("text", new ProtosStringValue(text));
             value.createLocalSlot(
                     "describe",
-                    ProtosClosureValue.nativeClosure((a, args) -> new ProtosStringValue(text)));
+                    ProtosClosureValue.externalClosure( (a, args) -> new ProtosStringValue(text)));
             return value;
         }
 

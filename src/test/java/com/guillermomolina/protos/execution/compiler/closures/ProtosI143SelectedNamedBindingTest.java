@@ -134,7 +134,7 @@ class ProtosI143SelectedNamedBindingTest {
     @Test
     void ordinaryNativeBehaviorDoesNotInferJavaParameterNames() {
         ProtosClosureValue nativeBehavior =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> ProtosNullValue.INSTANCE);
 
         PreparedArgumentVector arguments = new PreparedArgumentVector();
@@ -157,7 +157,7 @@ class ProtosI143SelectedNamedBindingTest {
         // Neither the original STANDARD_CALL Closure identity nor a
         // methodHome == Object condition is required.
         ProtosClosureValue copy =
-                ProtosClosureValue.nativeClosure(implementation);
+                ProtosClosureValue.externalClosure( implementation);
 
         PreparedArgumentVector arguments = new PreparedArgumentVector();
         arguments.appendNamed("notAWrapperParameter", 11);
@@ -183,7 +183,7 @@ class ProtosI143SelectedNamedBindingTest {
 
         // D239-C1: the executable body, not the selector or methodHome,
         // admits transparent forwarding to the selected init.
-        ProtosClosureValue copy = ProtosClosureValue.nativeClosure(
+        ProtosClosureValue copy = ProtosClosureValue.externalClosure(
                 (ProtosNativeClosureBody) bodyField.get(null));
 
         PreparedArgumentVector arguments = new PreparedArgumentVector();
@@ -221,7 +221,7 @@ class ProtosI143SelectedNamedBindingTest {
                 .getDeclaredField("STANDARD_CALL_BODY");
         bodyField.setAccessible(true);
 
-        ProtosClosureValue copy = ProtosClosureValue.nativeClosure(
+        ProtosClosureValue copy = ProtosClosureValue.externalClosure(
                 (ProtosNativeClosureBody) bodyField.get(null));
 
         PreparedArgumentVector arguments = new PreparedArgumentVector();

@@ -720,7 +720,7 @@ final class ProtosArrayEachNativeIterationTest {
             Object second = new ProtosObjectValue(parent);
             com.guillermomolina.protos.runtime.ProtosArrayValue array =
                     new com.guillermomolina.protos.runtime.ProtosArrayValue(parent, List.of(first, second));
-            ProtosClosureValue block = ProtosClosureValue.nativeClosure((a, x) -> x.get(0));
+            ProtosClosureValue block = ProtosClosureValue.externalClosure( (a, x) -> x.get(0));
 
             ProtosStructuredEachCalls.PreparedArrayEachCall each =
                     new ProtosStructuredEachCalls.PreparedArrayEachCall(
@@ -943,7 +943,7 @@ final class ProtosArrayEachNativeIterationTest {
             activation = new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
             activation.context().createLocalSlot(
                     "recorder",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (caller, supplied) -> {
                                 Object element = supplied.get(0);
                                 visits.add(element);

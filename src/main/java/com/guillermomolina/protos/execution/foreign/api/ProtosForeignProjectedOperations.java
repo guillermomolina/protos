@@ -66,14 +66,16 @@ final class ProtosForeignProjectedOperations {
 
     private static final ProtosClosureValue CALL =
             ProtosClosureValue.nativeClosure(
+                    ProtosBuiltinDeclaration.FOREIGN_PROJECTED_OPERATIONS_CALL,
                     (ProjectedBody) ProtosForeignProjectedOperations::call);
     private static final ProtosClosureValue AT =
-            ProtosClosureValue.nativeClosure((ProjectedBody) ProtosForeignProjectedOperations::at);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.FOREIGN_PROJECTED_OPERATIONS_AT, (ProjectedBody) ProtosForeignProjectedOperations::at);
     private static final ProtosClosureValue AT_PUT =
             ProtosClosureValue.nativeClosure(
+                    ProtosBuiltinDeclaration.FOREIGN_PROJECTED_OPERATIONS_AT_PUT,
                     (ProjectedBody) ProtosForeignProjectedOperations::atPut);
     private static final ProjectedBody EACH_BODY = ProtosForeignProjectedOperations::each;
-    private static final ProtosClosureValue EACH = ProtosClosureValue.nativeClosure(EACH_BODY);
+    private static final ProtosClosureValue EACH = ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.FOREIGN_PROJECTED_OPERATIONS_EACH, EACH_BODY);
 
     private static final Object NOT_FAITHFUL = new Object();
 

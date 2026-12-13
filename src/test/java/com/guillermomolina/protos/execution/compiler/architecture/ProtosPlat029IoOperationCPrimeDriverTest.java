@@ -75,7 +75,7 @@ final class ProtosPlat029IoOperationCPrimeDriverTest {
                     Dependency wait = new Dependency(operation);
                     waits[index] = wait;
                     var activation = operation.deferredCPrimeActivationForRuntime();
-                    activation.context().createLocalSlot("leaf", ProtosClosureValue.suspensionCapableNativeClosure(
+                    activation.context().createLocalSlot("leaf", ProtosClosureValue.suspensionCapableExternalClosure(
                             (current, supplied) -> {
                                 throw new AssertionError("ordinary native entry is unexpected");
                             },
@@ -188,7 +188,7 @@ final class ProtosPlat029IoOperationCPrimeDriverTest {
 
             operationActivation.context().createLocalSlot(
                     "leaf",
-                    ProtosClosureValue.suspensionCapableNativeClosure(
+                    ProtosClosureValue.suspensionCapableExternalClosure(
                             (activation, supplied) -> {
                                 ordinaryCalls.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
@@ -285,7 +285,7 @@ final class ProtosPlat029IoOperationCPrimeDriverTest {
 
             operationActivation.context().createLocalSlot(
                     "leaf",
-                    ProtosClosureValue.suspensionCapableNativeClosure(
+                    ProtosClosureValue.suspensionCapableExternalClosure(
                             (activation, supplied) -> fail("ordinary native entry must not be selected"),
                             (activation, supplied) ->
                                     ProtosIoOperationSuspension.pending(
@@ -334,7 +334,7 @@ final class ProtosPlat029IoOperationCPrimeDriverTest {
 
             operationActivation.context().createLocalSlot(
                     "leaf",
-                    ProtosClosureValue.suspensionCapableNativeClosure(
+                    ProtosClosureValue.suspensionCapableExternalClosure(
                             (activation, supplied) -> fail("ordinary native entry must not be selected"),
                             (activation, supplied) ->
                                     ProtosIoOperationSuspension.pending(

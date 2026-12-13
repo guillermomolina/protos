@@ -138,7 +138,7 @@ final class ProtosPerf058SelectedCallbackPreparationTest {
             List<ProtosObjectValue> contexts = new ArrayList<>();
             List<ProtosClosureExecutionPlan> observedPlans = new ArrayList<>();
             List<ProtosSelectedCallbackPlan> prepared = new ArrayList<>();
-            module.context().createLocalSlot("probe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("probe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         contexts.add((ProtosObjectValue) supplied.getFirst());
                         try {

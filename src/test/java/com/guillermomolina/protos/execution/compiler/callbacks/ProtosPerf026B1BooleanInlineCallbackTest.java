@@ -1018,7 +1018,7 @@ final class ProtosPerf026B1BooleanInlineCallbackTest {
                     new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 calls.incrementAndGet();
                                 stack.clear();

@@ -850,7 +850,7 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.MakeArray",
-      "method": "doCapturedStandard(boolean,LocalAccessor,ProtosObjectValue,Object[],VirtualFrame,BytecodeNode,ProtosClosureValue,ProtosClosureValue,ProtosPrelude,ProtosObjectValue,boolean)",
+      "method": "doCapturedStandard(boolean,LocalAccessor,ProtosObjectValue,Object[],VirtualFrame,BytecodeNode,ProtosClosureValue,ProtosClosureValue,ProtosPrelude,ProtosObjectValue,boolean,FromArrayNode)",
       "family": "LocalAccessor",
       "operation": "setObject",
       "receiver": "outcome",
@@ -863,7 +863,7 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.MakeArray",
-      "method": "doStandard(boolean,LocalAccessor,ProtosObjectValue,Object[],VirtualFrame,BytecodeNode,ProtosPrelude,ProtosPrelude,ProtosObjectValue,boolean)",
+      "method": "doStandard(boolean,LocalAccessor,ProtosObjectValue,Object[],VirtualFrame,BytecodeNode,ProtosPrelude,ProtosPrelude,ProtosObjectValue,boolean,FromArrayNode)",
       "family": "LocalAccessor",
       "operation": "setObject",
       "receiver": "outcome",
@@ -876,7 +876,7 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.MakeArray",
-      "method": "doSharedStandard(boolean,LocalAccessor,ProtosObjectValue,Object[],VirtualFrame,BytecodeNode,ProtosPrelude,SharedFactoryProof)",
+      "method": "doSharedStandard(boolean,LocalAccessor,ProtosObjectValue,Object[],VirtualFrame,BytecodeNode,ProtosPrelude,SharedFactoryProof,FromArrayNode)",
       "family": "LocalAccessor",
       "operation": "setObject",
       "receiver": "outcome",
@@ -889,7 +889,7 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.MakeArray",
-      "method": "doSelected(boolean,LocalAccessor,Object,Object[],VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int,CallNode)",
+      "method": "doSelected(boolean,LocalAccessor,Object,Object[],VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int,CallNode,FromArrayNode)",
       "family": "LocalAccessor",
       "operation": "setObject",
       "receiver": "outcome",

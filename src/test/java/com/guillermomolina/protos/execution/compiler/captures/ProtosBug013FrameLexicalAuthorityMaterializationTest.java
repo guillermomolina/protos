@@ -18,6 +18,8 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -29,7 +31,9 @@ import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorModuleState;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosExecutionContextValue;
+import com.guillermomolina.protos.runtime.ProtosLexicalBindingAuthority;
 import com.guillermomolina.protos.runtime.ProtosLexicalCell;
+import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -112,6 +116,92 @@ final class ProtosBug013FrameLexicalAuthorityMaterializationTest {
                 assertSame(named, observedContext.readLocalSlot("y").orElseThrow());
                 assertSame(named, captured.readLocalSlotForRuntime("y").orElseThrow());
                 assertSame(value, cell.valueOrNullForRuntime(), "the cell is unaffected");
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    @Test
+    void installedAuthorityOwnsNamedCreationBeforeContextObservation()
+            throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                ProtosActivation activation = deferredActivation(prelude());
+
+                ProtosLexicalBindingAuthority authority =
+                        ProtosLexicalBindingAuthority.newMapBackedForRuntime();
+                activation.installPublishedClosureLexicalAuthorityForRuntime(authority);
+
+                ProtosLexicalEnvironment captured =
+                        activation.lexicalEnvironmentForClosureCapture();
+
+                assertNull(activation.materializedContextOrNullForRuntime());
+                assertTrue(captured.isDeferredForRuntime());
+                assertFalse(activation.currentContextHasLocalSlotForRuntime("value"));
+
+                ProtosObjectValue first =
+                        new ProtosObjectValue(ProtosObjectValue.rootObject());
+                ProtosObjectValue second =
+                        new ProtosObjectValue(ProtosObjectValue.rootObject());
+
+                activation.createCurrentLocalSlotForRuntime("value", first);
+                activation.createCurrentLocalSlotForRuntime(
+                        "guestNull", ProtosNullValue.INSTANCE);
+
+                assertNull(activation.materializedContextOrNullForRuntime());
+                assertSame(first, authority.readBinding("value").orElseThrow());
+                assertSame(first,
+                        activation.readCurrentLocalSlotForRuntime("value").orElseThrow());
+                assertSame(first, captured.readLocalSlotForRuntime("value").orElseThrow());
+                assertTrue(activation.currentContextHasLocalSlotForRuntime("guestNull"));
+                assertSame(ProtosNullValue.INSTANCE,
+                        authority.readBinding("guestNull").orElseThrow());
+
+                IllegalStateException duplicate = assertThrows(
+                        IllegalStateException.class,
+                        () -> activation.createCurrentLocalSlotForRuntime("value", second));
+                assertEquals("local slot already exists: value", duplicate.getMessage());
+                assertSame(first, authority.readBinding("value").orElseThrow());
+                assertNull(activation.materializedContextOrNullForRuntime());
+
+                activation.assignCurrentLocalSlotForRuntime("value", second);
+                assertSame(second, authority.readBinding("value").orElseThrow());
+                assertNull(activation.materializedContextOrNullForRuntime());
+
+                ProtosExecutionContextValue observed = assertInstanceOf(
+                        ProtosExecutionContextValue.class, activation.context());
+
+                assertSame(authority, observed.lexicalBindingAuthorityForRuntime());
+                assertSame(observed, captured.context());
+                assertSame(observed, activation.context());
+                assertSame(second, observed.readLocalSlot("value").orElseThrow());
+
+                observed.close();
+
+                IllegalStateException closed = assertThrows(
+                        IllegalStateException.class,
+                        () -> activation.createCurrentLocalSlotForRuntime("late", first));
+                assertEquals("object is closed", closed.getMessage());
+
+                activation.assignCurrentLocalSlotForRuntime("value", first);
+                assertSame(first, authority.readBinding("value").orElseThrow());
+
+                observed.freeze();
+
+                IllegalStateException frozen = assertThrows(
+                        IllegalStateException.class,
+                        () -> activation.createCurrentLocalSlotForRuntime("late", second));
+                assertEquals("object is frozen", frozen.getMessage());
+
+                assertThrows(IllegalStateException.class,
+                        () -> activation.assignCurrentLocalSlotForRuntime("value", second));
+
+                assertFalse(authority.containsBinding("late"));
+                assertSame(first, authority.readBinding("value").orElseThrow());
+                assertSame(authority, observed.lexicalBindingAuthorityForRuntime());
             } finally {
                 context.leave();
             }

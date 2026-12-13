@@ -322,7 +322,7 @@ final class ProtosI115UnaryPICConvergenceTest {
     void unaryCallEvaluatesArgumentBeforeSourceFunctionDispatch() throws Exception {
         withCore(module -> {
             int[] armed = new int[1];
-            module.context().createLocalSlot("armProbe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("armProbe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         armed[0]++;
                         return com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE;
@@ -432,7 +432,7 @@ final class ProtosI115UnaryPICConvergenceTest {
     void warmedUnarySiteFollowsEveryCallSelectionTransition() throws Exception {
         withCore(module -> {
             int[] armed = new int[1];
-            module.context().createLocalSlot("armProbe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("armProbe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         armed[0]++;
                         return ProtosNullValue.INSTANCE;
@@ -549,7 +549,7 @@ final class ProtosI115UnaryPICConvergenceTest {
     void saturatedShapeCallSiteKeepsSelectionAndSingleArgumentEvaluation() throws Exception {
         withCore(module -> {
             int[] armed = new int[1];
-            module.context().createLocalSlot("armProbe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("armProbe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         armed[0]++;
                         return ProtosNullValue.INSTANCE;
@@ -725,7 +725,7 @@ final class ProtosI115UnaryPICConvergenceTest {
     void argumentEvaluationReplacingLocalCallValueIsSelected() throws Exception {
         withCore(module -> {
             int[] armed = new int[1];
-            module.context().createLocalSlot("armProbe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("armProbe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         armed[0]++;
                         return ProtosNullValue.INSTANCE;
@@ -767,7 +767,7 @@ final class ProtosI115UnaryPICConvergenceTest {
     void otherAritiesFollowLocalCallChangesAndEvaluateArgumentsOnce() throws Exception {
         withCore(module -> {
             int[] armed = new int[1];
-            module.context().createLocalSlot("armProbe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("armProbe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         armed[0]++;
                         return ProtosNullValue.INSTANCE;
@@ -1153,9 +1153,9 @@ final class ProtosI115UnaryPICConvergenceTest {
             ProtosPrelude prelude = module.prelude().orElseThrow();
             List<ProtosTask> observed = new java.util.ArrayList<>();
             var currentWait = new java.util.concurrent.atomic.AtomicReference<ProtosFutureValue>();
-            module.context().createLocalSlot("currentWait", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("currentWait", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> currentWait.get()));
-            module.context().createLocalSlot("observe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("observe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         observed.add(activation.taskForRuntime());
                         return ProtosNullValue.INSTANCE;
@@ -1244,7 +1244,7 @@ final class ProtosI115UnaryPICConvergenceTest {
     void oneSiteCrossesIdentitySharedMegamorphicTaskAndSelectionTransitions() throws Exception {
         withCore(module -> {
             int[] armed = new int[1];
-            module.context().createLocalSlot("armProbe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("armProbe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         armed[0]++;
                         return ProtosNullValue.INSTANCE;
@@ -1369,12 +1369,12 @@ final class ProtosI115UnaryPICConvergenceTest {
                 contexts[index].run(() -> {
                     ProtosActivation module = contexts[index].module();
                     module.context().createLocalSlot("captured", 100L * (index + 1));
-                    module.context().createLocalSlot("armProbe", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    module.context().createLocalSlot("armProbe", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         assertSame(expectedTask[index], activation.task().orElse(null));
                         arguments[index]++;
                         return ProtosNullValue.INSTANCE;
                     }));
-                    module.context().createLocalSlot("targetProbe", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    module.context().createLocalSlot("targetProbe", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         Boolean seen = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frame -> {
                             if (frame.getCallTarget() == targets[index].executionPlan().orElseThrow()
                                     .bytecodeActivationTargetForComposition()) {
@@ -1390,7 +1390,7 @@ final class ProtosI115UnaryPICConvergenceTest {
                         assertEquals(Boolean.TRUE, seen, "the actual current source invocation is observed");
                         return ProtosNullValue.INSTANCE;
                     }));
-                    module.context().createLocalSlot("homeProbe", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    module.context().createLocalSlot("homeProbe", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         var home = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frame -> {
                             if (((RootCallTarget) frame.getCallTarget()).getRootNode() instanceof ProtosBytecodeRootNode root
                                     && root.isSemanticActivationRoot()) {
@@ -1410,7 +1410,7 @@ final class ProtosI115UnaryPICConvergenceTest {
                     var prototype = new com.guillermomolina.protos.runtime.ProtosObjectValue(
                             com.guillermomolina.protos.runtime.ProtosObjectValue.rootObject());
                     var subject = new com.guillermomolina.protos.runtime.ProtosObjectValue(prototype);
-                    prototype.createLocalSlot("==", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    prototype.createLocalSlot("==", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         assertSame(subject, activation.receiver());
                         assertSame(prototype, activation.methodHome().orElseThrow());
                         assertEquals(List.of(7L), supplied);

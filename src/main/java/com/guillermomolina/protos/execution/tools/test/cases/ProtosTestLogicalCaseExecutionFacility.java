@@ -210,6 +210,7 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
                 .createLocalSlot(
                         slotName,
                         ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
+                                ProtosBuiltinDeclaration.TEST_LOGICAL_CASE_EXECUTION_FACILITY_INSTALL,
                                 (caller, arguments) ->
                                         facility.execute(
                                                 caller,
@@ -243,7 +244,7 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
 
     /** The ordinary logical Case execution closure of this facility. */
     public ProtosClosureValue closure() {
-        return ProtosExactExecutionFacility.exactExecutionBootstrapClosure(this::execute);
+        return ProtosExactExecutionFacility.exactExecutionBootstrapClosure(ProtosBuiltinDeclaration.TEST_LOGICAL_CASE_EXECUTION_FACILITY_CLOSURE, this::execute);
     }
 
     private Object execute(

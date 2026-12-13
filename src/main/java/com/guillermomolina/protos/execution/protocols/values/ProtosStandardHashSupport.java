@@ -27,7 +27,10 @@ import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.oracle.truffle.api.strings.TruffleString;
-import java.util.List;
+import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.GenerateUncached;
+import com.oracle.truffle.api.dsl.Specialization;
 
 /**
  * The standard {@code hash} behaviors of root Object, Number and String.
@@ -40,6 +43,32 @@ import java.util.List;
  * admitted and keeps its ordinary invocation.
  */
 public final class ProtosStandardHashSupport {
+    /* The same hash kernel serves adopted calls and the internal uncached consumer. */
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class StringHashNode extends ProtosBuiltinKernelNode {
+        @Override
+        final Object execute(ProtosNativeClosureBody body, ProtosActivation activation) {
+            return executeWithCount(activation, activation.suppliedArgumentCountForRuntime());
+        }
+
+        final Object executeWithCount(ProtosActivation activation, int suppliedCount) {
+            if (suppliedCount != 0 || !(activation.receiver() instanceof ProtosStringValue string)) {
+                throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+            }
+            return executeHash(string);
+        }
+
+        abstract long executeHash(ProtosStringValue string);
+
+        @Specialization
+        static long doString(
+                ProtosStringValue string,
+                @Cached TruffleString.HashCodeNode hash) {
+            return stringHash(string, hash);
+        }
+    }
+
     static final String SELECTOR = "hash";
 
     private static final ProtosNativeClosureBody OBJECT_HASH_BODY =
@@ -62,28 +91,29 @@ public final class ProtosStandardHashSupport {
             };
 
     private static final ProtosNativeClosureBody STRING_HASH_BODY =
-            (activation, supplied) -> executeStringHash(activation, supplied, TruffleString.HashCodeNode.getUncached());
+            (activation, supplied) -> ProtosStandardHashSupportFactory.StringHashNodeFactory.getInstance()
+                    .getUncachedInstance().executeWithCount(activation, supplied.size());
 
     private ProtosStandardHashSupport() {}
 
     public static void installObjectHash() {
         ProtosObjectValue root = ProtosObjectValue.rootObject();
         if (!root.hasLocalSlot(SELECTOR)) {
-            root.createLocalSlot(SELECTOR, ProtosClosureValue.nativeClosure(OBJECT_HASH_BODY));
+            root.createLocalSlot(SELECTOR, ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_HASH_SUPPORT_INSTALL_OBJECT_HASH, OBJECT_HASH_BODY));
         }
     }
 
     public static void installNumberHash(ProtosObjectValue numberPrototype) {
         if (!numberPrototype.hasLocalSlot(SELECTOR)) {
             numberPrototype.createLocalSlot(
-                    SELECTOR, ProtosClosureValue.nativeClosure(NUMBER_HASH_BODY));
+                    SELECTOR, ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_HASH_SUPPORT_INSTALL_NUMBER_HASH, NUMBER_HASH_BODY));
         }
     }
 
     public static void installStringHash(ProtosObjectValue stringPrototype) {
         if (!stringPrototype.hasLocalSlot(SELECTOR)) {
             stringPrototype.createLocalSlot(
-                    SELECTOR, ProtosClosureValue.nativeClosure(STRING_HASH_BODY));
+                    SELECTOR, ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_HASH_SUPPORT_INSTALL_STRING_HASH, STRING_HASH_BODY));
         }
     }
 
@@ -94,26 +124,12 @@ public final class ProtosStandardHashSupport {
 
     /** The standard String hash. */
     static Object stringHash(ProtosStringValue string) {
-        return stringHash(string, TruffleString.HashCodeNode.getUncached());
+        return ProtosStandardHashSupportFactory.StringHashNodeFactory.getInstance()
+                .getUncachedInstance().executeHash(string);
     }
 
     static long stringHash(ProtosStringValue string, TruffleString.HashCodeNode hash) {
         return hash.execute(string.textForRuntime(), ProtosStringValue.UTF_32);
-    }
-
-    static boolean isStringHashBody(ProtosNativeClosureBody body) {
-        return body == STRING_HASH_BODY;
-    }
-
-    static Object executeStringHash(ProtosActivation activation, List<?> supplied, TruffleString.HashCodeNode hash) {
-        return executeStringHash(activation, supplied.size(), hash);
-    }
-
-    static Object executeStringHash(ProtosActivation activation, int suppliedCount, TruffleString.HashCodeNode hash) {
-        if (suppliedCount != 0 || !(activation.receiver() instanceof ProtosStringValue string)) {
-            throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
-        }
-        return stringHash(string, hash);
     }
 
     /**

@@ -20,10 +20,20 @@ package com.guillermomolina.protos.runtime;
 public final class ProtosIdentity {
     private ProtosIdentity() {}
     public static boolean identical(Object left,Object right) {
+        return identicalWithoutRichNumeric(left, right)
+                || ProtosNumericValueSupport.sameRichNumericIdentity(left, right);
+    }
+
+    /**
+     * Identity without the rich-family value comparison; reference identity still applies.
+     * The full entry combines this with that comparison. Specialized callers may use this
+     * result alone only after excluding a pair of rich numeric values, so their compiled
+     * path does not retain an unobserved family implementation call.
+     */
+    public static boolean identicalWithoutRichNumeric(Object left,Object right) {
         if(left==right)return true;
         if(left instanceof Boolean a && right instanceof Boolean b)return a.booleanValue()==b.booleanValue();
         if(ProtosNumericValueSupport.sameCurrentFamilyIdentity(left,right))return true;
-        if(ProtosNumericValueSupport.sameRichNumericIdentity(left,right))return true;
         if(left instanceof ProtosStringValue a && right instanceof ProtosStringValue b)return a.textForRuntime().equalsUncached(b.textForRuntime(), ProtosStringValue.UTF_32);
         if(left instanceof ProtosActorRefValue a && right instanceof ProtosActorRefValue b)return a.denotesSameIncarnation(b);
         if(left instanceof ProtosGroupRefValue a && right instanceof ProtosGroupRefValue b)return a.denotesSameReference(b);

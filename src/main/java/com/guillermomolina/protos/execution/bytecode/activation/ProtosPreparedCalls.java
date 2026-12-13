@@ -229,16 +229,24 @@ final class ProtosPreparedCalls {
         private final Object[] supplied;
         private final ProtosActivation activation;
         private final StructuredCallCapabilities structured;
+        private final ProtosBuiltinDeclaration declaration;
 
         private StructuredNativeInvocation(
                 ProtosNativeClosureBody nativeBody,
                 Object[] supplied,
                 ProtosActivation activation,
-                StructuredCallCapabilities structured) {
+                StructuredCallCapabilities structured,
+                ProtosBuiltinDeclaration declaration) {
             this.nativeBody = java.util.Objects.requireNonNull(nativeBody, "nativeBody");
             this.supplied = java.util.Objects.requireNonNull(supplied, "supplied");
             this.activation = java.util.Objects.requireNonNull(activation, "activation");
             this.structured = structured;
+            this.declaration = java.util.Objects.requireNonNull(
+                    declaration, "declaration");
+        }
+
+        ProtosBuiltinDeclaration declaration() {
+            return declaration;
         }
 
         /**
@@ -256,14 +264,17 @@ final class ProtosPreparedCalls {
                 ProtosActivation activation) {
             ProtosNativeClosureBody nativeBody = closure.nativeBody().orElseThrow();
             StructuredCallCapabilities structured = capabilitiesOf(closure);
-            if (!requiresStructuredDispatch(nativeBody, structured)) {
+            ProtosBuiltinDeclaration declaration =
+                    structuredDeclarationOrNull(nativeBody, structured);
+            if (declaration == null) {
                 return null;
             }
             return new StructuredNativeInvocation(
                     nativeBody,
                     activation.suppliedArgumentArrayForRuntime(),
                     activation,
-                    structured);
+                    structured,
+                    declaration);
         }
 
         /**
@@ -276,10 +287,13 @@ final class ProtosPreparedCalls {
                 ProtosActivation activation) {
             ProtosNativeClosureBody nativeBody = closure.nativeBody().orElseThrow();
             StructuredCallCapabilities structured = capabilitiesOf(closure);
-            if (!requiresStructuredDispatch(nativeBody, structured)) {
+            ProtosBuiltinDeclaration declaration =
+                    structuredDeclarationOrNull(nativeBody, structured);
+            if (declaration == null) {
                 return null;
             }
-            return new StructuredNativeInvocation(nativeBody, supplied, activation, structured);
+            return new StructuredNativeInvocation(
+                    nativeBody, supplied, activation, structured, declaration);
         }
 
         private static StructuredCallCapabilities capabilitiesOf(ProtosClosureValue closure) {
@@ -420,37 +434,93 @@ final class ProtosPreparedCalls {
             return ProtosForeignProjectedOperations.isEachImplementation(nativeBody);
         }
 
-        boolean requiresStructuredDispatch() {
-            return requiresStructuredDispatch(nativeBody, structured);
-        }
-
-        private static boolean requiresStructuredDispatch(
-                ProtosNativeClosureBody nativeBody, StructuredCallCapabilities structured) {
-            if (structured != null
-                    && (structured.objectCall
-                            || structured.importRuntime != null
-                            || structured.ensure
-                            || structured.errorHandler
-                            || structured.booleanKind != null
-                            || structured.loop != null
-                            || structured.arrayEach
-                            || structured.bytesEach
-                            || structured.stringEach
-                            || structured.vectorEach
-                            || structured.matrixEach
-                            || structured.environmentEach
-                            || structured.identityMapEach
-                            || structured.mapEach
-                            || structured.mapReadLookup != null
-                            || structured.mapAtPut
-                            || structured.mapRemove)) {
-                return true;
+        private static ProtosBuiltinDeclaration structuredDeclarationOrNull(
+                ProtosNativeClosureBody nativeBody,
+                StructuredCallCapabilities structured) {
+            if (structured != null) {
+                if (structured.objectCall) {
+                    return ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CALL;
+                }
+                if (structured.importRuntime != null) {
+                    return ProtosBuiltinDeclaration.IMPORT_BRIDGE_EXECUTE;
+                }
+                if (structured.ensure) {
+                    return ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_ENSURE;
+                }
+                if (structured.errorHandler) {
+                    return ProtosBuiltinDeclaration.STANDARD_ERROR_PROTOCOL_HANDLE;
+                }
+                if (structured.arrayEach) {
+                    return ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH;
+                }
+                if (structured.bytesEach) {
+                    return ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_STANDARD_EACH;
+                }
+                if (structured.stringEach) {
+                    return ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_EACH;
+                }
+                if (structured.vectorEach) {
+                    return ProtosBuiltinDeclaration.VECTOR_EACH;
+                }
+                if (structured.matrixEach) {
+                    return ProtosBuiltinDeclaration.MATRIX_EACH;
+                }
+                if (structured.environmentEach) {
+                    return ProtosBuiltinDeclaration.STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH;
+                }
+                if (structured.identityMapEach) {
+                    return ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH;
+                }
+                if (structured.mapEach) {
+                    return ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_EACH;
+                }
+                if (structured.mapAtPut) {
+                    return ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT_PUT;
+                }
+                if (structured.mapRemove) {
+                    return ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_REMOVE;
+                }
+                if (structured.booleanKind != null) {
+                    return switch (structured.booleanKind) {
+                        case AND -> ProtosBuiltinDeclaration.BOOLEAN_AND;
+                        case OR -> ProtosBuiltinDeclaration.BOOLEAN_OR;
+                        case IF_TRUE -> ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE;
+                        case IF_FALSE -> ProtosBuiltinDeclaration.BOOLEAN_IF_FALSE;
+                        case IF_TRUE_IF_FALSE -> ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE_IF_FALSE;
+                    };
+                }
+                if (structured.loop != null) {
+                    return switch (structured.loop) {
+                        case WHILE_TRUE -> ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_TRUE;
+                        case WHILE_FALSE -> ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_FALSE;
+                        case UNTIL_TRUE -> ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_TRUE;
+                        case UNTIL_FALSE -> ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_FALSE;
+                    };
+                }
+                if (structured.mapReadLookup != null) {
+                    return switch (structured.mapReadLookup) {
+                        case AT -> ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT;
+                        case CONTAINS_KEY -> ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_CONTAINS_KEY;
+                        case AT_IF_ABSENT -> ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT;
+                    };
+                }
             }
-            return ProtosStandardObjectProtocol.isStandardCaseOfImplementation(nativeBody)
-                    || ProtosStandardMapProtocol.isStandardMatchImplementation(nativeBody)
-                    || ProtosStandardArrayProtocol.isStandardMatchImplementation(nativeBody)
-                    || ProtosStandardIdentityMapProtocol.isStandardAtIfAbsentImplementation(nativeBody)
-                    || ProtosForeignProjectedOperations.isEachImplementation(nativeBody);
+            if (ProtosStandardObjectProtocol.isStandardCaseOfImplementation(nativeBody)) {
+                return ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CASE_OF;
+            }
+            if (ProtosStandardMapProtocol.isStandardMatchImplementation(nativeBody)) {
+                return ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_MATCH;
+            }
+            if (ProtosStandardArrayProtocol.isStandardMatchImplementation(nativeBody)) {
+                return ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_MATCH;
+            }
+            if (ProtosStandardIdentityMapProtocol.isStandardAtIfAbsentImplementation(nativeBody)) {
+                return ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT;
+            }
+            if (ProtosForeignProjectedOperations.isEachImplementation(nativeBody)) {
+                return ProtosBuiltinDeclaration.FOREIGN_PROJECTED_OPERATIONS_EACH;
+            }
+            return null;
         }
 
         PreparedMapMatchCall prepareStructuredMapMatch() {

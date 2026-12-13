@@ -86,7 +86,7 @@ final class ProtosI115ARuntimeAdmissionTest {
             }
 
             java.util.concurrent.atomic.AtomicInteger probes = new java.util.concurrent.atomic.AtomicInteger();
-            module.context().createLocalSlot("probeHome", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("probeHome", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         ProtosReturnHome home = ((ProtosClosureValue) supplied.get(0))
                                 .returnHome().orElseThrow();
@@ -296,7 +296,7 @@ final class ProtosI115ARuntimeAdmissionTest {
             var task = module.executionDomain().createTask(null, current -> {});
             java.util.concurrent.atomic.AtomicInteger probes =
                     new java.util.concurrent.atomic.AtomicInteger();
-            module.context().createLocalSlot("probeOwnedHome", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("probeOwnedHome", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         ProtosReturnHome home = ((ProtosClosureValue) supplied.get(0))
                                 .capturedReturnHomeOrNullForRuntime();
@@ -565,7 +565,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                 ProtosReturnHome[] observed = new ProtosReturnHome[1];
                 Object[] observedOwner = new Object[1];
                 Object invokingTask = taskOwned ? task : module.taskForRuntime();
-                module.context().createLocalSlot("probeMethodHome", ProtosClosureValue.nativeClosure(
+                module.context().createLocalSlot("probeMethodHome", ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             ProtosReturnHome home = ((ProtosClosureValue) supplied.get(0))
                                     .capturedReturnHomeOrNullForRuntime();

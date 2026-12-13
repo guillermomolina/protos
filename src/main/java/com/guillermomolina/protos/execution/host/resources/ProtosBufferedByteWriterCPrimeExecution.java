@@ -156,13 +156,19 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
             }
 
             writer.installFlushLowerForCPrimeRuntime(operation, lower);
-            return ProtosStandardFutureProtocol.awaitFutureForIoOperationContinuationForRuntime(
+            Object wait = ProtosStandardFutureProtocol.awaitFutureForIoOperationContinuationForRuntime(
                     lower,
                     operation,
-                    () -> {
-                        writer.clearFlushLowerForCPrimeRuntime(operation, lower);
-                        return LowerOutcome.fromFuture(lower);
-                    });
+                    () -> projectFlushLower(lower));
+            if (wait instanceof ProtosFutureValue terminal) {
+                return projectFlushLower(terminal);
+            }
+            return wait;
+        }
+
+        private LowerOutcome projectFlushLower(ProtosFutureValue lower) {
+            writer.clearFlushLowerForCPrimeRuntime(operation, lower);
+            return LowerOutcome.fromFuture(lower);
         }
 
         /**

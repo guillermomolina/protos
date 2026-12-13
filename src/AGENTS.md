@@ -261,6 +261,22 @@ instance or Engine must not be entered directly; resolve the executable through
 the destination language. Context, Process, Actor, lexical, module and capability
 state remain isolated.
 
+Declared native builtins follow the same executable ownership rule.
+Each builtin implementation has an inert static declaration identifying
+its Language-owned root. Compatible Contexts share that root and its
+CallTarget, not the native body instances or installation state.
+
+Builtin dispatch uses effective root identity for direct-call caches and
+indexed Language-owned root access for megamorphic calls. Concrete
+builtin kernels are created through NodeFactory and adopted by their
+owning roots. Root cloning preserves the executable declaration but
+creates independent adaptive nodes.
+
+Externally supplied native callbacks use dedicated wrapper declarations
+and retain their actual callable bodies as invocation-owned state.
+Globally published Closures must not retain Engine-owned executable
+roots or CallTargets.
+
 `ProtosSourceCompiler` itself is not globally forbidden: compiler/frontend,
 backend, compile-only, architecture, or other explicitly bounded implementation
 tests may legitimately exercise it. New direct Java guest-entry paths must not be

@@ -306,10 +306,14 @@ public final class ProtosIoReleaseCPrimeExecution {
             if (!(invocation.result instanceof ProtosFutureValue lower)) {
                 return LowerOutcome.invalid();
             }
-            return ProtosStandardFutureProtocol.awaitFutureForIoReleaseContinuationForRuntime(
+            Object wait = ProtosStandardFutureProtocol.awaitFutureForIoReleaseContinuationForRuntime(
                     lower,
                     release,
                     () -> LowerOutcome.fromFuture(lower));
+            if (wait instanceof ProtosFutureValue terminal) {
+                return LowerOutcome.fromFuture(terminal);
+            }
+            return wait;
         }
 
         void applyOutcome(LowerOutcome outcome) {

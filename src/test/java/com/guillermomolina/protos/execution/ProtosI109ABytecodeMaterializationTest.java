@@ -44,7 +44,8 @@ final class ProtosI109ABytecodeMaterializationTest {
         "Map"
     };
 
-    private static List<String> materializedInstructions() {
+    private static List<String> materializedInstructions(
+            ProtosBuiltinDeclaration declaration) {
         var roots = ProtosBytecodeRootNodeGen.create(
                 null,
                 BytecodeConfig.DEFAULT,
@@ -68,6 +69,7 @@ final class ProtosI109ABytecodeMaterializationTest {
                     ProtosStructuredDispatchLowerer
                             .emitStructuredInvocationForRuntime(
                                     builder,
+                                    declaration,
                                     result,
                                     preparedCall,
                                     childResult,
@@ -83,10 +85,29 @@ final class ProtosI109ABytecodeMaterializationTest {
 
         roots.ensureComplete();
 
-        return roots.getNode(0)
+        var instructions = roots.getNode(0)
                 .getBytecodeNode()
-                .getInstructionsAsList()
-                .stream()
+                .getInstructionsAsList();
+
+        for (Instruction instruction : instructions) {
+            String name = instruction.getName();
+
+            if (matchesOperation(name, "IsStructuredLocalEach")
+                    || matchesOperation(name, "PrepareStructuredLocalEach")) {
+                var constants = instruction.getArguments().stream()
+                        .filter(argument ->
+                                argument.getKind() == Instruction.Argument.Kind.CONSTANT)
+                        .map(Instruction.Argument::asConstant)
+                        .filter(ProtosBuiltinDeclaration.class::isInstance)
+                        .toList();
+
+                assertEquals(List.of(declaration), constants,
+                        "The physical bytecode must select exactly its own declaration: "
+                                + instruction);
+            }
+        }
+
+        return instructions.stream()
                 .map(Instruction::getName)
                 .toList();
     }
@@ -104,13 +125,6 @@ final class ProtosI109ABytecodeMaterializationTest {
                         java.util.regex.Pattern.CASE_INSENSITIVE)
                 .matcher(instructionName)
                 .find();
-    }
-
-    private static List<String> localEachBranch(List<String> instructions) {
-        int start = position(instructions, "IsStructuredLocalEach");
-        int end = position(instructions, "IsStructuredForeignEach");
-        assertTrue(start >= 0 && end > start, instructions::toString);
-        return instructions.subList(start, end);
     }
 
     private static long countOperation(
@@ -145,70 +159,48 @@ final class ProtosI109ABytecodeMaterializationTest {
                 .toString();
     }
 
-    @Test
-    void exactlyOnePhysicalSequenceForFiveLocalEachFamilies() {
-        List<String> instructions = materializedInstructions();
-
-        assertFalse(instructions.isEmpty());
-        List<String> branch = localEachBranch(instructions);
-
-        for (String operation : LOCAL_EACH_OPERATIONS) {
-            assertEquals(
-                    1,
-                    countOperation(branch, operation),
-                    "Unexpected materialized count: " + operation
-                            + " in " + relevantInstructions(instructions));
-        }
+    private static String expectedAdmission(ProtosBuiltinDeclaration declaration) {
+        return switch (declaration) {
+            case STANDARD_MAP_PROTOCOL_STANDARD_MATCH -> "IsStructuredMapMatch";
+            case STANDARD_OBJECT_PROTOCOL_STANDARD_CASE_OF -> "IsStructuredCaseOf";
+            case STANDARD_ARRAY_PROTOCOL_STANDARD_MATCH,
+                    STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_TRUE,
+                    STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_FALSE,
+                    STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_TRUE,
+                    STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_FALSE -> "IsStructuredChildOutcomeSequence";
+            case STANDARD_OBJECT_PROTOCOL_STANDARD_CALL -> "IsStructuredObjectCall";
+            case IMPORT_BRIDGE_EXECUTE -> "IsStructuredImportCall";
+            case STANDARD_OBJECT_PROTOCOL_STANDARD_ENSURE -> "IsStructuredEnsure";
+            case STANDARD_ERROR_PROTOCOL_HANDLE -> "IsStructuredErrorHandler";
+            case BOOLEAN_AND,
+                    BOOLEAN_OR,
+                    BOOLEAN_IF_TRUE,
+                    BOOLEAN_IF_FALSE,
+                    BOOLEAN_IF_TRUE_IF_FALSE -> "IsStructuredBoolean";
+            case STANDARD_ARRAY_PROTOCOL_STANDARD_EACH,
+                    STANDARD_BYTES_PROTOCOL_STANDARD_EACH,
+                    STANDARD_STRING_PROTOCOL_STANDARD_EACH,
+                    VECTOR_EACH,
+                    MATRIX_EACH,
+                    STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH,
+                    STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH,
+                    STANDARD_MAP_PROTOCOL_STANDARD_EACH -> "IsStructuredLocalEach";
+            case FOREIGN_PROJECTED_OPERATIONS_EACH -> "IsStructuredForeignEach";
+            case STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT -> "IsStructuredIdentityMapAtIfAbsent";
+            case STANDARD_MAP_PROTOCOL_STANDARD_AT,
+                    STANDARD_MAP_PROTOCOL_STANDARD_CONTAINS_KEY,
+                    STANDARD_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT -> "IsStructuredMapReadLookup";
+            case STANDARD_MAP_PROTOCOL_STANDARD_AT_PUT -> "IsStructuredMapAtPut";
+            case STANDARD_MAP_PROTOCOL_STANDARD_REMOVE -> "IsStructuredMapRemove";
+            default -> throw new AssertionError(declaration);
+        };
     }
 
     @Test
-    void oldPerFamilyOperationsAreNotMaterialized() {
-        List<String> instructions = materializedInstructions();
-
-        for (String family : OLD_FAMILIES) {
-            String[] oldOperations = {
-                "IsStructured" + family + "EachCall",
-                "PrepareStructured" + family + "EachCall",
-                "Structured" + family + "EachHasNext",
-                "AdvanceStructured" + family + "Each",
-                "FinishStructured" + family + "Each"
-            };
-
-            for (String operation : oldOperations) {
-                assertEquals(
-                        0,
-                        countOperation(instructions, operation),
-                        "Legacy operation remains: " + operation);
-            }
-        }
-    }
-
-    @Test
-    void unrelatedDispatchOperationsRemainMaterialized() {
-        List<String> instructions = materializedInstructions();
-
-        assertEquals(
-                1,
-                countOperation(
-                        instructions,
-                        "IsStructuredForeignEach"));
-
-        assertEquals(
-                1,
-                countOperation(
-                        instructions,
-                        "IsStructuredIdentityMapAtIfAbsent"));
-
-        assertEquals(
-                1,
-                countOperation(
-                        instructions,
-                        "IsStructuredMapReadLookup"));
-    }
-
-    @Test
-    void everyStructuredProtocolMaterializesConcreteAdmission() {
-        List<String> instructions = materializedInstructions();
+    void eachDeclarationMaterializesOnlyItsOwnStructuredRegion() {
+        var declarations = ProtosTaskCPrimeEntryExecution.structuredDeclarations();
+        assertEquals(31, declarations.size());
+        assertEquals(31, new java.util.HashSet<>(declarations).size());
         String[] admissions = {
             "IsStructuredMapMatch",
             "IsStructuredCaseOf",
@@ -226,36 +218,55 @@ final class ProtosI109ABytecodeMaterializationTest {
             "IsStructuredMapRemove"
         };
 
-        for (String admission : admissions) {
-            assertTrue(countOperation(instructions, admission) >= 1,
-                    "Missing concrete admission: " + admission);
+        for (ProtosBuiltinDeclaration declaration : declarations) {
+            List<String> instructions = materializedInstructions(declaration);
+            assertFalse(instructions.isEmpty());
+
+            String expected = expectedAdmission(declaration);
+            for (String admission : admissions) {
+                assertEquals(
+                        expected.equals(admission) ? 1L : 0L,
+                        countOperation(instructions, admission),
+                        declaration + ": " + admission);
+            }
+
+            assertEquals(0, countOperation(instructions, "IsStructuredCall"));
+            assertEquals(0, countOperation(instructions, "PrepareStructuredCall"));
+
+            for (String family : OLD_FAMILIES) {
+                for (String operation : List.of(
+                        "IsStructured" + family + "EachCall",
+                        "PrepareStructured" + family + "EachCall",
+                        "Structured" + family + "EachHasNext",
+                        "AdvanceStructured" + family + "Each",
+                        "FinishStructured" + family + "Each")) {
+                    assertEquals(0, countOperation(instructions, operation),
+                            declaration + ": legacy operation " + operation);
+                }
+            }
+
+            if (expected.equals("IsStructuredLocalEach")) {
+                for (String operation : LOCAL_EACH_OPERATIONS) {
+                    assertEquals(1, countOperation(instructions, operation),
+                            declaration + ": " + operation);
+                }
+
+                String[] sequence = {
+                    "PrepareStructuredLocalEach",
+                    "StructuredHasNext",
+                    "StructuredPrepareChildCall",
+                    "StructuredAdvance",
+                    "StructuredFinish"
+                };
+
+                int previous = -1;
+                for (String operation : sequence) {
+                    int current = position(instructions, operation);
+                    assertTrue(current > previous,
+                            declaration + ": missing or reordered " + operation);
+                    previous = current;
+                }
+            }
         }
-        assertEquals(0, countOperation(instructions, "IsStructuredCall"));
-        assertEquals(0, countOperation(instructions, "PrepareStructuredCall"));
-    }
-
-    @Test
-    void sharedIterationOperationsRetainExecutionOrder() {
-        List<String> instructions = localEachBranch(materializedInstructions());
-
-        int preparation = position(instructions,
-                "PrepareStructuredLocalEach");
-        int condition = position(instructions,
-                "StructuredHasNext");
-        int callback = position(instructions,
-                "StructuredPrepareChildCall");
-        int advance = position(instructions,
-                "StructuredAdvance");
-        int finish = position(instructions,
-                "StructuredFinish");
-
-        assertTrue(
-                preparation >= 0,
-                () -> "Preparation missing in "
-                        + relevantInstructions(instructions));
-        assertTrue(condition > preparation, "Condition order");
-        assertTrue(callback > condition, "Callback preparation order");
-        assertTrue(advance > callback, "Advance order");
-        assertTrue(finish > advance, "Finish order");
     }
 }

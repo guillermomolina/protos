@@ -18,6 +18,7 @@ package com.guillermomolina.protos.runtime;
 
 import com.guillermomolina.protos.runtime.numeric.ProtosNumericHashKey;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -285,6 +286,7 @@ public final class ProtosMapValue extends ProtosObjectValue {
         order[orderUsed++] = entry;
     }
 
+    @TruffleBoundary
     private void compactOrder() {
         int written = 0;
         for (int index = 0; index < orderUsed; index++) {
@@ -312,20 +314,41 @@ public final class ProtosMapValue extends ProtosObjectValue {
         int hashCode = hash.hashCode();
         int mask = table.length - 1;
         int index = hashCode & mask;
+        int compact = table[index];
+        if (compact == EMPTY_INDEX) {
+            return null;
+        }
+        if (compact != DUMMY_INDEX) {
+            Candidates candidates = buckets[compact - 1];
+            if (candidates.hashCode == hashCode && candidates.hash.equals(hash)) {
+                return candidates;
+            }
+        }
+        return lookupCollision(this, table, hash, hashCode, mask, index);
+    }
+
+    @InliningCutoff
+    private static Candidates lookupCollision(
+            ProtosMapValue map,
+            int[] table,
+            ProtosNumericHashKey hash,
+            int hashCode,
+            int mask,
+            int index) {
         long perturb = hashCode & 0xffffffffL;
         while (true) {
+            perturb >>>= PERTURB_SHIFT;
+            index = nextIndex(index, perturb, mask);
             int compact = table[index];
             if (compact == EMPTY_INDEX) {
                 return null;
             }
             if (compact != DUMMY_INDEX) {
-                Candidates candidates = buckets[compact - 1];
+                Candidates candidates = map.buckets[compact - 1];
                 if (candidates.hashCode == hashCode && candidates.hash.equals(hash)) {
                     return candidates;
                 }
             }
-            perturb >>>= PERTURB_SHIFT;
-            index = nextIndex(index, perturb, mask);
         }
     }
 
@@ -346,12 +369,22 @@ public final class ProtosMapValue extends ProtosObjectValue {
     private void placeIndex(int[] table, Candidates candidates) {
         int mask = table.length - 1;
         int index = candidates.hashCode & mask;
-        long perturb = candidates.hashCode & 0xffffffffL;
-        while (table[index] != EMPTY_INDEX) {
-            perturb >>>= PERTURB_SHIFT;
-            index = nextIndex(index, perturb, mask);
+        if (table[index] != EMPTY_INDEX) {
+            index = findCollisionInsertionIndex(
+                    table, candidates.hashCode, mask, index);
         }
         table[index] = candidates.bucketIndex + 1;
+    }
+
+    @InliningCutoff
+    private static int findCollisionInsertionIndex(
+            int[] table, int hashCode, int mask, int index) {
+        long perturb = hashCode & 0xffffffffL;
+        do {
+            perturb >>>= PERTURB_SHIFT;
+            index = nextIndex(index, perturb, mask);
+        } while (table[index] != EMPTY_INDEX);
+        return index;
     }
 
     private void removeBucket(Candidates candidates) {
@@ -372,6 +405,7 @@ public final class ProtosMapValue extends ProtosObjectValue {
         candidates.bucketIndex = -1;
     }
 
+    @TruffleBoundary
     private void rehash() {
         int live = 0;
         for (int index = 0; index < bucketsUsed; index++) {

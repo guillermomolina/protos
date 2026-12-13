@@ -89,7 +89,7 @@ final class ProtosActorRequestTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "futureReply",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) ->
                                 new ProtosFutureValue(
                                         fixture.prelude.futurePrototype(),
@@ -112,7 +112,7 @@ final class ProtosActorRequestTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "boom",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> {
                             throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
                         }));
@@ -196,7 +196,7 @@ final class ProtosActorRequestTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "count",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> {
                             calls.incrementAndGet();
                             return new ProtosStringValue("reply");
@@ -254,7 +254,7 @@ final class ProtosActorRequestTest {
         assertEquals(0, target.mailboxForRuntime().size());
 
         ProtosClosureValue closure =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> ProtosNullValue.INSTANCE);
         ProtosSignalException nonTransferable =
                 assertThrows(
@@ -276,7 +276,7 @@ final class ProtosActorRequestTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "echo",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) ->
                                 arguments.isEmpty()
                                         ? ProtosNullValue.INSTANCE

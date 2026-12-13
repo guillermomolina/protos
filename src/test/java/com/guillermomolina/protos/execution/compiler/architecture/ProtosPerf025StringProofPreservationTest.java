@@ -52,28 +52,31 @@ final class ProtosPerf025StringProofPreservationTest {
         Path main = Path.of("src/main/java/com/guillermomolina/protos");
         String root = Files.readString(main.resolve("execution/bytecode/activation/ProtosBuiltinCallRootNode.java"));
         int body = root.indexOf("private Object executeBody(");
-        int firstString = root.indexOf("if (kind == Kind.STRING_SIZE)", body);
+        int kernel = root.indexOf("return kernel.execute(body, activation);", body);
         int collectionView = root.indexOf("List<?> supplied = activation.suppliedArgumentsForRuntime()", body);
-        assertTrue(firstString > body && collectionView > firstString);
-        String kernels = root.substring(firstString, collectionView);
-        int previous = -1;
-        for (String primitive : java.util.List.of(
-                "if (kind == Kind.STRING_SIZE)",
-                "if (kind == Kind.STRING_AT)",
-                "if (kind == Kind.STRING_CONCATENATION)",
-                "if (kind == Kind.STRING_AGGREGATE)",
-                "if (kind == Kind.STRING_HASH)")) {
-            int position = kernels.indexOf(primitive);
-            assertTrue(position > previous, primitive);
-            previous = position;
+        assertTrue(kernel > body && collectionView > kernel);
+        assertTrue(root.contains("kernel = insert(initializeKernel())"));
+        assertTrue(root.contains("declaration.kernelFactoryOrNull().createNode()"));
+        assertFalse(root.contains("switch (kind)"));
+        String protocol = Files.readString(STRING_PROTOCOL);
+        String kernels = protocol.substring(protocol.indexOf("@GenerateNodeFactory"),
+                protocol.indexOf("private static final ProtosNativeClosureBody STANDARD_SIZE_BODY"));
+        for (String primitive : java.util.List.of("class SizeNode", "class AtNode",
+                "class ConcatenationNode", "class AggregateNode")) {
+            assertTrue(kernels.contains(primitive), primitive);
         }
         assertTrue(kernels.contains("activation.suppliedArgumentCountForRuntime()"));
         assertTrue(kernels.contains("activation.suppliedArgumentForRuntime(0)"));
         assertTrue(kernels.contains("activation.suppliedArgumentArrayForRuntime()"));
+        assertTrue(kernels.contains("@Cached TruffleString.CodePointLengthNode"));
+        assertTrue(kernels.contains("@Cached TruffleString.SubstringNode"));
+        assertTrue(kernels.contains("@Cached TruffleString.ConcatNode"));
+        assertTrue(kernels.contains("@Cached TruffleStringBuilder.AppendStringNode"));
+        assertTrue(kernels.contains("@Cached TruffleStringBuilder.ToStringNode"));
+        assertFalse(kernels.contains("body.execute("));
         for (String collectionCall : java.util.List.of(".size()", ".isEmpty()", ".get(", ".iterator()", ".toArray()")) {
             assertFalse(kernels.contains(collectionCall), collectionCall);
         }
-        String protocol = Files.readString(STRING_PROTOCOL);
         assertTrue(protocol.contains("int suppliedCount"));
         assertTrue(protocol.contains("Object[] supplied"));
         String value = Files.readString(main.resolve("runtime/values/ProtosStringValue.java"));
@@ -155,59 +158,35 @@ final class ProtosPerf025StringProofPreservationTest {
     void encodingBodiesUseOwnedCodecNodesOutsideTheGenericNativeBoundary() throws Exception {
         Path main = Path.of("src/main/java/com/guillermomolina/protos");
         String root = Files.readString(main.resolve("execution/bytecode/activation/ProtosBuiltinCallRootNode.java"));
-        for (String child : java.util.List.of(
-                "@Child private TruffleString.FromByteArrayNode",
-                "@Child private TruffleString.IsValidNode",
-                "@Child private TruffleString.SwitchEncodingNode",
-                "@Child private TruffleString.CopyToByteArrayNode",
-                "@Child private TruffleString.GetCodeRangeNode")) {
-            assertTrue(root.contains(child), child);
-        }
-        int constructor = root.indexOf("ProtosBuiltinCallRootNode(ProtosLanguage language");
-        String construction = root.substring(constructor, root.indexOf("public Object execute(", constructor));
-        assertTrue(constructor >= 0, "Missing kind-specialized constructor");
-        assertTrue(construction.contains("ProtosBuiltinCallRootNode(ProtosLanguage language, Kind kind)"));
-        int kindSwitch = construction.indexOf("switch (kind)");
-        int encodeNodes = construction.indexOf("case ENCODING_ENCODE -> {");
-        int decodeNodes = construction.indexOf("case ENCODING_DECODE -> {");
-        int generalNodes = construction.indexOf("case GENERAL -> {");
-        assertTrue(kindSwitch >= 0 && encodeNodes > kindSwitch && decodeNodes > encodeNodes
-                && generalNodes > decodeNodes);
-        String encodeCreation = construction.substring(encodeNodes, decodeNodes);
-        assertTrue(encodeCreation.contains("TruffleString.SwitchEncodingNode.create()"));
-        assertTrue(encodeCreation.contains("TruffleString.CopyToByteArrayNode.create()"));
-        assertTrue(encodeCreation.contains("TruffleString.GetCodeRangeNode.create()"));
-        assertFalse(encodeCreation.contains("FromByteArrayNode.create()"));
-        assertFalse(encodeCreation.contains("IsValidNode.create()"));
-        String decodeCreation = construction.substring(decodeNodes, generalNodes);
-        assertTrue(decodeCreation.contains("TruffleString.FromByteArrayNode.create()"));
-        assertTrue(decodeCreation.contains("TruffleString.IsValidNode.create()"));
-        assertTrue(decodeCreation.contains("TruffleString.SwitchEncodingNode.create()"));
-        assertFalse(decodeCreation.contains("CopyToByteArrayNode.create()"));
-        assertFalse(decodeCreation.contains("GetCodeRangeNode.create()"));
-
-        int body = root.indexOf("private Object executeBody(");
-        int actualBody = root.indexOf(
-                "ProtosNativeClosureBody body = closure.nativeBodyOrNullForRuntime();", body);
-        int structured = root.indexOf("StructuredNativeInvocation.forBodyOrNull(", body);
-        int stringHash = root.indexOf("if (kind == Kind.STRING_HASH)", body);
-        int encode = root.indexOf("if (kind == Kind.ENCODING_ENCODE)", body);
-        int decode = root.indexOf("if (kind == Kind.ENCODING_DECODE)", body);
-        int collectionView = root.indexOf("List<?> supplied = activation.suppliedArgumentsForRuntime()", body);
-        assertTrue(actualBody > body && structured > actualBody && stringHash > structured
-                && encode > stringHash && decode > encode && collectionView > decode);
-        String typed = root.substring(encode, collectionView);
-        assertTrue(typed.contains("ProtosStandardEncodingProtocol.encode(body, activation, count,"));
-        assertTrue(typed.contains("encodingSwitch, encodedToBytes, textCodeRange)"));
-        assertTrue(typed.contains("ProtosStandardEncodingProtocol.decode(activation, count,"));
-        assertTrue(typed.contains("encodedFromBytes, encodedIsValid, encodingSwitch)"));
-        assertFalse(typed.contains("executeNative("));
-        assertFalse(typed.contains("getUncached()"));
-        for (String collectionCall : java.util.List.of(".size()", ".get(", ".toArray()")) {
-            assertFalse(typed.contains(collectionCall), collectionCall);
-        }
-
+        assertFalse(root.contains("@Child private TruffleString."));
+        assertTrue(root.contains("@Child private ProtosBuiltinKernelNode kernel"));
+        assertTrue(root.contains("kernel = insert(initializeKernel())"));
+        assertTrue(root.contains("return kernel.execute(body, activation)"));
+        assertTrue(root.contains("declaration.kernelFactoryOrNull().createNode()"));
         String protocol = Files.readString(main.resolve("execution/protocols/io/ProtosStandardEncodingProtocol.java"));
+        String kernels = protocol.substring(protocol.indexOf("@GenerateNodeFactory"),
+                protocol.indexOf("/** The encode body"));
+        int encodeStart = kernels.indexOf("class EncodeNode");
+        int decodeStart = kernels.indexOf("class DecodeNode");
+        assertTrue(encodeStart >= 0 && decodeStart > encodeStart);
+        String encode = kernels.substring(encodeStart, decodeStart);
+        String decode = kernels.substring(decodeStart);
+        assertTrue(encode.contains("@Cached TruffleString.SwitchEncodingNode"));
+        assertTrue(encode.contains("@Cached TruffleString.CopyToByteArrayNode"));
+        assertTrue(encode.contains("@Cached TruffleString.GetCodeRangeNode"));
+        assertFalse(encode.contains("FromByteArrayNode"));
+        assertTrue(decode.contains("@Cached TruffleString.FromByteArrayNode"));
+        assertTrue(decode.contains("@Cached TruffleString.IsValidNode"));
+        assertTrue(decode.contains("@Cached TruffleString.SwitchEncodingNode"));
+        assertFalse(decode.contains("CopyToByteArrayNode"));
+        assertTrue(encode.contains("return encode(body, activation, count,"));
+        assertTrue(decode.contains("return decode(activation, count,"));
+        assertFalse(kernels.contains("executeNative("));
+        assertFalse(kernels.contains("body.execute("));
+        assertFalse(kernels.contains("getUncached()"));
+        for (String collectionCall : java.util.List.of(".size()", ".get(", ".toArray()")) {
+            assertFalse(kernels.contains(collectionCall), collectionCall);
+        }
         assertFalse(protocol.contains(".value()"));
         assertFalse(protocol.contains("new ProtosStringValue("));
         assertFalse(protocol.contains("new ProtosBytesValue("));

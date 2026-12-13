@@ -880,7 +880,7 @@ final class ProtosI095BooleanProtocolInlineTest {
                     new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 calls.incrementAndGet();
                                 List<RootNode> stack = new ArrayList<>();

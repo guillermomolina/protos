@@ -77,7 +77,7 @@ final class ProtosTestToolBug010ProgressTemporalVisibilityTest {
         Map<String, ProtosFutureValue> pending = new LinkedHashMap<>();
 
         ProtosClosureValue emitLine =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (caller, arguments) -> {
                             assertEquals(1, arguments.size());
                             reportedLines.add(
@@ -87,7 +87,7 @@ final class ProtosTestToolBug010ProgressTemporalVisibilityTest {
                         });
 
         ProtosClosureValue executorAsync =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (caller, arguments) -> {
                             assertEquals(3, arguments.size());
 

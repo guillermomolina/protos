@@ -125,6 +125,7 @@ public final class ProtosProcessSnapshotLogicalCaseExecutionFacility implements 
                 .createLocalSlot(
                         slotName,
                         ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
+                                ProtosBuiltinDeclaration.PROCESS_SNAPSHOT_LOGICAL_CASE_EXECUTION_FACILITY_INSTALL,
                                 (caller, arguments) -> facility.execute(caller, arguments)));
 
         return facility;

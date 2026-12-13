@@ -69,6 +69,7 @@ public final class ProtosStandardNetworkProtocol {
         prototype.createLocalSlot(
                 "connectTcp",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_NETWORK_PROTOCOL_CONNECT_TCP,
                         ProtosStandardNetworkProtocol::connectTcp));
     }
 
@@ -86,6 +87,7 @@ public final class ProtosStandardNetworkProtocol {
         bridge.createLocalSlot(
                 "listen",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_NETWORK_PROTOCOL_LISTEN,
                         (activation, supplied) -> {
                             if (activation.receiver() != bridge || supplied.size() != 2) {
                                 return failedFuture(

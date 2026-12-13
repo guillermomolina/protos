@@ -21,11 +21,50 @@ import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.oracle.truffle.api.strings.TruffleString;
+import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.Specialization;
 import java.util.List;
 import java.util.Objects;
 
 /** Installs the standard Encoding semantic-family one-shot conversion boundary. */
 public final class ProtosStandardEncodingProtocol {
+    /*
+     * Concrete kernels of the standard Encoding builtins. The Bytes prototype of an encode
+     * result is read from the invocation's own body; no kernel node retains it.
+     */
+    @GenerateNodeFactory
+    abstract static class EncodeNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doEncode(
+                ProtosNativeClosureBody body,
+                ProtosActivation activation,
+                @Cached TruffleString.SwitchEncodingNode switchEncoding,
+                @Cached TruffleString.CopyToByteArrayNode toBytes,
+                @Cached TruffleString.GetCodeRangeNode codeRange) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return encode(body, activation, count,
+                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
+                    switchEncoding, toBytes, codeRange);
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class DecodeNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doDecode(
+                ProtosNativeClosureBody body,
+                ProtosActivation activation,
+                @Cached TruffleString.FromByteArrayNode fromBytes,
+                @Cached TruffleString.IsValidNode isValid,
+                @Cached TruffleString.SwitchEncodingNode switchEncoding) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return decode(activation, count,
+                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
+                    fromBytes, isValid, switchEncoding);
+        }
+    }
+
     /** The encode body of one installation; it carries that installation's Bytes prototype. */
     private static final class EncodeBody implements ProtosNativeClosureBody {
         private final ProtosObjectValue bytesPrototype;
@@ -55,8 +94,6 @@ public final class ProtosStandardEncodingProtocol {
 
     private ProtosStandardEncodingProtocol() {}
 
-    static boolean isEncodeBody(ProtosNativeClosureBody body) { return body instanceof EncodeBody; }
-    static boolean isDecodeBody(ProtosNativeClosureBody body) { return body == STANDARD_DECODE_BODY; }
 
     /** The transport operand is inspected only after receiver and arity validation. */
     static Object encode(ProtosNativeClosureBody body, ProtosActivation activation,
@@ -122,9 +159,9 @@ public final class ProtosStandardEncodingProtocol {
                         encodingPrototype, ProtosEncodingValue.PortableKind.LATIN1));
 
         encodingPrototype.createLocalSlot(
-                "encode", ProtosClosureValue.nativeClosure(new EncodeBody(bytesPrototype)));
+                "encode", ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ENCODING_PROTOCOL_ENCODE, new EncodeBody(bytesPrototype)));
         encodingPrototype.createLocalSlot(
-                "decode", ProtosClosureValue.nativeClosure(STANDARD_DECODE_BODY));
+                "decode", ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ENCODING_PROTOCOL_DECODE, STANDARD_DECODE_BODY));
 
         encodingPrototype.freeze();
     }

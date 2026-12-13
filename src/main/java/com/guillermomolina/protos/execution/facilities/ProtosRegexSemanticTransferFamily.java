@@ -98,14 +98,17 @@ public final class ProtosRegexSemanticTransferFamily extends ProtosSemanticTrans
         facility.createLocalSlot(
                 "mintPattern",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.REGEX_SEMANTIC_TRANSFER_FAMILY_MINT_PATTERN,
                         (activation, supplied) -> mintPattern(activation, supplied)));
         facility.createLocalSlot(
                 "mintMatch",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.REGEX_SEMANTIC_TRANSFER_FAMILY_MINT_MATCH,
                         (activation, supplied) -> mintMatch(activation, supplied)));
         facility.createLocalSlot(
                 "installFactory",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.REGEX_SEMANTIC_TRANSFER_FAMILY_INSTALL_FACTORY,
                         (activation, supplied) -> installFactory(activation, supplied)));
         return facility.freeze();
     }

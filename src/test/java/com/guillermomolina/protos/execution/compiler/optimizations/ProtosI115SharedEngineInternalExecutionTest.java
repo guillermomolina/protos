@@ -20,13 +20,19 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.bytecode.BytecodeTier;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosCoreErrors;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.guillermomolina.protos.runtime.ProtosSignalException;
+import com.oracle.truffle.api.RootCallTarget;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -217,6 +223,23 @@ final class ProtosI115SharedEngineInternalExecutionTest {
             floatHalf: 0.5
             floatTwoAndHalf: 2.5
             trueText: "true"
+            unicodeText: "é漢😀"
+            unicodeCopy: "é" + "漢😀"
+            differentText: "e漢😀"
+            stringMaps: () => {
+                m: Map()
+                m[unicodeText] = 7
+                m[unicodeCopy] = 11
+                m[differentText] = 23
+                m[unicodeText] + m[unicodeCopy] + m[differentText] + m.size()
+            }
+            stringMatch: (left, right) => { left.match(right) }
+            stringCases: (value) => {
+                choices: Map()
+                choices[unicodeText] = () => 31
+                choices[Any] = () => 47
+                value.caseOf(choices)
+            }
             nothing: null
             plainObject: {}
             literalCases: (value) => {
@@ -460,7 +483,7 @@ final class ProtosI115SharedEngineInternalExecutionTest {
                     assertTrue(snapshot.hasNext());
                     assertEquals(23L, snapshot.advance());
                     assertFalse(snapshot.hasNext());
-                    array.createLocalSlot("each", ProtosClosureValue.nativeClosure((activation, supplied) -> 991L));
+                    array.createLocalSlot("each", ProtosClosureValue.externalClosure( (activation, supplied) -> 991L));
                     assertFalse(ProtosBytecodeRootNode.GetArrayEachSnapshot.selectsStandard(array, prelude));
                     array.removeLocalSlot("each");
                     assertTrue(ProtosBytecodeRootNode.GetArrayEachSnapshot.selectsStandard(array, prelude));
@@ -471,7 +494,7 @@ final class ProtosI115SharedEngineInternalExecutionTest {
                     assertTrue(octets.hasNext());
                     assertEquals(65L, octets.advance());
                     assertFalse(octets.hasNext());
-                    bytes.createLocalSlot("each", ProtosClosureValue.nativeClosure((activation, supplied) -> 992L));
+                    bytes.createLocalSlot("each", ProtosClosureValue.externalClosure( (activation, supplied) -> 992L));
                     assertFalse(ProtosBytecodeRootNode.GetArrayEachSnapshot.selectsStandardBytes(bytes, prelude));
                     bytes.removeLocalSlot("each");
                     assertTrue(ProtosBytecodeRootNode.GetArrayEachSnapshot.selectsStandardBytes(bytes, prelude));
@@ -489,7 +512,7 @@ final class ProtosI115SharedEngineInternalExecutionTest {
                         assertEquals(31L, associations.value());
                         associations.advance();
                         assertFalse(associations.hasNext());
-                        collection.createLocalSlot("each", ProtosClosureValue.nativeClosure((activation, supplied) -> 993L));
+                        collection.createLocalSlot("each", ProtosClosureValue.externalClosure( (activation, supplied) -> 993L));
                         assertFalse(ProtosBytecodeRootNode.GetAssociationEachSnapshot.selectsStandard(collection, prelude));
                         collection.removeLocalSlot("each");
                         assertTrue(ProtosBytecodeRootNode.GetAssociationEachSnapshot.selectsStandard(collection, prelude));
@@ -566,6 +589,64 @@ final class ProtosI115SharedEngineInternalExecutionTest {
                             context -> call(context, "booleanEquality",
                                     context.getBindings(ProtosLanguage.ID).getMember(left ? "trueValue" : "falseValue"),
                                     context.getBindings(ProtosLanguage.ID).getMember(right)));
+                }
+            }
+        });
+    }
+
+    @Test
+    void sharedStringAndBooleanEqualityStayInternalAtOneSite() throws Exception {
+        withSharedContexts((engine, first, second) -> {
+            String[][] cases = {
+                {"unicodeText", "unicodeCopy", "true"},
+                {"trueValue", "trueValue", "true"},
+                {"unicodeText", "differentText", "false"},
+                {"falseValue", "trueValue", "false"},
+                {"unicodeCopy", "unicodeText", "true"},
+                {"trueText", "trueValue", "false"},
+                {"trueValue", "trueText", "false"}
+            };
+            for (String[] pair : cases) {
+                assertInternal(engine, first, second, "booleanEquality",
+                        value -> assertEquals(Boolean.parseBoolean(pair[2]), value.asBoolean()),
+                        context -> call(context, "booleanEquality",
+                                context.getBindings(ProtosLanguage.ID).getMember(pair[0]),
+                                context.getBindings(ProtosLanguage.ID).getMember(pair[1])));
+            }
+            first.enter();
+            try {
+                ProtosObjectValue custom = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                custom.createLocalSlot("==", ProtosClosureValue.externalClosure((activation, supplied) -> 913L));
+                ProtosLanguageContext.current().embeddedProcessOrNull()
+                        .selectedModuleContext().orElseThrow().createLocalSlot("customEquality", custom);
+            } finally {
+                first.leave();
+            }
+            assertEquals(913L, call(first, "booleanEquality",
+                    first.getBindings(ProtosLanguage.ID).getMember("customEquality"),
+                    first.getBindings(ProtosLanguage.ID).getMember("trueValue")).asLong());
+            assertInternal(engine, first, second, "booleanEquality",
+                    value -> assertTrue(value.asBoolean()),
+                    context -> call(context, "booleanEquality",
+                            context.getBindings(ProtosLanguage.ID).getMember("unicodeText"),
+                            context.getBindings(ProtosLanguage.ID).getMember("unicodeCopy")));
+        });
+    }
+
+    @Test
+    void sharedStringMapKeysAndMatchingPreserveEquality() throws Exception {
+        withSharedContexts((engine, first, second) -> {
+            assertNoCoreSourceEntered(engine, first, second, "stringMaps",
+                    value -> assertEquals(47L, value.asLong()));
+            for (Context context : List.of(first, second)) {
+                var bindings = context.getBindings(ProtosLanguage.ID);
+                for (int round = 0; round < WARMUP; round++) {
+                    assertTrue(call(context, "stringMatch", bindings.getMember("unicodeText"),
+                            bindings.getMember("unicodeCopy")).asBoolean());
+                    assertFalse(call(context, "stringMatch", bindings.getMember("unicodeText"),
+                            bindings.getMember("differentText")).asBoolean());
+                    assertEquals(31L, call(context, "stringCases", bindings.getMember("unicodeCopy")).asLong());
+                    assertEquals(47L, call(context, "stringCases", bindings.getMember("differentText")).asLong());
                 }
             }
         });
@@ -668,5 +749,328 @@ final class ProtosI115SharedEngineInternalExecutionTest {
             assertInternal(engine, first, second, "matchThree",
                     value -> assertFalse(value.asBoolean()), 4L);
         });
+    }
+
+    private static final Source BUILTIN_SITES = Source.newBuilder(ProtosLanguage.ID, """
+            invoke: (f, value) => { f(value) }
+            send: (o, value) => { o.probe(value) }
+            invokeProbe0: (value) => { invoke(probe0, value) }
+            invokeProbe1: (value) => { invoke(probe1, value) }
+            invokeProbe2: (value) => { invoke(probe2, value) }
+            invokeProbe3: (value) => { invoke(probe3, value) }
+            invokeProbe4: (value) => { invoke(probe4, value) }
+            invokeProbe5: (value) => { invoke(probe5, value) }
+            sendNative: (value) => { send(nativeHolder, value) }
+            sendNativeError: () => {
+                Error.handle(() => {
+                    sendNative("x")
+                    false
+                }, (caught) => true)
+            }
+            sendRedefined: (value) => { send(redefined, value) }
+            redefined: { probe: (v) => { v * 100 } }
+            0
+            """, "i115-builtin-sites.protos").buildLiteral();
+
+    /* External callback state stays in each Closure; the wrapper has one code identity. */
+    private static ProtosClosureValue probe(ProtosObjectValue receiver, long offset) {
+        return ProtosClosureValue.externalClosure((activation, supplied) -> {
+            assertSame(receiver, activation.receiver(), "native holder comes from this guest module");
+            // Compact roots may supply JVM primitive integers.
+            if (supplied.size() != 1
+                    || !(supplied.get(0) instanceof Long || supplied.get(0) instanceof Integer)) {
+                throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+            }
+            return Long.valueOf(((Number) supplied.get(0)).longValue() + offset);
+        });
+    }
+
+    private static void install(Context context, String slot, Object value) {
+        context.enter();
+        try {
+            ProtosLanguageContext.current().embeddedProcessOrNull()
+                    .selectedModuleContext().orElseThrow()
+                    .createLocalSlot(slot, value);
+        } finally {
+            context.leave();
+        }
+    }
+
+    private static RootCallTarget implementationTarget(Context context, String slot) {
+        context.enter();
+        try {
+            ProtosClosureValue closure = assertInstanceOf(ProtosClosureValue.class,
+                    ProtosLanguageContext.current().embeddedProcessOrNull()
+                            .selectedModuleContext().orElseThrow()
+                            .readLocalSlot(slot).orElseThrow());
+            return ProtosLanguageContext.current().builtinCallTarget(closure);
+        } finally {
+            context.leave();
+        }
+    }
+
+    private static void prepareBuiltinSites(Context context, int probes) {
+        context.eval(BUILTIN_SITES);
+        String[] selectors = {"+", "-", "*", "div", "mod", "bitXor"};
+        context.enter();
+        try {
+            var integer = ProtosLanguageContext.current().numericFactoryPreludeForRuntime()
+                    .integerPrototype();
+            for (int index = 0; index < probes; index++) {
+                ProtosClosureValue operation = (ProtosClosureValue)
+                        integer.readLocalSlot(selectors[index]).orElseThrow();
+                install(context, "probe" + index, operation.bindMethod(12L, integer));
+            }
+        } finally {
+            context.leave();
+        }
+    }
+
+    private static void warmInvoke(List<Context> contexts, int probes) {
+        for (int round = 0; round < WARMUP; round++) {
+            for (Context context : contexts) {
+                for (int index = 0; index < probes; index++) {
+                    long[] expected = {22L, 2L, 120L, 1L, 2L, 6L};
+                    assertEquals(expected[index],
+                            call(context, "invokeProbe" + index, 10L).asLong());
+                }
+            }
+        }
+    }
+
+    private static void assertSingleBuiltinSite(Context context, String function, String operation) {
+        List<String> names = instructions(context, function);
+        assertEquals(1L, names.stream().filter(name -> name.startsWith("c." + operation)).count(),
+                () -> function + " must contain one physical " + operation + " site: " + names);
+    }
+
+    private static void assertDirectBuiltinTargets(
+            ProtosBytecodeRootNode site, List<RootCallTarget> direct, List<RootCallTarget> published) {
+        ProtosLanguage language = site.getLanguage(ProtosLanguage.class);
+        java.util.Set<ProtosBuiltinDeclaration> observed = new java.util.HashSet<>();
+        java.util.Set<ProtosBuiltinDeclaration> expected = new java.util.HashSet<>();
+        for (RootCallTarget target : published) {
+            var root = assertInstanceOf(ProtosBuiltinCallRootNode.class, target.getRootNode());
+            expected.add(root.declarationForTesting());
+            assertSame(target, language.builtinCallTarget(root.declarationForTesting()),
+                    "expected targets must be the Language's published targets");
+        }
+        java.util.Set<RootCallTarget> physical = java.util.Collections.newSetFromMap(
+                new java.util.IdentityHashMap<>());
+        for (RootCallTarget target : direct) {
+            var root = assertInstanceOf(ProtosBuiltinCallRootNode.class, target.getRootNode());
+            assertSame(language, root.getLanguage(ProtosLanguage.class));
+            assertTrue(expected.contains(root.declarationForTesting()), direct::toString);
+            RootCallTarget original = language.builtinCallTarget(root.declarationForTesting());
+            assertTrue(published.contains(original), "a split target must retain a published declaration");
+            if (target != original) {
+                assertNotSame(original.getRootNode(), root, "splitting creates a distinct physical root");
+                assertSame(((ProtosBuiltinCallRootNode) original.getRootNode()).declarationForTesting(),
+                        root.declarationForTesting());
+            }
+            physical.add(target);
+            observed.add(root.declarationForTesting());
+        }
+        assertEquals(expected, observed, "every concrete builtin must have a direct entry");
+        assertTrue(physical.size() >= published.size(), "distinct builtins need distinct physical targets");
+    }
+
+    /*
+     * Different builtin implementations reached from one physical call site in two compatible
+     * Contexts: each enters its own implementation executable directly, shared by both Contexts.
+     */
+    @Test
+    void oneSharedSiteEntersEachBuiltinImplementationsOwnTarget() throws Exception {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            prepareBuiltinSites(first, 2);
+            prepareBuiltinSites(second, 2);
+            ProtosBytecodeRootNode root = functionRoot(first, "invoke");
+            assertSame(root, functionRoot(second, "invoke"));
+            root.getBytecodeNode().setUncachedThreshold(0);
+            assertSingleBuiltinSite(first, "invoke", "CallUnaryMethod");
+            warmInvoke(List.of(first, second), 2);
+            RootCallTarget zero = implementationTarget(first, "probe0");
+            RootCallTarget one = implementationTarget(first, "probe1");
+            assertNotSame(zero, one);
+            assertSame(zero, implementationTarget(second, "probe0"));
+            assertSame(one, implementationTarget(second, "probe1"));
+            assertEquals(ProtosBuiltinDeclaration.INTEGER_ADD.diagnosticName(), zero.getRootNode().getName());
+            assertEquals(ProtosBuiltinDeclaration.INTEGER_SUBTRACT.diagnosticName(), one.getRootNode().getName());
+            List<RootCallTarget> direct = ProtosI115BDeferredCallerTest.siteTargets(root, "CallUnaryMethod");
+            assertDirectBuiltinTargets(root, direct, List.of(zero, one));
+            assertFalse(ProtosI115BDeferredCallerTest.hasIndirectEntry(root, "CallUnaryMethod"));
+        }
+    }
+
+    /* Single-context mode: the same site still enters each implementation's own target. */
+    @Test
+    void singleContextSiteEntersEachBuiltinImplementationsOwnTarget() throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID)
+                .option("protos.CoreRoot", CORE).build()) {
+            prepareBuiltinSites(context, 2);
+            ProtosBytecodeRootNode root = functionRoot(context, "invoke");
+            root.getBytecodeNode().setUncachedThreshold(0);
+            assertSingleBuiltinSite(context, "invoke", "CallUnaryMethod");
+            warmInvoke(List.of(context), 2);
+            RootCallTarget zero = implementationTarget(context, "probe0");
+            RootCallTarget one = implementationTarget(context, "probe1");
+            assertNotSame(zero, one);
+            List<RootCallTarget> direct = ProtosI115BDeferredCallerTest.siteTargets(root);
+            assertDirectBuiltinTargets(root, direct, List.of(zero, one));
+        }
+    }
+
+    /* More implementations than the PIC admits: the megamorphic entry keeps every result exact. */
+    @Test
+    void megamorphicBuiltinSiteKeepsEveryImplementationExact() throws Exception {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            int probes = 6;
+            prepareBuiltinSites(first, probes);
+            prepareBuiltinSites(second, probes);
+            ProtosBytecodeRootNode root = functionRoot(first, "invoke");
+            root.getBytecodeNode().setUncachedThreshold(0);
+            assertSame(root, functionRoot(second, "invoke"));
+            assertSingleBuiltinSite(first, "invoke", "CallUnaryMethod");
+            warmInvoke(List.of(first, second), probes);
+            assertTrue(ProtosI115BDeferredCallerTest.hasIndirectEntry(root, "CallUnaryMethod"),
+                    "more implementations than the PIC limit reach the megamorphic entry");
+            java.util.Set<RootCallTarget> distinct = java.util.Collections.newSetFromMap(
+                    new java.util.IdentityHashMap<>());
+            for (int index = 0; index < probes; index++) {
+                RootCallTarget published = implementationTarget(first, "probe" + index);
+                assertSame(published, implementationTarget(second, "probe" + index));
+                distinct.add(published);
+            }
+            assertEquals(probes, distinct.size());
+            warmInvoke(List.of(second, first), probes);
+        }
+    }
+
+    /*
+     * One method site sends to a native implementation and to a redefined source behavior: the
+     * redefinition is selected and executed as an ordinary message; ordinary Errors of the native
+     * implementation propagate and leave the site usable.
+     */
+    @Test
+    void sharedMethodSiteKeepsRedefinitionsAndErrorsSemantic() throws Exception {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            for (Context context : List.of(first, second)) {
+                prepareBuiltinSites(context, 1);
+                ProtosObjectValue holder = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                context.enter();
+                try {
+                    holder.createLocalSlot("probe", probe(holder, 1));
+                } finally {
+                    context.leave();
+                }
+                install(context, "nativeHolder", holder);
+            }
+            assertSame(functionRoot(first, "send"), functionRoot(second, "send"));
+            assertSingleBuiltinSite(first, "send", "CallBinaryMethod");
+            functionRoot(first, "send").getBytecodeNode().setUncachedThreshold(0);
+            for (int round = 0; round < WARMUP; round++) {
+                for (Context context : List.of(first, second)) {
+                    assertEquals(8L, call(context, "sendNative", 7L).asLong());
+                    assertEquals(700L, call(context, "sendRedefined", 7L).asLong());
+                }
+            }
+            assertTrue(call(first, "sendNativeError").asBoolean(),
+                    "the native Error is caught within the guest Process");
+            assertEquals(8L, call(first, "sendNative", 7L).asLong());
+            assertEquals(8L, call(second, "sendNative", 7L).asLong());
+        }
+    }
+
+    /*
+     * One physical lowered root runs in two compatible Contexts of one Engine with two
+     * different external suspension-capable callbacks bound at its single call site: without a
+     * Task each uses its ordinary entry; with a Task each suspends to a native leaf and resumes
+     * once without replay. The site directly enters their shared wrapper target.
+     */
+    @Test
+    void sharedSiteSuspendsAndResumesIndependentExternalCallbacks() throws Exception {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            first.initialize(ProtosLanguage.ID);
+            second.initialize(ProtosLanguage.ID);
+            ProtosBytecodeRootNode site;
+            first.enter();
+            try {
+                site = ProtosPerf006B3CSuspensionCapableNativeLeafTest.lowerRoot(
+                        ProtosLanguageContext.current().languageForRuntime(),
+                        // A final call is terminal; keep the composed chain.
+                        "result: leaf()\nresult",
+                        "i115-shared-suspension.protos");
+            } finally {
+                first.leave();
+            }
+            site.getBytecodeNode().setUncachedThreshold(0);
+            List<RootCallTarget> implementations = new ArrayList<>();
+            for (int round = 0; round < 3; round++) {
+                for (Context context : List.of(first, second)) {
+                    for (boolean measure : new boolean[] {true, false}) {
+                        context.enter();
+                        try {
+                            ProtosObjectValue ordinary = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                            ProtosObjectValue completed = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                            var dependency = new ProtosPerf006B3CSuspensionCapableNativeLeafTest.Dependency();
+                            java.util.concurrent.atomic.AtomicInteger capability =
+                                    new java.util.concurrent.atomic.AtomicInteger();
+                            java.util.concurrent.atomic.AtomicInteger resumes =
+                                    new java.util.concurrent.atomic.AtomicInteger();
+                            ProtosClosureValue leaf = measure
+                                    ? ProtosPerf006B3CSuspensionCapableNativeLeafTest.measureLeaf(
+                                            ordinary, dependency, completed, capability, resumes)
+                                    : ProtosPerf006B3CSuspensionCapableNativeLeafTest.labelLeaf(
+                                            ordinary, dependency, completed, capability, resumes);
+                            RootCallTarget target =
+                                    ProtosLanguageContext.current().builtinCallTarget(leaf);
+                            if (!implementations.contains(target)) {
+                                implementations.add(target);
+                            }
+
+                            var plain = ProtosPerf006B3CSuspensionCapableNativeLeafTest.moduleActivation();
+                            plain.context().createLocalSlot("leaf", leaf);
+                            assertSame(ordinary, site.getCallTarget().call(plain));
+                            assertEquals(0, capability.get());
+
+                            var tasked = ProtosPerf006B3CSuspensionCapableNativeLeafTest.moduleActivation();
+                            ProtosPerf006B3CSuspensionCapableNativeLeafTest.attachTaskIdentity(tasked);
+                            tasked.context().createLocalSlot("leaf", leaf);
+                            com.oracle.truffle.api.bytecode.ContinuationResult continuation =
+                                    assertInstanceOf(
+                                            com.oracle.truffle.api.bytecode.ContinuationResult.class,
+                                            site.getCallTarget().call(tasked));
+                            ProtosNativeSuspension yielded = assertInstanceOf(
+                                    ProtosNativeSuspension.class,
+                                    ProtosPerf006B3CSuspensionCapableNativeLeafTest
+                                            .terminalContinuationResult(continuation));
+                            assertSame(dependency, yielded.dependency());
+                            assertEquals(1, capability.get());
+                            assertSame(completed, continuation.continueWith(
+                                    com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE));
+                            assertEquals(1, capability.get(), "resume must not replay the leaf");
+                            assertEquals(1, resumes.get());
+                        } finally {
+                            context.leave();
+                        }
+                    }
+                }
+            }
+            // Both callbacks share wrapper code; their state and resumptions remain independent.
+            assertEquals(1, implementations.size());
+            assertEquals(ProtosBuiltinDeclaration.EXTERNAL_SUSPENSION_CAPABLE_CALLABLE.diagnosticName(),
+                    implementations.get(0).getRootNode().getName());
+            List<RootCallTarget> direct = ProtosI115BDeferredCallerTest.siteTargets(site, "Call");
+            assertTrue(direct.containsAll(implementations), direct::toString);
+            assertTrue(direct.stream().allMatch(implementations::contains), direct::toString);
+        }
     }
 }

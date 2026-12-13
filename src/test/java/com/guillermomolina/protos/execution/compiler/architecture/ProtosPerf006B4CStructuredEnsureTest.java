@@ -560,7 +560,7 @@ final class ProtosPerf006B4CStructuredEnsureTest {
 
     private static ProtosClosureValue nativeClosure(
             com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody body) {
-        return ProtosClosureValue.suspensionCapableNativeClosure(body, body);
+        return ProtosClosureValue.suspensionCapableExternalClosure( body, body);
     }
 
     private static ProtosClosureValue sourceClosure(
@@ -937,7 +937,7 @@ final class ProtosPerf006B4CStructuredEnsureTest {
                     marks.add(integer(supplied.get(0)));
                     return ProtosNullValue.INSTANCE;
                 };
-        return ProtosClosureValue.suspensionCapableNativeClosure(body, body);
+        return ProtosClosureValue.suspensionCapableExternalClosure( body, body);
     }
 
     private static long integer(Object value) {

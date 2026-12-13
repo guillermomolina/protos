@@ -229,7 +229,7 @@ final class ProtosPerf013SliceB2MaterializedCapturedWriteTest {
 
                 ProtosActivation[] invocationHolder = new ProtosActivation[1];
                 ProtosClosureValue sideEffect =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (nativeActivation, supplied) -> {
                                     invocationHolder[0].context().createLocalSlot("x", nearer);
                                     return rhsResult;
@@ -292,7 +292,7 @@ final class ProtosPerf013SliceB2MaterializedCapturedWriteTest {
                 module.context().createLocalSlot("seed", original);
 
                 ProtosClosureValue sideEffect =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (nativeActivation, supplied) -> {
                                     module.context().removeLocalSlot("x");
                                     return rhsResult;
@@ -350,7 +350,7 @@ final class ProtosPerf013SliceB2MaterializedCapturedWriteTest {
                 module.context().createLocalSlot("seed", original);
 
                 ProtosClosureValue sideEffect =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (nativeActivation, supplied) -> {
                                     module.context().removeLocalSlot("x");
                                     module.context().createLocalSlot("x", placeholder);

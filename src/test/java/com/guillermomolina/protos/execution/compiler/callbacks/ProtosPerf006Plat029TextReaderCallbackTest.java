@@ -63,7 +63,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
                     fixtures[index] = f;
                     lower[index] = future(f);
                     lower[index].attachCancellationProducer(cancels[index]::incrementAndGet);
-                    f.source.createLocalSlot("read", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    f.source.createLocalSlot("read", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         assertTrue(activation.task().isEmpty());
                         assertTrue(activation.deferredCPrimeOperationForRuntime().isPresent());
                         reads[index].incrementAndGet();
@@ -144,18 +144,18 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
 
             f.module.context().createLocalSlot(
                     "readProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
                             }));
             f.module.context().createLocalSlot(
                     "readGate",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> reads.get() == 1 ? gate1 : gate2));
             f.module.context().createLocalSlot(
                     "nextRead",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> reads.get() == 1 ? lower1 : lower2));
             f.source.createLocalSlot(
                     "read",
@@ -218,6 +218,74 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
     }
 
     @Test
+    void readLineProjectsImmediateAndDeferredLowerFuturesWithoutReplay() throws Exception {
+        try (LanguageScope scope = languageScope()) {
+            for (boolean firstReady : new boolean[] {true, false}) {
+                Fixture f = fixture();
+
+                ProtosFutureValue first = future(f);
+                ProtosFutureValue second = future(f);
+                ProtosFutureValue ready = firstReady ? first : second;
+                ProtosFutureValue pending = firstReady ? second : first;
+
+                assertTrue(ready.resolve(
+                        bytes(f.prelude, firstReady ? 'A' : '\n'), f.module));
+
+                AtomicInteger reads = new AtomicInteger();
+
+                f.source.createLocalSlot(
+                        "read",
+                        ProtosClosureValue.externalClosure(
+                                (activation, supplied) -> {
+                                    assertTrue(activation.task().isEmpty());
+                                    assertTrue(activation.deferredCPrimeOperationForRuntime().isPresent());
+
+                                    int index = reads.getAndIncrement();
+                                    assertTrue(index < 2, "source read must not replay");
+                                    return index == 0 ? first : second;
+                                }));
+
+                f.module.context().createLocalSlot(
+                        "reader", reader(f, false));
+
+                ProtosFutureValue outer = invokeCPrimeReturningFuture(
+                        scope.language(),
+                        f,
+                        "reader.readLine()",
+                        "reader-ready-deferred.protos");
+
+                assertTrue(f.domain.dispatchOne());
+
+                int before = firstReady ? 2 : 1;
+
+                assertEquals(before, reads.get());
+                assertEquals(ProtosFutureValue.State.PENDING, outer.state());
+                assertEquals(0, f.domain.liveTaskCount());
+
+                assertTrue(pending.resolve(
+                        bytes(f.prelude, firstReady ? '\n' : 'A'), f.module));
+
+                assertEquals(before, reads.get());
+                assertEquals(ProtosFutureValue.State.PENDING, outer.state());
+
+                for (int step = 0; step < 16 && f.domain.dispatchOne(); step++) {
+                    // Drain only the retained operation and its terminal bookkeeping.
+                }
+
+                assertFalse(f.domain.dispatchOne());
+                assertEquals(ProtosFutureValue.State.RESOLVED, outer.state());
+                assertEquals(
+                        "A",
+                        assertInstanceOf(
+                                ProtosStringValue.class,
+                                outer.resolvedValue().orElseThrow()).value());
+                assertEquals(2, reads.get());
+                assertEquals(0, f.domain.liveTaskCount());
+            }
+        }
+    }
+
+    @Test
     void cancelledReadPreservesLateReadAheadWithoutBackendGuestReentry()
             throws Exception {
         try (LanguageScope scope = languageScope()) {
@@ -229,7 +297,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
 
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 assertTrue(activation.task().isEmpty());
@@ -293,7 +361,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
             Fixture f = fixture();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosFutureValue eof = future(f);
                                 eof.resolve(ProtosNullValue.INSTANCE, activation);
@@ -369,7 +437,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 throw cancellation;
@@ -429,7 +497,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
             AtomicInteger reads = probe(f, "readProbe");
             f.module.context().createLocalSlot(
                     "readGate",
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> gate));
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> gate));
             f.module.context().createLocalSlot(
                     "returnToOwner",
                     homedSourceClosure(
@@ -467,7 +535,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
         AtomicInteger count = new AtomicInteger();
         f.module.context().createLocalSlot(
                 name,
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             count.incrementAndGet();
                             return ProtosNullValue.INSTANCE;

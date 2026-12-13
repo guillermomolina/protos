@@ -95,10 +95,12 @@ public final class ProtosStandardActorProtocol {
         prototype.createLocalSlot(
                 "stop",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_STOP,
                         (activation, supplied) -> stop(activation, supplied)));
         prototype.createLocalSlot(
                 "termination",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_TERMINATION,
                         (activation, supplied) -> termination(activation, supplied)));
         return prototype.freeze();
     }
@@ -119,11 +121,13 @@ public final class ProtosStandardActorProtocol {
      */
     private ProtosClosureValue newSendClosure() {
         return ProtosClosureValue.nativeClosure(
+                ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_NEW_SEND_CLOSURE,
                 (activation, supplied) -> send(activation, supplied));
     }
 
     private ProtosClosureValue newRequestClosure() {
         return ProtosClosureValue.nativeClosure(
+                ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_NEW_REQUEST_CLOSURE,
                 (activation, supplied) -> request(activation, supplied));
     }
 
@@ -132,10 +136,12 @@ public final class ProtosStandardActorProtocol {
         prototype.createLocalSlot(
                 "cancel",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_CANCEL,
                         (activation, supplied) -> cancelSendOperation(activation, supplied)));
         prototype.createLocalSlot(
                 "retry",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_RETRY,
                         (activation, supplied) -> retrySendOperation(activation, supplied)));
         return prototype.freeze();
     }
@@ -169,14 +175,17 @@ public final class ProtosStandardActorProtocol {
         actorObject.createLocalSlot(
                 "spawn",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_SPAWN,
                         (activation, supplied) -> spawn(activation, supplied)));
         actorObject.createLocalSlot(
                 "current",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_CURRENT,
                         (activation, supplied) -> current(activation, supplied)));
         actorObject.createLocalSlot(
                 "group",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ACTOR_PROTOCOL_GROUP,
                         (activation, supplied) -> group(activation, supplied)));
         return actorObject.freeze();
     }

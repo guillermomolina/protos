@@ -59,6 +59,7 @@ public final class ProtosRuntimeMetadataFacility {
         facility.createLocalSlot(
                 "info",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.RUNTIME_METADATA_FACILITY_INFO,
                         (activation, supplied) -> info(facility, activation, supplied)));
         return facility.freeze();
     }

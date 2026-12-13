@@ -981,7 +981,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
             module.context().createLocalSlot("environment", environment);
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 calls.incrementAndGet();
                                 arguments.add(List.copyOf(supplied));

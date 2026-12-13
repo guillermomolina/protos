@@ -71,16 +71,16 @@ public final class ProtosForeignInteropFacility {
     public static ProtosObjectValue createFacility() {
         ProtosObjectValue facility = new ProtosObjectValue(ProtosObjectValue.rootObject());
         facility.createLocalSlot(
-                "invoke", ProtosClosureValue.nativeClosure(ProtosForeignInteropFacility::invoke));
+                "invoke", ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.FOREIGN_INTEROP_FACILITY_INVOKE, ProtosForeignInteropFacility::invoke));
         facility.createLocalSlot(
                 "instantiate",
-                ProtosClosureValue.nativeClosure(ProtosForeignInteropFacility::instantiate));
+                ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.FOREIGN_INTEROP_FACILITY_INSTANTIATE, ProtosForeignInteropFacility::instantiate));
         facility.createLocalSlot(
                 "readMember",
-                ProtosClosureValue.nativeClosure(ProtosForeignInteropFacility::readMember));
+                ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.FOREIGN_INTEROP_FACILITY_READ_MEMBER, ProtosForeignInteropFacility::readMember));
         facility.createLocalSlot(
                 "writeMember",
-                ProtosClosureValue.nativeClosure(ProtosForeignInteropFacility::writeMember));
+                ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.FOREIGN_INTEROP_FACILITY_WRITE_MEMBER, ProtosForeignInteropFacility::writeMember));
         return facility.freeze();
     }
 
@@ -97,10 +97,11 @@ public final class ProtosForeignInteropFacility {
         facility.createLocalSlot(
                 "acquire",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.FOREIGN_INTEROP_FACILITY_ACQUIRE,
                         ProtosForeignInteropFacility::acquireNativeContext));
         facility.createLocalSlot(
                 "isLibraryAnchor",
-                ProtosClosureValue.nativeClosure(ProtosForeignInteropFacility::isLibraryAnchor));
+                ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.FOREIGN_INTEROP_FACILITY_IS_LIBRARY_ANCHOR, ProtosForeignInteropFacility::isLibraryAnchor));
         return facility.freeze();
     }
 

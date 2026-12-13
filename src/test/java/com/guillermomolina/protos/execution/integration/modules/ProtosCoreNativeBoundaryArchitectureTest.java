@@ -633,7 +633,7 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         textSource.createLocalSlot(
                 "read",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> activation.receiver()));
         Object utf8 =
                 helperPrelude.encodingPrototype().readLocalSlot("UTF8").orElseThrow();
@@ -653,7 +653,7 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         textTarget.createLocalSlot(
                 "write",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> activation.receiver()));
         ProtosObjectValue textWriter =
                 (ProtosObjectValue)

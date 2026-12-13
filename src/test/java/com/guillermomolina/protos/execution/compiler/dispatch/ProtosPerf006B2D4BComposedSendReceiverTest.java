@@ -64,11 +64,11 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
 
                 receiver.createLocalSlot(
                         "pick",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> marker));
                 module.context().createLocalSlot(
                         "entry",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> receiver));
 
                 Object result =
@@ -105,11 +105,11 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
 
                 receiver.createLocalSlot(
                         "pick",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> marker));
                 holder.createLocalSlot(
                         "make",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> receiver));
                 module.context().createLocalSlot("holder", holder);
 
@@ -146,21 +146,21 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("invoke");
                                     return supplied.get(0);
                                 }));
                 module.context().createLocalSlot(
                         "entry",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("receiver");
                                     return receiver;
                                 }));
                 module.context().createLocalSlot(
                         "argument",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("argument");
                                     return marker;
@@ -204,14 +204,14 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     methodCount.incrementAndGet();
                                     return supplied.get(0);
                                 }));
                 module.context().createLocalSlot(
                         "entry",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     receiverCount.incrementAndGet();
                                     return receiver;
@@ -270,7 +270,7 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
 
                 receiver.createLocalSlot(
                         "pick",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> marker));
                 module.context().createLocalSlot(
                         "entry",
@@ -344,11 +344,11 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
 
                 receiver.createLocalSlot(
                         "pick",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> marker));
                 module.context().createLocalSlot(
                         "entry",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> receiver));
 
                 String characters =

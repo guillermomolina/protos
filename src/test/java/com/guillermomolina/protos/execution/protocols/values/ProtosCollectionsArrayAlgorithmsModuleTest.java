@@ -42,7 +42,7 @@ class ProtosCollectionsArrayAlgorithmsModuleTest {
             AtomicInteger calls = new AtomicInteger();
 
             ProtosClosureValue callback =
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (callbackActivation, supplied) -> {
                                 calls.incrementAndGet();
                                 return Boolean.TRUE;

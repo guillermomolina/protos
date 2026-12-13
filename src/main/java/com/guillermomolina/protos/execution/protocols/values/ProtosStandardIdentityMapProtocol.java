@@ -31,11 +31,11 @@ public final class ProtosStandardIdentityMapProtocol {
  private static final ProtosNativeClosureBody STANDARD_AT_IF_ABSENT_BODY =
          new StandardAtIfAbsentBody();
  private static final ProtosClosureValue STANDARD_AT_IF_ABSENT =
-         ProtosClosureValue.nativeClosure(STANDARD_AT_IF_ABSENT_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT, STANDARD_AT_IF_ABSENT_BODY);
  private static final ProtosNativeClosureBody STANDARD_EACH_BODY =
          ProtosStandardIdentityMapProtocol::each;
  private static final ProtosClosureValue STANDARD_EACH =
-         ProtosClosureValue.nativeClosure(STANDARD_EACH_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH, STANDARD_EACH_BODY);
 
  private ProtosStandardIdentityMapProtocol(){}
 
@@ -73,13 +73,13 @@ public final class ProtosStandardIdentityMapProtocol {
  }
  public static void install(ProtosObjectValue p){
   for(String s:List.of("construct","at","atPut","containsKey","atIfAbsent","remove","size","each"))if(p.hasLocalSlot(s))throw new IllegalStateException("Core IdentityMap already defines "+s);
-  p.createLocalSlot("construct",ProtosClosureValue.nativeClosure((a,x)->{arity(a,x,0);if(!(a.receiver() instanceof ProtosObjectValue r)||!delegatesTo(r,p))throw err(a);return new ProtosIdentityMapValue(r);}));
-  p.createLocalSlot("at",ProtosClosureValue.nativeClosure((a,x)->{var m=map(a);arity(a,x,1);var e=find(m,x.get(0));if(e==null)throw err(a);return e.value();}));
-  p.createLocalSlot("containsKey",ProtosClosureValue.nativeClosure((a,x)->{var m=map(a);arity(a,x,1);return find(m,x.get(0))==null?Boolean.FALSE:Boolean.TRUE;}));
+  p.createLocalSlot("construct",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_CONSTRUCT, (a,x)->{arity(a,x,0);if(!(a.receiver() instanceof ProtosObjectValue r)||!delegatesTo(r,p))throw err(a);return new ProtosIdentityMapValue(r);}));
+  p.createLocalSlot("at",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_AT, (a,x)->{var m=map(a);arity(a,x,1);var e=find(m,x.get(0));if(e==null)throw err(a);return e.value();}));
+  p.createLocalSlot("containsKey",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_CONTAINS_KEY, (a,x)->{var m=map(a);arity(a,x,1);return find(m,x.get(0))==null?Boolean.FALSE:Boolean.TRUE;}));
   p.createLocalSlot("atIfAbsent", STANDARD_AT_IF_ABSENT);
-  p.createLocalSlot("atPut",ProtosClosureValue.nativeClosure((a,x)->{var m=map(a);arity(a,x,2);if(m.isFrozen())throw err(a);Object k=x.get(0),v=x.get(1);ProtosNumericHashKey h=ProtosNumericHashKey.fromIdentity(k);var e=find(m,k,h);if(e!=null){m.replaceValue(e,v);return v;}if(!m.isOpen())throw err(a);m.append(k,h,v);return v;}));
-  p.createLocalSlot("remove",ProtosClosureValue.nativeClosure((a,x)->{var m=map(a);arity(a,x,1);if(!m.isOpen())throw err(a);var e=find(m,x.get(0));if(e==null)throw err(a);return m.remove(e);}));
-  p.createLocalSlot("size",ProtosClosureValue.nativeClosure((a,x)->{var m=map(a);arity(a,x,0);return ProtosNumericValueSupport.integer(m.keyedSize());}));
+  p.createLocalSlot("atPut",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_AT_PUT, (a,x)->{var m=map(a);arity(a,x,2);if(m.isFrozen())throw err(a);Object k=x.get(0),v=x.get(1);ProtosNumericHashKey h=ProtosNumericHashKey.fromIdentity(k);var e=find(m,k,h);if(e!=null){m.replaceValue(e,v);return v;}if(!m.isOpen())throw err(a);m.append(k,h,v);return v;}));
+  p.createLocalSlot("remove",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_REMOVE, (a,x)->{var m=map(a);arity(a,x,1);if(!m.isOpen())throw err(a);var e=find(m,x.get(0));if(e==null)throw err(a);return m.remove(e);}));
+  p.createLocalSlot("size",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_SIZE, (a,x)->{var m=map(a);arity(a,x,0);return ProtosNumericValueSupport.integer(m.keyedSize());}));
   p.createLocalSlot("each", STANDARD_EACH);
  }
  private static Object atIfAbsent(ProtosActivation a, List<?> x) {
@@ -120,7 +120,10 @@ public final class ProtosStandardIdentityMapProtocol {
   ProtosPrelude p = a.prelude().orElseThrow();
   ProtosSlotLookupResult selected;
   try {
-   selected = ProtosValueLookup.lookup(c, "call", p).orElseThrow(() -> err(a));
+   selected = ProtosValueLookup.lookup(c, "call", p).orElse(null);
+   if (selected == null) {
+    throw err(a);
+   }
   } catch (UnsupportedOperationException unsupportedRepresentation) {
    throw err(a);
   }

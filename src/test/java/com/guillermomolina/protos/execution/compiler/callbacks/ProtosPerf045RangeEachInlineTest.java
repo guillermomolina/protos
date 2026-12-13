@@ -250,7 +250,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 ProtosFutureValue gate = new ProtosFutureValue(prelude.futurePrototype(), domain);
                 ProtosClosureValue[] reader = new ProtosClosureValue[1];
                 activation.context().createLocalSlot("gate", gate);
-                activation.context().createLocalSlot("capture", ProtosClosureValue.nativeClosure(
+                activation.context().createLocalSlot("capture", ProtosClosureValue.externalClosure(
                         (caller, supplied) -> {
                             reader[0] = (ProtosClosureValue) supplied.get(0);
                             return ProtosNullValue.INSTANCE;
@@ -1809,7 +1809,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 activation.context().createLocalSlot("gate", gate);
                 activation.context().createLocalSlot(
                         "hook",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (caller, supplied) -> {
                                     visits.add(supplied.get(0));
                                     return ProtosNullValue.INSTANCE;
@@ -2487,7 +2487,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 activation.context().createLocalSlot("gate", gate);
                 activation.context().createLocalSlot(
                         "hook",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (caller, supplied) -> {
                                     visits.add(supplied.get(0));
                                     return ProtosNullValue.INSTANCE;
@@ -3682,7 +3682,7 @@ final class ProtosPerf045RangeEachInlineTest {
             activation = prelude.newModuleActivation();
             activation.context().createLocalSlot(
                     "recorder",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (caller, supplied) -> {
                                 visits.add(supplied.get(0));
                                 List<RootNode> stack = new ArrayList<>();

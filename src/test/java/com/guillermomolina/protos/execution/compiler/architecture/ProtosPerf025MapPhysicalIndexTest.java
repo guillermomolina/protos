@@ -125,6 +125,76 @@ final class ProtosPerf025MapPhysicalIndexTest {
     }
 
     @Test
+    void distinctExactHashesWithIdenticalPhysicalHashSurviveDeletionAndGrowth() {
+        ProtosMapValue map =
+                new ProtosMapValue(ProtosObjectValue.rootObject());
+
+        int count = 64;
+        ProtosNumericHashKey[] hashes = new ProtosNumericHashKey[count];
+        Object[] keys = new Object[count];
+        ProtosMapValue.Entry[] entries = new ProtosMapValue.Entry[count];
+
+        for (int index = 0; index < count; index++) {
+            long exact = ((long) index << 32) | index;
+            hashes[index] = ProtosNumericHashKey.ofLong(exact);
+            keys[index] = new Object();
+
+            assertEquals(0, hashes[index].hashCode());
+        }
+
+        for (int index = 0; index < 32; index++) {
+            map.append(keys[index], hashes[index], (long) index);
+            var candidates = map.candidatesForRecordedHash(hashes[index]);
+            assertEquals(1, candidates.size());
+            entries[index] = candidates.get(0);
+        }
+
+        // Leave tombstones in the common probe sequence.
+        for (int index = 0; index < 32; index += 2) {
+            assertEquals((long) index, map.remove(entries[index]));
+        }
+
+        // Lookup must continue beyond a tombstone.
+        for (int index = 0; index < 32; index++) {
+            var candidates = map.candidatesForRecordedHash(hashes[index]);
+            if (index % 2 == 0) {
+                assertTrue(candidates.isEmpty());
+            } else {
+                assertEquals(1, candidates.size());
+                assertSame(entries[index], candidates.get(0));
+            }
+        }
+
+        // Force additional growth with the same physical hash.
+        for (int index = 32; index < count; index++) {
+            map.append(keys[index], hashes[index], (long) index);
+            var candidates = map.candidatesForRecordedHash(hashes[index]);
+            assertEquals(1, candidates.size());
+            entries[index] = candidates.get(0);
+        }
+
+        List<ProtosMapValue.Entry> order = map.keyedSnapshot();
+        int position = 0;
+        for (int index = 0; index < count; index++) {
+            var candidates = map.candidatesForRecordedHash(hashes[index]);
+            if (index < 32 && index % 2 == 0) {
+                assertTrue(candidates.isEmpty());
+            } else {
+                assertEquals(1, candidates.size());
+                assertSame(entries[index], candidates.get(0));
+                assertSame(keys[index], candidates.get(0).key());
+                assertSame(entries[index], order.get(position++));
+            }
+        }
+
+        assertEquals(48, map.keyedSize());
+        assertEquals(48, position);
+
+        assertTrue(map.candidatesForRecordedHash(
+                ProtosNumericHashKey.ofLong((65L << 32) | 65L)).isEmpty());
+    }
+
+    @Test
     void physicalRemovalIsByEntryIdentityNeverByEquality() {
         ProtosObjectValue parent = ProtosObjectValue.rootObject();
         ProtosMapValue map = new ProtosMapValue(parent);

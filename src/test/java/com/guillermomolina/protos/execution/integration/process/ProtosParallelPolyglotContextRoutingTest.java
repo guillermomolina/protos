@@ -84,7 +84,7 @@ final class ProtosParallelPolyglotContextRoutingTest {
         caller.context()
                 .createLocalSlot(
                         "firstProbe",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, arguments) -> {
                                     firstContext.set(ProtosLanguageContext.current());
                                     firstThread.set(Thread.currentThread().threadId());
@@ -95,7 +95,7 @@ final class ProtosParallelPolyglotContextRoutingTest {
         caller.context()
                 .createLocalSlot(
                         "secondProbe",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, arguments) -> {
                                     secondContext.set(ProtosLanguageContext.current());
                                     secondThread.set(Thread.currentThread().threadId());
@@ -137,7 +137,7 @@ final class ProtosParallelPolyglotContextRoutingTest {
         caller.context()
                 .createLocalSlot(
                         "outerMark",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, arguments) -> {
                                     outerContext.set(ProtosLanguageContext.current());
                                     return ProtosNullValue.INSTANCE;
@@ -145,7 +145,7 @@ final class ProtosParallelPolyglotContextRoutingTest {
         caller.context()
                 .createLocalSlot(
                         "nestedProbe",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, arguments) -> {
                                     nestedContext.set(ProtosLanguageContext.current());
                                     return Long.valueOf(73);

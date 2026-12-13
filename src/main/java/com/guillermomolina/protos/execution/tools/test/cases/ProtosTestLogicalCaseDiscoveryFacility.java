@@ -124,6 +124,7 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
                 .createLocalSlot(
                         slotName,
                         ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
+                                ProtosBuiltinDeclaration.TEST_LOGICAL_CASE_DISCOVERY_FACILITY_INSTALL,
                                 (caller, arguments) ->
                                         execute(
                                                 caller,
@@ -158,6 +159,7 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
         Objects.requireNonNull(diagnostics, "diagnostics");
         Source projection = projectProjectionSource();
         return ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
+                ProtosBuiltinDeclaration.TEST_LOGICAL_CASE_DISCOVERY_FACILITY_PROJECT_DISCOVERY,
                 (caller, arguments) ->
                         execute(
                                 caller,

@@ -16,6 +16,8 @@
  */
 package com.guillermomolina.protos.execution;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -115,6 +117,99 @@ class ProtosStandardNumberOrderingProtocolTest {
             assertNull(
                     ProtosStandardNumberOrderingProtocol.canonicalRelationForSelection(
                             selected, other.numberPrototype(), selector, other));
+        }
+    }
+
+    @Test
+    void numericSelectionDistinguishesArithmeticAndOrdering()
+            throws IOException {
+        ProtosPrelude prelude = corePrelude();
+        ProtosPrelude other = corePrelude();
+
+        List<String> ordering = List.of("<", "<=", ">", ">=");
+        List<String> arithmetic = List.of(
+                "+", "-", "*", "/", "div", "mod",
+                "bitAnd", "bitOr", "bitXor",
+                "shiftLeft", "shiftRight");
+
+        List<String> selectors = new java.util.ArrayList<>(ordering);
+        selectors.addAll(arithmetic);
+
+        for (String installed : ordering) {
+            Object behavior = prelude.numberPrototype()
+                    .readLocalSlot(installed).orElseThrow();
+
+            for (String requested : selectors) {
+                for (Object receiver : List.of(1L, 1.5d)) {
+                    assertEquals(
+                            installed.equals(requested),
+                            ProtosNumericSelectionNode.standardLive(
+                                    requested, receiver, behavior,
+                                    prelude.numberPrototype(),
+                                    prelude, null),
+                            installed + " as " + requested);
+
+                    assertFalse(
+                            ProtosNumericSelectionNode.standardLive(
+                                    requested, receiver, behavior,
+                                    prelude.numberPrototype(),
+                                    other, null));
+                }
+            }
+        }
+
+        for (String installed : arithmetic) {
+            Object behavior = prelude.integerPrototype()
+                    .readLocalSlot(installed).orElseThrow();
+
+            for (String requested : selectors) {
+                assertEquals(
+                        installed.equals(requested),
+                        ProtosNumericSelectionNode.standardLive(
+                                requested, 1L, behavior,
+                                prelude.integerPrototype(),
+                                prelude, null),
+                        installed + " as " + requested);
+
+                assertFalse(
+                        ProtosNumericSelectionNode.standardLive(
+                                requested, 1L, behavior,
+                                prelude.integerPrototype(),
+                                other, null));
+
+                assertFalse(
+                        ProtosNumericSelectionNode.standardLive(
+                                requested, 1.5d, behavior,
+                                prelude.integerPrototype(),
+                                prelude, null));
+            }
+        }
+
+        for (String installed : List.of("+", "-", "*", "/")) {
+            Object behavior = prelude.floatPrototype()
+                    .readLocalSlot(installed).orElseThrow();
+
+            for (String requested : selectors) {
+                assertEquals(
+                        installed.equals(requested),
+                        ProtosNumericSelectionNode.standardLive(
+                                requested, 1.5d, behavior,
+                                prelude.floatPrototype(),
+                                prelude, null),
+                        installed + " as " + requested);
+
+                assertFalse(
+                        ProtosNumericSelectionNode.standardLive(
+                                requested, 1.5d, behavior,
+                                prelude.floatPrototype(),
+                                other, null));
+
+                assertFalse(
+                        ProtosNumericSelectionNode.standardLive(
+                                requested, 1L, behavior,
+                                prelude.floatPrototype(),
+                                prelude, null));
+            }
         }
     }
 

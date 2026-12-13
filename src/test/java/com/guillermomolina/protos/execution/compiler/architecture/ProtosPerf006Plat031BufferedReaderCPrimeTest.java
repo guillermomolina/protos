@@ -63,7 +63,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
                     fixtures[index] = f;
                     lower[index] = future(f);
                     lower[index].attachCancellationProducer(cancels[index]::incrementAndGet);
-                    f.source.createLocalSlot("read", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    f.source.createLocalSlot("read", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         assertTrue(activation.task().isEmpty());
                         assertTrue(activation.deferredCPrimeOperationForRuntime().isPresent());
                         reads[index].incrementAndGet();
@@ -145,18 +145,18 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
 
             f.module.context().createLocalSlot(
                     "readProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
                             }));
             f.module.context().createLocalSlot(
                     "readGate",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> gate));
             f.module.context().createLocalSlot(
                     "nextRead",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> lower));
             f.source.createLocalSlot(
                     "read",
@@ -233,7 +233,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
 
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 int index = reads.incrementAndGet();
                                 assertTrue(activation.task().isEmpty());
@@ -302,7 +302,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     reads.incrementAndGet() == 1
                                             ? lower1
@@ -350,7 +350,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             lower1.attachCancellationProducer(lowerCancelRequests::incrementAndGet);
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     reads.incrementAndGet() == 1
                                             ? lower1
@@ -394,7 +394,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             lower1.attachCancellationProducer(lowerCancelRequests::incrementAndGet);
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     reads.incrementAndGet() == 1
                                             ? lower1
@@ -451,7 +451,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     reads.incrementAndGet() == 1
                                             ? lower1
@@ -513,7 +513,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
                     });
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     reads.incrementAndGet() == 1
                                             ? lower1
@@ -566,7 +566,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             Fixture f = fixture();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosFutureValue eof = future(f);
                                 eof.resolve(ProtosNullValue.INSTANCE, activation);
@@ -600,7 +600,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 return resolvedFuture(f, 'A', 'B');
@@ -648,7 +648,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 return resolvedFuture(f, 'A', 'B');
@@ -679,7 +679,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 return resolvedFuture(f, 'A', 'B');
@@ -712,19 +712,19 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
 
             f.module.context().createLocalSlot(
                     "readProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 probes.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
                             }));
             f.module.context().createLocalSlot(
                     "readGate",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     probes.get() == 1 ? firstGate : secondGate));
             f.module.context().createLocalSlot(
                     "nextRead",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 lowerReads.incrementAndGet();
                                 return resolvedFuture(f, 'Q');
@@ -792,7 +792,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             lower1.attachCancellationProducer(lowerCancelRequests::incrementAndGet);
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     reads.incrementAndGet() == 1
                                             ? lower1
@@ -851,14 +851,14 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 return resolvedFuture(f, 'A');
                             }));
             f.source.createLocalSlot(
                     "close",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosFutureValue closed = future(f);
                                 closed.resolve(ProtosNullValue.INSTANCE, activation);
@@ -924,7 +924,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
                             "plat070-buffered-reader-return.protos", home);
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 if (escapes.getAndIncrement() == 0) {
@@ -964,7 +964,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 throw cancellation;
@@ -992,7 +992,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 throw new ProtosSignalException(
@@ -1023,14 +1023,14 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             AtomicInteger reads = new AtomicInteger();
             f.module.context().createLocalSlot(
                     "readProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
                             }));
             f.module.context().createLocalSlot(
                     "readGate",
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> gate));
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> gate));
             f.module.context().createLocalSlot(
                     "returnToOwner",
                     homedSourceClosure(
@@ -1131,7 +1131,7 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
         List<ProtosFutureValue> captured = new ArrayList<>();
         f.module.context().createLocalSlot(
                 "capture",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             captured.add(
                                     assertInstanceOf(

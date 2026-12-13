@@ -190,7 +190,7 @@ final class ProtosPerf006B6A3ASuperSendCanonicalCoverageTest {
 
     private static ProtosClosureValue nativeClosure(
             com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody body) {
-        return ProtosClosureValue.suspensionCapableNativeClosure(body, body);
+        return ProtosClosureValue.suspensionCapableExternalClosure( body, body);
     }
 
     private static ProtosClosureValue sourceClosure(

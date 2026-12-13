@@ -50,8 +50,26 @@ class ProtosStandardStringProtocolTest {
         assertFalse(ProtosNumericSelectionNode.standard("size", text, size, ProtosObjectValue.rootObject(), prelude));
         assertFalse(ProtosNumericSelectionNode.standard("at", text, at, prelude.stringPrototype(), null));
         assertFalse(ProtosNumericSelectionNode.standard("==", text, equal, prelude.stringPrototype(), prelude));
-        Object custom = com.guillermomolina.protos.runtime.ProtosClosureValue.nativeClosure((activation, supplied) -> true);
+        Object custom = com.guillermomolina.protos.runtime.ProtosClosureValue.externalClosure( (activation, supplied) -> true);
         assertFalse(ProtosNumericSelectionNode.standard("==", text, custom, ProtosObjectValue.rootObject(), prelude));
+        var equalityCall = ProtosNumericSelectionNode.rootEqualityCall("==");
+        assertTrue(equalityCall != null && equalityCall.isOwnerFree());
+        assertTrue(ProtosNumericSelectionNode.standardLive("==", text, equal,
+                ProtosObjectValue.rootObject(), prelude, equalityCall));
+        assertTrue(ProtosNumericSelectionNode.standardLive("==", true, equal,
+                ProtosObjectValue.rootObject(), prelude, equalityCall));
+        assertFalse(ProtosNumericSelectionNode.standardLive("==", text, equal,
+                ProtosObjectValue.rootObject(), prelude, null));
+        assertFalse(ProtosNumericSelectionNode.standardLive("==", text, equal,
+                ProtosObjectValue.rootObject(), null, equalityCall));
+        assertFalse(ProtosNumericSelectionNode.standardLive("==", text, equal,
+                prelude.stringPrototype(), prelude, equalityCall));
+        assertFalse(ProtosNumericSelectionNode.standardLive("==", text, custom,
+                ProtosObjectValue.rootObject(), prelude, equalityCall));
+        ProtosObjectValue incompatible = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        incompatible.createLocalSlot("call", 1L);
+        assertFalse(ProtosBytecodeRootNode.AdmitsStandardLongMatch.liveCanonicalCall(
+                equalityCall, incompatible));
         assertFalse(ProtosNumericSelectionNode.standard("at", text, custom, prelude.stringPrototype(), prelude));
         assertFalse(ProtosStandardStringProtocol.isStandardSizeBehavior(custom));
         assertFalse(ProtosStandardStringProtocol.isStandardAtBehavior(custom));

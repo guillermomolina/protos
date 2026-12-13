@@ -377,7 +377,7 @@ final class ProtosPerf010APreparedTargetSpecializationTest {
 
                 receiver.createLocalSlot(
                         "echo",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     invocations.incrementAndGet();
                                     return supplied.get(0);

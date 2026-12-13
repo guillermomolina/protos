@@ -16,6 +16,8 @@
  */
 package com.guillermomolina.protos.cli;
 
+import com.guillermomolina.protos.execution.ProtosBuiltinDeclaration;
+
 import com.guillermomolina.protos.execution.ProtosInvocation;
 import com.guillermomolina.protos.execution.ProtosStandardFutureProtocol;
 import com.guillermomolina.protos.runtime.ProtosActivation;
@@ -63,6 +65,7 @@ final class ProtosCliPrintFacility {
                 .createLocalSlot(
                         "print",
                         ProtosClosureValue.suspensionCapableNativeClosure(
+                                ProtosBuiltinDeclaration.CLI_PRINT_FACILITY_PRINT,
                                 (callActivation, supplied) ->
                                         printOrdinary(
                                                 writer,

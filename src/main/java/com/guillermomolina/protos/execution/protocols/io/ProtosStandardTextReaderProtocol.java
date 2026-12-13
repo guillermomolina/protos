@@ -55,6 +55,7 @@ public final class ProtosStandardTextReaderProtocol {
 
     private static ProtosClosureValue factoryClosure(boolean owning) {
         return ProtosClosureValue.nativeClosure(
+                owning ? ProtosBuiltinDeclaration.TEXT_READER_OWNING : ProtosBuiltinDeclaration.TEXT_READER_CONSTRUCT,
                 (activation, supplied) ->
                         construct(activation, supplied, owning));
     }
@@ -92,9 +93,15 @@ public final class ProtosStandardTextReaderProtocol {
     }
 
     private enum Operation {
-        READ_TEXT,
-        READ_LINE,
-        CLOSE
+        READ_TEXT(ProtosBuiltinDeclaration.TEXT_READER_READ_TEXT),
+        READ_LINE(ProtosBuiltinDeclaration.TEXT_READER_READ_LINE),
+        CLOSE(ProtosBuiltinDeclaration.TEXT_READER_CLOSE);
+
+        private final ProtosBuiltinDeclaration declaration;
+
+        Operation(ProtosBuiltinDeclaration declaration) {
+            this.declaration = declaration;
+        }
     }
 
     private static ProtosClosureValue operationClosure(
@@ -111,7 +118,7 @@ public final class ProtosStandardTextReaderProtocol {
                                 supplied,
                                 false);
         if (operation == Operation.CLOSE) {
-            return ProtosClosureValue.nativeClosure(ordinary);
+            return ProtosClosureValue.nativeClosure(operation.declaration, ordinary);
         }
         ProtosNativeClosureBody cPrime =
                 (activation, supplied) ->
@@ -122,7 +129,7 @@ public final class ProtosStandardTextReaderProtocol {
                                 activation,
                                 supplied,
                                 true);
-        return ProtosClosureValue.suspensionCapableNativeClosure(ordinary, cPrime);
+        return ProtosClosureValue.suspensionCapableNativeClosure(operation.declaration, ordinary, cPrime);
     }
 
     private static Object invokeOperation(

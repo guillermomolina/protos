@@ -334,7 +334,7 @@ final class ProtosActorValueTransferTest {
         source.createLocalSlot("safe", safe);
         source.createLocalSlot(
                 "bad",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> ProtosNullValue.INSTANCE));
 
         assertNonTransferable(
@@ -356,7 +356,7 @@ final class ProtosActorValueTransferTest {
                 source,
                 () ->
                         ProtosActorValueTransfer.snapshotValue(
-                                ProtosClosureValue.nativeClosure(
+                                ProtosClosureValue.externalClosure(
                                         (activation, arguments) -> ProtosNullValue.INSTANCE),
                                 source));
         assertNonTransferable(
@@ -497,7 +497,7 @@ final class ProtosActorValueTransferTest {
         ProtosIdentityMapValue identityMap =
                 new ProtosIdentityMapValue(prelude.identityMapPrototype());
         ProtosClosureValue closure =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> ProtosNullValue.INSTANCE);
 
         ProtosInvocation.invokeMessage(
@@ -1038,7 +1038,7 @@ final class ProtosActorValueTransferTest {
 
         ProtosArrayValue array =
                 prelude.newArray(
-                        List.of(large, ProtosClosureValue.nativeClosure((a, x) -> large)));
+                        List.of(large, ProtosClosureValue.externalClosure( (a, x) -> large)));
         assertNonTransferable(
                 source, () -> ProtosActorValueTransfer.snapshotArguments(List.of(array), source));
         assertSame(large, array.indexedAt(0));
@@ -1234,7 +1234,7 @@ final class ProtosActorValueTransferTest {
         // A non-transferable slot rejects the whole snapshot; no partial container is published.
         ProtosVectorValue failing = new ProtosVectorValue(vectorPrototype, List.of(half));
         failing.createLocalSlot(
-                "behavior", ProtosClosureValue.nativeClosure((activation, supplied) -> half));
+                "behavior", ProtosClosureValue.externalClosure( (activation, supplied) -> half));
         ProtosObjectValue holder = new ProtosObjectValue(ProtosObjectValue.rootObject());
         holder.createLocalSlot("vector", failing);
         assertNonTransferable(
@@ -1904,7 +1904,7 @@ final class ProtosActorValueTransferTest {
     }
 
     private static ProtosClosureValue closure() {
-        return ProtosClosureValue.nativeClosure((activation, arguments) -> ProtosNullValue.INSTANCE);
+        return ProtosClosureValue.externalClosure( (activation, arguments) -> ProtosNullValue.INSTANCE);
     }
 
     private static void assertBytesUnchanged(

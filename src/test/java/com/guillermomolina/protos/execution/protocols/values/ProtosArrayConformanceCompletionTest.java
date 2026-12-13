@@ -83,7 +83,7 @@ class ProtosArrayConformanceCompletionTest {
         List<Object> seen = new ArrayList<>();
         ProtosObjectValue error = ProtosCoreErrors.newError(activation);
         ProtosClosureValue callback =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (callbackActivation, supplied) -> {
                             seen.add(supplied.get(0));
                             throw new ProtosSignalException(error);

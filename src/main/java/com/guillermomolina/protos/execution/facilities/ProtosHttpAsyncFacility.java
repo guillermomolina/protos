@@ -116,14 +116,14 @@ public final class ProtosHttpAsyncFacility {
 
     public static ProtosObjectValue createFacility() {
         ProtosObjectValue facility = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        operation(facility, "failed", 1, ProtosHttpAsyncFacility::failed);
-        operation(facility, "resolved", 1, ProtosHttpAsyncFacility::resolved);
-        operation(facility, "provides", 2, ProtosHttpAsyncFacility::provides);
-        operation(facility, "closable", 1, ProtosHttpAsyncFacility::closable);
-        operation(facility, "ordinaryObject", 1, ProtosHttpAsyncFacility::ordinaryObject);
-        operation(facility, "isBytes", 1, ProtosHttpAsyncFacility::isBytes);
-        operation(facility, "startService", 1, ProtosHttpAsyncFacility::startService);
-        operation(facility, "enterService", 0, ProtosHttpAsyncFacility::enterService);
+        operation(facility, "failed", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_FAILED, 1, ProtosHttpAsyncFacility::failed);
+        operation(facility, "resolved", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_RESOLVED, 1, ProtosHttpAsyncFacility::resolved);
+        operation(facility, "provides", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_PROVIDES, 2, ProtosHttpAsyncFacility::provides);
+        operation(facility, "closable", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_CLOSABLE, 1, ProtosHttpAsyncFacility::closable);
+        operation(facility, "ordinaryObject", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_ORDINARY_OBJECT, 1, ProtosHttpAsyncFacility::ordinaryObject);
+        operation(facility, "isBytes", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_IS_BYTES, 1, ProtosHttpAsyncFacility::isBytes);
+        operation(facility, "startService", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_START_SERVICE, 1, ProtosHttpAsyncFacility::startService);
+        operation(facility, "enterService", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_ENTER_SERVICE, 0, ProtosHttpAsyncFacility::enterService);
         return facility.freeze();
     }
 
@@ -135,9 +135,9 @@ public final class ProtosHttpAsyncFacility {
      */
     static ProtosObjectValue createTerminalFacility() {
         ProtosObjectValue facility = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        operation(facility, "failed", 1, ProtosHttpAsyncFacility::failed);
-        operation(facility, "resolved", 1, ProtosHttpAsyncFacility::resolved);
-        operation(facility, "closeAllowed", 0, ProtosHttpAsyncFacility::closeAllowed);
+        operation(facility, "failed", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_FAILED, 1, ProtosHttpAsyncFacility::failed);
+        operation(facility, "resolved", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_RESOLVED, 1, ProtosHttpAsyncFacility::resolved);
+        operation(facility, "closeAllowed", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_CLOSE_ALLOWED, 0, ProtosHttpAsyncFacility::closeAllowed);
         return facility.freeze();
     }
 
@@ -148,8 +148,8 @@ public final class ProtosHttpAsyncFacility {
      */
     static ProtosObjectValue createObjectRecognitionFacility() {
         ProtosObjectValue facility = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        operation(facility, "ordinaryObject", 1, ProtosHttpAsyncFacility::ordinaryObject);
-        operation(facility, "selectsCanonicalObjectMethod", 2,
+        operation(facility, "ordinaryObject", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_ORDINARY_OBJECT, 1, ProtosHttpAsyncFacility::ordinaryObject);
+        operation(facility, "selectsCanonicalObjectMethod", ProtosBuiltinDeclaration.HTTP_ASYNC_FACILITY_SELECTS_CANONICAL_OBJECT_METHOD, 2,
                 ProtosHttpAsyncFacility::selectsCanonicalObjectMethod);
         return facility.freeze();
     }
@@ -166,10 +166,11 @@ public final class ProtosHttpAsyncFacility {
     }
 
     private static void operation(
-            ProtosObjectValue facility, String name, int arity, ProtosNativeClosureBody body) {
+            ProtosObjectValue facility, String name, ProtosBuiltinDeclaration declaration, int arity, ProtosNativeClosureBody body) {
         facility.createLocalSlot(
                 name,
                 ProtosClosureValue.nativeClosure(
+                        declaration,
                         (activation, supplied) -> {
                             if (activation.receiver() != facility || supplied.size() != arity) {
                                 throw invalid(activation);

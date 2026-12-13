@@ -28,7 +28,7 @@ public final class ProtosStandardTcpAcceptorProtocol {
         Objects.requireNonNull(prototype,"prototype");
         if(prototype.parent().orElse(null)!=ProtosObjectValue.rootObject()) throw new IllegalArgumentException("standard TcpAcceptor protocol prototype must delegate directly to Object");
         if(!prototype.isOpen()||!prototype.localSlotsSnapshot().isEmpty()) throw new IllegalStateException("standard TcpAcceptor protocol prototype must be fresh and open");
-        prototype.createLocalSlot("accept",ProtosClosureValue.nativeClosure((activation,supplied)->requireAcceptor(activation,supplied,prototype).acceptForRuntime(activation)));
+        prototype.createLocalSlot("accept",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_TCP_ACCEPTOR_PROTOCOL_ACCEPT, (activation,supplied)->requireAcceptor(activation,supplied,prototype).acceptForRuntime(activation)));
     }
 
     private static ProtosTcpAcceptorValue requireAcceptor(ProtosActivation activation,List<?> supplied,ProtosObjectValue prototype) {

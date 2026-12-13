@@ -27,6 +27,8 @@ import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.Specialization;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -35,7 +37,7 @@ public final class ProtosStandardArrayProtocol {
     private static final ProtosNativeClosureBody STANDARD_EACH_BODY =
             ProtosStandardArrayProtocol::each;
     private static final ProtosClosureValue STANDARD_EACH =
-            ProtosClosureValue.nativeClosure(STANDARD_EACH_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH, STANDARD_EACH_BODY);
     private static final class StandardMatchBody implements ProtosNativeClosureBody {
         @Override
         public Object execute(ProtosActivation activation, List<?> arguments) {
@@ -46,7 +48,7 @@ public final class ProtosStandardArrayProtocol {
     private static final ProtosNativeClosureBody STANDARD_MATCH_BODY =
             new StandardMatchBody();
     private static final ProtosClosureValue STANDARD_MATCH =
-            ProtosClosureValue.nativeClosure(STANDARD_MATCH_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_MATCH, STANDARD_MATCH_BODY);
 
     /*
      * I115: the standard indexed behaviors are shared constants, like
@@ -55,11 +57,11 @@ public final class ProtosStandardArrayProtocol {
      * the receiver is exactly this standard one.
      */
     private static final ProtosClosureValue STANDARD_AT =
-            ProtosClosureValue.nativeClosure(ProtosStandardArrayProtocol::at);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_AT, ProtosStandardArrayProtocol::at);
     private static final ProtosClosureValue STANDARD_AT_PUT =
-            ProtosClosureValue.nativeClosure(ProtosStandardArrayProtocol::atPut);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_AT_PUT, ProtosStandardArrayProtocol::atPut);
     private static final ProtosClosureValue STANDARD_SIZE =
-            ProtosClosureValue.nativeClosure(ProtosStandardArrayProtocol::size);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_SIZE, ProtosStandardArrayProtocol::size);
 
     /*
      * The standard Array construct body. Its identity, together with the
@@ -128,40 +130,76 @@ public final class ProtosStandardArrayProtocol {
     }
 
     private static Object at(ProtosActivation activation, List<?> supplied) {
-        ProtosArrayValue array = requireArrayReceiver(activation);
-        if (supplied.size() != 1) {
-            throw invalid(activation);
-        }
-        int index =
-                requireExistingIndex(
-                        activation,
-                        supplied.get(0),
-                        array.indexedSize());
-        return array.indexedAtNormalized(index);
+        return at(activation, supplied.size(), supplied.isEmpty() ? null : supplied.get(0));
     }
 
     private static Object atPut(ProtosActivation activation, List<?> supplied) {
+        int count = supplied.size();
+        return atPut(activation, count,
+                count > 0 ? supplied.get(0) : null, count > 1 ? supplied.get(1) : null);
+    }
+
+    private static Object size(ProtosActivation activation, List<?> supplied) {
+        return size(activation, supplied.size());
+    }
+
+    /* The standard indexed behaviors over positional arguments, shared by bodies and kernels. */
+    static Object at(ProtosActivation activation, int suppliedCount, Object index) {
+        ProtosArrayValue array = requireArrayReceiver(activation);
+        if (suppliedCount != 1) {
+            throw invalid(activation);
+        }
+        return array.indexedAtNormalized(
+                requireExistingIndex(activation, index, array.indexedSize()));
+    }
+
+    static Object atPut(ProtosActivation activation, int suppliedCount, Object index, Object value) {
         ProtosArrayValue array = requireArrayReceiver(activation);
         if (array.isFrozen()) {
             throw invalid(activation);
         }
-        if (supplied.size() != 2) {
+        if (suppliedCount != 2) {
             throw invalid(activation);
         }
-        int index =
-                requireExistingIndex(
-                        activation,
-                        supplied.get(0),
-                        array.indexedSize());
-        return array.indexedPutNormalized(index, supplied.get(1));
+        return array.indexedPutNormalized(
+                requireExistingIndex(activation, index, array.indexedSize()), value);
     }
 
-    private static Object size(ProtosActivation activation, List<?> supplied) {
+    static Object size(ProtosActivation activation, int suppliedCount) {
         ProtosArrayValue array = requireArrayReceiver(activation);
-        if (!supplied.isEmpty()) {
+        if (suppliedCount != 0) {
             throw invalid(activation);
         }
         return ProtosNumericValueSupport.integer(array.indexedSize());
+    }
+
+    /* Concrete kernels of the standard Array indexed builtins. */
+    @GenerateNodeFactory
+    abstract static class AtNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doAt(ProtosNativeClosureBody body, ProtosActivation activation) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return at(activation, count, count == 1 ? activation.suppliedArgumentForRuntime(0) : null);
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class AtPutNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doAtPut(ProtosNativeClosureBody body, ProtosActivation activation) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return atPut(activation, count,
+                    count == 2 ? activation.suppliedArgumentForRuntime(0) : null,
+                    count == 2 ? activation.suppliedArgumentForRuntime(1) : null);
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class SizeNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doSize(ProtosNativeClosureBody body, ProtosActivation activation) {
+            return size(activation, activation.suppliedArgumentCountForRuntime());
+        }
     }
 
     /**
@@ -210,6 +248,7 @@ public final class ProtosStandardArrayProtocol {
         arrayPrototype.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_RECOGNIZES,
                         (activation, supplied) -> {
                             if (activation.receiver() != arrayPrototype
                                     || supplied.size() != 1) {
@@ -230,6 +269,7 @@ public final class ProtosStandardArrayProtocol {
         arrayPrototype.createLocalSlot(
                 "construct",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_CONSTRUCT,
                         new StandardConstructBody(arrayPrototype)));
 
         arrayPrototype.createLocalSlot("at", STANDARD_AT);
@@ -322,17 +362,16 @@ public final class ProtosStandardArrayProtocol {
     static void requireInvokableForStructured(
             Object candidate,
             ProtosActivation activation) {
-        com.guillermomolina.protos.runtime.ProtosPrelude prelude =
-                activation.prelude()
-                        .orElseThrow(
-                                () ->
-                                        new IllegalStateException(
-                                                "standard Array.each requires an owning Core prelude"));
+        com.guillermomolina.protos.runtime.ProtosPrelude prelude = activation.prelude().orElse(null);
+        if (prelude == null) {
+            throw new IllegalStateException("standard Array.each requires an owning Core prelude");
+        }
         ProtosSlotLookupResult selected;
         try {
-            selected =
-                    ProtosValueLookup.lookup(candidate, "call", prelude)
-                            .orElseThrow(() -> invalid(activation));
+            selected = ProtosValueLookup.lookup(candidate, "call", prelude).orElse(null);
+            if (selected == null) {
+                throw invalid(activation);
+            }
         } catch (UnsupportedOperationException unsupportedRepresentation) {
             throw invalid(activation);
         }

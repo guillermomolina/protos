@@ -473,7 +473,7 @@ final class ProtosPerf006B3FClosureEvidenceTest {
     private static ProtosClosureValue taskNative(
             java.util.function.Supplier<Object> ordinary,
             com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody continuation) {
-        return ProtosClosureValue.suspensionCapableNativeClosure(
+        return ProtosClosureValue.suspensionCapableExternalClosure(
                 (activation, supplied) -> ordinary.get(),
                 continuation);
     }

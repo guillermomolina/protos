@@ -184,6 +184,7 @@ final class ProtosStandardImportProtocol {
         bridge.createLocalSlot(
                 "resolve",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_IMPORT_PROTOCOL_RESOLVE,
                         (activation, supplied) -> {
                             requireBridgeCall(bridge, activation, supplied);
                             return new ResolvedModuleToken(
@@ -194,6 +195,7 @@ final class ProtosStandardImportProtocol {
         bridge.createLocalSlot(
                 "lookup",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_IMPORT_PROTOCOL_LOOKUP,
                         (activation, supplied) -> {
                             requireBridgeCall(bridge, activation, supplied);
                             ResolvedModuleToken token =
@@ -205,6 +207,7 @@ final class ProtosStandardImportProtocol {
         bridge.createLocalSlot(
                 "begin",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_IMPORT_PROTOCOL_BEGIN,
                         (activation, supplied) -> {
                             requireBridgeCall(bridge, activation, supplied);
                             ResolvedModuleToken token =
@@ -220,6 +223,7 @@ final class ProtosStandardImportProtocol {
         bridge.createLocalSlot(
                 "publishReference",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_IMPORT_PROTOCOL_PUBLISH_REFERENCE,
                         (activation, supplied) -> {
                             requireBridgeCall(bridge, activation, supplied);
                             ResolvedModuleToken token =
@@ -237,6 +241,7 @@ final class ProtosStandardImportProtocol {
         bridge.createLocalSlot(
                 "bindReference",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_IMPORT_PROTOCOL_BIND_REFERENCE,
                         (activation, supplied) -> {
                             requireBridgeCall(bridge, activation, supplied);
                             try {
@@ -251,11 +256,12 @@ final class ProtosStandardImportProtocol {
         bridge.createLocalSlot(
                 "recognizesReference",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_IMPORT_PROTOCOL_RECOGNIZES_REFERENCE,
                         (activation, supplied) -> {
                             requireBridgeCall(bridge, activation, supplied);
                             return ProtosModuleReferenceSupport.isReference(supplied.get(0));
                         }));
-        bridge.createLocalSlot("execute", ProtosClosureValue.nativeClosure(executeBody));
+        bridge.createLocalSlot("execute", ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.IMPORT_BRIDGE_EXECUTE, executeBody));
         return bridge.freeze();
     }
 

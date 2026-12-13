@@ -32,7 +32,7 @@ public final class ProtosStandardFutureProtocol {
         installObjectFuture();
         suspensionSlot(
                 futurePrototype,
-                "value",
+                "value", ProtosBuiltinDeclaration.FUTURE_VALUE,
                 (a,x)->{ arity(a,x,0); return future(a).observeValue(a); },
                 (a,x)->{
                     arity(a,x,0);
@@ -60,9 +60,9 @@ public final class ProtosStandardFutureProtocol {
                                             dependency,
                                             resumer));
                 });
-        slot(futurePrototype, "cancel", (a,x)->{ arity(a,x,0); ProtosFutureValue f=future(a); f.cancelRequest(); return f; });
-        slot(futurePrototype, "then", (a,x)->then(a,x,futurePrototype));
-        slot(futurePrototype, "all", (a,x)->all(a,x,futurePrototype));
+        slot(futurePrototype, "cancel", ProtosBuiltinDeclaration.FUTURE_CANCEL, (a,x)->{ arity(a,x,0); ProtosFutureValue f=future(a); f.cancelRequest(); return f; });
+        slot(futurePrototype, "then", ProtosBuiltinDeclaration.FUTURE_THEN, (a,x)->then(a,x,futurePrototype));
+        slot(futurePrototype, "all", ProtosBuiltinDeclaration.FUTURE_ALL, (a,x)->all(a,x,futurePrototype));
     }
 
     public static Object awaitTaskFutureThenForContinuationForRuntime(
@@ -101,7 +101,7 @@ public final class ProtosStandardFutureProtocol {
     static void installObjectFuture() {
         ProtosObjectValue object = ProtosObjectValue.rootObject();
         if (object.hasLocalSlot("future")) return;
-        object.createLocalSlot("future", ProtosClosureValue.nativeClosure((activation,supplied)->{
+        object.createLocalSlot("future", ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_FUTURE_PROTOCOL_FUTURE, (activation,supplied)->{
             arity(activation,supplied,0);
             if (!(activation.receiver() instanceof ProtosClosureValue closure)) throw error(activation);
             ProtosActorExecutionDomain domain=activation.executionDomain();
@@ -179,7 +179,14 @@ public final class ProtosStandardFutureProtocol {
 
     private static Object observeValueForIoReleaseContinuation(
             ProtosActivation activation, ProtosFutureValue observed, ProtosIoReleaseExecution release) {
-        return awaitFutureForIoReleaseContinuationForRuntime(observed,release,()->observed.observeValue(activation));
+        Object wait = awaitFutureForIoReleaseContinuationForRuntime(
+                observed, release, () -> observed.observeValue(activation));
+        if (wait instanceof ProtosFutureValue terminal) {
+            return Objects.requireNonNull(
+                    terminal.observeValue(activation),
+                    "release-owned Future terminal projection returned null");
+        }
+        return wait;
     }
 
     static Object awaitFutureForIoReleaseContinuationForRuntime(
@@ -187,13 +194,20 @@ public final class ProtosStandardFutureProtocol {
         Objects.requireNonNull(observed); Objects.requireNonNull(release); Objects.requireNonNull(terminalProjection);
         FutureReleaseDependency dependency=new FutureReleaseDependency(observed,release);
         observed.observe(dependency);
-        if (dependency.isReady()) return Objects.requireNonNull(terminalProjection.get(),"release-owned Future terminal projection returned null");
+        if (dependency.isReady()) {
+            return observed;
+        }
         return ProtosIoReleaseSuspension.pending(release,dependency,()->Objects.requireNonNull(terminalProjection.get(),"release-owned Future terminal projection returned null"));
     }
 
     static Object resumeIoReleaseFutureWaitForRuntime(ProtosActivation activation,Object yielded,Object resumeValue) {
         if (!(yielded instanceof ProtosIoReleaseSuspension suspension)) throw new IllegalStateException("lifecycle release Future wait yielded an invalid carrier");
-        ProtosIoReleaseExecution release=activation.deferredCPrimeReleaseForRuntime().orElseThrow(()->new IllegalStateException("lifecycle release Future wait requires a release-owned activation"));
+        ProtosIoReleaseExecution release =
+                activation.deferredCPrimeReleaseForRuntime().orElse(null);
+        if (release == null) {
+            throw new IllegalStateException(
+                    "lifecycle release Future wait requires a release-owned activation");
+        }
         if (suspension.release()!=release) throw new IllegalStateException("lifecycle release Future wait belongs to another release");
         if (resumeValue!=ProtosNullValue.INSTANCE) throw new IllegalStateException("lifecycle release Future wait received unsupported resume transport");
         return suspension.resume();
@@ -214,12 +228,23 @@ public final class ProtosStandardFutureProtocol {
             ProtosActivation activation,
             ProtosFutureValue observed,
             ProtosIoOperation operation) {
-        return awaitFutureForIoOperationContinuationForRuntime(
+        Object wait = awaitFutureForIoOperationContinuationForRuntime(
                 observed,
                 operation,
                 () -> observed.observeValue(activation));
+        if (wait instanceof ProtosFutureValue terminal) {
+            return Objects.requireNonNull(
+                    terminal.observeValue(activation),
+                    "operation-owned Future terminal projection returned null");
+        }
+        return wait;
     }
 
+    /**
+     * Returns the observed Future itself when the observation is already ready;
+     * otherwise returns its operation-owned suspension with the deferred projection.
+     * The caller projects the ready Future directly.
+     */
     static Object awaitFutureForIoOperationContinuationForRuntime(
             ProtosFutureValue observed,
             ProtosIoOperation operation,
@@ -231,9 +256,7 @@ public final class ProtosStandardFutureProtocol {
                 new FutureOperationDependency(observed, operation);
         observed.observe(dependency);
         if (dependency.isReady()) {
-            return Objects.requireNonNull(
-                    terminalProjection.get(),
-                    "operation-owned Future terminal projection returned null");
+            return observed;
         }
         return ProtosIoOperationSuspension.pending(
                 operation,
@@ -358,14 +381,16 @@ public final class ProtosStandardFutureProtocol {
     private static void suspensionSlot(
             ProtosObjectValue p,
             String name,
+            ProtosBuiltinDeclaration declaration,
             ProtosNativeClosureBody ordinaryBody,
             ProtosNativeClosureBody continuationBody) {
         if(p.hasLocalSlot(name))throw new IllegalStateException("Core Future already defines "+name);
         p.createLocalSlot(
                 name,
                 ProtosClosureValue.suspensionCapableNativeClosure(
+                        declaration,
                         ordinaryBody,
                         continuationBody));
     }
-    private static void slot(ProtosObjectValue p,String name,ProtosNativeClosureBody body){if(p.hasLocalSlot(name))throw new IllegalStateException("Core Future already defines "+name);p.createLocalSlot(name,ProtosClosureValue.nativeClosure(body));}
+    private static void slot(ProtosObjectValue p,String name,ProtosBuiltinDeclaration declaration,ProtosNativeClosureBody body){if(p.hasLocalSlot(name))throw new IllegalStateException("Core Future already defines "+name);p.createLocalSlot(name,ProtosClosureValue.nativeClosure(declaration, body));}
 }

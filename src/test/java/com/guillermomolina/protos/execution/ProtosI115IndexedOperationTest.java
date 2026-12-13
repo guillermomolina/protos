@@ -17,10 +17,16 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.oracle.truffle.api.bytecode.BytecodeTier;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -70,7 +76,7 @@ final class ProtosI115IndexedOperationTest {
                         assertEquals(Boolean.TRUE, site.getCallTarget().call(activation, selector, bytes));
                         var overridden = prelude.newArray(List.of(33L));
                         overridden.createLocalSlot(selector,
-                                ProtosClosureValue.nativeClosure((current, supplied) -> 901L));
+                                ProtosClosureValue.externalClosure( (current, supplied) -> 901L));
                         assertEquals(Boolean.FALSE, site.getCallTarget().call(activation, selector, overridden));
                         assertEquals(Boolean.TRUE, site.getCallTarget().call(activation, selector, array));
                         assertEquals(Boolean.TRUE, site.getCallTarget().call(activation, selector, bytes));
@@ -3472,5 +3478,420 @@ final class ProtosI115IndexedOperationTest {
     private static Context context() {
         String core = CORE.toAbsolutePath().toString();
         return Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", core).build();
+    }
+
+    /* ---- Positional construction: one profiled node per site over IndexedGeneration. ---- */
+
+    private static boolean objectStorage(ProtosArrayValue array) {
+        return !array.hasLongStorageForRuntime()
+                && !array.hasDoubleStorageForRuntime()
+                && !array.hasBooleanStorageForRuntime();
+    }
+
+    @Test
+    void constructionNodeBuildsHomogeneousPrimitiveStorageDirectly() {
+        ProtosObjectValue factory = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        ProtosArrayValue.FromArrayNode node = ProtosArrayValue.FromArrayNode.create();
+        ProtosArrayValue longs = node.execute(factory, new Object[] {1L, 2L, 3L});
+        assertTrue(longs.hasLongStorageForRuntime());
+        assertEquals(2L, longs.indexedLongAt(1));
+        assertSame(factory, longs.parent().orElseThrow(), "the factory is the parent");
+        ProtosArrayValue doubles = ProtosArrayValue.FromArrayNode.create()
+                .execute(factory, new Object[] {1.5d, 2.5d});
+        assertTrue(doubles.hasDoubleStorageForRuntime());
+        assertEquals(2.5d, doubles.indexedDoubleAt(1));
+        ProtosArrayValue booleans = ProtosArrayValue.FromArrayNode.create()
+                .execute(factory, new Object[] {true, false});
+        assertTrue(booleans.hasBooleanStorageForRuntime());
+        assertFalse(booleans.indexedBooleanAt(1));
+        ProtosArrayValue mixed = ProtosArrayValue.FromArrayNode.create()
+                .execute(factory, new Object[] {1L, 2.5d, "x"});
+        assertTrue(objectStorage(mixed));
+        assertEquals("x", mixed.indexedAt(2));
+        ProtosArrayValue empty = ProtosArrayValue.FromArrayNode.create()
+                .execute(factory, new Object[0]);
+        assertEquals(0, empty.indexedSize());
+        // Host Java integers are normalized once to the guest Integer.
+        ProtosArrayValue normalized = ProtosArrayValue.FromArrayNode.create()
+                .execute(factory, new Object[] {Integer.valueOf(4), 5L});
+        assertTrue(normalized.hasLongStorageForRuntime());
+        assertEquals(4L, normalized.indexedLongAt(0));
+    }
+
+    @Test
+    void oneConstructionSiteAlternatingFamiliesKeepsPrimitiveGuarantees() {
+        ProtosObjectValue factory = ProtosObjectValue.rootObject();
+        ProtosArrayValue.FromArrayNode site = ProtosArrayValue.FromArrayNode.create();
+        for (int round = 0; round < 3; round++) {
+            assertTrue(site.execute(factory, new Object[] {1L, 2L}).hasLongStorageForRuntime());
+            assertTrue(site.execute(factory, new Object[] {1.5d, 2.5d}).hasDoubleStorageForRuntime());
+            assertTrue(site.execute(factory, new Object[] {true, true}).hasBooleanStorageForRuntime());
+            // A family change in the middle keeps the already normalized prefix exact.
+            ProtosArrayValue changed = site.execute(factory, new Object[] {1L, 2L, 3.5d, 4L});
+            assertTrue(objectStorage(changed));
+            assertEquals(List.of(1L, 2L, 3.5d, 4L), changed.indexedSnapshot());
+            assertTrue(site.execute(factory, new Object[] {7L, Integer.valueOf(8)})
+                    .hasLongStorageForRuntime());
+            assertEquals(0, site.execute(factory, new Object[0]).indexedSize());
+        }
+        // The uncached variant answers exactly as the profiled site.
+        ProtosArrayValue.FromArrayNode uncached = ProtosArrayValue.FromArrayNode.getUncached();
+        assertTrue(uncached.execute(factory, new Object[] {1L, 2L}).hasLongStorageForRuntime());
+        assertTrue(objectStorage(uncached.execute(factory, new Object[] {1L, "x"})));
+    }
+
+    @Test
+    void everyConstructionOwnsIndependentStorageAndRetainsNoSuppliedValues() {
+        ProtosObjectValue factory = ProtosObjectValue.rootObject();
+        ProtosArrayValue.FromArrayNode site = ProtosArrayValue.FromArrayNode.create();
+        Object[] supplied = {1L, 2L, 3L};
+        ProtosArrayValue first = site.execute(factory, supplied);
+        ProtosArrayValue second = site.execute(factory, supplied);
+        assertNotSame(first, second);
+        first.indexedPut(0, 9L);
+        assertEquals(1L, second.indexedAt(0));
+        supplied[1] = 99L;
+        assertEquals(2L, first.indexedAt(1), "the supplied values array is never retained");
+        Object[] objects = {1L, "x"};
+        ProtosArrayValue heterogeneous = site.execute(factory, objects);
+        objects[1] = "y";
+        assertEquals("x", heterogeneous.indexedAt(1));
+        // Snapshots stay unchanged by later writes; compatible writes keep primitive storage.
+        List<Object> before = second.indexedSnapshot();
+        second.indexedPut(1, 20L);
+        assertTrue(second.hasLongStorageForRuntime());
+        assertEquals(List.of(1L, 2L, 3L), before);
+        assertEquals(List.of(1L, 20L, 3L), second.indexedSnapshot());
+        // An incompatible write promotes the storage and keeps every element.
+        second.indexedPut(2, "z");
+        assertTrue(objectStorage(second));
+        assertEquals(List.of(1L, 20L, "z"), second.indexedSnapshot());
+        assertEquals(List.of(1L, 2L, 3L), before);
+        for (java.lang.reflect.Field field : ProtosArrayValue.FromArrayNode.class.getDeclaredFields()) {
+            assertFalse(Object[].class.isAssignableFrom(field.getType())
+                            || ProtosObjectValue.class.isAssignableFrom(field.getType()),
+                    "construction node retains " + field.getName());
+        }
+    }
+
+    private static final String CONSTRUCTIONS = """
+            make: (a, b, c) => { Array(a, b, c) }
+            withFactory: (Array, a, b) => { Array(a, b) }
+            bubble: (xs) => {
+                n: xs.size()
+                i: 0
+                while(i < n) {
+                    j: 0
+                    while(j < ((n - i) - 1)) {
+                        if(xs[j] > xs[j + 1]) {
+                            t: xs[j]
+                            xs[j] = xs[j + 1]
+                            xs[j + 1] = t
+                        }
+                        j = j + 1
+                    }
+                    i = i + 1
+                }
+                xs
+            }
+            """;
+
+    @Test
+    void dynamicConstructionsKeepSemanticsAcrossFamiliesAndMutations() {
+        assertTrue(evalBoolean(CONSTRUCTIONS + """
+                ok: true
+                rounds: 0
+                while(rounds < 12) {
+                    longs: make(1, 2, 3)
+                    doubles: make(1.5, 2.5, 3.5)
+                    booleans: make(true, false, true)
+                    mixed: make(1, 2.5, "x")
+                    ok = ok && (longs[0] + longs[2] == 4) && (doubles[1] == 2.5)
+                    ok = ok && (booleans[1] == false) && (mixed[2] == "x") && (mixed[1] == 2.5)
+                    again: make(1, 2, 3)
+                    longs[0] = 10
+                    ok = ok && (again[0] == 1) && (longs[0] == 10) && (longs !== again)
+                    longs[1] = "promoted"
+                    ok = ok && (longs[1] == "promoted") && (longs[2] == 3) && (longs.size() == 3)
+                    ok = ok && (longs.parent() === Array) && (mixed.parent() === Array)
+                    rounds = rounds + 1
+                }
+                ok
+                """));
+    }
+
+    @Test
+    void redefinedFactoriesKeepTheirSelectedBehaviorAndErrors() {
+        assertTrue(evalBoolean(CONSTRUCTIONS + """
+                custom: { call: (a, b) => { a * b } }
+                failing: { call: (a, b) => { Error().signal() } }
+                ok: true
+                rounds: 0
+                while(rounds < 12) {
+                    ok = ok && (withFactory(custom, 6, 7) == 42)
+                    ok = ok && Error.handle(() => { withFactory(failing, 1, 2)
+                        false }, (caught) => true)
+                    standard: withFactory(Array, 6, 7)
+                    ok = ok && (standard.size() == 2) && (standard[1] == 7) && (standard.parent() === Array)
+                    rounds = rounds + 1
+                }
+                ok
+                """));
+    }
+
+    @Test
+    void bubbleSortOverDynamicallyConstructedLongArrays() {
+        assertTrue(evalBoolean(CONSTRUCTIONS + """
+                ok: true
+                rounds: 0
+                while(rounds < 12) {
+                    sorted: bubble(make(rounds + 3, 1, rounds + 2))
+                    ok = ok && (sorted[0] == 1) && (sorted[1] == rounds + 2) && (sorted[2] == rounds + 3)
+                    rounds = rounds + 1
+                }
+                ok
+                """));
+    }
+
+    @Test
+    void constantPrimitiveLiteralsStayIndependentPrimitiveStorage() throws Exception {
+        try (Context context = context()) {
+            context.eval(ProtosLanguage.ID, """
+                    longs: () => Array(1, 2)
+                    doubles: () => Array(1.5, 2.5)
+                    booleans: () => Array(true, false)
+                    dynamic: (a, b) => Array(a, b)
+                    l1: longs()
+                    l2: longs()
+                    d1: doubles()
+                    b1: booleans()
+                    y1: dynamic(3, 4)
+                    y2: dynamic(1.5, 2.5)
+                    y3: dynamic(true, false)
+                    y4: dynamic(3, "x")
+                    y5: dynamic(5, 6)
+                    l1[0] = 9
+                    0
+                    """);
+            context.enter();
+            try {
+                ProtosObjectValue module = ProtosLanguageContext.current().embeddedProcessOrNull()
+                        .selectedModuleContext().orElseThrow();
+                java.util.function.Function<String, ProtosArrayValue> slot = name ->
+                        assertInstanceOf(ProtosArrayValue.class, module.readLocalSlot(name).orElseThrow());
+                assertTrue(slot.apply("l1").hasLongStorageForRuntime());
+                assertTrue(slot.apply("l2").hasLongStorageForRuntime());
+                assertEquals(1L, slot.apply("l2").indexedAt(0), "each execution owns its storage");
+                assertTrue(slot.apply("d1").hasDoubleStorageForRuntime());
+                assertTrue(slot.apply("b1").hasBooleanStorageForRuntime());
+                assertTrue(slot.apply("y1").hasLongStorageForRuntime());
+                assertTrue(slot.apply("y2").hasDoubleStorageForRuntime());
+                assertTrue(slot.apply("y3").hasBooleanStorageForRuntime());
+                assertTrue(objectStorage(slot.apply("y4")));
+                assertTrue(slot.apply("y5").hasLongStorageForRuntime(),
+                        "a site that saw other families still builds primitive storage");
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    @Test
+    void standardConstructionLowersToMakeArrayWithoutAFactoryInvocation() throws Exception {
+        try (ProtosStandaloneHostedSession session = open(CONSTRUCTIONS + "0\n")) {
+            ProtosBytecodeRootNode root = root(session, "make");
+            assertTrue(names(root).stream().anyMatch(name -> name.startsWith("c.MakeArray")),
+                    names(root)::toString);
+            assertFalse(names(root).stream().anyMatch(name -> name.startsWith("c.Call")),
+                    "standard construction is no factory send: " + names(root));
+            // A parameter named Array is a lexical Array lookup: the same construction
+            // operation, whose actual factory is selected at run time.
+            ProtosBytecodeRootNode withFactory = root(session, "withFactory");
+            assertTrue(names(withFactory).stream().anyMatch(name -> name.startsWith("c.MakeArray")),
+                    names(withFactory)::toString);
+        }
+    }
+
+    private static int representation(ProtosArrayValue.FromArrayNode node) throws Exception {
+        java.lang.reflect.Field field =
+                ProtosArrayValue.FromArrayNode.class.getDeclaredField("representation");
+        field.setAccessible(true);
+        return field.getInt(node);
+    }
+
+    @Test
+    void failedFirstConstructionPropagatesAndLeavesAnInitializedGeneralProfile() throws Exception {
+        ProtosObjectValue factory = ProtosObjectValue.rootObject();
+        ProtosArrayValue.FromArrayNode site = ProtosArrayValue.FromArrayNode.create();
+        assertEquals(0, representation(site), "uninitialized before the first construction");
+        // A null element is rejected by the existing element contract.
+        assertThrows(NullPointerException.class,
+                () -> site.execute(factory, new Object[] {1L, null}));
+        assertTrue(representation(site) != 0, "a failed initialization never stays uninitialized");
+        // Later valid constructions keep their exact values and primitive guarantees.
+        assertTrue(site.execute(factory, new Object[] {1L, 2L}).hasLongStorageForRuntime());
+        assertTrue(site.execute(factory, new Object[] {1.5d}).hasDoubleStorageForRuntime());
+        assertTrue(site.execute(factory, new Object[] {false}).hasBooleanStorageForRuntime());
+        Object element = new Object();
+        ProtosArrayValue general = site.execute(factory, new Object[] {element, "x"});
+        assertSame(element, general.indexedAt(0), "elements are stored as normalized, never copied");
+    }
+
+    @Test
+    void familyChangeAfterANormalizedPrefixKeepsEveryPrefixValue() {
+        ProtosObjectValue factory = ProtosObjectValue.rootObject();
+        ProtosArrayValue.FromArrayNode site = ProtosArrayValue.FromArrayNode.create();
+        assertTrue(site.execute(factory, new Object[] {1L}).hasLongStorageForRuntime());
+        ProtosArrayValue changed = site.execute(factory, new Object[] {
+            Integer.valueOf(1), Integer.valueOf(2), 3L, Integer.valueOf(4), 5L, "x", Integer.valueOf(7)
+        });
+        assertTrue(objectStorage(changed));
+        assertEquals(List.of(1L, 2L, 3L, 4L, 5L, "x", 7L), changed.indexedSnapshot());
+        ProtosArrayValue doubles = ProtosArrayValue.FromArrayNode.create()
+                .execute(factory, new Object[] {1.5d});
+        assertTrue(doubles.hasDoubleStorageForRuntime());
+        ProtosArrayValue.FromArrayNode doubleSite = ProtosArrayValue.FromArrayNode.create();
+        doubleSite.execute(factory, new Object[] {0.5d});
+        assertEquals(List.of(0.5d, 1.5d, true),
+                doubleSite.execute(factory, new Object[] {0.5d, 1.5d, true}).indexedSnapshot());
+        ProtosArrayValue.FromArrayNode booleanSite = ProtosArrayValue.FromArrayNode.create();
+        booleanSite.execute(factory, new Object[] {true});
+        assertEquals(List.of(true, false, Integer.valueOf(3).longValue()),
+                booleanSite.execute(factory, new Object[] {true, false, Integer.valueOf(3)})
+                        .indexedSnapshot());
+    }
+
+    @Test
+    void arrayLiteralsBuildEachFamilyWithIndependentStorage() throws Exception {
+        try (Context context = context()) {
+            context.eval(ProtosLanguage.ID, """
+                    literal: (a, b) => { [a, b] }
+                    constant: () => { [1, 2] }
+                    p1: literal(1, 2)
+                    p2: literal(1.5, 2.5)
+                    p3: literal(true, false)
+                    p4: literal(1, "x")
+                    p5: literal(3, 4)
+                    c1: constant()
+                    c2: constant()
+                    c1[0] = 9
+                    0
+                    """);
+            context.enter();
+            try {
+                ProtosObjectValue module = ProtosLanguageContext.current().embeddedProcessOrNull()
+                        .selectedModuleContext().orElseThrow();
+                java.util.function.Function<String, ProtosArrayValue> slot = name ->
+                        assertInstanceOf(ProtosArrayValue.class, module.readLocalSlot(name).orElseThrow());
+                assertTrue(slot.apply("p1").hasLongStorageForRuntime());
+                assertTrue(slot.apply("p2").hasDoubleStorageForRuntime());
+                assertTrue(slot.apply("p3").hasBooleanStorageForRuntime());
+                assertTrue(objectStorage(slot.apply("p4")));
+                assertTrue(slot.apply("p5").hasLongStorageForRuntime());
+                assertTrue(slot.apply("c1").hasLongStorageForRuntime());
+                assertEquals(9L, slot.apply("c1").indexedAt(0));
+                assertEquals(1L, slot.apply("c2").indexedAt(0), "each literal execution owns storage");
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    /*
+     * A redefined factory selected by the construction operation is invoked as an ordinary
+     * call: under a Task it suspends to its native leaf and resumes once without replay; without
+     * a Task it answers through its ordinary entry.
+     */
+    @Test
+    void redefinedArrayFactorySuspendsAndResumesWithoutReplay() throws Exception {
+        assertRedefinedArrayFactorySuspendsAndResumes(
+                "result: Array(firstValue, secondValue)\nresult", "MakeArray", true);
+    }
+
+    @Test
+    void redefinedConstantLongArrayFactorySuspendsAndResumesWithoutReplay() throws Exception {
+        assertRedefinedArrayFactorySuspendsAndResumes(
+                "result: Array(1, 2)\nresult", "MakeConstantLongArray", false);
+    }
+
+    private static void assertRedefinedArrayFactorySuspendsAndResumes(
+            String program, String operation, boolean dynamic) throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                ProtosLanguage language = ProtosLanguageContext.current().languageForRuntime();
+                ProtosObjectValue ordinary = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                ProtosObjectValue completed = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                var dependency = new ProtosPerf006B3CSuspensionCapableNativeLeafTest.Dependency();
+                java.util.concurrent.atomic.AtomicInteger capability =
+                        new java.util.concurrent.atomic.AtomicInteger();
+                java.util.concurrent.atomic.AtomicInteger resumes =
+                        new java.util.concurrent.atomic.AtomicInteger();
+                List<List<?>> supplied = new java.util.ArrayList<>();
+                ProtosClosureValue factory = ProtosClosureValue.suspensionCapableExternalClosure(
+                        (activation, arguments) -> {
+                            supplied.add(List.copyOf(arguments));
+                            return ordinary;
+                        },
+                        (activation, arguments) -> {
+                            capability.incrementAndGet();
+                            supplied.add(List.copyOf(arguments));
+                            return ProtosNativeSuspension.pending(
+                                    dependency,
+                                    () -> {
+                                        resumes.incrementAndGet();
+                                        return completed;
+                                    });
+                        });
+                ProtosBytecodeRootNode construction =
+                        ProtosPerf006B3CSuspensionCapableNativeLeafTest.lowerRoot(
+                                language,
+                                // A final call is terminal; keep the composed chain.
+                                program,
+                                "i115-redefined-array-factory-" + operation + ".protos");
+                assertTrue(names(construction).stream().anyMatch(name -> name.startsWith("c." + operation)),
+                        names(construction)::toString);
+
+                var plain = ProtosPerf006B3CSuspensionCapableNativeLeafTest.moduleActivation();
+                plain.context().createLocalSlot("Array", factory);
+                if (dynamic) {
+                    plain.context().createLocalSlot("firstValue", 1L);
+                    plain.context().createLocalSlot("secondValue", 2L);
+                }
+                assertSame(ordinary, construction.getCallTarget().call(plain));
+                assertEquals(0, capability.get());
+
+                var tasked = ProtosPerf006B3CSuspensionCapableNativeLeafTest.moduleActivation();
+                ProtosPerf006B3CSuspensionCapableNativeLeafTest.attachTaskIdentity(tasked);
+                tasked.context().createLocalSlot("Array", factory);
+                if (dynamic) {
+                    tasked.context().createLocalSlot("firstValue", 1L);
+                    tasked.context().createLocalSlot("secondValue", 2L);
+                }
+                com.oracle.truffle.api.bytecode.ContinuationResult continuation = assertInstanceOf(
+                        com.oracle.truffle.api.bytecode.ContinuationResult.class,
+                        construction.getCallTarget().call(tasked));
+                ProtosNativeSuspension yielded = assertInstanceOf(
+                        ProtosNativeSuspension.class,
+                        ProtosPerf006B3CSuspensionCapableNativeLeafTest
+                                .terminalContinuationResult(continuation));
+                assertSame(dependency, yielded.dependency());
+                assertEquals(1, capability.get(), "the factory must have suspended once");
+                assertEquals(0, resumes.get(), "resumption has not started yet");
+                assertSame(completed, continuation.continueWith(
+                        com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE));
+                assertEquals(1, capability.get(), "resume must not replay the factory");
+                assertEquals(1, resumes.get());
+                assertEquals(2, supplied.size());
+                for (List<?> arguments : supplied) {
+                    assertEquals(2, arguments.size());
+                    assertEquals(1L, ((Number) arguments.get(0)).longValue());
+                    assertEquals(2L, ((Number) arguments.get(1)).longValue());
+                }
+            } finally {
+                context.leave();
+            }
+        }
     }
 }

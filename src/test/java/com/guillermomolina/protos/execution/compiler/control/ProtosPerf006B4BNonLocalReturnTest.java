@@ -12,7 +12,7 @@
  *
  * Software distributed under the License is distributed on an "AS IS" basis,
  * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
- * the specific language governing rights and limitations under the LICENSE.
+ * the specific language governing rights and limitations under the License.
  */
 
 package com.guillermomolina.protos.execution;
@@ -377,7 +377,7 @@ final class ProtosPerf006B4BNonLocalReturnTest {
                     new ProtosFutureValue(prelude.futurePrototype(), domain);
             AtomicInteger prefixExecutions = new AtomicInteger();
             ProtosClosureValue probe =
-                    ProtosClosureValue.suspensionCapableNativeClosure(
+                    ProtosClosureValue.suspensionCapableExternalClosure(
                             (activation, supplied) -> {
                                 prefixExecutions.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
@@ -472,7 +472,7 @@ final class ProtosPerf006B4BNonLocalReturnTest {
 
     private static ProtosClosureValue nativeClosure(
             com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody body) {
-        return ProtosClosureValue.suspensionCapableNativeClosure(body, body);
+        return ProtosClosureValue.suspensionCapableExternalClosure( body, body);
     }
 
     private static LanguageScope languageScope() {

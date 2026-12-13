@@ -1129,7 +1129,7 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
         private ProtosActivation install(ProtosActivation module) {
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 calls.incrementAndGet();
                                 if (!supplied.isEmpty()) {

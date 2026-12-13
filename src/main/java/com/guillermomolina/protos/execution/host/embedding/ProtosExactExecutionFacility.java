@@ -102,6 +102,7 @@ public final class ProtosExactExecutionFacility {
                 .createLocalSlot(
                         slotName,
                         exactExecutionBootstrapClosure(
+                                ProtosBuiltinDeclaration.EXACT_EXECUTION_FACILITY_INSTALL,
                                 (callActivation, arguments) ->
                                         execute(
                                                 callActivation,
@@ -118,8 +119,10 @@ public final class ProtosExactExecutionFacility {
      * this package may supply behavior, but they do not create an additional native provider.
      */
     static ProtosClosureValue exactExecutionBootstrapClosure(
+            ProtosBuiltinDeclaration declaration,
             ProtosNativeClosureBody body) {
         return ProtosClosureValue.nativeClosure(
+                declaration,
                 Objects.requireNonNull(body, "body"));
     }
 
@@ -189,6 +192,7 @@ public final class ProtosExactExecutionFacility {
                 .createLocalSlot(
                         slotName,
                         ProtosClosureValue.nativeClosure(
+                                ProtosBuiltinDeclaration.EXACT_EXECUTION_FACILITY_INSTALL_INSPECTION,
                                 (callActivation, arguments) ->
                                         inspect(
                                                 callActivation,

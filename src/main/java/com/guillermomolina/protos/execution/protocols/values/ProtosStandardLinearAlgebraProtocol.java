@@ -101,8 +101,8 @@ public final class ProtosStandardLinearAlgebraProtocol {
     }
 
     private static void installVector(ProtosObjectValue vectorPrototype) {
-        define(vectorPrototype, "each", STANDARD_VECTOR_EACH_BODY);
-        define(vectorPrototype, "construct", (activation, supplied) -> {
+        define(vectorPrototype, "each", ProtosBuiltinDeclaration.VECTOR_EACH, STANDARD_VECTOR_EACH_BODY);
+        define(vectorPrototype, "construct", ProtosBuiltinDeclaration.VECTOR_CONSTRUCT, (activation, supplied) -> {
             ProtosObjectValue prototype = requireConstructionReceiver(activation, vectorPrototype);
             try {
                 return new ProtosVectorValue(prototype, supplied);
@@ -110,12 +110,12 @@ public final class ProtosStandardLinearAlgebraProtocol {
                 throw invalid(activation);
             }
         });
-        define(vectorPrototype, "size", (activation, supplied) -> {
+        define(vectorPrototype, "size", ProtosBuiltinDeclaration.VECTOR_SIZE, (activation, supplied) -> {
             ProtosVectorValue vector = requireVector(activation, activation.receiver());
             requireArity(activation, supplied, 0);
             return ProtosNumericValueSupport.integer(vector.indexedSize());
         });
-        define(vectorPrototype, "at", (activation, supplied) -> {
+        define(vectorPrototype, "at", ProtosBuiltinDeclaration.VECTOR_AT, (activation, supplied) -> {
             ProtosVectorValue vector = requireVector(activation, activation.receiver());
             requireArity(activation, supplied, 1);
             try {
@@ -124,7 +124,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
                 throw invalid(activation);
             }
         });
-        define(vectorPrototype, "atPut", (activation, supplied) -> {
+        define(vectorPrototype, "atPut", ProtosBuiltinDeclaration.VECTOR_AT_PUT, (activation, supplied) -> {
             ProtosVectorValue vector = requireVector(activation, activation.receiver());
             requireArity(activation, supplied, 2);
             try {
@@ -135,7 +135,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
                 throw invalid(activation);
             }
         });
-        define(vectorPrototype, "add", (activation, supplied) -> {
+        define(vectorPrototype, "add", ProtosBuiltinDeclaration.VECTOR_ADD, (activation, supplied) -> {
             ProtosVectorValue vector = requireVector(activation, activation.receiver());
             requireArity(activation, supplied, 1);
             ProtosVectorValue other = requireVector(activation, supplied.get(0));
@@ -151,14 +151,14 @@ public final class ProtosStandardLinearAlgebraProtocol {
             }
             return newVector(vectorPrototype, sums);
         });
-        define(vectorPrototype, "scale", (activation, supplied) -> {
+        define(vectorPrototype, "scale", ProtosBuiltinDeclaration.VECTOR_SCALE, (activation, supplied) -> {
             ProtosVectorValue vector = requireVector(activation, activation.receiver());
             requireArity(activation, supplied, 1);
             Object scalar = requireNumber(activation, supplied.get(0));
             return newVector(
                     vectorPrototype, scaled(vector.indexedSnapshot(), scalar, prelude(activation)));
         });
-        define(vectorPrototype, "dot", (activation, supplied) -> {
+        define(vectorPrototype, "dot", ProtosBuiltinDeclaration.VECTOR_DOT, (activation, supplied) -> {
             ProtosVectorValue vector = requireVector(activation, activation.receiver());
             requireArity(activation, supplied, 1);
             ProtosVectorValue other = requireVector(activation, supplied.get(0));
@@ -180,7 +180,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
             }
             return reduced(accumulator);
         });
-        define(vectorPrototype, "copy", (activation, supplied) -> {
+        define(vectorPrototype, "copy", ProtosBuiltinDeclaration.VECTOR_COPY, (activation, supplied) -> {
             ProtosVectorValue vector = requireVector(activation, activation.receiver());
             requireArity(activation, supplied, 0);
             return newVector(vectorPrototype, vector.indexedSnapshot().toArray());
@@ -189,8 +189,8 @@ public final class ProtosStandardLinearAlgebraProtocol {
 
     private static void installMatrix(
             ProtosObjectValue matrixPrototype, ProtosObjectValue vectorPrototype) {
-        define(matrixPrototype, "each", STANDARD_MATRIX_EACH_BODY);
-        define(matrixPrototype, "construct", (activation, supplied) -> {
+        define(matrixPrototype, "each", ProtosBuiltinDeclaration.MATRIX_EACH, STANDARD_MATRIX_EACH_BODY);
+        define(matrixPrototype, "construct", ProtosBuiltinDeclaration.MATRIX_CONSTRUCT, (activation, supplied) -> {
             ProtosObjectValue prototype = requireConstructionReceiver(activation, matrixPrototype);
             if (supplied.size() < 2) {
                 throw invalid(activation);
@@ -205,17 +205,17 @@ public final class ProtosStandardLinearAlgebraProtocol {
                 throw invalid(activation);
             }
         });
-        define(matrixPrototype, "rows", (activation, supplied) -> {
+        define(matrixPrototype, "rows", ProtosBuiltinDeclaration.MATRIX_ROWS, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 0);
             return matrix.rowsValue();
         });
-        define(matrixPrototype, "columns", (activation, supplied) -> {
+        define(matrixPrototype, "columns", ProtosBuiltinDeclaration.MATRIX_COLUMNS, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 0);
             return matrix.columnsValue();
         });
-        define(matrixPrototype, "at", (activation, supplied) -> {
+        define(matrixPrototype, "at", ProtosBuiltinDeclaration.MATRIX_AT, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 2);
             try {
@@ -224,7 +224,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
                 throw invalid(activation);
             }
         });
-        define(matrixPrototype, "atPut", (activation, supplied) -> {
+        define(matrixPrototype, "atPut", ProtosBuiltinDeclaration.MATRIX_AT_PUT, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 3);
             try {
@@ -235,7 +235,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
                 throw invalid(activation);
             }
         });
-        define(matrixPrototype, "add", (activation, supplied) -> {
+        define(matrixPrototype, "add", ProtosBuiltinDeclaration.MATRIX_ADD, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 1);
             ProtosMatrixValue other = requireMatrix(activation, supplied.get(0));
@@ -254,7 +254,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
             return newMatrix(
                     activation, matrixPrototype, matrix.rowsValue(), matrix.columnsValue(), sums);
         });
-        define(matrixPrototype, "scale", (activation, supplied) -> {
+        define(matrixPrototype, "scale", ProtosBuiltinDeclaration.MATRIX_SCALE, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 1);
             Object scalar = requireNumber(activation, supplied.get(0));
@@ -265,7 +265,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
                     matrix.columnsValue(),
                     scaled(matrix.indexedSnapshot(), scalar, prelude(activation)));
         });
-        define(matrixPrototype, "matvec", (activation, supplied) -> {
+        define(matrixPrototype, "matvec", ProtosBuiltinDeclaration.MATRIX_MATVEC, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 1);
             ProtosVectorValue vector = requireVector(activation, supplied.get(0));
@@ -292,7 +292,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
             }
             return newVector(vectorPrototype, results);
         });
-        define(matrixPrototype, "matmul", (activation, supplied) -> {
+        define(matrixPrototype, "matmul", ProtosBuiltinDeclaration.MATRIX_MATMUL, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 1);
             ProtosMatrixValue other = requireMatrix(activation, supplied.get(0));
@@ -346,7 +346,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
             }
             return newMatrix(activation, matrixPrototype, resultRows, resultColumns, cells);
         });
-        define(matrixPrototype, "transpose", (activation, supplied) -> {
+        define(matrixPrototype, "transpose", ProtosBuiltinDeclaration.MATRIX_TRANSPOSE, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 0);
             List<Object> elements = matrix.indexedSnapshot();
@@ -367,7 +367,7 @@ public final class ProtosStandardLinearAlgebraProtocol {
                     matrix.rowsValue(),
                     transposed);
         });
-        define(matrixPrototype, "copy", (activation, supplied) -> {
+        define(matrixPrototype, "copy", ProtosBuiltinDeclaration.MATRIX_COPY, (activation, supplied) -> {
             ProtosMatrixValue matrix = requireMatrix(activation, activation.receiver());
             requireArity(activation, supplied, 0);
             return newMatrix(
@@ -380,12 +380,12 @@ public final class ProtosStandardLinearAlgebraProtocol {
     }
 
     private static void define(
-            ProtosObjectValue prototype, String selector, ProtosNativeClosureBody body) {
+            ProtosObjectValue prototype, String selector, ProtosBuiltinDeclaration declaration, ProtosNativeClosureBody body) {
         if (prototype.hasLocalSlot(selector)) {
             throw new IllegalStateException(
                     "standard LinearAlgebra prototype already defines " + selector);
         }
-        prototype.createLocalSlot(selector, ProtosClosureValue.nativeClosure(body));
+        prototype.createLocalSlot(selector, ProtosClosureValue.nativeClosure(declaration, body));
     }
 
     /* ---- D214-F1 reduction: the first product starts the sum; an empty sum is exact 0. ---- */

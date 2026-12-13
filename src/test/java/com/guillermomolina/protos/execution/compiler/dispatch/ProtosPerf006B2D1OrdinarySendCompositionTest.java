@@ -154,7 +154,7 @@ final class ProtosPerf006B2D1OrdinarySendCompositionTest {
 
                 receiver.createLocalSlot(
                         "echo",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seenActivation.set(activation);
                                     return supplied.get(0);

@@ -1295,6 +1295,7 @@ public final class ProtosCoreBootstrap {
         sourceContext.createLocalSlot(
                 OBJECT_ARGUMENT_COUNT_ERROR,
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.CORE_BOOTSTRAP_OBJECT_ARGUMENT_COUNT_ERROR,
                         (activation, arguments) -> {
                             throw new ProtosSignalException(
                                     ProtosCoreErrors.newError(activation));
@@ -1308,10 +1309,12 @@ public final class ProtosCoreBootstrap {
         sourceContext.createLocalSlot(
                 OBJECT_CREATE_LOCAL_SLOT_PRIMITIVE,
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.CORE_BOOTSTRAP_OBJECT_CREATE_LOCAL_SLOT_PRIMITIVE,
                         ProtosStandardObjectProtocol::createLocalSlot));
         sourceContext.createLocalSlot(
                 OBJECT_UPDATE_LOCAL_SLOT_PRIMITIVE,
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.CORE_BOOTSTRAP_OBJECT_UPDATE_LOCAL_SLOT_PRIMITIVE,
                         ProtosStandardObjectProtocol::updateLocalSlot));
 
         sourceLoader

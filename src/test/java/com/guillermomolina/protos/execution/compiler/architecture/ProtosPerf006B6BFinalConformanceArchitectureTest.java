@@ -119,7 +119,7 @@ final class ProtosPerf006B6BFinalConformanceArchitectureTest {
         assertTrue(bytecodeRoot.contains("ProtosCallRequest.selectedBody("));
         String builtin = readMain("execution/bytecode/activation/ProtosBuiltinCallRootNode.java");
         assertTrue(builtin.contains("StructuredNativeInvocation.forBodyOrNull("));
-        assertTrue(builtin.contains("structuredDispatchTargetForEnteredContext()"));
+        assertTrue(builtin.contains("structuredDispatchTargetForEnteredContext(structured.declaration())"));
         String structured = readMain("execution/bytecode/lowering/ProtosStructuredDispatchLowerer.java");
         assertTrue(structured.contains("structuredBooleanChild"));
         assertTrue(structured.contains("emitCallRequest"));

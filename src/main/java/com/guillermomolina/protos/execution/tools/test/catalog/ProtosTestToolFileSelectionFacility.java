@@ -114,6 +114,7 @@ public final class ProtosTestToolFileSelectionFacility {
                         .normalize();
         List<CorpusSourceRoot> immutableRoots = List.copyOf(sourceRoots);
         return ProtosClosureValue.nativeClosure(
+                ProtosBuiltinDeclaration.TEST_TOOL_FILE_SELECTION_FACILITY_FILE_SELECTOR,
                 (callActivation, supplied) ->
                         resolveFile(
                                 callActivation,
@@ -132,6 +133,7 @@ public final class ProtosTestToolFileSelectionFacility {
                         .normalize();
         List<CorpusSourceRoot> immutableRoots = List.copyOf(sourceRoots);
         return ProtosClosureValue.nativeClosure(
+                ProtosBuiltinDeclaration.TEST_TOOL_FILE_SELECTION_FACILITY_DIRECTORY_SELECTOR,
                 (callActivation, supplied) ->
                         resolveDirectory(
                                 callActivation,
@@ -247,6 +249,7 @@ public final class ProtosTestToolFileSelectionFacility {
         Objects.requireNonNull(sources, "sources");
         Objects.requireNonNull(bindings, "bindings");
         return ProtosClosureValue.nativeClosure(
+                ProtosBuiltinDeclaration.TEST_TOOL_FILE_SELECTION_FACILITY_SOURCE_REGISTRATION,
                 (callActivation, supplied) ->
                         registerSources(callActivation, supplied, sources, bindings));
     }
