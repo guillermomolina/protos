@@ -29,7 +29,6 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosVectorValue;
 import com.guillermomolina.protos.runtime.ProtosMatrixValue;
-import java.util.ArrayList;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.strings.TruffleString;
 import java.util.List;
@@ -289,7 +288,7 @@ final class ProtosStructuredEachCalls {
         private final ProtosIndexedSnapshot matcherSnapshot;
         private final ProtosIndexedSnapshot subjectSnapshot;
         /* Allocated at the first consumed capture; a zero-capture match never allocates it. */
-        private List<Object> captures;
+        private ProtosCaptureArrayBuilder captures;
         private int index;
         private boolean mismatch;
 
@@ -389,7 +388,7 @@ final class ProtosStructuredEachCalls {
                         captureIndex < observedCaptures.length();
                         captureIndex++) {
                     if (captures == null) {
-                        captures = new ArrayList<>();
+                        captures = new ProtosCaptureArrayBuilder();
                     }
                     captures.add(observedCaptures.at(captureIndex));
                 }
@@ -402,7 +401,7 @@ final class ProtosStructuredEachCalls {
                     ProtosCoreErrors.newError(activation));
         }
 
-        Object finish() {
+        Object finish(ProtosArrayValue.FromArrayNode fromArray) {
             if (hasNext()) {
                 throw new IllegalStateException(
                         "Array.match finished before snapshot exhaustion");
@@ -416,13 +415,15 @@ final class ProtosStructuredEachCalls {
                 return Boolean.TRUE;
             }
 
-            return activation
-                    .prelude()
-                    .orElseThrow(
-                            () ->
-                                    new IllegalStateException(
-                                            "standard Array.match requires an owning Core prelude"))
-                    .newArray(captures);
+            return fromArray.execute(
+                    activation
+                            .prelude()
+                            .orElseThrow(
+                                    () ->
+                                            new IllegalStateException(
+                                                    "standard Array.match requires an owning Core prelude"))
+                            .arrayPrototype(),
+                    captures.toObjectArray());
         }
     }
 

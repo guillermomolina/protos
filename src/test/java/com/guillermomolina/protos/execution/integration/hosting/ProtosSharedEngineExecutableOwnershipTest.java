@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
@@ -900,6 +901,228 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                         assertSame(result, task.result().orElseThrow());
                     }
                     assertFalse(domain.dispatchOne(), "terminal invocation retains no runnable waiter");
+                }
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    /* Comma-separated guest expressions {@code base + n + from} .. {@code base + n + (to - 1)}. */
+    private static String shiftedElements(int from, int to) {
+        StringBuilder elements = new StringBuilder();
+        for (int index = from; index < to; index++) {
+            if (index > from) {
+                elements.append(", ");
+            }
+            elements.append("base + n + ").append(index);
+        }
+        return elements.toString();
+    }
+
+    /* Comma-separated guest Integer literals {@code from} .. {@code to - 1}. */
+    private static String integerElements(int from, int to) {
+        StringBuilder elements = new StringBuilder();
+        for (int index = from; index < to; index++) {
+            if (index > from) {
+                elements.append(", ");
+            }
+            elements.append(index);
+        }
+        return elements.toString();
+    }
+
+    /**
+     * Reused Array.match and Map.match sites building more than thirty-two captures from
+     * Context-local state, alternating homogeneous and heterogeneous capture representations.
+     */
+    private static final String STRUCTURAL_MATCH_PROGRAM =
+            """
+            base: 0
+            setBase: (n) => {
+                base = n
+                base
+            }
+            Pass: { match: (subject) => subject }
+            arrayMany: (n) => [Pass, Pass].match([[FIRST], [SECOND]])
+            mapMany: (n) => %{ "x": Pass; "y": Pass }.match(%{ "y": [SECOND]; "x": [FIRST] })
+            arrayMixed: (n) => [Pass, Pass].match([[base + n, 2.5, true], [null]])
+            mapMixed: (n) => %{ "x": Pass; "y": Pass }.match(%{ "y": [null]; "x": [base + n, 2.5, true] })
+            many: (m, expected, offset) => {
+                (m.size() == 40) && (m[0] == expected + offset) &&
+                    (m[17] == expected + offset + 17) && (m[39] == expected + offset + 39)
+            }
+            mixed: (h, expected, offset) => {
+                (h.size() == 4) && (h[0] == expected + offset) && (h[1] == 2.5) &&
+                    (h[2] == true) && (h[3] == null)
+            }
+            verifyWith: (build, mix, expected, offset) => {
+                m: build(offset)
+                h: mix(offset)
+                n: build(offset)
+                m[0] = 0
+                (m !== n) && (m[0] == 0) && many(n, expected, offset) &&
+                    mixed(h, expected, offset) && (h !== m)
+            }
+            verify: (expected, offset) => {
+                verifyWith(arrayMany, arrayMixed, expected, offset) &&
+                    verifyWith(mapMany, mapMixed, expected, offset)
+            }
+            0
+            """
+                    .replace("FIRST", shiftedElements(0, 20))
+                    .replace("SECOND", shiftedElements(20, 40));
+
+    @Test
+    void structuralMatchCapturesAreSharedButBuildContextLocalArrays() {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            assertSame(language(first), language(second));
+            assertNotSame(languageContext(first), languageContext(second));
+
+            first.eval(ProtosLanguage.ID, STRUCTURAL_MATCH_PROGRAM);
+            second.eval(ProtosLanguage.ID, STRUCTURAL_MATCH_PROGRAM);
+
+            var firstBindings = first.getBindings(ProtosLanguage.ID);
+            var secondBindings = second.getBindings(ProtosLanguage.ID);
+
+            assertEquals(100L, firstBindings.getMember("setBase").execute(100L).asLong());
+            assertEquals(200L, secondBindings.getMember("setBase").execute(200L).asLong());
+
+            for (int round = 1; round <= 10; round++) {
+                assertTrue(firstBindings.getMember("verify")
+                        .execute(100L, (long) round).asBoolean());
+                assertTrue(secondBindings.getMember("verify")
+                        .execute(200L, (long) round).asBoolean());
+            }
+
+            first.close();
+            for (int round = 11; round <= 15; round++) {
+                assertTrue(secondBindings.getMember("verify")
+                        .execute(200L, (long) round).asBoolean());
+            }
+        }
+    }
+
+    /*
+     * A first matcher probes and contributes seventeen captures, a second waits on the gate, and
+     * a third probes again and contributes one capture; ensure observes cleanup.
+     */
+    private static final String ARRAY_MATCH_SUSPENSION_PROGRAM =
+            """
+            First: {
+                match: (subject) => {
+                    probe()
+                    subject
+                }
+            }
+            Gated: { match: (subject) => gate.value() }
+            Third: {
+                match: (subject) => {
+                    after()
+                    [subject]
+                }
+            }
+            (() => {
+                [First, Gated, Third].match([[CAPTURES], 0, 7])
+            }).ensure(() => { cleanup() })
+            """
+                    .replace("CAPTURES", integerElements(0, 17));
+
+    private static final String MAP_MATCH_SUSPENSION_PROGRAM =
+            """
+            First: {
+                match: (subject) => {
+                    probe()
+                    subject
+                }
+            }
+            Gated: { match: (subject) => gate.value() }
+            Third: {
+                match: (subject) => {
+                    after()
+                    [subject]
+                }
+            }
+            (() => {
+                %{ "a": First; "b": Gated; "c": Third }.match(%{ "c": 7; "b": 0; "a": [CAPTURES] })
+            }).ensure(() => { cleanup() })
+            """
+                    .replace("CAPTURES", integerElements(0, 17));
+
+    @Test
+    void structuralMatchSuspendsResumesAndCancelsWithoutReplayingMatchers() throws Exception {
+        try (Engine engine = Engine.create(); Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            context.enter();
+            try {
+                ProtosLanguageContext state = ProtosLanguageContext.current();
+                ProtosPrelude prelude = state.numericFactoryPreludeForRuntime();
+                String[][] programs = {
+                    {ARRAY_MATCH_SUSPENSION_PROGRAM, "array-match-suspension"},
+                    {MAP_MATCH_SUSPENSION_PROGRAM, "map-match-suspension"},
+                };
+                for (String[] program : programs) {
+                    var target = state.compileAdmittedSource(source(
+                            program[0], program[1] + ".protos", "protos-test:/" + program[1]));
+                    for (boolean cancel : new boolean[] {false, true, false}) {
+                        ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+                        ProtosActivation module = prelude.newModuleActivation(
+                                new ProtosActorModuleState(), null, prelude.newExecutionContext(), domain);
+                        ProtosFutureValue gate = new ProtosFutureValue(prelude.futurePrototype(), domain);
+                        ProtosFutureValue completion = new ProtosFutureValue(prelude.futurePrototype(), domain);
+                        AtomicInteger probes = new AtomicInteger();
+                        AtomicInteger afters = new AtomicInteger();
+                        AtomicInteger cleanups = new AtomicInteger();
+                        module.context().createLocalSlot("gate", gate);
+                        module.context().createLocalSlot("probe", ProtosClosureValue.externalClosure(
+                                (activation, supplied) -> (long) probes.incrementAndGet()));
+                        module.context().createLocalSlot("after", ProtosClosureValue.externalClosure(
+                                (activation, supplied) -> (long) afters.incrementAndGet()));
+                        module.context().createLocalSlot("cleanup", ProtosClosureValue.externalClosure(
+                                (activation, supplied) -> (long) cleanups.incrementAndGet()));
+                        ProtosTask task = domain.createTask(null, completion,
+                                current -> ProtosBytecodeTaskExecution.execute(current, target, module));
+                        completion.attachProducerTask(task, module);
+                        assertTrue(domain.dispatchOne());
+                        assertEquals(ProtosTask.State.SUSPENDED, task.state());
+                        assertEquals(1, probes.get());
+                        assertEquals(0, afters.get());
+                        assertEquals(0, cleanups.get());
+                        ProtosArrayValue gated = prelude.newArray(List.of(99L));
+                        if (cancel) {
+                            assertTrue(completion.cancelRequest());
+                        } else {
+                            assertTrue(gate.resolve(gated, module));
+                        }
+                        assertTrue(domain.dispatchOne());
+                        assertEquals(cancel ? ProtosTask.State.CANCELLED : ProtosTask.State.COMPLETED, task.state());
+                        assertEquals(1, probes.get(), "the completed matcher prefix must not replay");
+                        assertEquals(1, cleanups.get(), "cleanup runs once on terminal exit");
+                        if (cancel) {
+                            assertEquals(0, afters.get());
+                            assertEquals(ProtosFutureValue.State.CANCELLED, completion.state());
+                            assertEquals(ProtosFutureValue.State.PENDING, gate.state());
+                            assertTrue(gate.resolve(gated, module));
+                            assertEquals(0, afters.get(), "a cancelled invocation is not reactivated");
+                        } else {
+                            assertEquals(1, afters.get());
+                            ProtosArrayValue captures =
+                                    (ProtosArrayValue) task.result().orElseThrow();
+                            assertEquals(19, captures.indexedSize());
+                            for (int index = 0; index < 17; index++) {
+                                assertEquals((long) index, captures.indexedAt(index));
+                            }
+                            assertEquals(99L, captures.indexedAt(17));
+                            assertEquals(7L, captures.indexedAt(18));
+                            assertSame(prelude.arrayPrototype(), captures.parent().orElseThrow());
+                        }
+                        assertFalse(domain.dispatchOne(), "terminal invocation retains no runnable waiter");
+                        assertEquals(1, probes.get());
+                        assertEquals(cancel ? 0 : 1, afters.get());
+                        assertEquals(1, cleanups.get());
+                    }
                 }
             } finally {
                 context.leave();

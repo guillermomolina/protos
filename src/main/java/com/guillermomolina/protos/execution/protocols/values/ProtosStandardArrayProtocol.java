@@ -21,6 +21,7 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
+import com.guillermomolina.protos.runtime.ProtosIndexedSnapshot;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -29,7 +30,6 @@ import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -300,7 +300,7 @@ public final class ProtosStandardArrayProtocol {
             return Boolean.FALSE;
         }
 
-        List<Object> captures = new ArrayList<>();
+        ProtosCaptureArrayBuilder captures = null;
 
         for (int index = 0; index < matcherSnapshot.size(); index++) {
             Object outcome =
@@ -319,13 +319,16 @@ public final class ProtosStandardArrayProtocol {
             }
 
             if (outcome instanceof ProtosArrayValue childCaptures) {
-                List<Object> observedCaptures =
-                        childCaptures.indexedSnapshot();
-                if (observedCaptures.isEmpty()) {
+                ProtosIndexedSnapshot observedCaptures =
+                        childCaptures.indexedGenerationSnapshot();
+                if (observedCaptures.length() == 0) {
                     throw invalid(activation);
                 }
-                for (int captureIndex = 0; captureIndex < observedCaptures.size(); captureIndex++) {
-                    captures.add(observedCaptures.get(captureIndex));
+                if (captures == null) {
+                    captures = new ProtosCaptureArrayBuilder();
+                }
+                for (int captureIndex = 0; captureIndex < observedCaptures.length(); captureIndex++) {
+                    captures.add(observedCaptures.at(captureIndex));
                 }
                 continue;
             }
@@ -333,16 +336,18 @@ public final class ProtosStandardArrayProtocol {
             throw invalid(activation);
         }
 
-        if (captures.isEmpty()) {
+        if (captures == null || captures.isEmpty()) {
             return Boolean.TRUE;
         }
 
-        return activation.prelude()
-                .orElseThrow(
-                        () ->
-                                new IllegalStateException(
-                                        "standard Array.match requires an owning Core prelude"))
-                .newArray(captures);
+        return ProtosArrayValue.FromArrayNode.getUncached().execute(
+                activation.prelude()
+                        .orElseThrow(
+                                () ->
+                                        new IllegalStateException(
+                                                "standard Array.match requires an owning Core prelude"))
+                        .arrayPrototype(),
+                captures.toObjectArray());
     }
 
     private static Object each(ProtosActivation activation, List<?> supplied) {

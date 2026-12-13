@@ -23,8 +23,6 @@ import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosIndexedSnapshot;
 import com.guillermomolina.protos.runtime.ProtosMapValue;
 import com.guillermomolina.protos.runtime.numeric.ProtosNumericHashKey;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Prepared state of the structured Map match and read-lookup invocations,
@@ -40,7 +38,7 @@ final class ProtosStructuredMapQueryCalls {
         private final ProtosStandardMapProtocol.StableAssociation[] subjectSnapshot;
         private Object[] selectedValues;
         /* Allocated at the first consumed capture; a zero-capture match never allocates it. */
-        private List<Object> captures;
+        private ProtosCaptureArrayBuilder captures;
 
         private int requirementIndex;
         private int candidateIndex;
@@ -316,7 +314,7 @@ final class ProtosStructuredMapQueryCalls {
                         captureIndex < observedCaptures.length();
                         captureIndex++) {
                     if (captures == null) {
-                        captures = new ArrayList<>();
+                        captures = new ProtosCaptureArrayBuilder();
                     }
                     captures.add(observedCaptures.at(captureIndex));
                 }
@@ -329,7 +327,7 @@ final class ProtosStructuredMapQueryCalls {
                     ProtosCoreErrors.newError(activation));
         }
 
-        Object finish() {
+        Object finish(ProtosArrayValue.FromArrayNode fromArray) {
             if (comparisonEntered) {
                 throw new IllegalStateException(
                         "Map.match finished with an active comparison scope");
@@ -351,13 +349,15 @@ final class ProtosStructuredMapQueryCalls {
                 return Boolean.TRUE;
             }
 
-            return activation
-                    .prelude()
-                    .orElseThrow(
-                            () ->
-                                    new IllegalStateException(
-                                            "standard Map.match requires an owning Core prelude"))
-                    .newArray(captures);
+            return fromArray.execute(
+                    activation
+                            .prelude()
+                            .orElseThrow(
+                                    () ->
+                                            new IllegalStateException(
+                                                    "standard Map.match requires an owning Core prelude"))
+                            .arrayPrototype(),
+                    captures.toObjectArray());
         }
 
         private void requireHashAccepted() {

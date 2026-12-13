@@ -10249,8 +10249,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static Object arrayMatch(PreparedArrayMatchCall prepared) {
-            return prepared.finish();
+        public static Object arrayMatch(
+                PreparedArrayMatchCall prepared,
+                @Exclusive @Cached ProtosArrayValue.FromArrayNode fromArray) {
+            return prepared.finish(fromArray);
         }
 
         @Specialization
@@ -10264,8 +10266,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static Object mapMatch(PreparedMapMatchCall prepared) {
-            return prepared.finish();
+        public static Object mapMatch(
+                PreparedMapMatchCall prepared,
+                @Exclusive @Cached ProtosArrayValue.FromArrayNode fromArray) {
+            return prepared.finish(fromArray);
         }
 
         @Specialization

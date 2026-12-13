@@ -19,6 +19,7 @@ package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -26,7 +27,12 @@ import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 
+import com.guillermomolina.protos.runtime.ProtosNullValue;
+
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.StringJoiner;
 import org.junit.jupiter.api.Test;
 
 class ProtosMapMatchProtocolTest {
@@ -630,5 +636,244 @@ class ProtosMapMatchProtocolTest {
 
                                 fake.match(Map())
                                 """));
+    }
+
+    private static final String PASS =
+            """
+            Pass: {
+                match: (subject) => subject
+            }
+            """;
+
+    /* Guest Array literal of the consecutive Integers from {@code from} (inclusive) to {@code to} (exclusive). */
+    private static String integers(int from, int to) {
+        StringJoiner joiner = new StringJoiner(", ", "[", "]");
+        for (int value = from; value < to; value++) {
+            joiner.add(Integer.toString(value));
+        }
+        return joiner.toString();
+    }
+
+    /*
+     * A Map matcher whose Pass children return {@code count} ordered Integer captures in carriers
+     * of at most {@code chunk} captures each, matched against a subject that inserts the same
+     * keys in reverse order after an extra association.
+     */
+    private static String passMatch(int count, int chunk) {
+        List<String> carriers = new ArrayList<>();
+        for (int from = 0; from < count; from += chunk) {
+            carriers.add(integers(from, Math.min(count, from + chunk)));
+        }
+        StringJoiner matcher = new StringJoiner("; ", "%{ ", " }");
+        StringJoiner subject = new StringJoiner("; ", "%{ ", " }");
+        subject.add("\"extra\": 0");
+        for (int index = 0; index < carriers.size(); index++) {
+            matcher.add("\"k" + index + "\": Pass");
+        }
+        for (int index = carriers.size() - 1; index >= 0; index--) {
+            subject.add("\"k" + index + "\": " + carriers.get(index));
+        }
+        return matcher + ".match(" + subject + ")";
+    }
+
+    private static void assertOrderedIntegers(int count, ProtosArrayValue captures) {
+        assertEquals(count, captures.indexedSize());
+        for (int index = 0; index < count; index++) {
+            assertEquals((long) index, captures.indexedAt(index));
+        }
+    }
+
+    @Test
+    void concatenatesManyChildCapturesInMatcherInsertionOrder() throws Exception {
+        ProtosPrelude prelude = core();
+
+        ProtosArrayValue captures =
+                assertInstanceOf(
+                        ProtosArrayValue.class,
+                        evaluate(prelude, PASS + passMatch(50, 25)));
+
+        assertOrderedIntegers(50, captures);
+        assertSame(prelude.arrayPrototype(), captures.parent().orElseThrow());
+    }
+
+    @Test
+    void keepsExactCapturesAcrossAccumulatorGrowthBoundaries() throws Exception {
+        ProtosPrelude prelude = core();
+
+        for (int count : new int[] {1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65}) {
+            for (int chunk : new int[] {2, 3, count}) {
+                ProtosArrayValue captures =
+                        assertInstanceOf(
+                                ProtosArrayValue.class,
+                                evaluate(prelude, PASS + passMatch(count, chunk)));
+                assertOrderedIntegers(count, captures);
+                assertSame(prelude.arrayPrototype(), captures.parent().orElseThrow());
+            }
+        }
+    }
+
+    @Test
+    void recognizedChildrenContributeNoCaptures() throws Exception {
+        ProtosPrelude prelude = core();
+
+        assertSame(
+                Boolean.TRUE,
+                evaluate(prelude, "%{ \"a\": 1; \"b\": 2 }.match(%{ \"b\": 2; \"a\": 1 })"));
+
+        ProtosArrayValue captures =
+                assertInstanceOf(
+                        ProtosArrayValue.class,
+                        evaluate(
+                                prelude,
+                                PASS
+                                        + "%{ \"a\": 1; \"b\": Pass; \"c\": 3 }"
+                                        + ".match(%{ \"c\": 3; \"b\": [7, 8, 9]; \"a\": 1 })"));
+
+        assertEquals(3, captures.indexedSize());
+        assertEquals(7L, captures.indexedAt(0));
+        assertEquals(8L, captures.indexedAt(1));
+        assertEquals(9L, captures.indexedAt(2));
+    }
+
+    @Test
+    void keepsHeterogeneousCapturesWithoutFlattening() throws Exception {
+        ProtosPrelude prelude = core();
+
+        ProtosArrayValue outcome =
+                assertInstanceOf(
+                        ProtosArrayValue.class,
+                        evaluate(
+                                prelude,
+                                PASS
+                                        + """
+                                        captures: %{ "a": Pass; "b": Capture }.match(%{ "b": [4, 5]; "a": [1, 2.5, true, "s", null] })
+                                        [captures, captures[3] == "s"]
+                                        """));
+
+        ProtosArrayValue captures =
+                assertInstanceOf(ProtosArrayValue.class, outcome.indexedAt(0));
+        assertSame(Boolean.TRUE, outcome.indexedAt(1));
+
+        assertEquals(6, captures.indexedSize());
+        assertEquals(1L, captures.indexedAt(0));
+        assertEquals(2.5d, assertInstanceOf(Double.class, captures.indexedAt(1)));
+        assertSame(Boolean.TRUE, captures.indexedAt(2));
+        assertSame(ProtosNullValue.INSTANCE, captures.indexedAt(4));
+
+        ProtosArrayValue nested =
+                assertInstanceOf(ProtosArrayValue.class, captures.indexedAt(5));
+        assertEquals(2, nested.indexedSize());
+        assertEquals(4L, nested.indexedAt(0));
+        assertEquals(5L, nested.indexedAt(1));
+        assertSame(prelude.arrayPrototype(), captures.parent().orElseThrow());
+    }
+
+    @Test
+    void successiveMatchesProduceIndependentArrays() throws Exception {
+        ProtosPrelude prelude = core();
+
+        ProtosArrayValue outcome =
+                assertInstanceOf(
+                        ProtosArrayValue.class,
+                        evaluate(
+                                prelude,
+                                PASS
+                                        + "run: () => "
+                                        + passMatch(12, 5)
+                                        + """
+
+                                        first: run()
+                                        second: run()
+                                        first[0] = 99
+                                        [first, second, first === second]
+                                        """));
+
+        ProtosArrayValue first =
+                assertInstanceOf(ProtosArrayValue.class, outcome.indexedAt(0));
+        ProtosArrayValue second =
+                assertInstanceOf(ProtosArrayValue.class, outcome.indexedAt(1));
+
+        assertNotSame(first, second);
+        assertSame(Boolean.FALSE, outcome.indexedAt(2));
+        assertEquals(99L, first.indexedAt(0));
+        assertOrderedIntegers(12, second);
+        assertSame(prelude.arrayPrototype(), first.parent().orElseThrow());
+        assertSame(prelude.arrayPrototype(), second.parent().orElseThrow());
+    }
+
+    private static final String LATER_PROBE =
+            """
+            state: {
+                count: 0
+            }
+
+            Probe: {
+                match: (subject) => {
+                    state.count = state.count + 1
+                    true
+                }
+            }
+
+            Nope: {
+                match: (subject) => false
+            }
+
+            Empty: {
+                match: (subject) => []
+            }
+            """;
+
+    /* Matcher with two capturing children (ten captures) followed by {@code third} and Probe. */
+    private static String laterProbeMatch(String third) {
+        return "%{ \"a\": Pass; \"b\": Pass; \"c\": "
+                + third
+                + "; \"d\": Probe }.match(%{ \"d\": 0; \"c\": 0; \"b\": "
+                + integers(5, 10)
+                + "; \"a\": "
+                + integers(0, 5)
+                + " })";
+    }
+
+    @Test
+    void mismatchAfterManyCapturesStopsBeforeLaterChildren() throws Exception {
+        ProtosPrelude prelude = core();
+
+        ProtosArrayValue outcome =
+                assertInstanceOf(
+                        ProtosArrayValue.class,
+                        evaluate(
+                                prelude,
+                                PASS
+                                        + LATER_PROBE
+                                        + "result: "
+                                        + laterProbeMatch("Nope")
+                                        + "\n[result, state.count]\n"));
+
+        assertSame(Boolean.FALSE, outcome.indexedAt(0));
+        assertEquals(0L, outcome.indexedAt(1));
+    }
+
+    @Test
+    void emptyCarrierAfterManyCapturesSignalsBeforeLaterChildren() throws Exception {
+        ProtosPrelude prelude = core();
+
+        assertThrows(
+                ProtosSignalException.class,
+                () -> evaluate(prelude, PASS + LATER_PROBE + laterProbeMatch("Empty") + "\n"));
+
+        ProtosArrayValue outcome =
+                assertInstanceOf(
+                        ProtosArrayValue.class,
+                        evaluate(
+                                prelude,
+                                PASS
+                                        + LATER_PROBE
+                                        + "handled: Error.handle(() => "
+                                        + laterProbeMatch("Empty")
+                                        + ", (error) => 42)\n"
+                                        + "[handled, state.count]\n"));
+
+        assertEquals(42L, outcome.indexedAt(0));
+        assertEquals(0L, outcome.indexedAt(1));
     }
 }
