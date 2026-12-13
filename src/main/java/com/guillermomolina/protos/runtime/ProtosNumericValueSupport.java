@@ -17,7 +17,6 @@
 
 package com.guillermomolina.protos.runtime;
 
-import com.guillermomolina.protos.runtime.numeric.ProtosRichNumericFamily;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 import java.math.BigInteger;
@@ -1012,56 +1011,6 @@ public final class ProtosNumericValueSupport {
         }
         throw new IllegalArgumentException(
                 "value is not a current Float family");
-    }
-
-    /**
-     * I091 / PLAT056 Candidate C: whether {@code value} is a FROZEN ordinary object minted by a
-     * rich numeric family. Membership comes only from the minting family, never from slots,
-     * delegation or shape, so guest code cannot forge it.
-     */
-    public static boolean isRichNumericValue(Object value) {
-        return value instanceof ProtosSemanticTransferValue minted
-                && minted.family() instanceof ProtosRichNumericFamily
-                && minted.isFrozen();
-    }
-
-    /**
-     * Non-overridable value identity of two rich numeric values: the same minting family and the
-     * same value of that family. Any other pair answers false.
-     */
-    public static boolean sameRichNumericIdentity(Object left, Object right) {
-        if (!isRichNumericValue(left) || !isRichNumericValue(right)) {
-            return false;
-        }
-        ProtosSemanticTransferValue a = (ProtosSemanticTransferValue) left;
-        ProtosSemanticTransferValue b = (ProtosSemanticTransferValue) right;
-        return a.family() == b.family()
-                && sameRichFamilyState(
-                        (ProtosRichNumericFamily) a.family(),
-                        a.familyState(), b.familyState());
-    }
-
-    /** Identity hash of a value admitted by {@link #isRichNumericValue}. */
-    public static long richNumericIdentityHash(Object value) {
-        if (!isRichNumericValue(value)) {
-            throw new IllegalArgumentException("value is not a rich numeric value");
-        }
-        ProtosSemanticTransferValue minted = (ProtosSemanticTransferValue) value;
-        ProtosRichNumericFamily family = (ProtosRichNumericFamily) minted.family();
-        return richFamilyStateHash(family, minted.familyState());
-    }
-
-    /* Opaque host-family state is not a primitive numeric carrier. */
-    @TruffleBoundary
-    private static boolean sameRichFamilyState(
-            ProtosRichNumericFamily family, Object left, Object right) {
-        return family.sameValue(left, right);
-    }
-
-    @TruffleBoundary
-    private static long richFamilyStateHash(
-            ProtosRichNumericFamily family, Object state) {
-        return tagged(family.identityTag(), family.valueHash(state));
     }
 
     /**

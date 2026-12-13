@@ -521,6 +521,35 @@ final class ProtosPerf026D2AssociationEachInlineCallbackTest {
     }
 
     /**
+     * A callback whose selected call is not a Closure signals an Error before
+     * any association is visited, including on empty receivers.
+     */
+    @Test
+    void nonInvokableCallbackSignalsEvenForEmptyAssociationReceivers() throws Exception {
+        assertCompletedWith(
+                1111,
+                execute(
+                        "perf026-d2-non-invokable.protos",
+                        """
+                        invalid: { call: 5 }
+                        attempt: (action, marker) => {
+                            Error.handle(() => {
+                                action()
+                                0
+                            }, (caught) => { marker })
+                        }
+                        filled: (collection) => {
+                            collection[1] = 10
+                            collection
+                        }
+                        run: () => {
+                            attempt(() => { Map().each(invalid) }, 1) + attempt(() => { filled(Map()).each(invalid) }, 10) + attempt(() => { IdentityMap().each(invalid) }, 100) + attempt(() => { filled(IdentityMap()).each(invalid) }, 1000)
+                        }
+                        run()
+                        """));
+    }
+
+    /**
      * The nonstandard association each path must materialize the literal
      * callback with its lexical capture before ordinary method dispatch.
      */

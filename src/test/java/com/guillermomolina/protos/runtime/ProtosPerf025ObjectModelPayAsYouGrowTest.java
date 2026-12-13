@@ -806,6 +806,66 @@ final class ProtosPerf025ObjectModelPayAsYouGrowTest {
         assertCallPresence(withoutCall.bindMethod(receiver, receiver), false);
     }
 
+    /*
+     * A Closure's own Shape describes exactly its own slots, so its property count is the
+     * presence of local bindings that bindMethod copies.
+     */
+    @Test
+    void closurePropertyCountMatchesOwnSlotPresenceThroughBinding() {
+        ProtosObjectValue receiver =
+                new ProtosObjectValue(ProtosObjectValue.rootObject());
+
+        ProtosClosureValue fresh = nativeClosure();
+        assertClosureSlotCount(fresh, 0);
+        assertClosureSlotCount(fresh.bindMethod(receiver, receiver), 0);
+
+        ProtosClosureValue removed = nativeClosure();
+        removed.createLocalSlot("alpha", 1L);
+        removed.createLocalSlot("call", 2L);
+        assertClosureSlotCount(removed, 2);
+        removed.removeLocalSlot("alpha");
+        removed.removeLocalSlot("call");
+        assertClosureSlotCount(removed, 0);
+        assertClosureSlotCount(removed.bindMethod(receiver, receiver), 0);
+
+        for (ProtosObjectValue.MutationState state : ProtosObjectValue.MutationState.values()) {
+            ProtosClosureValue stored = nativeClosure();
+            stored.createLocalSlot("alpha", 3L);
+            stored.createLocalSlot("call", 4L);
+            if (state == ProtosObjectValue.MutationState.CLOSED) {
+                stored.close();
+            } else if (state == ProtosObjectValue.MutationState.FROZEN) {
+                stored.freeze();
+            }
+            assertEquals(state, stored.mutationState());
+            assertClosureSlotCount(stored, 2);
+
+            ProtosClosureValue bound = stored.bindMethod(receiver, receiver);
+            assertNotSame(stored, bound);
+            assertSame(receiver, bound.capturedReceiver());
+            assertEquals(state, bound.mutationState(), state.name());
+            assertClosureSlotCount(bound, 2);
+            assertEquals(3L, bound.readLocalSlot("alpha").orElseThrow());
+            assertEquals(4L, bound.readLocalSlot("call").orElseThrow());
+            assertCallPresence(bound, true);
+
+            if (state == ProtosObjectValue.MutationState.OPEN) {
+                bound.assignLocalSlot("alpha", 5L);
+                bound.removeLocalSlot("call");
+                assertEquals(3L, stored.readLocalSlot("alpha").orElseThrow());
+                assertCallPresence(stored, true);
+                assertClosureSlotCount(stored, 2);
+                assertClosureSlotCount(bound, 1);
+            }
+        }
+    }
+
+    private static void assertClosureSlotCount(ProtosClosureValue closure, int expected) {
+        assertTrue(closure.usesObjectStorageForRuntime());
+        assertEquals(expected, closure.getShape().getPropertyCount());
+        assertEquals(expected != 0, closure.hasLocalBindingsForRuntime());
+    }
+
     @Test
     void methodBindingFollowsLiveLocalSlotShapeTransitions()
             throws Exception {

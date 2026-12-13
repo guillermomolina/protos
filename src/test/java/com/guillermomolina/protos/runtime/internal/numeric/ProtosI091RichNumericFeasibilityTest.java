@@ -17,34 +17,33 @@
 package com.guillermomolina.protos.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
-import com.guillermomolina.protos.execution.ProtosTestExecutionSupport;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
-import com.guillermomolina.protos.runtime.numeric.ProtosRichNumericFamily;
 import com.guillermomolina.protos.runtime.transfer.ProtosSemanticTransferPayload;
 import java.math.BigInteger;
-import java.nio.file.Path;
 import java.util.List;
+import java.nio.file.Path;
+import com.guillermomolina.protos.execution.ProtosTestExecutionSupport;
+import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
 import org.junit.jupiter.api.Test;
 
 /**
- * I091 / PLAT056 Candidate C gate F1 (internal mechanism only): a rich numeric value can be an
- * ordinary FROZEN Protos object with ordinary delegation, family-private exact state, value
- * identity and a coherent identity hash, without a dedicated Java value class per family and
- * without guest forgery. The fixture family is test-only; no public numeric family is installed.
+ * I091 / PLAT056 Candidate C gate F1 (internal mechanism only): a value minted by an ordinary
+ * semantic-transfer family is an ordinary FROZEN Protos object with ordinary delegation and
+ * family-private state, keeps reference identity, and is never recognized as a numeric family.
+ * Numeric value identity and hash coherence belong to the real numeric families and are covered
+ * by their own tests. The fixture family is test-only.
  */
 final class ProtosI091RichNumericFeasibilityTest {
     private static final RatioFixtureFamily RATIO =
-            new RatioFixtureFamily("std:i091-fixture/Ratio", 90);
+            new RatioFixtureFamily("std:i091-fixture/Ratio");
     private static final RatioFixtureFamily OTHER =
-            new RatioFixtureFamily("std:i091-fixture/OtherRatio", 91);
+            new RatioFixtureFamily("std:i091-fixture/OtherRatio");
 
     @Test
     void ordinaryDelegationAndImmutability() {
@@ -63,22 +62,21 @@ final class ProtosI091RichNumericFeasibilityTest {
     }
 
     @Test
-    void valueIdentityAndIdentityHashAreFamilyAndValueSensitive() {
+    void ordinaryTransferValuesKeepReferenceIdentity() {
         ProtosObjectValue root = ProtosObjectValue.rootObject();
         ProtosObjectValue a = RATIO.mint(root, BigInteger.ONE, BigInteger.TWO);
         ProtosObjectValue b = RATIO.mint(root, BigInteger.ONE, BigInteger.TWO);
-        ProtosObjectValue c = RATIO.mint(root, BigInteger.ONE, BigInteger.valueOf(3));
-        ProtosObjectValue foreignFamily = OTHER.mint(root, BigInteger.ONE, BigInteger.TWO);
 
-        assertTrue(ProtosIdentity.identical(a, b));
-        assertEquals(ProtosIdentity.identityHash(a), ProtosIdentity.identityHash(b));
-        assertFalse(ProtosIdentity.identical(a, c));
-        assertFalse(ProtosIdentity.identical(a, foreignFamily));
-        assertNotEquals(ProtosIdentity.identityHash(a), ProtosIdentity.identityHash(foreignFamily));
+        assertTrue(ProtosIdentity.identical(a, a));
+        assertFalse(ProtosIdentity.identical(a, b));
+        assertFalse(ProtosIdentity.identical(b, a));
+        assertEquals(ProtosIdentity.identityHash(a), ProtosIdentity.identityHash(a));
+        assertEquals(Integer.toUnsignedLong(System.identityHashCode(a)),
+                ProtosIdentity.identityHash(a));
     }
 
     @Test
-    void bytecodeIdentityKeepsOrdinaryAndRichSelectionsAtTheSameSite() throws Exception {
+    void bytecodeIdentityPreservesReferenceIdentityAtMixedSites() throws Exception {
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
         ProtosActivation module = prelude.newModuleActivation();
         ProtosObjectValue root = ProtosObjectValue.rootObject();
@@ -100,8 +98,8 @@ final class ProtosI091RichNumericFeasibilityTest {
                          different(first, third), same(first, open), same(open, open),
                          same(first, lookalike)]
                         """, module));
-        List<Boolean> expected = List.of(false, true, false, false, true,
-                false, true, false, true, false);
+        List<Boolean> expected = List.of(false, false, false, false, true,
+                true, true, false, true, false);
         assertEquals(expected.size(), results.indexedSize());
         for (int index = 0; index < expected.size(); index++) {
             assertSame(expected.get(index), results.indexedAtNormalized(index), "identity case " + index);
@@ -109,7 +107,7 @@ final class ProtosI091RichNumericFeasibilityTest {
     }
 
     @Test
-    void richIdentityHashAndOrdinaryKeysShareIdentityMapOperations()
+    void transferValuesRemainDistinctIdentityMapKeys()
             throws Exception {
         ProtosPrelude prelude =
                 new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
@@ -144,8 +142,7 @@ final class ProtosI091RichNumericFeasibilityTest {
                         put(foreign, 5)
                         put(open, 6)
 
-                        [first.hash() == twin.hash(),
-                         first === twin,
+                        [first === twin,
                          first === foreign,
                          find(first),
                          find(twin),
@@ -158,8 +155,8 @@ final class ProtosI091RichNumericFeasibilityTest {
                         """, module));
 
         List<Object> expected = List.of(
-                true, true, false,
-                3L, 3L, 4L, 5L, 1L, 6L, 99L, 5L);
+                false, false,
+                2L, 3L, 4L, 5L, 1L, 6L, 99L, 6L);
 
         assertEquals(expected.size(), results.indexedSize());
 
@@ -220,8 +217,8 @@ final class ProtosI091RichNumericFeasibilityTest {
 
         List<Boolean> expected = List.of(
                 false, false, true,
-                true, false,
-                true, false,
+                false, false,
+                false, true,
                 false, false, false,
                 true, false);
 
@@ -246,32 +243,30 @@ final class ProtosI091RichNumericFeasibilityTest {
     }
 
     @Test
-    void membershipCannotBeForgedOrObservedBeforeFreezing() {
+    void transferValuesAreNeverRecognizedAsNumbers() {
         ProtosObjectValue root = ProtosObjectValue.rootObject();
         ProtosObjectValue minted = RATIO.mint(root, BigInteger.ONE, BigInteger.TWO);
+        ProtosObjectValue open = RATIO.mintOpen(root, BigInteger.ONE, BigInteger.TWO);
 
         ProtosObjectValue lookalike = new ProtosObjectValue(root);
         lookalike.freeze();
-        assertFalse(ProtosNumericValueSupport.isRichNumericValue(lookalike));
         assertFalse(ProtosIdentity.identical(minted, lookalike));
-
-        ProtosObjectValue open = RATIO.mintOpen(root, BigInteger.ONE, BigInteger.TWO);
-        assertFalse(ProtosNumericValueSupport.isRichNumericValue(open));
         assertFalse(ProtosIdentity.identical(minted, open));
 
-        // A rich value is never a current Integer/Float and never a primitive carrier.
-        assertFalse(ProtosNumericValueSupport.isCurrentNumber(minted));
-        assertSame(minted, ProtosNumericValueSupport.guestValue(minted));
+        // A minted value is never a current numeric family and never a primitive carrier.
+        for (ProtosObjectValue value : new ProtosObjectValue[] {minted, open}) {
+            assertFalse(ProtosNumericValueSupport.isCurrentNumber(value));
+            assertFalse(ProtosNumericValueSupport.isFraction(value));
+            assertFalse(ProtosComplexNumericSupport.isComplex(value));
+            assertFalse(ProtosNumericValueSupport.sameCurrentFamilyIdentity(value, value));
+            assertSame(value, ProtosNumericValueSupport.guestValue(value));
+        }
     }
 
-    /** Test-only exact ratio family; state is an immutable reduced pair. */
-    private static final class RatioFixtureFamily
-            extends ProtosSemanticTransferFamily implements ProtosRichNumericFamily {
-        private final int tag;
-
-        RatioFixtureFamily(String ownerModule, int tag) {
+    /** Test-only semantic-transfer family; state is an immutable reduced pair. */
+    private static final class RatioFixtureFamily extends ProtosSemanticTransferFamily {
+        RatioFixtureFamily(String ownerModule) {
             super(ProtosModuleKey.source(ownerModule));
-            this.tag = tag;
         }
 
         ProtosSemanticTransferValue mint(Object parent, BigInteger numerator, BigInteger denominator) {
@@ -284,24 +279,6 @@ final class ProtosI091RichNumericFeasibilityTest {
                 Object parent, BigInteger numerator, BigInteger denominator) {
             BigInteger gcd = numerator.gcd(denominator);
             return newValue(parent, new BigInteger[] {numerator.divide(gcd), denominator.divide(gcd)});
-        }
-
-        @Override
-        public int identityTag() {
-            return tag;
-        }
-
-        @Override
-        public boolean sameValue(Object leftState, Object rightState) {
-            BigInteger[] left = (BigInteger[]) leftState;
-            BigInteger[] right = (BigInteger[]) rightState;
-            return left[0].equals(right[0]) && left[1].equals(right[1]);
-        }
-
-        @Override
-        public int valueHash(Object state) {
-            BigInteger[] ratio = (BigInteger[]) state;
-            return 31 * ratio[0].hashCode() + ratio[1].hashCode();
         }
 
         @Override

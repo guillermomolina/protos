@@ -767,7 +767,8 @@ public final class ProtosClosureValue extends ProtosObjectValue {
                 executionPlanRematerializer, definingModuleKey);
         bound.capturedCells = capturedCells;
         bound.publishedTemplate = publishedTemplate;
-        if (hasLocalBindingsForRuntime()) {
+        // Every Closure has ordinary object authority, so its own Shape describes exactly its slots.
+        if (getShape().getPropertyCount() != 0) {
             java.util.ArrayList<String> localNames =
                     new java.util.ArrayList<>();
             java.util.ArrayList<Object> localValues =
