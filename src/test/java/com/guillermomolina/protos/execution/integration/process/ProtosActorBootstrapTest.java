@@ -48,6 +48,437 @@ final class ProtosActorBootstrapTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
 
     @Test
+    void replProcessTerminationUnwindsASuspendedProducerExactlyOnce() throws Exception {
+        var hosted = ProtosHostedExecutionTestFixture.open(new ProtosCoreBootstrap().bootstrap(CORE));
+        var context = (ProtosPolyglotProcessContext)
+                hosted.process().executionHostForRuntime().orElseThrow();
+        try (hosted) {
+            var activation = hosted.activation();
+            var process = hosted.process();
+            var root = process.rootActorForRuntime();
+            var domain = root.executionDomain();
+            ProtosFutureValue pending = new ProtosFutureValue(
+                    activation.prelude().orElseThrow().futurePrototype(), domain);
+            ProtosObjectValue witness = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            witness.createLocalSlot("admitted", 0L);
+            witness.createLocalSlot("cleanup", 0L);
+            witness.createLocalSlot("success", 0L);
+            hosted.callEntered(() -> {
+                activation.context().createLocalSlot("pending", pending);
+                activation.context().createLocalSlot("witness", witness);
+                return null;
+            });
+            context.beginPersistentReplForRuntime(activation);
+            try {
+                var producer = new java.util.concurrent.atomic.AtomicReference<ProtosFutureValue>();
+                var presentation = context.evaluatePersistentReplUnit(
+                        com.oracle.truffle.api.source.Source.newBuilder(ProtosLanguage.ID, """
+                                (() => {
+                                    (() => {
+                                        witness.admitted = witness.admitted + 1
+                                        pending.value()
+                                        witness.success = witness.success + 1
+                                    }).ensure(() => { witness.cleanup = witness.cleanup + 1 })
+                                }).future()
+                                """, "<repl-termination-cleanup>").build(),
+                        activation,
+                        value -> {
+                            producer.set(assertInstanceOf(ProtosFutureValue.class, value));
+                            return "producer";
+                        },
+                        error -> { throw new AssertionError("unexpected guest Error", error); });
+                assertFalse(presentation.guestError());
+                var task = producer.get().producerTask().orElseThrow();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (task.state() != com.guillermomolina.protos.runtime.ProtosTask.State.SUSPENDED
+                        && System.nanoTime() < deadline) {
+                    Thread.yield();
+                }
+                assertEquals(com.guillermomolina.protos.runtime.ProtosTask.State.SUSPENDED,
+                        task.state(), "the producer must suspend inside ensure before termination");
+                assertTrue(task.waitDependency().isPresent());
+                assertEquals(ProtosFutureValue.State.PENDING, pending.state());
+                assertEquals(1, pending.waiterCountForTesting());
+
+                process.requestTerminationForRuntime();
+                java.util.concurrent.CompletableFuture.runAsync(process::awaitTerminationForRuntime)
+                        .get(5, TimeUnit.SECONDS);
+
+                assertEquals(com.guillermomolina.protos.runtime.ProtosTask.State.CANCELLED, task.state());
+                assertEquals(ProtosActor.LifecycleState.TERMINATED, root.lifecycleState());
+                assertEquals(ProtosProcessRuntime.LifecycleState.TERMINATED, process.lifecycleState());
+                // Retained test state needs no revoked Process capability and is read only
+                // after the Actor terminated, when no guest segment can mutate it.
+                assertEquals(1L, witness.readLocalSlot("admitted").orElseThrow());
+                assertEquals(1L, witness.readLocalSlot("cleanup").orElseThrow());
+                assertEquals(0L, witness.readLocalSlot("success").orElseThrow());
+                assertEquals(0, domain.activeTaskFreeExecutionReservationCountForRuntime());
+                assertTrue(task.waitDependency().isEmpty());
+                var continuation = task.getClass().getDeclaredField("publishedSuspensionContinuation");
+                continuation.setAccessible(true);
+                assertNull(continuation.get(task));
+                assertEquals(0, pending.waiterCountForTesting());
+                assertEquals(0, pending.observerCountForTesting());
+                process.requestTerminationForRuntime();
+                assertEquals(1L, witness.readLocalSlot("cleanup").orElseThrow());
+            } finally {
+                process.requestTerminationForRuntime();
+            }
+        } finally {
+            context.endPersistentReplForRuntime();
+        }
+    }
+
+    /*
+     * BUG057 / FUTURES_AND_TASKS.md §29, Persistent CLI REPL execution and suspension, rule 8:
+     * termination invalidates a suspended Task-free submitted unit. Unlike the producer Task case
+     * above, the unit is abandoned, never resumed and never unwound: no guest code of it runs
+     * after the suspension, including a suspended ensure cleanup.
+     */
+
+    private static final String SUSPENDING_UNIT = """
+            witness.before = witness.before + 1
+            pending.value()
+            witness.after = witness.after + 1
+            42
+            """;
+
+    private static final long BOUND_SECONDS = 5;
+
+    @Test
+    void replProcessTerminationAbandonsSuspendedSubmittedUnit() throws Exception {
+        withSuspendedReplUnit(SUSPENDING_UNIT, "<repl-process-termination>", unit -> {
+            unit.process().requestTerminationForRuntime();
+            assertAbandonedAndTerminated(unit);
+        });
+    }
+
+    @Test
+    void replRootActorTerminationAbandonsSuspendedSubmittedUnit() throws Exception {
+        withSuspendedReplUnit(SUSPENDING_UNIT, "<repl-root-termination>", unit -> {
+            unit.root().requestTerminationForRuntime();
+            // The RootActor incarnation alone invalidates the unit (§29 rule 8).
+            awaitAbandonment(unit);
+            awaitRootTerminated(unit.root());
+            /*
+             * A graceful RootActor stop does not itself change Process policy
+             * (ProtosProcessRuntime.actorTerminatedForRuntime); the host then ends the Process.
+             */
+            unit.process().requestTerminationForRuntime();
+            assertAbandonedAndTerminated(unit);
+        });
+    }
+
+    @Test
+    void replTerminationWinsBeforeSuspendedUnitResumes() throws Exception {
+        withSuspendedReplUnit(SUSPENDING_UNIT, "<repl-ready-termination-race>", unit -> {
+            var permit = acquireObservation(unit);
+            try {
+                // Ordinary terminalization; the held permit keeps the unit from resuming.
+                assertTrue(unit.hosted().callEntered(
+                        () -> unit.pending().resolve(7L, unit.activation())));
+                assertEquals(ProtosFutureValue.State.RESOLVED, unit.pending().state());
+                awaitForegroundAdmissionWait(unit);
+                assertFalse(unit.result().isDone(), "the ready unit must not resume under the permit");
+                // Read under the held observation admission: no segment of the RootActor runs.
+                assertEquals(0L, unit.witness().readLocalSlot("after").orElseThrow());
+
+                java.util.concurrent.CompletableFuture
+                        .runAsync(unit.process()::requestTerminationForRuntime, unit.executor())
+                        .get(BOUND_SECONDS, TimeUnit.SECONDS);
+                assertFalse(unit.result().isDone(),
+                        "cleanup-only admission still requires the observation permit's release");
+                assertEquals(0L, unit.witness().readLocalSlot("after").orElseThrow());
+                assertEquals(0, unit.presentations().get());
+            } finally {
+                permit.close();
+            }
+            assertAbandonedAndTerminated(unit);
+        });
+    }
+
+    @Test
+    void replSuspendedSubmittedUnitAbandonmentDoesNotExecuteEnsure() throws Exception {
+        withSuspendedReplUnit("""
+                (() => {
+                    witness.before = witness.before + 1
+                    pending.value()
+                    witness.after = witness.after + 1
+                    42
+                }).ensure(() => { witness.cleanup = witness.cleanup + 1 })
+                """, "<repl-abandoned-ensure>", unit -> {
+            unit.process().requestTerminationForRuntime();
+            assertAbandonedAndTerminated(unit);
+            // Abandonment is not an unwind: the suspended ensure body never runs (contrast the
+            // producer Task case, whose cancellation unwind runs cleanup exactly once).
+            assertEquals(0L, unit.witness().readLocalSlot("cleanup").orElseThrow());
+        });
+    }
+
+    private interface SuspendedUnitScenario {
+        void run(SuspendedReplUnit unit) throws Exception;
+    }
+
+    private record SuspendedReplUnit(
+            ProtosHostedExecutionTestFixture hosted,
+            ProtosActivation activation,
+            ProtosProcessRuntime process,
+            ProtosActor root,
+            com.guillermomolina.protos.runtime.ProtosActorExecutionDomain domain,
+            com.guillermomolina.protos.runtime.ProtosActorScheduler scheduler,
+            ProtosFutureValue pending,
+            ProtosObjectValue witness,
+            AtomicInteger presentations,
+            int baselineLiveTasks,
+            java.util.concurrent.atomic.AtomicReference<Thread> hostThread,
+            java.util.concurrent.ExecutorService executor,
+            java.util.concurrent.CompletableFuture<ProtosPolyglotProcessContext.ReplPresentation>
+                    result) {}
+
+    /**
+     * Runs {@code source} as one Task-free persistent REPL unit on a dedicated host thread,
+     * establishes its exact suspension on {@code pending}, then hands it to {@code scenario}.
+     */
+    private static void withSuspendedReplUnit(
+            String source, String name, SuspendedUnitScenario scenario) throws Exception {
+        var hosted = ProtosHostedExecutionTestFixture.open(new ProtosCoreBootstrap().bootstrap(CORE));
+        var context = (ProtosPolyglotProcessContext)
+                hosted.process().executionHostForRuntime().orElseThrow();
+        var process = hosted.process();
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2, runnable -> {
+            Thread thread = new Thread(runnable, "bug057-repl-unit-host");
+            thread.setDaemon(true);
+            return thread;
+        });
+        var previousHook = ProtosHostEntrySuspension.suspendedForTesting;
+        boolean terminated = false;
+        Throwable failure = null;
+        try {
+            var activation = hosted.activation();
+            var root = process.rootActorForRuntime();
+            var domain = root.executionDomain();
+            var scheduler = context.actorSchedulerForRuntime().orElseThrow();
+            ProtosFutureValue pending = new ProtosFutureValue(
+                    activation.prelude().orElseThrow().futurePrototype(), domain);
+            ProtosObjectValue witness = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            witness.createLocalSlot("before", 0L);
+            witness.createLocalSlot("after", 0L);
+            witness.createLocalSlot("cleanup", 0L);
+            hosted.callEntered(() -> {
+                activation.context().createLocalSlot("pending", pending);
+                activation.context().createLocalSlot("witness", witness);
+                return null;
+            });
+            int baselineLiveTasks = domain.liveTaskCount();
+            context.beginPersistentReplForRuntime(activation);
+
+            var suspended = new java.util.concurrent.CompletableFuture<ProtosFutureValue>();
+            ProtosHostEntrySuspension.suspendedForTesting = suspended::complete;
+            var presentations = new AtomicInteger();
+            var hostThread = new java.util.concurrent.atomic.AtomicReference<Thread>();
+            var unitSource = com.oracle.truffle.api.source.Source
+                    .newBuilder(ProtosLanguage.ID, source, name).build();
+            var result = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                hostThread.set(Thread.currentThread());
+                return context.evaluatePersistentReplUnit(
+                        unitSource,
+                        activation,
+                        value -> {
+                            presentations.incrementAndGet();
+                            return "unexpected successful result";
+                        },
+                        error -> {
+                            presentations.incrementAndGet();
+                            return "unexpected guest Error";
+                        });
+            }, executor);
+            var unit = new SuspendedReplUnit(hosted, activation, process, root, domain, scheduler,
+                    pending, witness, presentations, baselineLiveTasks, hostThread, executor, result);
+
+            awaitSuspension(suspended, result);
+            assertSame(pending, suspended.getNow(null), "the unit must suspend on the exact Future");
+            assertFalse(result.isDone(), "the suspended unit must not have completed");
+            assertEquals(ProtosFutureValue.State.PENDING, pending.state());
+            assertEquals(1, pending.observerCountForTesting(), "one registered host observer");
+            assertEquals(0, pending.waiterCountForTesting(), "no Task waits on the Future");
+            assertEquals(1, domain.activeTaskFreeExecutionReservationCountForRuntime());
+            assertEquals(baselineLiveTasks, domain.liveTaskCount(), "no implicit Task");
+            assertEquals(com.guillermomolina.protos.runtime.ProtosActorExecutionDomain
+                    .HostEntryExtent.NONE, domain.hostEntryExtentForRuntime());
+            // The suspended segment released ordinary admission: an observation permit is free,
+            // and retained guest state is read only under that admission.
+            try (var permit = acquireObservation(unit)) {
+                assertEquals(1L, witness.readLocalSlot("before").orElseThrow());
+                assertEquals(0L, witness.readLocalSlot("after").orElseThrow());
+            }
+            assertEquals(0, presentations.get());
+
+            scenario.run(unit);
+            terminated = true;
+        } catch (Throwable thrown) {
+            failure = thrown;
+        } finally {
+            ProtosHostEntrySuspension.suspendedForTesting = previousHook;
+            try {
+                process.requestTerminationForRuntime();
+                java.util.concurrent.CompletableFuture.runAsync(process::awaitTerminationForRuntime)
+                        .get(BOUND_SECONDS, TimeUnit.SECONDS);
+                terminated = true;
+            } catch (Throwable cleanup) {
+                terminated = false;
+                if (failure == null) {
+                    failure = cleanup;
+                } else {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            executor.shutdownNow();
+            if (!executor.awaitTermination(BOUND_SECONDS, TimeUnit.SECONDS)) {
+                AssertionError stuck = new AssertionError("REPL unit host thread did not stop");
+                if (failure == null) {
+                    failure = stuck;
+                } else {
+                    failure.addSuppressed(stuck);
+                }
+            }
+            if (terminated) {
+                try {
+                    hosted.close();
+                } finally {
+                    context.endPersistentReplForRuntime();
+                }
+            } else {
+                // Fixture teardown awaits termination without a bound; never hang after a failure.
+                AssertionError skipped = new AssertionError(
+                        "Process did not terminate; skipped unbounded fixture teardown");
+                if (failure == null) {
+                    failure = skipped;
+                } else {
+                    failure.addSuppressed(skipped);
+                }
+            }
+        }
+        if (failure instanceof Exception exception) {
+            throw exception;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+    }
+
+    /** Bounded; a unit that completes before suspending exposes its actual outcome. */
+    private static void awaitSuspension(
+            java.util.concurrent.CompletableFuture<ProtosFutureValue> suspended,
+            java.util.concurrent.CompletableFuture<ProtosPolyglotProcessContext.ReplPresentation>
+                    result) throws Exception {
+        try {
+            java.util.concurrent.CompletableFuture.anyOf(suspended, result)
+                    .get(BOUND_SECONDS, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            fail("the submitted unit neither suspended nor completed", timeout);
+        }
+        if (!suspended.isDone()) {
+            // Re-throws the unit's own failure, if any, as the ExecutionException cause.
+            fail("the submitted unit completed before suspending: " + result.get());
+        }
+    }
+
+    /** Ordinary immediate admission; retried within a bound for transient scheduler turns. */
+    private static com.guillermomolina.protos.runtime.ProtosActorScheduler.ObservationPermit
+            acquireObservation(SuspendedReplUnit unit) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BOUND_SECONDS);
+        while (System.nanoTime() < deadline) {
+            var permit = unit.scheduler().tryAcquireObservation(unit.root());
+            if (permit.isPresent()) {
+                return permit.orElseThrow();
+            }
+            Thread.yield();
+        }
+        return fail("no observation permit while the submitted unit is suspended");
+    }
+
+    /**
+     * Actual evidence that the resumed unit waits for ordinary admission, reusing the
+     * thread-state and stack-frame approach of ProtosActorSchedulerObservationPermitTest.
+     */
+    private static void awaitForegroundAdmissionWait(SuspendedReplUnit unit) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BOUND_SECONDS);
+        String schedulerClass = com.guillermomolina.protos.runtime.ProtosActorScheduler.class.getName();
+        while (System.nanoTime() < deadline) {
+            if (unit.result().isDone()) {
+                fail("the unit completed while its resumption was held: " + unit.result().get());
+            }
+            Thread thread = unit.hostThread().get();
+            if (thread != null && thread.getState() == Thread.State.WAITING) {
+                for (StackTraceElement frame : thread.getStackTrace()) {
+                    if (frame.getClassName().equals(schedulerClass)
+                            && frame.getMethodName().equals("awaitForegroundTurn")) {
+                        return;
+                    }
+                }
+            }
+            Thread.yield();
+        }
+        fail("the ready unit never entered the scheduler admission wait");
+    }
+
+    /** Bounded; the unit must end with a host-side termination failure, never a presentation. */
+    private static void awaitAbandonment(SuspendedReplUnit unit) throws Exception {
+        try {
+            var presentation = unit.result().get(BOUND_SECONDS, TimeUnit.SECONDS);
+            fail("an invalidated unit must not present a result: " + presentation);
+        } catch (java.util.concurrent.ExecutionException expected) {
+            Throwable cause = expected.getCause();
+            while (cause != null && !(cause instanceof IllegalStateException)) {
+                cause = cause.getCause();
+            }
+            if (cause == null) {
+                throw expected;
+            }
+            assertTrue(String.valueOf(cause.getMessage()).contains("terminat"),
+                    () -> "expected a termination failure, got " + expected.getCause());
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            fail("the invalidated unit did not end within the bound", timeout);
+        }
+    }
+
+    private static void awaitRootTerminated(ProtosActor root) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BOUND_SECONDS);
+        while (root.lifecycleState() != ProtosActor.LifecycleState.TERMINATED
+                && System.nanoTime() < deadline) {
+            Thread.yield();
+        }
+        assertEquals(ProtosActor.LifecycleState.TERMINATED, root.lifecycleState());
+    }
+
+    private static void assertAbandonedAndTerminated(SuspendedReplUnit unit) throws Exception {
+        awaitAbandonment(unit);
+        java.util.concurrent.CompletableFuture.runAsync(unit.process()::awaitTerminationForRuntime)
+                .get(BOUND_SECONDS, TimeUnit.SECONDS);
+        assertCustodyReleased(unit);
+        // Repeated termination is harmless and changes no observable custody.
+        unit.process().requestTerminationForRuntime();
+        unit.root().requestTerminationForRuntime();
+        assertCustodyReleased(unit);
+    }
+
+    /** Read after termination, when no guest segment can mutate the retained witness. */
+    private static void assertCustodyReleased(SuspendedReplUnit unit) {
+        assertEquals(0, unit.presentations().get(), "no successful or guest-Error presentation");
+        assertEquals(ProtosActor.LifecycleState.TERMINATED, unit.root().lifecycleState());
+        assertEquals(ProtosProcessRuntime.LifecycleState.TERMINATED, unit.process().lifecycleState());
+        assertEquals(1L, unit.witness().readLocalSlot("before").orElseThrow());
+        assertEquals(0L, unit.witness().readLocalSlot("after").orElseThrow(),
+                "the invalidated continuation must never resume");
+        assertEquals(0, unit.pending().observerCountForTesting(), "host observer released");
+        assertEquals(0, unit.pending().waiterCountForTesting());
+        assertEquals(0, unit.domain().activeTaskFreeExecutionReservationCountForRuntime());
+        assertEquals(com.guillermomolina.protos.runtime.ProtosActorExecutionDomain
+                .HostEntryExtent.NONE, unit.domain().hostEntryExtentForRuntime());
+        assertTrue(unit.domain().liveTaskCount() <= unit.baselineLiveTasks(), "no implicit Task");
+    }
+
+    @Test
     void canonicalBootstrapLoadsActorLocalModuleAndInstallsExactBehavior() throws Exception {
         CanonicalResolver resolver =
                 new CanonicalResolver()
@@ -1159,7 +1590,7 @@ final class ProtosActorBootstrapTest {
                         Thread.currentThread().interrupt();
                     }
                     stateInSegment.set(root.lifecycleState());
-                    segmentsInSegment.set(root.executionDomain().activeBootstrapSegmentCountForRuntime());
+                    segmentsInSegment.set(root.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
                 };
         try {
             x.executor().drain();
@@ -1173,7 +1604,7 @@ final class ProtosActorBootstrapTest {
         assertEquals(1, segmentsInSegment.get());
         assertEquals(Boolean.FALSE, outcome.getNow(null));
         assertEquals(ProtosActor.LifecycleState.TERMINATED, root.lifecycleState());
-        assertEquals(0, root.executionDomain().activeBootstrapSegmentCountForRuntime());
+        assertEquals(0, root.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
         assertTrue(host[0].processTerminations.get() <= 1);
         assertTrue(host[0].actorTerminations.get() <= 1);
     }

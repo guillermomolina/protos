@@ -333,6 +333,188 @@ final class ProtosActorSchedulerObservationPermitTest {
         scheduler.tryAcquireObservation(actor).orElseThrow().close();
     }
 
+    /** A persistent foreground segment holds execution: queued work waits, then runs once. */
+    @Test
+    void foregroundSegmentExcludesSchedulerExecutionAndRequeuesOnce() {
+        ManualExecutor carriers = new ManualExecutor();
+        ProtosActorScheduler scheduler = new ProtosActorScheduler(carriers, 1);
+        ProtosActor actor = actor();
+        List<String> order = new ArrayList<>();
+        scheduler.attach(actor);
+        actor.markReady();
+
+        scheduler.runPersistentSegment(actor, false, () -> {
+            assertTrue(actor.tryAcceptMessageForRuntime(turn(order, "message")));
+            carriers.runAll();
+            assertTrue(order.isEmpty());
+            // Observation and execution are distinct admissions; execution excludes observation.
+            assertTrue(scheduler.tryAcquireObservation(actor).isEmpty());
+            return null;
+        });
+        carriers.runAll();
+        assertEquals(List.of("message"), order);
+        carriers.runAll();
+        assertEquals(List.of("message"), order);
+    }
+
+    /** A running scheduler segment excludes a foreground segment until it returns. */
+    @Test
+    void executingSchedulerSegmentExcludesForegroundSegment() throws Exception {
+        Executor threads = command -> {
+            Thread carrier = new Thread(command, "persistent-segment-test");
+            carrier.setDaemon(true);
+            carrier.start();
+        };
+        ProtosActorScheduler scheduler = new ProtosActorScheduler(threads, 1);
+        ProtosActor actor = actor();
+        List<String> order = java.util.Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        scheduler.attach(actor);
+        actor.markReady();
+        assertTrue(actor.tryAcceptMessageForRuntime(task -> {
+            entered.countDown();
+            await(release);
+            order.add("turn");
+            task.complete(null);
+        }));
+        assertTrue(entered.await(2, TimeUnit.SECONDS));
+        var waiter = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        var foreground = CompletableFuture.runAsync(() -> {
+            waiter.set(Thread.currentThread());
+            withEnteredContext(() ->
+                    scheduler.runPersistentSegment(
+                            actor, false, () -> order.add("foreground")));
+        });
+        try {
+            awaitForegroundWait(waiter, foreground);
+            assertFalse(foreground.isDone());
+        } finally {
+            release.countDown();
+        }
+        foreground.get(2, TimeUnit.SECONDS);
+        assertEquals(List.of("turn", "foreground"), order);
+    }
+
+    /** A live observation permit delays foreground execution until it is released. */
+    @Test
+    void foregroundSegmentWaitsForObservationRelease() throws Exception {
+        ProtosActorScheduler scheduler = new ProtosActorScheduler(new ManualExecutor(), 1);
+        ProtosActor actor = actor();
+        scheduler.attach(actor);
+        var permit = scheduler.tryAcquireObservation(actor).orElseThrow();
+        java.util.concurrent.atomic.AtomicBoolean released =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        var waiter = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        var foreground = CompletableFuture.supplyAsync(() -> {
+            waiter.set(Thread.currentThread());
+            return withEnteredContext(() ->
+                    scheduler.runPersistentSegment(
+                            actor, false, released::get));
+        });
+        try {
+            awaitForegroundWait(waiter, foreground);
+            assertFalse(foreground.isDone());
+            released.set(true);
+        } finally {
+            permit.close();
+        }
+        assertTrue(foreground.get(2, TimeUnit.SECONDS));
+    }
+
+    /** Termination winning the race withdraws a waiting ordinary foreground admission. */
+    @Test
+    void waitingForegroundAdmissionIsWithdrawnWhenTerminationWins() throws Exception {
+        ProtosActorScheduler scheduler = new ProtosActorScheduler(new ManualExecutor(), 1);
+        ProtosActor actor = actor();
+        scheduler.attach(actor);
+        var permit = scheduler.tryAcquireObservation(actor).orElseThrow();
+        var waiter = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        java.util.concurrent.atomic.AtomicInteger executions =
+                new java.util.concurrent.atomic.AtomicInteger();
+        var foreground = CompletableFuture.supplyAsync(() -> {
+            waiter.set(Thread.currentThread());
+            return withEnteredContext(() ->
+                    scheduler.runPersistentSegment(
+                            actor, false, executions::incrementAndGet));
+        });
+        try {
+            awaitForegroundWait(waiter, foreground);
+            assertFalse(foreground.isDone());
+            actor.requestTerminationForRuntime();
+        } finally {
+            permit.close();
+        }
+        var failure = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> foreground.get(2, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals(0, executions.get());
+        assertTrue(scheduler.tryAcquireObservation(actor).isEmpty());
+    }
+
+    /** Observe the actual scheduler wait, rather than a thread-start or pre-call signal. */
+    private static <T> T withEnteredContext(
+            java.util.function.Supplier<T> action) {
+        try (var context = org.graalvm.polyglot.Context
+                .newBuilder("protos").build()) {
+            context.enter();
+            try {
+                return action.get();
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    private static void awaitForegroundWait(
+            java.util.concurrent.atomic.AtomicReference<Thread> waiter,
+            CompletableFuture<?> foreground) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            if (foreground.isDone()) {
+                foreground.join();
+                fail("foreground completed before entering the scheduler wait");
+            }
+            Thread thread = waiter.get();
+            if (thread != null && thread.getState() == Thread.State.WAITING) {
+                for (StackTraceElement frame : thread.getStackTrace()) {
+                    if (frame.getClassName().equals(ProtosActorScheduler.class.getName())
+                            && frame.getMethodName().equals("awaitForegroundTurn")) {
+                        return;
+                    }
+                }
+            }
+            Thread.yield();
+        }
+        fail("foreground admission never entered the scheduler wait");
+    }
+
+    /** Unrelated Actors keep progressing while a foreground segment holds one Actor. */
+    @Test
+    void foregroundSegmentLeavesOtherActorsIndependent() {
+        ManualExecutor carriers = new ManualExecutor();
+        ProtosActorScheduler scheduler = new ProtosActorScheduler(carriers, 1);
+        ProtosActor held = actor();
+        ProtosActor other = actor();
+        List<String> order = new ArrayList<>();
+        scheduler.attach(held);
+        scheduler.attach(other);
+        other.markReady();
+        scheduler.runPersistentSegment(held, false, () -> {
+            assertTrue(other.tryAcceptMessageForRuntime(turn(order, "other")));
+            carriers.runAll();
+            return null;
+        });
+        assertEquals(List.of("other"), order);
+    }
+
+    @Test
+    void foregroundSegmentRejectsAnUnattachedActor() {
+        ProtosActorScheduler scheduler = new ProtosActorScheduler(new ManualExecutor(), 1);
+        assertThrows(IllegalStateException.class,
+                () -> scheduler.runPersistentSegment(actor(), false, () -> null));
+    }
+
     private static ProtosActor actor() {
         return new ProtosActor(
                 new ProtosObjectValue(ProtosObjectValue.rootObject()).freeze(),
@@ -1011,16 +1193,16 @@ final class ProtosActorSchedulerObservationPermitTest {
         ProtosActor initializing = actor();
         ProtosActorExecutionDomain domain = initializing.executionDomain();
 
-        domain.beginBootstrapSegmentForRuntime();
+        domain.beginTaskFreeExecutionReservationForRuntime();
         initializing.requestTerminationForRuntime();
         assertEquals(ProtosActor.LifecycleState.TERMINATING, initializing.lifecycleState());
         assertFalse(initializing.completeInitialization(
                 new ProtosObjectValue(ProtosObjectValue.rootObject())), "no READY after termination");
 
-        domain.finishBootstrapSegmentForRuntime();
+        domain.finishTaskFreeExecutionReservationForRuntime();
         assertEquals(ProtosActor.LifecycleState.TERMINATED, initializing.lifecycleState());
-        assertEquals(0, domain.activeBootstrapSegmentCountForRuntime());
-        assertThrows(IllegalStateException.class, domain::finishBootstrapSegmentForRuntime,
+        assertEquals(0, domain.activeTaskFreeExecutionReservationCountForRuntime());
+        assertThrows(IllegalStateException.class, domain::finishTaskFreeExecutionReservationForRuntime,
                 "a double release is an accounting error, never a second completion");
     }
 

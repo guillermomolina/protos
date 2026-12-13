@@ -681,6 +681,17 @@ No fake registration under an invented import identity is required for such an e
 
 If the host later makes code equivalent to that standalone entry importable under a canonical `ModuleKey`, that does not change the identity or status of the standalone instance already created; the host may add resolution capability, but the standalone instance does not thereby acquire a `ModuleKey`. A subsequent `import()` that resolves to that canonical `ModuleKey` follows the ordinary Actor-local module-cache rules of the previous subsections: on a cache miss the runtime creates a new module instance, caches it as `INITIALIZING`, and executes its body through the lifecycle described in The Initial Module of an Actor. The standalone instance and that later cached instance are therefore distinct objects under `===`, and the module body and its side effects may execute again. This is not a double initialization of a single module instance, because the standalone instance never was the cached module instance for that `ModuleKey`. No retroactive cache registration, module-instance adoption, identity mutation, cache migration, source-code deduplication, or rollback of the standalone execution is introduced.
 
+### Persistent CLI REPL evaluations
+
+The persistent CLI REPL (`../concurrency/FUTURES_AND_TASKS.md` §29, Persistent
+CLI REPL execution and suspension) evaluates every submitted unit in its single
+existing persistent non-importable lexical context. Lexical bindings, Closure
+identity, object identity and Actor-local module-cache identity persist across
+submitted units, including across suspension. A submitted unit is not an
+ordinary module import, has no `ModuleKey` and does not create a synthetic
+module instance. This subsection does not change the standard Polyglot
+`Context.eval` namespace rules of the next subsection.
+
 ### Host-initiated evaluations in an embedded RootActor
 
 This subsection applies when a host embeds Protos through a standard Polyglot

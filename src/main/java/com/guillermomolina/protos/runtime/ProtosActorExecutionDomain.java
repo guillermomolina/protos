@@ -88,8 +88,12 @@ public final class ProtosActorExecutionDomain {
      * under this domain's exclusive ownership. Termination cannot complete before they are freed.
      */
     private int pendingBootstrapCleanups;
-    /** I158: initialization segments currently executing (first or resumed); never Tasks. */
-    private int activeBootstrapSegments;
+    /**
+     * Task-free execution custody currently reserved: executing Actor initialization segments
+     * (I158) and persistent CLI REPL submitted units, including a suspended unit until its
+     * continuation completed or was abandoned. Never Tasks.
+     */
+    private int activeTaskFreeExecutionReservations;
 
     /**
      * PLAT054-3E2 ({@code FUTURES_AND_TASKS.md} §29, Suspendible host-initiated RootActor entries):
@@ -144,7 +148,26 @@ public final class ProtosActorExecutionDomain {
      */
     public synchronized void awaitHostEntryWakeupForRuntime(BooleanSupplier wake)
             throws InterruptedException {
-        if (runnable.isEmpty() && targetedRuntimeCompletions.isEmpty() && !wake.getAsBoolean()) {
+        awaitHostEntryWakeup(wake, true);
+    }
+
+    /**
+     * Blocks a suspended persistent REPL unit's host thread until {@code wake} holds. Its Actor is
+     * attached to a scheduler that runs the Actor-local work itself, so runnable work is not a
+     * reason to return. The same monitor and notification sources as {@link
+     * #awaitHostEntryWakeupForRuntime} apply.
+     */
+    public synchronized void awaitAttachedHostEntryWakeupForRuntime(BooleanSupplier wake)
+            throws InterruptedException {
+        awaitHostEntryWakeup(wake, false);
+    }
+
+    private void awaitHostEntryWakeup(BooleanSupplier wake, boolean localWorkWakes)
+            throws InterruptedException {
+        if (localWorkWakes && (!runnable.isEmpty() || !targetedRuntimeCompletions.isEmpty())) {
+            return;
+        }
+        if (!wake.getAsBoolean()) {
             wait();
         }
     }
@@ -575,23 +598,23 @@ public final class ProtosActorExecutionDomain {
      * termination begun from another thread waits for the segment instead of overtaking it. The
      * reservation is neither a Task nor a Future and runs no code.
      */
-    public synchronized void beginBootstrapSegmentForRuntime() {
-        activeBootstrapSegments++;
+    public synchronized void beginTaskFreeExecutionReservationForRuntime() {
+        activeTaskFreeExecutionReservations++;
     }
 
     /**
-     * I158: releases one reservation taken by {@link #beginBootstrapSegmentForRuntime()}. When the
+     * I158: releases one reservation taken by {@link #beginTaskFreeExecutionReservationForRuntime()}. When the
      * last reservation is released the ordinary termination completion is re-evaluated; no monitor
      * is held while doing so.
      */
-    public void finishBootstrapSegmentForRuntime() {
+    public void finishTaskFreeExecutionReservationForRuntime() {
         ProtosActor actor;
         synchronized (this) {
-            if (activeBootstrapSegments <= 0) {
+            if (activeTaskFreeExecutionReservations <= 0) {
                 throw new IllegalStateException("bootstrap segment accounting underflow");
             }
-            activeBootstrapSegments--;
-            if (activeBootstrapSegments != 0) {
+            activeTaskFreeExecutionReservations--;
+            if (activeTaskFreeExecutionReservations != 0) {
                 return;
             }
             notifyAll();
@@ -603,8 +626,8 @@ public final class ProtosActorExecutionDomain {
     }
 
     /** I158 test inspection: number of executing initialization segments. */
-    public synchronized int activeBootstrapSegmentCountForRuntime() {
-        return activeBootstrapSegments;
+    public synchronized int activeTaskFreeExecutionReservationCountForRuntime() {
+        return activeTaskFreeExecutionReservations;
     }
 
     /**
@@ -799,7 +822,7 @@ public final class ProtosActorExecutionDomain {
     synchronized boolean hasTerminationCleanupForRuntime() {
         return activeTargetedRuntimeCompletions != 0
                 || pendingBootstrapCleanups != 0
-                || activeBootstrapSegments != 0
+                || activeTaskFreeExecutionReservations != 0
                 || (actorTerminationBegun && !targetedRuntimeCompletions.isEmpty())
                 || !actorIoLifecycleCleanup.isEmpty()
                 || !actorIoReleases.isEmpty();

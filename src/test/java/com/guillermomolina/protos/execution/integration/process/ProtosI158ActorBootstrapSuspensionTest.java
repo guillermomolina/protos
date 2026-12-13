@@ -925,7 +925,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
         assertEquals(0L, slot(context, "after"), "no guest code ran after the await");
         assertTrue(spawned.currentBehavior().isEmpty());
         assertTrue(spawned.bootstrapCustodyForRuntime().isEmpty());
-        assertEquals(0, spawned.executionDomain().activeBootstrapSegmentCountForRuntime());
+        assertEquals(0, spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
     }
 
     @Test
@@ -967,7 +967,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
         assertFalse(custody.cleanupPending());
         assertEquals(ProtosActor.LifecycleState.TERMINATED, spawned.lifecycleState());
         assertEquals(0L, slot(context, "after"));
-        assertEquals(0, spawned.executionDomain().activeBootstrapSegmentCountForRuntime());
+        assertEquals(0, spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
     }
 
     @Test
@@ -987,7 +987,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
                     terminateOnAnotherThread(spawned);
                     stateInSegment.set(spawned.lifecycleState());
                     segmentsInSegment.set(
-                            spawned.executionDomain().activeBootstrapSegmentCountForRuntime());
+                            spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
                 };
 
         x.executor.drain();
@@ -997,7 +997,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
         assertEquals(ProtosActor.LifecycleState.TERMINATED, spawned.lifecycleState());
         assertTrue(spawned.currentBehavior().isEmpty(), "READY is never published");
         assertTrue(spawned.bootstrapCustodyForRuntime().isEmpty(), "no continuation is retained");
-        assertEquals(0, spawned.executionDomain().activeBootstrapSegmentCountForRuntime());
+        assertEquals(0, spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
     }
 
     @Test
@@ -1019,7 +1019,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
                     terminateOnAnotherThread(spawned);
                     stateInSegment.set(spawned.lifecycleState());
                     segmentsInSegment.set(
-                            spawned.executionDomain().activeBootstrapSegmentCountForRuntime());
+                            spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
                     custodyInSegment.set(spawned.bootstrapCustodyForRuntime().isPresent());
                 };
 
@@ -1036,7 +1036,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
         assertEquals(ProtosActor.LifecycleState.TERMINATED, spawned.lifecycleState());
         assertTrue(spawned.currentBehavior().isEmpty());
         assertTrue(spawned.bootstrapCustodyForRuntime().isEmpty());
-        assertEquals(0, spawned.executionDomain().activeBootstrapSegmentCountForRuntime());
+        assertEquals(0, spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
     }
 
     @Test
@@ -1064,7 +1064,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
         assertTrue(spawned.currentBehavior().isEmpty());
         assertEquals(ProtosActor.LifecycleState.TERMINATED, spawned.lifecycleState());
         assertTrue(spawned.bootstrapCustodyForRuntime().isEmpty());
-        assertEquals(0, spawned.executionDomain().activeBootstrapSegmentCountForRuntime());
+        assertEquals(0, spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
     }
 
     @Test
@@ -1083,7 +1083,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
         assertEquals(0L, slot(context, "after"));
         assertTrue(spawned.currentBehavior().isEmpty());
         assertEquals(ProtosActor.LifecycleState.TERMINATED, spawned.lifecycleState());
-        assertEquals(0, spawned.executionDomain().activeBootstrapSegmentCountForRuntime());
+        assertEquals(0, spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
     }
 
     @Test
@@ -1375,7 +1375,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
             assertFalse(custody.retainsContinuationForRuntime(), "transports abandoned");
             assertFalse(custody.cleanupPending(), "no pending bootstrap cleanup");
             assertEquals(0, awaited.observerCountForTesting(), "observer released");
-            assertEquals(0, target.executionDomain().activeBootstrapSegmentCountForRuntime());
+            assertEquals(0, target.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
             assertTrue(target.bootstrapCustodyForRuntime().isEmpty());
             assertEquals(ProtosActor.LifecycleState.TERMINATED, target.lifecycleState());
             assertTrue(target.currentBehavior().isEmpty(), "no late READY");

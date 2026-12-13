@@ -447,6 +447,25 @@ public final class ProtosActor {
         }
     }
 
+    /**
+     * Reserves Task-free execution custody of this Actor (a persistent CLI REPL submitted unit)
+     * atomically with the lifecycle check, so a termination that has begun is never overtaken.
+     * The caller releases it with {@link
+     * ProtosActorExecutionDomain#finishTaskFreeExecutionReservationForRuntime()}.
+     *
+     * @return false once termination has begun
+     */
+    public boolean tryReserveTaskFreeExecutionForRuntime() {
+        synchronized (this) {
+            LifecycleState current = lifecycle.get();
+            if (current == LifecycleState.TERMINATING || current == LifecycleState.TERMINATED) {
+                return false;
+            }
+            executionDomain.beginTaskFreeExecutionReservationForRuntime();
+            return true;
+        }
+    }
+
     /** Establishes graceful/fatal termination and completes it once task cleanup permits. */
     public void requestTerminationForRuntime() {
         beginTermination();

@@ -72,13 +72,47 @@ final class ProtosCliPolyglotRoutingArchitectureTest {
         assertFalse(source.contains("processContext.executeFile("));
         assertTrue(source.contains("processContext.executeModuleSource("));
 
-        // TEST009-W: termination cutover and cooperative cancellation drainage happen
-        // while the Process Context is entered. Context close is therefore deferred until
-        // this carrier leaves, after which Process/Context terminality precedes host close.
+        // Both CLI termination routes preserve their own execution custody.
+        int terminationStart = source.indexOf("        void terminate() {");
+        assertTrue(terminationStart >= 0);
+        int terminationEnd = source.indexOf(
+                "        @Override\n        public void close()",
+                terminationStart);
+        assertTrue(terminationEnd > terminationStart);
+
+        String termination =
+                source.substring(terminationStart, terminationEnd);
+
+        int standaloneStart =
+                termination.indexOf("if (processContext != null\n");
+        assertTrue(standaloneStart >= 0);
+
+        String replTermination =
+                termination.substring(0, standaloneStart);
+        String standaloneTermination =
+                termination.substring(standaloneStart);
+
+        // The persistent REPL uses its attached scheduler.
+        assertTrue(source.contains("processContext.evaluatePersistentReplUnit("));
+        assertTrue(source.contains("try (Session s = replSession(out, err))"));
+        assertTrue(replTermination.matches(
+                "(?s).*if \\(processContext != null && "
+                        + "processContext\\.persistentReplPlacedForRuntime\\(\\)\\)"
+                        + ".*process\\.requestTerminationForRuntime\\(\\);"
+                        + ".*requestSchedulerWakeupForRuntime\\(\\);"
+                        + ".*process\\.awaitTerminationForRuntime\\(\\);"
+                        + ".*processContext\\.awaitTerminalDispositionForRuntime\\(\\);"
+                        + ".*processContext\\.endPersistentReplForRuntime\\(\\);"
+                        + ".*runtimeHost\\.close\\(\\);"
+                        + ".*return;.*"));
+        assertFalse(replTermination.contains("dispatchUntilIdle"));
+        assertFalse(replTermination.contains("callForRuntime"));
+
+        // TEST009-W: preserve the standalone termination cutover and
+        // cooperative cancellation drainage before Context and host close.
         assertTrue(
-                source.matches(
-                        "(?s).*void terminate\\(\\) \\{"
-                                + "\\s*if \\(processContext != null"
+                standaloneTermination.matches(
+                        "(?s)if \\(processContext != null"
                                 + "\\s*&& process\\.lifecycleState\\(\\)"
                                 + "\\s*!= ProtosProcessRuntime\\.LifecycleState\\.TERMINATED\\)"
                                 + ".*processContext\\.callForRuntime\\("

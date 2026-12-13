@@ -19,6 +19,8 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosActor;
+import com.guillermomolina.protos.runtime.ProtosActorScheduler;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosExternalExecutionCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
@@ -33,6 +35,8 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
@@ -250,10 +254,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
         Objects.requireNonNull(activation, "activation");
         return callEntered(
                 () -> {
-                    ProtosLanguageContext languageContext = ProtosLanguageContext.current();
-                    activation.prelude().ifPresent(languageContext::bindNumericFactoryPreludeForRuntime);
-                    // REPL inputs are not import sources; they keep Truffle's ordinary cache.
-                    CallTarget target = languageContext.parsePublic(source);
+                    CallTarget target = preparePersistent(source, activation);
                     try {
                         return target.call(activation);
                     } catch (ProtosSignalException escaped) {
@@ -266,6 +267,52 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                         throw escaped;
                     }
                 });
+    }
+
+    /**
+     * Evaluates one persistent CLI REPL submitted unit in the scheduler-attached RootActor of
+     * this Process ({@code FUTURES_AND_TASKS.md} §29, Persistent CLI REPL execution and
+     * suspension). Parsing precedes any reservation, so incomplete or invalid input executes no
+     * guest code. The unit then holds a Task-free execution reservation of {@code actor} until it
+     * completed or was abandoned, and runs every guest segment under scheduler admission through
+     * the canonical target and its C-prime continuation.
+     */
+    <R> R evaluatePersistentReplUnit(
+            Source source,
+            ProtosActivation activation,
+            ProtosActor actor,
+            ProtosActorScheduler scheduler,
+            Function<Object, R> project,
+            Function<ProtosSignalException, R> projectError,
+            BooleanSupplier live) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(activation, "activation");
+        return callEntered(
+                () -> {
+                    CallTarget target = preparePersistent(source, activation);
+                    if (!actor.tryReserveTaskFreeExecutionForRuntime()) {
+                        throw new IllegalStateException("the REPL RootActor is terminating");
+                    }
+                    try {
+                        return ProtosHostEntrySuspension.drivePersistentUnit(
+                                scheduler,
+                                actor,
+                                () -> target.call(activation),
+                                project,
+                                projectError,
+                                live);
+                    } finally {
+                        actor.executionDomain().finishTaskFreeExecutionReservationForRuntime();
+                    }
+                });
+    }
+
+    /** Shared persistent-source preparation: numeric Prelude binding and ordinary parsing. */
+    private static CallTarget preparePersistent(Source source, ProtosActivation activation) {
+        ProtosLanguageContext languageContext = ProtosLanguageContext.current();
+        activation.prelude().ifPresent(languageContext::bindNumericFactoryPreludeForRuntime);
+        // REPL inputs are not import sources; they keep Truffle's ordinary cache.
+        return languageContext.parsePublic(source);
     }
 
     <T> T callEntered(Supplier<T> action) {

@@ -594,6 +594,22 @@ execute inside that same scope unless they start new asynchronous work.
 Core does not expose a public Task/scope object merely to represent this
 relationship.
 
+## Where top-level work runs
+
+A program file or `-e` expression runs as one root task: Futures it starts are
+its children. The interactive REPL is different: each input runs in the
+RootActor without a task of its own, and Futures started there belong to the
+RootActor's root asynchronous scope. They keep progressing between inputs, and
+an input may wait for one explicitly with `value()`. Standard Polyglot
+embedding follows its own host-entry rules. In all three cases, returning a
+Future never waits for it:
+
+```protos
+f: (() => { 6 * 7 }).future()   // starts the work; nothing waits yet
+f.then((v) => { print(v) })     // runs when f completes
+f.value()                       // waits explicitly and yields 42
+```
+
 ## Child task-backed work is owned by default
 
 When current task execution creates asynchronous task-backed work, that child is

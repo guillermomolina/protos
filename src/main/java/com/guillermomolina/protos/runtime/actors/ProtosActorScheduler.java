@@ -17,11 +17,13 @@
 package com.guillermomolina.protos.runtime;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import java.util.ArrayDeque;
 import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 
 /**
  * Internal cross-Actor cooperative scheduler.
@@ -89,6 +91,11 @@ public final class ProtosActorScheduler {
          * Actor this scheduler has not attached; it is not schedulable.
          */
         private boolean observationPlaceholder;
+        /**
+         * A host-side persistent segment of this Actor awaits execution admission. While set the
+         * State is never queued, so a carrier cannot reacquire the Actor ahead of that waiter.
+         */
+        private boolean foregroundWaiting;
 
         private State(ProtosActor actor) {
             this.actor = actor;
@@ -193,6 +200,7 @@ public final class ProtosActorScheduler {
     private void releaseObservation(State state) {
         synchronized (lock) {
             state.observed = false;
+            notifyForegroundWaiter(state);
             if (states.get(state.actor) != state) {
                 return;
             }
@@ -246,6 +254,7 @@ public final class ProtosActorScheduler {
         }
         state.controlTurns.clear();
         state.bootstrap = null;
+        notifyForegroundWaiter(state);
         if (state.observed) {
             state.observationPlaceholder = true;
         } else {
@@ -341,7 +350,7 @@ public final class ProtosActorScheduler {
                 return;
             }
             if (!state.queued && !state.running && !state.observed
-                    && hasSchedulableWork(state)) {
+                    && !state.foregroundWaiting && hasSchedulableWork(state)) {
                 state.queued = true;
                 readyActors.addLast(state);
             }
@@ -391,8 +400,9 @@ public final class ProtosActorScheduler {
             } finally {
                 synchronized (lock) {
                     state.running = false;
+                    notifyForegroundWaiter(state);
                     if (states.get(state.actor) == state && !state.observed
-                            && hasSchedulableWork(state)) {
+                            && !state.foregroundWaiting && hasSchedulableWork(state)) {
                         state.queued = true;
                         readyActors.addLast(state);
                     } else if (state.actor.lifecycleState()
@@ -401,6 +411,99 @@ public final class ProtosActorScheduler {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Runs one host-side segment of an attached Actor under this scheduler's ordinary execution
+     * admission, used by the persistent CLI REPL for its Task-free submitted units.
+     *
+     * <p>The calling host thread (never a carrier) waits, Truffle-interruptibly on this scheduler's
+     * monitor, until the Actor is neither running a segment nor observed; it then holds the same
+     * {@code running} exclusivity a carrier holds, so no other segment of the Actor starts until
+     * the supplied segment returns. At most one such waiter exists per Actor; while it waits the
+     * Actor is not requeued. Unrelated Actors are unaffected.
+     *
+     * <p>An ordinary admission is refused once the Actor's termination has begun. A {@code
+     * cleanupOnly} admission is still granted to a TERMINATING Actor: its caller only releases an
+     * already-retained continuation and runs no further guest code.
+     */
+    @TruffleBoundary
+    public <T> T runPersistentSegment(
+            ProtosActor actor, boolean cleanupOnly, Supplier<T> segment) {
+        Objects.requireNonNull(segment, "segment");
+        State state;
+        synchronized (lock) {
+            state = requireState(actor);
+            if (holdsExclusiveBootstrap(state)) {
+                throw new IllegalStateException(
+                        "Actor initialization custody excludes a persistent segment");
+            }
+            if (state.foregroundWaiting) {
+                throw new IllegalStateException("a persistent segment is already awaiting admission");
+            }
+            state.foregroundWaiting = true;
+            if (state.queued) {
+                readyActors.remove(state);
+                state.queued = false;
+            }
+        }
+        boolean admitted = false;
+        try {
+            while (!admitted) {
+                synchronized (lock) {
+                    if (states.get(actor) != state || state.observationPlaceholder) {
+                        throw new IllegalStateException("Actor is not attached to this scheduler");
+                    }
+                    ProtosActor.LifecycleState lifecycle = actor.lifecycleState();
+                    if (lifecycle == ProtosActor.LifecycleState.TERMINATED
+                            || (!cleanupOnly
+                                    && lifecycle == ProtosActor.LifecycleState.TERMINATING)) {
+                        throw new IllegalStateException("Actor termination has begun");
+                    }
+                    if (!state.running && !state.observed) {
+                        state.running = true;
+                        state.foregroundWaiting = false;
+                        admitted = true;
+                        continue;
+                    }
+                }
+                TruffleSafepoint.setBlockedThreadInterruptible(
+                        null, this::awaitForegroundTurn, state);
+            }
+        } finally {
+            if (!admitted) {
+                synchronized (lock) {
+                    state.foregroundWaiting = false;
+                }
+                signal(actor, false);
+            }
+        }
+        try {
+            return segment.get();
+        } finally {
+            synchronized (lock) {
+                state.running = false;
+            }
+            signal(actor, false);
+        }
+    }
+
+    private void awaitForegroundTurn(State state) throws InterruptedException {
+        synchronized (lock) {
+            if (states.get(state.actor) == state
+                    && !state.observationPlaceholder
+                    && (state.running || state.observed)
+                    && state.actor.lifecycleState() != ProtosActor.LifecycleState.TERMINATED) {
+                lock.wait();
+            }
+        }
+    }
+
+    /** Called under {@link #lock}; costs nothing unless a persistent segment is waiting. */
+    private void notifyForegroundWaiter(State state) {
+        if (state.foregroundWaiting) {
+            lock.notifyAll();
         }
     }
 

@@ -513,6 +513,39 @@ privileged host changes (such as new mounts made by an administrator),
 pre-existing hard links and separately authorized OS processes are outside
 what the flag can confine.
 
+### Futures and input in the REPL
+
+The REPL keeps one Process, one RootActor and one top-level context for the
+whole session. Each complete input runs in that context; incomplete input waits
+for more lines and executes nothing.
+
+Asynchronous work keeps running while the REPL waits for your next line. An
+input that returns a Future shows the Future itself and does not wait for it;
+call `value()` to wait for its result:
+
+```text
+protos> f: (() => { print("working"); 42 }).future()
+<future>
+protos> working
+f.value()
+42
+```
+
+Exactly where `working` appears depends on scheduling. An input that calls
+`value()` on a pending Future waits without starting a Task of its own, and
+other work of the RootActor keeps running meanwhile. Bindings, Closures and
+objects keep their identity across such waits, and nothing that ran before the
+wait is repeated. An input that ends with an unhandled guest `Error` prints it
+and the session continues with its bindings and committed effects intact.
+`:quit`, `:exit` or end of input cancels pending work and runs its committed
+cleanup before the REPL exits.
+
+The REPL reads your commands from standard input, so that input is not
+available to guest code: in the REPL `process.stdin()` and
+`process.stdinEncoding()` fail with the ordinary unavailable-stream Error,
+while `process.stdout()` and `process.stderr()` work as usual. Running a file
+or `-e` keeps guest stdin available.
+
 ### TAB completion in the REPL
 
 On a terminal, press TAB to complete:

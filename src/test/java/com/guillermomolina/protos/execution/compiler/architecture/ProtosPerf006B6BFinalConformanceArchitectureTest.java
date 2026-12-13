@@ -131,14 +131,42 @@ final class ProtosPerf006B6BFinalConformanceArchitectureTest {
         String futureProtocol = readMain("execution/protocols/actors/ProtosStandardFutureProtocol.java");
 
         assertTrue(cliPrint.contains("ProtosClosureValue.suspensionCapableNativeClosure("));
-        assertTrue(cliPrint.contains("awaitTaskFutureThenForContinuationForRuntime("));
+        assertTrue(cliPrint.contains("awaitFutureThenForContinuationForRuntime("));
+        assertTrue(cliPrint.contains("invokePrivateWriteLineForCPrime("));
+        assertTrue(cliPrint.contains("cPrimeBody.executeForBytecodeContinuation("));
+        assertTrue(cliPrint.contains("caller.task().ifPresent(invocation::attachTask)"));
+        assertFalse(cliPrint.contains("awaitTaskFutureThenForContinuationForRuntime("));
         assertTrue(
                 cliPrint.contains(
                         "instanceof ProtosSuspensionCapableNativeClosureBody cPrimeBody"));
         assertTrue(
                 futureProtocol.contains(
-                        "public static Object awaitTaskFutureThenForContinuationForRuntime("));
-        assertTrue(futureProtocol.contains("ProtosNativeSuspension.pending("));
+                        "public static Object awaitFutureThenForContinuationForRuntime("));
+        String observation = futureProtocol.substring(
+                futureProtocol.indexOf("private static Object observeValueForContinuation("),
+                futureProtocol.indexOf("/** Preserve the selected observation"));
+        assertTrue(futureProtocol.contains("return observeValueForContinuation(a, future(a));"));
+        assertTrue(futureProtocol.contains(
+                "Object observedOutcome = observeValueForContinuation(activation, observed);"));
+        assertTrue(observation.contains("observeValueForIoOperationContinuation("));
+        assertTrue(observation.contains("observeValueForIoReleaseContinuation("));
+        assertTrue(observation.contains("ProtosHostEntrySuspension.awaitFuture(activation, observed)"));
+        assertTrue(observation.contains("ProtosActorBootstrapSuspension.awaitFuture(activation, observed)"));
+        assertTrue(observation.contains("observed.observeValueForContinuationForRuntime("));
+        assertTrue(observation.contains("ProtosNativeSuspension.pending(dependency, resumer)"));
+        int previous = -1;
+        for (String selection : List.of(
+                "activation.deferredCPrimeOperationForRuntime()",
+                "activation.deferredCPrimeReleaseForRuntime()",
+                "ProtosHostEntrySuspension.suspendible(activation)",
+                "ProtosActorBootstrapSuspension.suspendible(activation)",
+                "observed.observeValueForContinuationForRuntime(")) {
+            int position = observation.indexOf(selection);
+            assertTrue(position > previous, () -> "missing or reordered Future observation: " + selection);
+            previous = position;
+        }
+        assertTrue(futureProtocol.contains(
+                "ProtosTailCallContinuation.afterSuccessfulChild(observedOutcome, normalResult)"));
     }
 
     @Test

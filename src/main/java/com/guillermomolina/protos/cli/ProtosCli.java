@@ -2905,7 +2905,8 @@ public final class ProtosCli {
     }
 
     private int repl(InputStream in, PrintStream out, PrintStream err) throws IOException {
-        try (Session s = session(List.of(), in, out, err)) {
+        // The command input belongs to the REPL alone: the guest Process has no stdin.
+        try (Session s = replSession(out, err)) {
             out.println("Protos REPL\nType :help for help, :quit to exit.");
             return in == System.in
                     ? interactiveRepl(s, out, err)
@@ -3035,13 +3036,24 @@ public final class ProtosCli {
                             + "After name. or this., Tab completes own and delegated slot names.\n"
                             + "Ctrl-A/Ctrl-E move to start/end; Ctrl-C cancels; Ctrl-D exits.\n"
                             + "Top-level context persists between evaluations.\n"
-                            + "The REPL Process has an empty process.args() snapshot.");
+                            + "Futures progress while the REPL awaits input; value() waits.\n"
+                            + "The REPL Process has an empty process.args() snapshot.\n"
+                            + "REPL input is not guest stdin: process.stdin() and\n"
+                            + "process.stdinEncoding() are unavailable; use a file or -e.");
             return ReplInputResult.COMPLETE;
         }
         try {
-            out.println(
-                    diagnosticInspector.render(
-                            s.evaluatePersistent(sourceFromCharacters(input, "<repl>"))));
+            ProtosPolyglotProcessContext.ReplPresentation presentation =
+                    s.evaluateReplUnit(
+                            sourceFromCharacters(input, "<repl>"),
+                            diagnosticInspector::render,
+                            this::renderUncaughtError);
+            if (presentation.guestError()) {
+                err.print(presentation.text());
+                err.flush();
+            } else {
+                out.println(presentation.text());
+            }
             return ReplInputResult.COMPLETE;
         } catch (ParseError e) {
             if (e.isUnexpectedEndOfSource()) {
@@ -3099,11 +3111,24 @@ public final class ProtosCli {
      * argument/stream-aware overload below.
      */
     private Session session() throws IOException {
-        return session(
-                List.of(),
-                InputStream.nullInputStream(),
+        return replSession(
                 new PrintStream(OutputStream.nullOutputStream()),
                 new PrintStream(OutputStream.nullOutputStream()));
+    }
+
+    /** The persistent CLI REPL session: no guest stdin, RootActor placed on the scheduler. */
+    private Session replSession(PrintStream out, PrintStream err) throws IOException {
+        Session session = session(List.of(), null, out, err);
+        boolean placed = false;
+        try {
+            session.processContext().beginPersistentReplForRuntime(session.activation());
+            placed = true;
+        } finally {
+            if (!placed) {
+                session.close();
+            }
+        }
+        return session;
     }
 
     private Session session(
@@ -3278,7 +3303,8 @@ public final class ProtosCli {
                             core,
                             moduleResolver,
                             applicationArguments,
-                            ProtosStandaloneHostedExecution.readableBackend(in),
+                            // A null input is the persistent REPL: no guest stdin binding exists.
+                            in == null ? null : ProtosStandaloneHostedExecution.readableBackend(in),
                             ProtosStandaloneHostedExecution.writableBackend(out),
                             ProtosStandaloneHostedExecution.writableBackend(err),
                             networkGrant,
@@ -3292,7 +3318,9 @@ public final class ProtosCli {
                 runtimeHost.close();
             }
         }
-        return bindStandaloneProcess(bootstrap, runtimeHost, in, out, err);
+        // The REPL command input stays with the REPL; the Context only gets an inert host stream.
+        return bindStandaloneProcess(
+                bootstrap, runtimeHost, in == null ? InputStream.nullInputStream() : in, out, err);
     }
 
     /**
@@ -3777,6 +3805,15 @@ public final class ProtosCli {
         reportGuestError("Error: ", signal, err);
     }
 
+    /** The exact {@link #reportUncaughtError} presentation as inert text. */
+    private String renderUncaughtError(ProtosSignalException signal) {
+        ByteArrayOutputStream text = new ByteArrayOutputStream();
+        PrintStream target = new PrintStream(text, true, StandardCharsets.UTF_8);
+        reportUncaughtError(signal, target);
+        target.flush();
+        return text.toString(StandardCharsets.UTF_8);
+    }
+
     private void reportGuestError(String prefix, ProtosSignalException signal, PrintStream err) {
         reportGuestError(
                 prefix, signal.error(), signal.terminalDiagnosticTrace().orElse(null), err);
@@ -4061,7 +4098,32 @@ public final class ProtosCli {
                     Objects.requireNonNull(source, "source"), activation);
         }
 
+        ProtosPolyglotProcessContext.ReplPresentation evaluateReplUnit(
+                Source source,
+                java.util.function.Function<Object, String> render,
+                java.util.function.Function<ProtosSignalException, String> renderError) {
+            if (processContext == null) {
+                throw new IllegalStateException(
+                        "session is not bound to a Polyglot Process Context");
+            }
+            return processContext.evaluatePersistentReplUnit(
+                    Objects.requireNonNull(source, "source"), activation, render, renderError);
+        }
+
         void terminate() {
+            if (processContext != null && processContext.persistentReplPlacedForRuntime()) {
+                // The attached scheduler drives cancellation, unwind and committed cleanup of
+                // the RootActor; this host thread only waits outside any Actor segment.
+                process.requestTerminationForRuntime();
+                process.rootActorForRuntime().executionDomain().requestSchedulerWakeupForRuntime();
+                process.awaitTerminationForRuntime();
+                processContext.awaitTerminalDispositionForRuntime();
+                processContext.endPersistentReplForRuntime();
+                if (runtimeHost != null) {
+                    runtimeHost.close();
+                }
+                return;
+            }
             if (processContext != null
                     && process.lifecycleState()
                             != ProtosProcessRuntime.LifecycleState.TERMINATED) {

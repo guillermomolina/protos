@@ -1082,6 +1082,20 @@ execution of other ordinary code of the same RootActor, and no guaranteed
 progress of a task of the same RootActor while a suspended entry retains
 RootActor exclusivity (`FUTURES_AND_TASKS.md` §29, rules 7 and 9).
 
+**Bounded CLI REPL submitted-unit recovery boundary (D298-C2-R1).** A
+submitted unit of the persistent CLI REPL (`FUTURES_AND_TASKS.md` §29,
+Persistent CLI REPL execution and suspension) is a bounded exception to the
+fatal rule above. When an ordinary guest `Error` escapes the outermost dynamic
+handler boundary of a submitted unit, including one re-signaled by a resumed
+observation, the REPL reports that exact final `Error` occurrence after its
+normal unwind and cleanup have completed, before it would escape the fatal
+Actor boundary; the RootActor incarnation does not fail and the session
+continues with the next submitted unit. Effects committed before the `Error`,
+and persistent REPL bindings, are preserved: nothing is rolled back. This
+boundary does not apply to ordinary Actor turns, Task turns, service
+initialization, standard Polyglot embedding entries or host failures that are
+not ordinary guest `Error`s.
+
 Initialization remains the same rule applied to the initialization turn:
 an unhandled initialization `Error` is fatal to that Actor incarnation and the
 Actor never reaches READY.
@@ -2352,6 +2366,12 @@ and does not incur Actor message-passing overhead.
 
 If the RootActor suffers a fatal unhandled failure in this minimal
 configuration, the Process terminates.
+
+In the persistent CLI REPL, submitted units execute and may suspend in the
+RootActor as defined by `FUTURES_AND_TASKS.md` §29 (Persistent CLI REPL
+execution and suspension), with the bounded recovery boundary of §24C. Ordinary
+RootActor readiness, initialization, mailbox authority, serial execution and
+termination rules are unchanged; the REPL introduces no READY transition.
 
 No dedicated Supervisor Actor, Group controller, distributed membership
 service, or other unnecessary runtime machinery is required.

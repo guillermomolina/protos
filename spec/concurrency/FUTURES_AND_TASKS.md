@@ -427,6 +427,85 @@ task representation, or continuation mechanism; an implementation may block
 the calling host thread, park a continuation, or use any other mechanism that
 preserves these observations.
 
+### Persistent CLI REPL execution and suspension
+
+This subsection is the normative owner of D298-C2-R1 for execution and
+suspension. It applies only to the persistent interactive REPL of the
+standalone command-line launcher (the **CLI REPL**), whether its command input
+arrives through a terminal or through a stream or programmatic route. It is
+independent of
+"Suspendible host-initiated RootActor entries" above (HOST-FUT-1) and of
+"Actor initialization suspension" below: it neither grants nor receives their
+permissions, and it does not change rules 1–9 of HOST-FUT-1, in particular
+rules 7 and 9, which continue to govern standard Polyglot embedding entries
+exactly as written. Input authority of the CLI REPL is owned by
+`../io/PROCESS_IO.md` §22 and §25; its recovery boundary by `ACTORS.md` §24C;
+its lexical context by `../semantics/MODULES.md`.
+
+1. **One session.** A CLI REPL session has exactly one Protos Process, one
+   RootActor incarnation and one persistent non-importable lexical context
+   (`../semantics/MODULES.md`). A **submitted unit** is one complete unit of
+   command input accepted by the REPL. Every submitted unit executes in that
+   RootActor incarnation against that exact lexical context. Incomplete input
+   and input that fails to parse execute no guest code.
+2. **No implicit structure.** Executing a submitted unit creates no implicit
+   Task, RootTask, synthetic Closure or separate structured scope. Task-backed
+   asynchronous work started while no Task is current belongs to the existing
+   root asynchronous scope of the RootActor incarnation (§24). Returning or
+   displaying a Future as the result of a submitted unit neither observes,
+   cancels, detaches nor waits for it.
+3. **Progress between inputs.** While the REPL waits for further command input
+   and no submitted unit is executing or suspended, eligible Actor-local Tasks,
+   continuations and runtime-owned completions of the RootActor may execute,
+   independently of whether more input arrives. The existing weak-fairness
+   rules apply under their ordinary prerequisites. No latency bound, ordering
+   relative to input arrival, or preemption is introduced (`ACTORS.md` §24D).
+4. **Suspension.** A submitted unit may suspend at an explicit suspension
+   point, including `value()` on a pending Future. The pending-observation,
+   lost-wakeup and eligibility rules of this section apply unchanged.
+5. **Custody and exclusivity during suspension.** A suspended submitted unit
+   retains exclusive custody of the REPL submission: no second submitted unit
+   and no concurrent arbitrary host entry is admitted until it completes or is
+   invalidated. It releases execution exclusivity of its suspended guest
+   segment only: other eligible guest segments of the same RootActor,
+   including the producer of the observed Future, may execute, serially and
+   under ordinary Actor-local exclusivity. Suspension does not unwind the unit:
+   no handler is selected, no `ensure` block runs and no return home is exited
+   because of the suspension.
+6. **Exactly-once resumption.** When the observation becomes eligible to
+   resume, the exact suspended continuation resumes once. Expressions that
+   completed before the suspension point are not re-evaluated and their effects
+   are not duplicated. Result identity, re-signaling of a failed Future's
+   Error, fresh `Cancelled` observations (§28, Cancelled Future observation),
+   return homes, `ensure` continuity and ordinary Future ownership are
+   preserved exactly as for any other suspended observation. Committed cleanup
+   is never undone, and suspension changes no Future ownership.
+7. **Synchronous foreign callbacks.** A callback invoked by a synchronous
+   foreign operation within a submitted unit remains governed exclusively by
+   "Synchronous foreign callbacks and the current Task" below and never
+   actually suspends.
+8. **Termination.** Termination of the session's Process or RootActor
+   incarnation invalidates a suspended submitted unit: its continuation is
+   never resumed, it produces no successful result, and its wait registration
+   is released or rendered inert. Required cancellation and cleanup of the
+   root asynchronous scope follow §24 and `../io/PROCESS_IO.md` §28.
+9. **Errors.** An Error that escapes the outermost dynamic handler boundary of
+   a submitted unit, including one re-signaled by a resumed observation,
+   follows the bounded CLI REPL recovery boundary of `ACTORS.md` §24C.
+10. **Coherent presentation.** The terminal result or final `Error` of a
+    submitted unit is observed for presentation under the same Actor-local
+    execution admission as the guest segment that produced it, before any other
+    segment of the RootActor may run. Only inert diagnostic text leaves that
+    admission; no live guest value, Error object or continuation is retained by
+    the presentation.
+
+Unlike HOST-FUT-1 rule 7, a suspended submitted unit does not retain RootActor
+exclusivity against other segments of the same RootActor; unlike Actor
+initialization suspension, the persistent REPL does not execute the Actor
+service-initialization sequence and introduces no READY cutover. This subsection standardizes no host thread,
+lock, scheduler, waiter structure, Task representation or continuation
+mechanism.
+
 ### Actor initialization suspension
 
 This subsection is the normative owner of D251-A1. It is independent of
