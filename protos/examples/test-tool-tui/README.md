@@ -25,6 +25,18 @@ failures. Press `p` to pause admission, `r` to resume, `s` to request Stop and
 after its prompt is visibly published; `n`/Escape reject, and resize invalidates
 the prompt. Already admitted Cases drain normally. Stop cannot be resumed.
 
+The dashboard adapts to the terminal size from measured widget minima. A
+pending Stop confirmation is reserved first with its complete message and both
+Yes and No; if it cannot be shown completely it is cancelled, and `y` has no
+effect. Otherwise the four controls are drawn in one row, in two rows
+(Pause/Resume over Stop/Failures) on narrower terminals, or not at all on tiny
+ones, where `r` still resumes. The header then shrinks from wide to compact to
+a one-line status, and Running and Recent failures panels use only the rows
+left, with `No running Cases.` and `No failures yet.` when empty. Adjacent
+Cases of the same source show their `| path | corpus` context once. Try
+resizing the terminal while the admission-control group runs: the runner state
+never changes with the layout.
+
 Use Enter to inspect a selected failure, Up/Down to scroll the current block,
 Left/Right to change 256-byte blocks (then stdout/stderr), and `v` to toggle
 Readable/Raw. Escape/Backspace return; `q` returns to the live dashboard or

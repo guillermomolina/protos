@@ -122,12 +122,12 @@ tests: [
             for(line in frames[index]) { if(S.has(line, part)) { found = true } }
             found
         }
-        Assertions.require(has(0, ">[ First ]<"))
+        Assertions.require(has(0, " > First < "))
         Assertions.require(has(1, ">Second ["))
         Assertions.require(has(2, ">[ ] Third"))
-        Assertions.require(has(3, ">[ Fourth ]<"))
-        Assertions.require(has(4, ">[ OK ]<"))
-        Assertions.require(has(5, ">[ Cancel ]<"))
+        Assertions.require(has(3, " > Fourth < "))
+        Assertions.require(has(4, " > OK < "))
+        Assertions.require(has(5, " > Cancel < "))
         Assertions.require(outcome.result == false)
     }),
     Test("empty containers are admitted", () => {

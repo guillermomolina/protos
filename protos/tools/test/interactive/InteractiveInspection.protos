@@ -21,6 +21,19 @@ Progress: import("../Progress.protos")
 InteractiveProgress: import("./InteractiveProgress.protos")
 CapturedOutput: import("../CapturedOutput.protos")
 
+// Draws `header` at the top when its measured minimum fits `height` rows and
+// the width, and the draw itself succeeds; answers whether it was drawn.
+drawHeader: (header, size, height) => {
+    drawn: false
+    if(size.rows >= height) {
+        measured: header.measure()
+        if((measured.minimumWidth <= size.columns) && (measured.minimumHeight <= height)) {
+            drawn = header.draw(0, 0, height, size.columns)
+        }
+    }
+    drawn
+}
+
 render: (presentation, widgets, putText, putEscaped, statusForeground) => {
     screen: presentation.screen
     model: presentation.model
@@ -40,14 +53,18 @@ render: (presentation, widgets, putText, putEscaped, statusForeground) => {
         endRow: size.rows
         if(size.rows >= 5) { endRow = endRow - 1 }
         row: 1
-        if((size.rows >= 2) && widgets.inspectionHeader.draw(0, 0, 2, size.columns)) {
+        if(drawHeader(widgets.inspectionHeader, size, 2)) {
             row = 2
         } else {
             widgets.minimal.setText(CapturedOutput.escapedText(heading, size.columns))
             widgets.least.draw(0, 0, 1, size.columns)
         }
+        if((count == 0) && (row < endRow)) {
+            putText(screen, size, row, "No unsuccessful Cases are listed.")
+        }
         visible: endRow - row
-        top: InteractiveProgress.listWindow(model, visible)
+        top: 0
+        if(count > 0) { top = InteractiveProgress.listWindow(model, visible) }
         position: top
         while((row < endRow) && (position < count)) {
             failure: InteractiveProgress.failureAt(model, position)
@@ -90,7 +107,7 @@ render: (presentation, widgets, putText, putEscaped, statusForeground) => {
         }
         header.setStyle(widgets.detailStatus, foreground: statusForeground(failure.classification))
         row: 1
-        if((size.rows >= height) && header.draw(0, 0, height, size.columns)) {
+        if(drawHeader(header, size, height)) {
             row = height
         } else {
             widgets.minimal.setText(CapturedOutput.escapedParts(Array(classification, " ", failure.selector), size.columns))

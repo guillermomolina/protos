@@ -31,6 +31,8 @@
 // text admission for this form, not a complete TCP port check (it accepts,
 // for example, 0 or 99999). Nothing is persisted and no network is used: the
 // closing message only reports the application's in-memory configuration.
+// The form uses the default modern appearance; the result messages request
+// the explicit plain appearance, which needs only the structural Screen.
 
 UI: import("std:ui")
 TextBox: UI.TextBox
@@ -67,7 +69,9 @@ if(Terminal.showModal(dialog)) {
     configuration.host = host.text()
     configuration.port = port.text()
     configuration.secure = secure.checked()
-    Terminal.message("Saved " + configuration.host + ":" + configuration.port, title: "Saved")
+    Terminal.message("Saved " + configuration.host + ":" + configuration.port, title: "Saved",
+        appearance: "plain")
 } else {
-    Terminal.message("Kept " + configuration.host + ":" + configuration.port, title: "Cancelled")
+    Terminal.message("Kept " + configuration.host + ":" + configuration.port, title: "Cancelled",
+        appearance: "plain")
 }

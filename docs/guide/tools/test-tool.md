@@ -1079,8 +1079,39 @@ A Case still receives Timing when, and only when, its own explicit
 The dashboard shows state, selected/admitted/completed progress, in-flight work,
 PASS/FAIL/INFRA, queued counts (not-run after permanent Stop), monotonic
 elapsed seconds, running Cases and recent failures. It adapts between wide, compact and minimal compositions using
-ordinary `std:ui` regional widgets. Color supplements visible focus, disabled
-markers, labels and ASCII progress.
+ordinary `std:ui` regional widgets in their modern appearance. Color supplements
+visible focus, disabled markers, labels and progress; every state is also shown
+as text.
+
+Each frame chooses from measured widget minima, top to bottom:
+
+1. A pending Stop confirmation is reserved first, complete with its message
+   `Stop admission? Admitted Cases will drain.` and both Yes and No. When no
+   permitted composition can show all of it, the confirmation is cancelled;
+   an invisible prompt can never be accepted with `y`.
+2. Otherwise the controls: Pause, Resume, Stop and Failures in one row, or the
+   same four Buttons as Pause/Resume over Stop/Failures in two rows when one row
+   does not fit, or no controls at all. Each arrangement keeps its own focus.
+3. The largest header that still leaves room for that reservation: wide
+   (title, status, counts, PASS/FAIL/INFRA, progress), compact (one counts
+   line), or a one-line status that always starts with the state, even at 1x1.
+4. Only the remaining rows hold the Running and Recent failures panels; either
+   may be absent. They show actual references, `... N more running` style
+   summaries only when needed, and truthful empty states: `No running Cases.`
+   and `No failures yet.`, which never claims that a stopped or partial run
+   passed.
+
+Adjacent references of the same retained source association are grouped:
+the first shows `selector | sourcePath | corpus`, following ones only the
+selector, but only while the preceding context was displayed completely;
+clipped context is repeated. Grouping uses the exact association identity,
+never path or corpus text.
+
+Controls and confirmations become active only after the frame showing them is
+published; resize invalidates them until the next frame. All of this is
+presentation only: admission, Pause, Resume, Stop, results, captured output and
+the noninteractive Tool output are owned by the authoritative runner and do
+not change with geometry.
 
 | Key | Effect |
 |---|---|

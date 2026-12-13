@@ -28,6 +28,7 @@ Button: UI.Button
 TextBox: UI.TextBox
 CheckBox: UI.CheckBox
 Column: UI.Column
+Row: UI.Row
 Dialog: UI.Dialog
 Terminal: import("std:ui/terminal")
 S: import("./Support.protos")
@@ -60,13 +61,13 @@ tests: [
         dialog: Dialog("Wrap", Column(Array(Button("A", () => null), CheckBox("B"))))
         outcome: run(dialog, Array(S.key("up"), S.key("down"), S.key("down"), S.key("up"), tab, tab, escape))
         frames: outcome.fake
-        Assertions.require(frameHas(frames, 0, ">[ A ]<"))
-        Assertions.require(frameHas(frames, 1, ">[ Cancel ]<"))
-        Assertions.require(frameHas(frames, 2, ">[ A ]<"))
+        Assertions.require(frameHas(frames, 0, " > A < "))
+        Assertions.require(frameHas(frames, 1, " > Cancel < "))
+        Assertions.require(frameHas(frames, 2, " > A < "))
         Assertions.require(frameHas(frames, 3, ">[ ] B"))
-        Assertions.require(frameHas(frames, 4, ">[ A ]<"))
+        Assertions.require(frameHas(frames, 4, " > A < "))
         Assertions.require(frameHas(frames, 5, ">[ ] B"))
-        Assertions.require(frameHas(frames, 6, ">[ OK ]<"))
+        Assertions.require(frameHas(frames, 6, " > OK < "))
     }),
     Test("ASCII insertion and acceptance from a focused TextBox", () => {
         box: TextBox("Host")
@@ -268,6 +269,49 @@ tests: [
             Assertions.require((timeout > 0) && (timeout <= 1000))
         }
         true
+    }),
+    Test("measure does not change focus or event compatibility", () => {
+        fake: S.screen(4, 40, Array())
+        calls: { last: null }
+        first: Button("One", () => { calls.last = "one" })
+        second: Button("Two", () => { calls.last = "two" })
+        presentation: Terminal.presentationOn(fake, Row(Array(first, second)))
+        Assertions.require(presentation.draw(0, 0, 1, 40))
+        Assertions.require(presentation.handle(tab))
+        presentation.measure()
+        presentation.measure()
+        Assertions.require(presentation.handle(enter))
+        Assertions.require(calls.last == "two")
+    }),
+    Test("modern disabled Buttons stay ineligible and visibly marked", () => {
+        fake: S.screen(4, 40, Array())
+        calls: { count: 0 }
+        button: Button("Off", () => { calls.count = calls.count + 1 })
+        presentation: Terminal.presentationOn(fake, button)
+        presentation.setEnabled(button, false)
+        Assertions.require(presentation.draw(0, 0, 1, 40))
+        Assertions.require(S.has("".concat(...fake.lines[0]), " ( Off ) "))
+        for(event in Array(enter, space, tab)) {
+            Assertions.require(presentation.handle(event) === false)
+        }
+        Assertions.require(calls.count == 0)
+    }),
+    Test("shared widgets keep independent modern and plain presentation state", () => {
+        fake: S.screen(4, 40, Array(), probe: S.admitAll)
+        box: CheckBox("Shared")
+        modern: Terminal.presentationOn(fake, Row(Array(Button("A", () => null), box)))
+        plain: Terminal.presentationOn(fake, Row(Array(Button("A", () => null), box)), appearance: "plain")
+        Assertions.require(modern.draw(0, 0, 1, 40))
+        Assertions.require(plain.draw(1, 0, 1, 40))
+        Assertions.require(modern.handle(tab))
+        Assertions.require(modern.handle(space))
+        Assertions.require(box.checked() === true)
+        Assertions.require(plain.draw(1, 0, 1, 40))
+        Assertions.require(S.has("".concat(...fake.lines[1]), ">[ A ]<"))
+        Assertions.require(S.has("".concat(...fake.lines[1]), " [x] Shared"))
+        Assertions.require(modern.draw(0, 0, 1, 40))
+        Assertions.require(S.has("".concat(...fake.lines[0]), " [ A ] "))
+        Assertions.require(S.has("".concat(...fake.lines[0]), ">[x] Shared"))
     })
 ]
 tests.freeze()

@@ -21,13 +21,16 @@
 //! ncursesw and libc libraries) and always observe its close; showOn borrows a
 //! caller-supplied Screen and never closes it. One Actor-local guard rejects
 //! nested or reentrant presentations, including during explicit callback
-//! suspension. Polling is synchronous: no same-Actor progress is promised
+//! suspension. showModal, showOn, confirm, message and presentationOn accept
+//! appearance "modern" (default) or "plain", validated inside the guard before
+//! any widget construction, preflight or Screen acquisition. Polling is synchronous: no same-Actor progress is promised
 //! while a presentation waits for input.
 
 UI: import("std:ui")
 Label: UI.Label
 Dialog: UI.Dialog
 Screen: import("std:terminal/screen")
+Domains: import("../internal/Domains.protos")
 Structure: import("./internal/Structure.protos")
 Modal: import("./internal/Modal.protos")
 Presentation: import("./internal/Presentation.protos")
@@ -48,10 +51,10 @@ guarded: (body) => {
 
 // Backend-independent preflight, then owned acquisition, then presentation.
 // Close is observed in cleanup; its Error is never wrapped or suppressed.
-owned: (root) => {
+owned: (root, appearance) => {
     established: Structure.read(root)
     screen: Screen.openControlling()
-    (() => Modal.run(screen, root, established)).ensure(() => {
+    (() => Modal.run(screen, root, established, appearance)).ensure(() => {
         screen.close().value()
     })
 }
@@ -64,36 +67,44 @@ dialogRoot: (dialog) => {
 /// Presents `dialog` on a freshly acquired controlling-terminal Screen and
 /// answers true after successful validated acceptance or false after Cancel
 /// or Escape. The Screen is closed and its close observed before returning.
-this.showModal: (dialog) => guarded(() => owned(dialogRoot(dialog)))
+this.showModal: (dialog, appearance: "modern") => guarded(() => {
+    Domains.appearance(appearance)
+    owned(dialogRoot(dialog), appearance)
+})
 
 /// Presents `dialog` on the borrowed operational `screen`, which is never
 /// acquired, closed or restored, and answers like showModal.
-this.showOn: (screen, dialog) => guarded(() => {
+this.showOn: (screen, dialog, appearance: "modern") => guarded(() => {
+    Domains.appearance(appearance)
     root: dialogRoot(dialog)
     established: Structure.read(root)
-    Modal.run(screen, root, established)
+    Modal.run(screen, root, established, appearance)
 })
 
 /// Presents a Dialog whose body is a Label of `text` on an owned Screen and
 /// answers true when accepted, false when cancelled.
-this.confirm: (text, title: "Confirm") => guarded(() => {
-    owned(dialogRoot(Dialog(title, Label(text))))
+this.confirm: (text, title: "Confirm", appearance: "modern") => guarded(() => {
+    Domains.appearance(appearance)
+    owned(dialogRoot(Dialog(title, Label(text))), appearance)
 })
 
 /// Presents `text` under `title` with one acknowledgement target on an owned
 /// Screen and answers null after acknowledgement or Escape.
-this.message: (text, title: "Message") => guarded(() => {
+this.message: (text, title: "Message", appearance: "modern") => guarded(() => {
+    Domains.appearance(appearance)
     root: { message: true; title: title; body: Label(text) }
-    owned(root)
+    owned(root, appearance)
 })
 
 /// Creates a structurally preflighted presentation over borrowed Screen
 /// and content. Construction does not call Screen. draw modifies only its
 /// region; handle consumes caller-supplied events. setEnabled and setStyle
-/// change presentation-local state. The caller retains Screen custody,
-/// polling and publication.
-this.presentationOn: (screen, content) => guarded(() => {
-    Presentation.create(screen, content, guarded)
+/// change presentation-local state; measure answers the current extents
+/// without Screen writes. The caller retains Screen custody, polling and
+/// publication.
+this.presentationOn: (screen, content, appearance: "modern") => guarded(() => {
+    Domains.appearance(appearance)
+    Presentation.create(screen, content, appearance, guarded)
 })
 
 /// Borrows Screen for an ordinary Editor. Answers only draw/handle; the caller

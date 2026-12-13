@@ -2,10 +2,10 @@
 
 Language version: 0.1
 Status: Draft
-Last updated: 2026-12-08
+Last updated: 2026-12-12
 
 This document is the single normative owner of the ordinary Standard Library
-MODULEs `std:ui`, `std:ui/editor` and `std:ui/terminal` (D290-C1-R1, D293-C1-R1). `std:ui` defines nine
+MODULEs `std:ui`, `std:ui/editor` and `std:ui/terminal` (D290-C1-R1, D293-C1-R1, D295-C1-R1). `std:ui` defines nine
 minimal semantic widget prototypes. `std:ui/terminal` presents a widget
 composition as a keyboard-only modal dialog or a borrowed non-modal region on a terminal Screen
 (`../io/TERMINAL.md`).
@@ -42,13 +42,17 @@ Label  Button  TextBox  CheckBox  Row  Column  Dialog  Panel  ProgressBar
 `std:ui/terminal` exports exactly:
 
 ```text
-confirm(text, title: "Confirm")  -> Boolean
-message(text, title: "Message")  -> null
-showModal(dialog)                -> Boolean
-showOn(screen, dialog)           -> Boolean
-presentationOn(screen, content)  -> ordinary presentation object
-editorOn(screen, editor)          -> ordinary editor presentation object
+confirm(text, title: "Confirm", appearance: "modern")  -> Boolean
+message(text, title: "Message", appearance: "modern")  -> null
+showModal(dialog, appearance: "modern")                -> Boolean
+showOn(screen, dialog, appearance: "modern")           -> Boolean
+presentationOn(screen, content, appearance: "modern")  -> ordinary presentation object
+editorOn(screen, editor)                               -> ordinary editor presentation object
 ```
+
+The optional `appearance` argument (D295-C1-R1, §6.4) admits exactly the
+Strings `"modern"` (the default) and `"plain"`. `editorOn` has no appearance
+argument.
 
 `std:ui/editor` exports exactly `Editor`, whose contract is §11.
 
@@ -297,8 +301,16 @@ its minimum admits at least one editable position and a visible insertion
 indicator. Space for a visible, color-independent focus indication is
 reserved for every focusable control.
 
-*Presentation policy:* the decorations, focus and caret glyphs and the
-natural viewport width are not standardized.
+*Presentation policy:* except for the exact strings of §6.4, the
+decorations, focus and caret glyphs and the natural viewport width are not
+standardized.
+
+Application text (titles, labels, captions, TextBox and CheckBox labels and
+status messages) is always admitted whole with the strict one-argument
+`screen.textWidth(text)`. It is never substituted, and an admitted visible
+prefix never stands in for the complete fixed text. Only the individual
+generated decoration glyphs of §6.4 are probed with
+`screen.textWidth(glyph, allowUnsupported: true)`.
 
 For a Row the main axis is horizontal; for a Column it is vertical. The
 main-axis minimum (natural) extent is the sum of the children's minimum
@@ -346,12 +358,73 @@ surplus by their weights (§6.2). The title and
 footer captions must fit intact. When any required minimum cannot fit, the
 dialog is *undersized* (§7.7).
 
+### 6.4 Appearance (D295-C1-R1)
+
+An appearance argument is validated inside the Actor-local guard (§8.1) before
+any widget construction, structural preflight, Screen query or acquisition.
+It admits exactly the Strings `"modern"` and `"plain"`; it is never trimmed,
+normalized, converted or compared case-insensitively, and every other value
+signals an ordinary `Error`. Each modal invocation and each regional
+presentation owns one private appearance state; it is not a public prototype,
+registry or theme.
+
+Two decoration families are selected independently:
+
+| Family | Modern glyphs, in probe order | Plain glyphs |
+|---|---|---|
+| Box | `┌ ┐ └ ┘ ─ │` | `+ + + + - \|` |
+| Progress | `█ ░` | `= -` |
+
+The roles are top-left, top-right, bottom-left, bottom-right, horizontal and
+vertical, and filled and empty. `"plain"` always uses the plain families and
+never probes. `"modern"` selects a family lazily, only when structurally
+validated content needs it during measurement or drawing, by calling
+`screen.textWidth(glyph, allowUnsupported: true)` for each modern glyph in
+probe order:
+
+1. the exact Integer `1` proceeds to the next glyph; when every glyph answered
+   `1` the modern family is selected;
+2. canonical `null`, or any other valid nonnegative Integer, selects the plain
+   family immediately, without further probes;
+3. any other normal result signals an ordinary `Error`;
+4. every operational, argument, foreign, lifecycle or cancellation failure
+   propagates unchanged.
+
+A family is retained only after a normally completed selection; a failed or
+interrupted probe leaves no committed or partial selection, so a later need
+probes again from the first glyph. Construction of a regional presentation
+calls no Screen operation. Application-text measurements are never cached.
+
+Buttons and modal footer targets draw exactly these strings, preserving every
+literal space; disabled takes precedence over focused:
+
+| State | Plain | Modern |
+|---|---|---|
+| unfocused | `" [ caption ] "` | `" [ caption ] "` |
+| focused | `">[ caption ]<"` | `" > caption < "` |
+| disabled | `"![ caption ]!"` | `" ( caption ) "` |
+
+A Button reserves the maximum Screen-measured width of every eligible complete
+variant, independently of its current focus and enablement: the unfocused and
+focused forms, plus the disabled form in regional presentation. Modal footer
+targets need only their enabled forms. CheckBox and TextBox keep their
+existing textual state markers, ASCII editing and measurement of their
+complete drawable Strings in both appearances. Panel and ProgressBar extents
+(§10.1) are identical in both appearances. Generated decorations are drawn
+only inside their allocated rectangles. Every focus, enablement, check and
+caret state remains distinguishable without color and without reverse video.
+
 ## 7. Terminal presentation
 
 ### 7.1 Rendering
 
-The modal presentation draws only through `size()`, `textWidth(text)`, `clear()`,
-`put(row, column, text)` and `present()` of the Screen it was given. It
+The plain modal presentation draws only through `size()`, `textWidth(text)`,
+`clear()`, `put(row, column, text)` and `present()` of the Screen it was given,
+so a structural Screen offering only those operations and `nextEvent` and
+`close` suffices. The modern presentation additionally uses
+`textWidth(glyph, allowUnsupported: true)` for §6.4 decoration probes and the
+existing styled `put(row, column, text, foreground:, background:, reverse:)`
+(`../io/TERMINAL.md`). It
 recomposes the complete pending image from validated current state, then calls
 `present()`. Fixed controls never draw outside their allocated rectangles;
 `Screen.put` alone clips at the physical right edge. Focus, the TextBox caret
@@ -359,6 +432,25 @@ and both check-box states are visible on a monochrome terminal. A non-null
 status message is admitted whole with `textWidth` before the pending image is
 cleared or modified, never by its visible prefix only; an inadmissible message
 propagates the Screen's Error and is never substituted. The presentation does not depend on colors or reverse video.
+
+Initial styles. `"plain"` draws every cell with the neutral style. `"modern"`
+uses these initial styles, where every attribute not listed is `"default"` or
+`false`:
+
+| Drawable | Initial style |
+|---|---|
+| ordinary content (Label, unfocused Button, TextBox, unchecked CheckBox) | neutral |
+| Panel border and title | foreground `"cyan"` |
+| ProgressBar | foreground `"cyan"` |
+| modal title | foreground `"cyan"` |
+| checked CheckBox | foreground `"green"` |
+| focused Button, TextBox or CheckBox | reverse `true` |
+| focused modal footer target | reverse `true` |
+| disabled Button | neutral |
+
+Focus takes precedence over checked styling, and a disabled Button stays
+neutral. Status messages, the insufficient-size warning and unused cells are
+neutral. Regional style precedence is defined in §10.2.
 
 ### 7.2 Focus
 
@@ -465,13 +557,14 @@ failure) only after owned cleanup completed.
 ### 8.2 showModal, confirm and message
 
 ```protos
-Terminal.showModal(dialog)
-Terminal.confirm(text, title: "Confirm")
-Terminal.message(text, title: "Message")
+Terminal.showModal(dialog, appearance: "modern")
+Terminal.confirm(text, title: "Confirm", appearance: "modern")
+Terminal.message(text, title: "Message", appearance: "modern")
 ```
 
-These own their Screen. Each performs the complete backend-independent
-preflight (argument domains and §5), then acquires a Screen with
+These own their Screen. Each first validates `appearance` (§6.4) inside the
+guard, before constructing any convenience widget, then performs the complete
+backend-independent preflight (argument domains and §5), then acquires a Screen with
 `Screen.openControlling()`, presents, and in cleanup observes
 `screen.close().value()`. Acquisition errors, restrictions and authority
 (`../io/TERMINAL.md` §2) are unchanged and propagate unwrapped. A normal result
@@ -492,14 +585,15 @@ promised.
 ### 8.3 showOn
 
 ```protos
-Terminal.showOn(screen, dialog)
+Terminal.showOn(screen, dialog, appearance: "modern")
 ```
 
 `showOn` borrows the caller's operational Screen: it neither acquires nor
 closes it, including after failure, and does not restore its previous image.
 The caller keeps resource custody and must not perform competing Screen
 operations during the presentation. There is no Screen recognizer: `screen`
-is used only through the operations of §7.1 and `nextEvent`.
+is used only through the operations of §7.1 for its appearance and
+`nextEvent`. `appearance` is validated before structural preflight.
 
 ### 8.4 Errors
 
@@ -522,11 +616,13 @@ editing are outside this version.
 
 ## 10. Borrowed regional presentation (D293-C1-R1)
 
-`presentationOn(screen, content)` creates a new ordinary object with exactly
-these public operations:
+`presentationOn(screen, content, appearance: "modern")` validates
+`appearance` (§6.4) inside the guard and then creates a new ordinary object
+with exactly these public operations:
 
 ```text
 draw(row, column, height, width) -> Boolean
+measure() -> frozen ordinary object
 handle(event) -> Boolean
 setEnabled(widget, enabled) -> receiver
 setStyle(widget, foreground: "default", background: "default", reverse: false) -> receiver
@@ -554,16 +650,31 @@ naturalHeight = childNaturalHeight + 2
 ```
 
 Its child receives the interior rectangle, inset by one cell on each side.
-ASCII borders surround the full title and child. Panel style affects only its
-border and title, never its child. ProgressBar minimum width is 8, natural width
-24, and height 1. For allocated width `w`, its bracketed ASCII bar has length
-`w - 7`, followed by one space and a percentage right-aligned in four cells
-(including `%`). Fill and empty markers are distinguishable without color.
+Borders of the selected box family (§6.4) surround the full title and child;
+the title keeps its position after the top-left glyph and one space. Panel
+style affects only its border and title, never its child. ProgressBar minimum
+width is 8, natural width 24, and height 1. For allocated width `w`, its
+bracketed bar of the selected progress family has length `w - 7`, followed by
+one space and a percentage right-aligned in four cells (including `%`). Fill
+and empty markers are distinguishable without color.
 Percentage is `floor(100 * value / maximum)` and fill is
 `floor((w - 7) * value / maximum)`, all exact Integer arithmetic. For maximum
 zero percentage is 100 and the bar is full. No Float or host-width limit applies.
 These node rules apply in modal compositions too; existing modal geometry and
-behavior are unchanged.
+behavior are unchanged. No outer frame is added to modal dialogs.
+
+`measure()` refreshes and verifies structure, admits every complete fixed text
+and measures the content with the same domains and measurement as `draw`. It
+answers a fresh frozen ordinary object with exactly the slots
+`minimumWidth`, `minimumHeight`, `naturalWidth` and `naturalHeight`, each a
+nonnegative exact Integer; an empty composition measures zero. It does not
+query `size()`, allocate positions, write pending cells, clear, present, poll
+or close the Screen, invoke callbacks, or change focus, carets, enablement or
+interactive state; it neither establishes nor invalidates any previous
+successful draw geometry, even when it fails. Decoration-family selections
+(§6.4) are its only permitted persistent effect. A successful `measure` does
+not establish event eligibility; `draw` and `handle` keep their independent
+validation.
 
 Each `draw` first invalidates its previous interactive geometry. Row and column
 are nonnegative exact Integers; height and width are positive exact Integers.
@@ -614,6 +725,13 @@ before mutation, using precisely Screen's foreground, background and reverse
 domains (`../io/TERMINAL.md` §6). Style belongs to this widget identity in this
 presentation, never inherits, draws nothing and invokes no callback. Disabled
 Buttons have a visible non-color indication included in measurement.
+
+An explicitly stored style always replaces the initial style of §7.1
+completely; attributes are never merged with initial ones and a Panel's style
+is never inherited by its child. `setStyle(widget)` with every argument
+defaulted stores the explicit neutral style, which then overrides the modern
+initial style; the stored entry is never removed. Under `"plain"`, explicitly
+styled drawables use the styled `put` exactly as before.
 
 ### 10.3 Guard, errors and custody
 

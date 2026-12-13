@@ -17,8 +17,11 @@
 //! with scripted events, controlled geometry, recorded drawing, known width
 //! answers, a presentation count and detectable close calls. It is not a
 //! production backend and is never injected; tests pass it to showOn.
-//! ASCII text is measured by scalar count after verifying the ASCII domain;
-//! any other String must have an explicit known fixture answer.
+//! ASCII text, possibly mixed with the generated one-cell decoration glyphs,
+//! is measured by scalar count; any other String must have an explicit known
+//! fixture answer. Strict one-argument textWidth calls are recorded in
+//! `measured`; representability calls with allowUnsupported: true are recorded
+//! separately in `probes` and answered by the scripted `probe` function.
 
 Arrays: import("std:collections/array")
 
@@ -37,6 +40,38 @@ isAscii: (text) => {
     }
     ascii
 }
+
+/// The generated decoration glyphs the scripted Screen draws as one cell each.
+DECORATIONS: Array("┌", "┐", "└", "┘", "─", "│", "█", "░").freeze()
+
+isDecoration: (scalar) => {
+    found: false
+    for(glyph in DECORATIONS) {
+        if(glyph == scalar) { found = true }
+    }
+    found
+}
+
+// Whether every scalar is printable ASCII or a decoration glyph.
+isCellText: (text) => {
+    simple: true
+    for(scalar in text) {
+        if(!isDecoration(scalar) && !isAscii(scalar)) { simple = false }
+    }
+    simple
+}
+
+scalarCount: (text) => {
+    count: 0
+    for(scalar in text) { count = count + 1 }
+    count
+}
+
+/// Probe answers: every glyph refused (canonical null), selecting ASCII.
+refuseAll: (glyph) => null
+
+/// Probe answers: every glyph occupies one cell, selecting Unicode.
+admitAll: (glyph) => 1
 
 /// Whether `text` contains `part` as a contiguous scalar sequence.
 has: (text, part) => {
@@ -89,9 +124,12 @@ typing: (characters) => {
 
 /// A fresh scripted Screen of `rows` x `columns` answering `script` entries
 /// in order. `widths` maps complete non-ASCII Strings to their known widths.
-screen: (rows, columns, script, widths: null) => {
+/// `probe` answers representability calls; it may answer any value or signal.
+screen: (rows, columns, script, widths: null, probe: null) => {
     known: widths
     if(known === null) { known = Map() }
+    answer: probe
+    if(answer === null) { answer = refuseAll }
     fake: {
         rows: rows
         columns: columns
@@ -104,6 +142,7 @@ screen: (rows, columns, script, widths: null) => {
         puts: Array()
         frames: Array()
         measured: Array()
+        probes: Array()
         lines: Array()
     }
     blank: () => {
@@ -127,17 +166,29 @@ screen: (rows, columns, script, widths: null) => {
         geometry: { rows: fake.rows; columns: fake.columns }
         geometry.freeze()
     }
-    fake.textWidth: (value) => {
+    strict: (value) => {
         String.recognizes(value).ifFalse(() => scriptFail())
         fake.measured = Arrays.append(fake.measured, value)
         width: null
-        if(isAscii(value)) {
-            width = value.size()
+        if(isCellText(value)) {
+            width = scalarCount(value)
         } else {
             known.containsKey(value).ifFalse(() => scriptFail())
             width = known[value]
         }
         width
+    }
+    fake.textWidth: (value, allowUnsupported: null) => {
+        result: null
+        if(allowUnsupported === null) {
+            result = strict(value)
+        } else {
+            (allowUnsupported === true).ifFalse(() => scriptFail())
+            String.recognizes(value).ifFalse(() => scriptFail())
+            fake.probes = Arrays.append(fake.probes, value)
+            result = answer(value)
+        }
+        result
     }
     fake.clear: () => {
         fake.clears = fake.clears + 1
@@ -150,15 +201,15 @@ screen: (rows, columns, script, widths: null) => {
         Integer.recognizes(column).ifFalse(() => scriptFail())
         ((row >= 0) && (row < fake.rows)).ifFalse(() => scriptFail())
         ((column >= 0) && (column < fake.columns)).ifFalse(() => scriptFail())
-        fake.textWidth(value)
+        strict(value)
         record: {
             row: row; column: column; text: value
             foreground: foreground; background: background; reverse: reverse
         }
         fake.puts = Arrays.append(fake.puts, record.freeze())
-        // ASCII text is written cell by cell and clipped at the right edge;
+        // Cell text is written cell by cell and clipped at the right edge;
         // a fixture String occupies its first cell only in this test image.
-        if(isAscii(value)) {
+        if(isCellText(value)) {
             at: column
             for(scalar in value) {
                 if(at < fake.columns) { fake.lines[row][at] = scalar }
@@ -204,6 +255,23 @@ screen: (rows, columns, script, widths: null) => {
         scriptFail()
     }
     fake
+}
+
+/// A legacy structural Screen over the scripted `fake`: it offers only the
+/// strict one-argument textWidth and the three-argument put, so any
+/// representability probe or styled put fails. Records stay in `fake`.
+legacy: (fake) => {
+    wrapper: {
+        inner: fake
+        size: () => fake.size()
+        textWidth: (value) => fake.textWidth(value)
+        clear: () => { fake.clear(); wrapper }
+        put: (row, column, value) => { fake.put(row, column, value); wrapper }
+        present: () => { fake.present(); wrapper }
+        nextEvent: (timeoutMs) => fake.nextEvent(timeoutMs)
+        close: () => fake.close()
+    }
+    wrapper
 }
 
 /// The rows of the last presented image.

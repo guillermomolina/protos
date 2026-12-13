@@ -25,6 +25,7 @@ Structure: import("./Structure.protos")
 Layout: import("./Layout.protos")
 Rendering: import("./Rendering.protos")
 Interaction: import("./Interaction.protos")
+Appearance: import("./Appearance.protos")
 
 // The bound of one synchronous Screen.nextEvent call, in milliseconds.
 POLL_MS: 500
@@ -32,21 +33,23 @@ POLL_MS: 500
 is: (command, name) => (command !== null) && (command == name)
 
 // Re-reads state, recomputes geometry and recomposes the Screen.
-recompose: (screen, root, established, state) => {
+recompose: (screen, root, established, state, appearance) => {
     view: Structure.refresh(root, established)
     Interaction.sync(state, view)
-    Rendering.compose(screen, view, Layout.compute(screen, view), state)
+    Rendering.compose(screen, view, Layout.compute(screen, view, appearance), state, appearance)
     null
 }
 
 /// Runs one presentation of the preflighted `root`, whose established view is
-/// `established`. A dialog answers true after successful validated
+/// `established`, with the admitted `appearance`. A dialog answers true after successful validated
 /// acceptance and false after Cancel or Escape; the acknowledgement-only
 /// message presentation answers null. Errors and non-local returns of
 /// callbacks propagate unchanged.
-run: (screen, root, established) => {
+run: (screen, root, established, appearance) => {
     state: Interaction.create()
-    recompose(screen, root, established, state)
+    // One decoration selection state for the whole invocation.
+    decoration: Appearance.create(appearance)
+    recompose(screen, root, established, state, decoration)
     finished: false
     result: null
     while(!finished) {
@@ -54,7 +57,7 @@ run: (screen, root, established) => {
         if(event !== null) {
             view: Structure.refresh(root, established)
             Interaction.sync(state, view)
-            layout: Layout.compute(screen, view)
+            layout: Layout.compute(screen, view, decoration)
             command: Interaction.handle(state, view, layout, event)
             if(is(command, "accept")) {
                 state.status = null
@@ -67,7 +70,7 @@ run: (screen, root, established) => {
                     // attempt never validates again.
                     accepted: Structure.refresh(root, established)
                     Interaction.sync(state, accepted)
-                    if(Layout.compute(screen, accepted).fits) {
+                    if(Layout.compute(screen, accepted, decoration).fits) {
                         finished = true
                         result = true
                     }
@@ -80,7 +83,7 @@ run: (screen, root, established) => {
                 if(!root.message) { result = false }
             }
             if(is(command, "acknowledge")) { finished = true }
-            if(!finished) { recompose(screen, root, established, state) }
+            if(!finished) { recompose(screen, root, established, state, decoration) }
         }
     }
     result

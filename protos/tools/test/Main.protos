@@ -607,6 +607,9 @@ invocationBody: () => {
                             selector: CasePlan.selector(retainedCase)
                             sourcePath: association[1]
                             corpus: association[0]
+                            // The exact retained reference, compared only by
+                            // identity for bounded presentation grouping.
+                            sourceAssociation: association
                         }.freeze())
                     }
                     ArrayAccumulator.append(

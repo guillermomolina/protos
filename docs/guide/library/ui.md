@@ -161,6 +161,45 @@ The Actor shares one guard across modal calls and each regional operation.
 Reentrant or overlapping calls (including from suspended callbacks) signal an
 Error. Inactive regional presentations hold no guard and can coexist.
 
+## Modern and plain appearance
+
+Every presentation function except `editorOn` accepts `appearance: "modern"`
+(the default) or `appearance: "plain"`; any other value, including `"Plain"`
+or `" plain"`, signals an ordinary Error inside the guard before any widget is
+built, structure is read or a Screen is acquired:
+
+```protos
+Terminal.confirm("Delete the draft?")                       // modern
+Terminal.confirm("Delete the draft?", appearance: "plain")  // historical ASCII
+regional: Terminal.presentationOn(screen, content, appearance: "plain")
+```
+
+| | Plain | Modern |
+|---|---|---|
+| Button | `" [ Go ] "`, focused `">[ Go ]<"`, disabled `"![ Go ]!"` | `" [ Go ] "`, focused `" > Go < "`, disabled `" ( Go ) "` |
+| Panel border | `+ - \|` | `┌ ┐ └ ┘ ─ │`, or `+ - \|` when refused |
+| ProgressBar | `[====----]  50%` | `[████░░░░]  50%`, or `=`/`-` when refused |
+| Initial colors | none | cyan Panel, ProgressBar and dialog title; green checked CheckBox; reverse focus |
+
+A Button always reserves the width of its widest eligible form, so focus and
+enablement never move the layout. CheckBox and TextBox markers (`>[x]`, `|`)
+are the same in both appearances, and every state stays readable without color
+or reverse video.
+
+Modern box and progress decorations are chosen independently and lazily, the
+first time a Panel or ProgressBar is measured: each glyph is probed in order
+with `screen.textWidth(glyph, allowUnsupported: true)`, and the first glyph
+that is not exactly one cell selects that family's ASCII form. Probing Errors
+propagate; nothing is cached until a probe sequence completes. Your own text is
+never probed or replaced: titles, labels and captions are measured whole with
+strict `textWidth(text)` and an unsupported one signals the Screen's Error.
+
+Plain needs only the structural Screen operations `size`, `textWidth(text)`,
+`clear`, `put(row, column, text)`, `present`, `nextEvent` and `close`, so a
+Screen-shaped object offering just those works with `showOn(..., appearance:
+"plain")`. Screen custody is unchanged in both appearances: owned functions
+open and close their Screen; borrowed ones never do.
+
 ## Layout
 
 The dialog shows its title on the first row, the body below it, the Accept and
@@ -247,7 +286,40 @@ show explicit Screen custody and a single application event loop.
 - `setStyle(widget, foreground: "default", background: "default", reverse: false)`
   sets that drawable member's complete local Screen style. Palette and Boolean
   validation precede mutation; style never inherits. Panel styles affect its
-  border/title only. Rows and Columns cannot be styled.
+  border/title only. Rows and Columns cannot be styled. An explicit style
+  replaces the modern initial style completely; `presentation.setStyle(widget)`
+  resets that widget to an explicit neutral style (for example a Button that
+  should not show reverse focus), and the entry is kept rather than removed.
+- `measure()` answers a fresh frozen object with exactly `minimumWidth`,
+  `minimumHeight`, `naturalWidth` and `naturalHeight`. It reads current widget
+  state and admits all text like `draw`, but never queries the Screen size,
+  writes cells, presents, polls, closes, invokes callbacks or changes focus,
+  and it neither creates nor invalidates the geometry of a previous `draw`.
+  Only `draw` makes a presentation interactive.
+
+Choose among finite alternatives from their measured minima, rely on the
+Boolean answered by `draw`, and let only the presentation of a published frame
+receive events. You own the frame boundary:
+
+```protos
+published = null                     // invalidated before composing
+size: screen.size()
+screen.clear()
+candidate: null
+for(option in Array(wide, compact)) {
+    if(candidate === null) {
+        extent: option.measure()
+        if((extent.minimumWidth <= size.columns) && (extent.minimumHeight <= size.rows)) {
+            if(option.draw(0, 0, extent.minimumHeight, size.columns)) { candidate = option }
+        }
+    }
+}
+screen.present()
+published = candidate                // events go only to `published`, if any
+```
+
+The [regional example](../../../protos/examples/ui/regional-presentation.protos)
+uses this pattern with a plain fallback and invalidates `published` on resize.
 
 The caller clears, presents, polls and closes Screen. Regional operations never
 perform those actions. Two presentations can share widgets while keeping distinct

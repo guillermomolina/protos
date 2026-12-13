@@ -59,10 +59,27 @@ tests: [
             Assertions.require(UI.hasSlot(name) == false)
         }
         for(name in Array("UI", "Screen", "Structure", "Modal", "presenting", "guarded",
-                "owned", "dialogRoot", "Layout", "Rendering", "Interaction", "Presentation")) {
+                "owned", "dialogRoot", "Layout", "Rendering", "Interaction", "Presentation",
+                "Appearance", "Domains", "EditorPresentation")) {
             Assertions.require(Terminal.hasSlot(name) == false)
         }
         true
+    }),
+    Test("regional presentations add exactly measure and editorOn is unchanged", () => {
+        Terminal: import("std:ui/terminal")
+        UI: import("std:ui")
+        EditorModule: import("std:ui/editor")
+        Label: UI.Label
+        Editor: EditorModule.Editor
+        presentation: Terminal.presentationOn({}, Label("x"))
+        exactly(presentation, Array("draw", "measure", "handle", "setEnabled", "setStyle"))
+        plain: Terminal.presentationOn({}, Label("x"), appearance: "plain")
+        exactly(plain, Array("draw", "measure", "handle", "setEnabled", "setStyle"))
+        model: Editor("")
+        editor: Terminal.editorOn({}, model)
+        exactly(editor, Array("draw", "handle"))
+        Assertions.signals(Error, () => Terminal.editorOn({}, model, appearance: "plain"))
+        null
     }),
     Test("the common module has no Screen or presentation dependency in its surface", () => {
         UI: import("std:ui")

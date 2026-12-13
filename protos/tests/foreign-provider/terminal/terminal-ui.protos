@@ -307,5 +307,108 @@ editorScreen: Screen.openControlling(keys: "editing")
 stage("editor-closed")
 awaitRestored()
 
+// Explicit plain modal presentation keeps the historical ASCII strings.
+stage("modal-plain")
+check("plain confirm accepted", Terminal.confirm("UI-PLAIN-CONFIRM-4C", appearance: "plain") === true)
+stage("modal-plain-closed")
+awaitRestored()
+
+// The default modern modal: accent title, reverse focus before checked
+// styling, textual markers and the focused footer target.
+stage("modal-modern")
+check("modern modal accepted", Terminal.showModal(Dialog("UI-MODERN-MODAL-3J",
+    CheckBox("UI-CHECK-7A", checked: true), acceptLabel: "Yes", cancelLabel: "No")) === true)
+stage("modal-modern-closed")
+awaitRestored()
+
+// Modern and plain regional presentations over one owned real Screen:
+// measure contributes no pending cells, decoration follows the Screen's
+// actual representability, and interaction, resize and custody hold.
+appearanceScreen: Screen.openControlling()
+awaitKey: (screen) => {
+    ready: false
+    polls: 0
+    while(!ready && (polls < 200)) {
+        event: screen.nextEvent(100)
+        if(event !== null) { ready = (event.kind == "text") && (event.text == "g") }
+        polls = polls + 1
+    }
+    check("key gate", ready)
+}
+// The test oracle of the family selection rule: every glyph exactly one cell.
+admitsAll: (glyphs) => {
+    admitted: true
+    for(glyph in glyphs) {
+        if(admitted) {
+            width: appearanceScreen.textWidth(glyph, allowUnsupported: true)
+            if(width === null) { admitted = false } else { admitted = width == 1 }
+        }
+    }
+    admitted
+}
+pressed: { count: 0 }
+go: Button("UI-GO-8B", () => { pressed.count = pressed.count + 1 })
+(() => {
+    modern: Terminal.presentationOn(appearanceScreen, regionalPanel("UI-MODERN-PANEL-2K",
+        Column(Array(regionalProgress(1, 2), go), spacing: "none")))
+    plain: Terminal.presentationOn(appearanceScreen,
+        regionalPanel("UI-PLAIN-PANEL-5W", regionalProgress(1, 2)), appearance: "plain")
+    before: modern.measure()
+    check("measured minimum width", before.minimumWidth == 22)
+    check("measured minimum height", before.minimumHeight == 4)
+    check("measured natural width", before.naturalWidth == 26)
+    check("measured natural height", before.naturalHeight == 4)
+    appearanceScreen.clear()
+    appearanceScreen.put(0, 0, "UI-MEASURE-ONLY-2T")
+    modern.measure()
+    plain.measure()
+    appearanceScreen.present(forceRedraw: true)
+    stage("appearance-measure")
+    awaitKey(appearanceScreen)
+    boxMarker: "UI-BOX-PLAIN-9N"
+    if(admitsAll(Array("┌", "┐", "└", "┘", "─", "│"))) { boxMarker = "UI-BOX-UNICODE-4H" }
+    barMarker: "UI-BAR-PLAIN-1L"
+    if(admitsAll(Array("█", "░"))) { barMarker = "UI-BAR-UNICODE-6P" }
+    appearanceScreen.clear()
+    check("modern regional draw", modern.draw(2, 0, 4, 30))
+    check("plain regional draw", plain.draw(7, 0, 3, 30))
+    appearanceScreen.put(0, 0, boxMarker)
+    appearanceScreen.put(1, 0, barMarker)
+    appearanceScreen.put(11, 0, "UI-STYLE-DRAWN-5S")
+    appearanceScreen.present(forceRedraw: true)
+    check("measure after draw", modern.measure().minimumWidth == 22)
+    stage("appearance")
+    polls: 0
+    while((pressed.count == 0) && (polls < 200)) {
+        event: appearanceScreen.nextEvent(100)
+        modern.handle(event)
+        polls = polls + 1
+    }
+    check("modern regional activation", pressed.count == 1)
+    stage("appearance-resize")
+    resized: false
+    polls = 0
+    while(!resized && (polls < 200)) {
+        event: appearanceScreen.nextEvent(100)
+        if(event !== null) {
+            if(event.kind == "resize") {
+                check("resize invalidates regional geometry", modern.handle(event) === false)
+                resized = true
+            }
+        }
+        polls = polls + 1
+    }
+    check("appearance physical resize", resized)
+    check("measure after resize", modern.measure().minimumHeight == 4)
+    appearanceScreen.clear()
+    check("modern regional redraw", modern.draw(2, 0, 4, 30))
+    appearanceScreen.put(11, 0, "UI-STYLE-RESIZED-8N")
+    appearanceScreen.present(forceRedraw: true)
+    stage("appearance-redrawn")
+    awaitKey(appearanceScreen)
+}).ensure(() => appearanceScreen.close().value())
+stage("appearance-closed")
+awaitRestored()
+
 acknowledgement.close().value()
 print("TERMINAL-UI-PASS")

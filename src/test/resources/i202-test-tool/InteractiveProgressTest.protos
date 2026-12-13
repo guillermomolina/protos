@@ -78,6 +78,28 @@ prepared: () => {
     model
 }
 
+// An identity retaining the exact association reference, as Main records it.
+associated: (selector, association) => {
+    { selector: selector; sourcePath: association[1]; corpus: association[0]; sourceAssociation: association }.freeze()
+}
+
+// A live model whose Cases all fail, completed in logical order.
+failedInOrder: (names) => {
+    values: Array()
+    caseRefs: Array()
+    for(name in names) {
+        values = Array(...values, LogicalCaseResult.project(completion("failed", null, null)))
+        caseRefs = Array(...caseRefs, "v1.0" + name.selector)
+    }
+    model: InteractiveProgress.create(names.size(), null, values, caseRefs, names, 0)
+    index: 0
+    while(index < names.size()) {
+        InteractiveProgress.record(model, index, model.results[index])
+        index = index + 1
+    }
+    model
+}
+
 tests: [
     Test("counters follow exact out-of-order indexed projections", () => {
         model: fresh()
@@ -144,8 +166,8 @@ tests: [
         require(InteractiveProgress.failureAt(model, 2).stdout ===
             LogicalCaseResult.completion(model.results[1]).observation.stdout)
         recent: InteractiveProgress.recent(model, 1, 80)
-        require(recent.size() == 1)
-        require(recent[0] == "FAIL duplicate selector | tests/First.protos | fixture")
+        require((recent.shown.size() == 1) && (recent.omitted == 2))
+        require(recent.shown[0] == "FAIL duplicate selector | tests/First.protos | fixture")
     }),
     Test("final logical order preserves selected exact reference and evidence state", () => {
         model: fresh()
@@ -259,5 +281,116 @@ tests: [
         current = InteractiveProgress.page(model, 2)
         require((current.rows[model.row].start <= anchor) && (anchor < current.rows[model.row].end))
         require(model.selected == 0)
+    }),
+    Test("adjacent references of the exact association omit only completed context", () => {
+        shared: Array("fixture", "tests/A.protos")
+        model: failedInOrder(Array(associated("a", shared), associated("b", shared), associated("c", shared)))
+        recent: InteractiveProgress.recent(model, 3, 80)
+        require(recent.shown[0] == "FAIL c | tests/A.protos | fixture")
+        require(recent.shown[1] == "FAIL b")
+        require(recent.shown[2] == "FAIL a")
+        require(recent.omitted == 0)
+        // Every call and region starts a new group.
+        require(InteractiveProgress.recent(model, 3, 80).shown[0] == "FAIL c | tests/A.protos | fixture")
+        require(InteractiveProgress.recent(model, 1, 80).shown[0] == "FAIL c | tests/A.protos | fixture")
+    }),
+    Test("equal-looking and different-authority associations are never grouped", () => {
+        first: Array("fixture", "tests/A.protos")
+        lookalike: Array("fixture", "tests/A.protos")
+        other: Array("other", "tests/A.protos")
+        model: failedInOrder(Array(associated("a", first), associated("b", lookalike), associated("c", other)))
+        recent: InteractiveProgress.recent(model, 3, 80)
+        require(recent.shown[0] == "FAIL c | tests/A.protos | other")
+        require(recent.shown[1] == "FAIL b | tests/A.protos | fixture")
+        require(recent.shown[2] == "FAIL a | tests/A.protos | fixture")
+    }),
+    Test("identical clipped names repeat context until one is displayed completely", () => {
+        shared: Array("fixture", "tests/A.protos")
+        model: failedInOrder(Array(associated("same", shared), associated("same", shared)))
+        clipped: InteractiveProgress.recent(model, 2, 10)
+        require(clipped.shown[0] == "FAIL same ")
+        require(clipped.shown[1] == "FAIL same ")
+        // "FAIL same | tests/A.protos | fixture" is exactly 36 cells.
+        exact: InteractiveProgress.recent(model, 2, 36)
+        require(exact.shown[0] == "FAIL same | tests/A.protos | fixture")
+        require(exact.shown[1] == "FAIL same")
+        short: InteractiveProgress.recent(model, 2, 35)
+        require(short.shown[0] == "FAIL same | tests/A.protos | fixtur")
+        require(short.shown[1] == "FAIL same | tests/A.protos | fixtur")
+    }),
+    Test("nonadjacent and unestablished associations are not grouped", () => {
+        x: Array("fixture", "tests/X.protos")
+        y: Array("fixture", "tests/Y.protos")
+        model: failedInOrder(Array(associated("a", x), associated("b", y), associated("c", x)))
+        recent: InteractiveProgress.recent(model, 3, 80)
+        require(recent.shown[0] == "FAIL c | tests/X.protos | fixture")
+        require(recent.shown[1] == "FAIL b | tests/Y.protos | fixture")
+        require(recent.shown[2] == "FAIL a | tests/X.protos | fixture")
+        missing: failedInOrder(Array(identity("a", "tests/M.protos"), identity("b", "tests/M.protos")))
+        plain: InteractiveProgress.recent(missing, 2, 80)
+        require(plain.shown[0] == "FAIL b | tests/M.protos | fixture")
+        require(plain.shown[1] == "FAIL a | tests/M.protos | fixture")
+        unset: failedInOrder(Array(
+            { selector: "a"; sourcePath: "tests/N.protos"; corpus: "fixture"; sourceAssociation: null }.freeze(),
+            { selector: "b"; sourcePath: "tests/N.protos"; corpus: "fixture"; sourceAssociation: null }.freeze()))
+        require(InteractiveProgress.recent(unset, 2, 80).shown[1] == "FAIL a | tests/N.protos | fixture")
+    }),
+    Test("running groups in start order with actual visible and omitted counts", () => {
+        model: fresh()
+        lifecycle: Progress.beginLifecycle(null)
+        observer: InteractiveProgress.observeLifecycle(model, lifecycle, Progress.lifecycleObserver(lifecycle, null))
+        shared: Array("fixture", "tests/Shared.protos")
+        for(entry in Array(Array(shared, "one", 0), Array(shared, "two", 1),
+                Array(Array("fixture", "tests/Other.protos"), "three", 0), Array(shared, "four", 2))) {
+            observer("started", entry, null)
+        }
+        require(InteractiveProgress.runningCount(model) == 4)
+        running: InteractiveProgress.running(model, 4, 80)
+        require(running.shown[0] == "one | tests/Shared.protos | fixture")
+        require(running.shown[1] == "two")
+        require(running.shown[2] == "three | tests/Other.protos | fixture")
+        require(running.shown[3] == "four | tests/Shared.protos | fixture")
+        require(running.omitted == 0)
+        partial: InteractiveProgress.running(model, 2, 80)
+        require((partial.shown.size() == 2) && (partial.omitted == 2))
+    }),
+    Test("empty regions and grouping work stay bounded by the viewport", () => {
+        empty: fresh()
+        require(InteractiveProgress.runningCount(empty) == 0)
+        running: InteractiveProgress.running(empty, 5, 80)
+        require((running.shown.size() == 0) && (running.omitted == 0))
+        recent: InteractiveProgress.recent(empty, 5, 80)
+        require((recent.shown.size() == 0) && (recent.omitted == 0))
+        model: fresh()
+        shared: Array("fixture", "tests/Shared.protos")
+        entry: Array(shared, "same", 0)
+        reads: 0
+        bounded: {
+            size: () => 1000000
+            at: (index) => {
+                require(index < 3)
+                reads = reads + 1
+                entry
+            }
+        }
+        model.lifecycle = Array(bounded)
+        view: InteractiveProgress.running(model, 3, 80)
+        require((view.shown.size() == 3) && (view.omitted == 999997))
+        require(view.shown[1] == "same")
+        require(reads == 3)
+    }),
+    Test("bounded escaping reports exact completeness without changing its text", () => {
+        exact: CapturedOutput.escapedPrefix(Array("ab", "cd"), 4)
+        require((exact.text == "abcd") && exact.complete)
+        require(CapturedOutput.escapedParts(Array("ab", "cd"), 4) == "abcd")
+        clipped: CapturedOutput.escapedPrefix(Array("ab", "cde"), 4)
+        require((clipped.text == "abcd") && !clipped.complete)
+        split: CapturedOutput.escapedPrefix(Array("a\\"), 2)
+        require((split.text == "a\\") && !split.complete)
+        stopped: CapturedOutput.escapedPrefix(Array("a\nb"), 80)
+        require((stopped.text == "a\\n") && !stopped.complete)
+        ending: CapturedOutput.escapedPrefix(Array("a\n"), 80)
+        require((ending.text == "a\\n") && ending.complete)
+        require(CapturedOutput.escapedParts(Array("a\nb"), 80) == "a\\n")
     })
 ]

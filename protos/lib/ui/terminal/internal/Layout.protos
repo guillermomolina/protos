@@ -17,10 +17,13 @@
 //! (natural and minimum extents), allocation is top-down. Every fixed String is
 //! measured whole with the Screen's public textWidth, never with String.size.
 //! All dimensions are exact Integers; proportional shares are differences of
-//! consecutive cumulative floor quotients.
+//! consecutive cumulative floor quotients. Decoration families are selected
+//! through the presentation-local appearance state; application text is
+//! always admitted whole with the strict one-argument textWidth.
 
 Arrays: import("std:collections/array")
 Domains: import("../../internal/Domains.protos")
+Appearance: import("./Appearance.protos")
 
 // Presentation policy: the natural TextBox viewport, in cells, including the
 // cell reserved for the insertion-position indicator.
@@ -34,12 +37,18 @@ larger: (left, right) => {
     result
 }
 
-// Focus is marked with ASCII characters, so it is visible without color.
+// Focus and enablement are marked with ASCII characters, so every state is
+// visible without color or reverse video. Disabled takes precedence.
 /// The drawable String of a button or footer target.
-buttonText: (caption, focused, enabled: true) => {
+buttonText: (caption, focused, appearance, enabled: true) => {
     result: " [ " + caption + " ] "
-    if(focused) { result = ">[ " + caption + " ]<" }
-    if(!enabled) { result = "![ " + caption + " ]!" }
+    if(appearance.modern) {
+        if(focused) { result = " > " + caption + " < " }
+        if(!enabled) { result = " ( " + caption + " ) " }
+    } else {
+        if(focused) { result = ">[ " + caption + " ]<" }
+        if(!enabled) { result = "![ " + caption + " ]!" }
+    }
     result
 }
 
@@ -59,13 +68,14 @@ fieldPrefix: (label, focused) => {
     mark + label + " ["
 }
 
-/// The width of the widest drawable form of a button caption.
-buttonWidth: (screen, caption, regional: false) => {
-    width: larger(screen.textWidth(buttonText(caption, true)),
-        screen.textWidth(buttonText(caption, false)))
+/// The width of the widest eligible drawable form of a button caption,
+/// independent of current focus and enablement.
+buttonWidth: (screen, caption, appearance, regional: false) => {
+    width: larger(screen.textWidth(buttonText(caption, true, appearance)),
+        screen.textWidth(buttonText(caption, false, appearance)))
     if(regional) {
         width = larger(width,
-            screen.textWidth(buttonText(caption, false, enabled: false)))
+            screen.textWidth(buttonText(caption, false, appearance, enabled: false)))
     }
     width
 }
@@ -86,14 +96,14 @@ gapOf: (node) => {
 }
 
 /// Measures `node` and its descendants bottom-up.
-measure: (screen, node, regional: false) => {
+measure: (screen, node, appearance, regional: false) => {
     role: node.role
     if(role == "label") {
         width: screen.textWidth(node.text)
         define(node, width, width, 1, 1)
     }
     if(role == "button") {
-        width: buttonWidth(screen, node.label, regional: regional)
+        width: buttonWidth(screen, node.label, appearance, regional: regional)
         define(node, width, width, 1, 1)
     }
     if(role == "checkBox") {
@@ -110,7 +120,8 @@ measure: (screen, node, regional: false) => {
     }
     if(role == "panel") {
         child: node.children[0]
-        measure(screen, child, regional: regional)
+        measure(screen, child, appearance, regional: regional)
+        Appearance.box(appearance, screen)
         node.titleWidth: screen.textWidth(node.title)
         define(node,
             larger(node.titleWidth + 4, child.minWidth + 2),
@@ -119,6 +130,7 @@ measure: (screen, node, regional: false) => {
             child.naturalHeight + 2)
     }
     if(role == "progressBar") {
+        Appearance.progress(appearance, screen)
         define(node, 8, 24, 1, 1)
     }
     if((role == "row") || (role == "column")) {
@@ -128,7 +140,7 @@ measure: (screen, node, regional: false) => {
         crossMin: 0
         crossNatural: 0
         for(child in node.children) {
-            measure(screen, child, regional: regional)
+            measure(screen, child, appearance, regional: regional)
             if(horizontal) {
                 mainMin = mainMin + child.minWidth
                 mainNatural = mainNatural + child.naturalWidth
@@ -263,13 +275,13 @@ allocate: (node, row, column, width, height) => {
 /// Answers the private dialog geometry for the current Screen size: the
 /// title row, the body, the footer row and one status row spanning the
 /// physical width. `fits` is false when any required minimum cannot fit.
-compute: (screen, view) => {
+compute: (screen, view, appearance) => {
     size: screen.size()
-    measure(screen, view.body)
-    acceptWidth: buttonWidth(screen, view.acceptLabel)
+    measure(screen, view.body, appearance)
+    acceptWidth: buttonWidth(screen, view.acceptLabel, appearance)
     footerWidth: acceptWidth
     if(view.cancelLabel !== null) {
-        footerWidth = acceptWidth + 1 + buttonWidth(screen, view.cancelLabel)
+        footerWidth = acceptWidth + 1 + buttonWidth(screen, view.cancelLabel, appearance)
     }
     requiredWidth: larger(larger(screen.textWidth(view.title), footerWidth), view.body.minWidth)
     requiredHeight: view.body.minHeight + 3
@@ -312,8 +324,8 @@ region: (screen, row, column, height, width) => {
 }
 
 /// Measures and allocates regional content without modal decoration.
-computeRegion: (screen, view, rectangle) => {
-    measure(screen, view.body, regional: true)
+computeRegion: (screen, view, rectangle, appearance) => {
+    measure(screen, view.body, appearance, regional: true)
     fits: (rectangle.width >= view.body.minWidth) &&
         (rectangle.height >= view.body.minHeight)
     if(fits) {

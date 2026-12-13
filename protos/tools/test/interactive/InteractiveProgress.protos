@@ -126,42 +126,74 @@ label: (classification) => {
     text
 }
 
+/// The number of currently running Cases, without traversing them.
+runningCount: (model) => {
+    count: 0
+    if(model.lifecycle !== null) { count = Progress.inFlightCount(model.lifecycle) }
+    count
+}
+
+/// Fresh grouping state for one visible region of one call.
+grouping: () => {
+    { association: null; complete: false }
+}
+
+// One bounded visible line. The context "selector | sourcePath | corpus" is
+// omitted only for an adjacent reference of the identical (===) established
+// association whose preceding displayed context was complete; it is never
+// decided by comparing paths, corpora or their escaped or clipped forms.
+groupedLine: (group, association, lead, selector, sourcePath, corpus, width) => {
+    text: null
+    if((association !== null) && (group.association === association) && group.complete) {
+        text = CapturedOutput.escapedParts(Array(lead, selector), width)
+    } else {
+        prefix: CapturedOutput.escapedPrefix(Array(lead, selector, " | ", sourcePath, " | ", corpus), width)
+        text = prefix.text
+        group.association = association
+        group.complete = prefix.complete
+    }
+    text
+}
+
 /// At most `limit` display references of the currently running Cases, in
-/// start order, and the number of further running Cases that did not fit.
+/// start order, and the number of further running Cases that were not shown.
 running: (model, limit, width) => {
     shown: ArrayAccumulator.create()
-    count: 0
-    if(model.lifecycle !== null) {
-        count = Progress.inFlightCount(model.lifecycle)
-        index: 0
-        while((index < count) && (index < limit)) {
-            entry: Progress.inFlightAt(model.lifecycle, index)
-            association: CasePlan.sourceAssociation(entry)
-            ArrayAccumulator.append(shown, CapturedOutput.escapedParts(
-                Array(CasePlan.selector(entry), " | ", association[1], " | ", association[0]), width))
-            index = index + 1
-        }
+    group: grouping()
+    count: runningCount(model)
+    index: 0
+    while((index < count) && (index < limit)) {
+        entry: Progress.inFlightAt(model.lifecycle, index)
+        association: CasePlan.sourceAssociation(entry)
+        ArrayAccumulator.append(shown, groupedLine(group, association, "",
+            CasePlan.selector(entry), association[1], association[0], width))
+        index = index + 1
     }
     visible: ArrayAccumulator.finish(shown)
     visible.freeze()
     { shown: visible; omitted: count - visible.size() }.freeze()
 }
 
-/// Recent failures in reverse completion order; only visible names are escaped.
+/// At most `limit` recent failures in reverse completion order and the number
+/// of further failures that were not shown; only visible names are escaped.
 recent: (model, limit, width) => {
     shown: ArrayAccumulator.create()
+    group: grouping()
     order: model.failureOrder
     ordinal: order.count - 1
     while((ordinal >= 0) && (order.count - ordinal <= limit)) {
         index: order.indexes[ordinal]
         identity: model.identities[index]
-        text: CapturedOutput.escapedParts(Array(
-            label(LogicalCaseResult.classification(model.results[index])), " ",
-            identity.selector, " | ", identity.sourcePath, " | ", identity.corpus), width)
-        ArrayAccumulator.append(shown, text)
+        association: null
+        if(identity.hasSlot("sourceAssociation")) { association = identity.sourceAssociation }
+        ArrayAccumulator.append(shown, groupedLine(group, association,
+            label(LogicalCaseResult.classification(model.results[index])) + " ",
+            identity.selector, identity.sourcePath, identity.corpus, width))
         ordinal = ordinal - 1
     }
-    ArrayAccumulator.finish(shown)
+    visible: ArrayAccumulator.finish(shown)
+    visible.freeze()
+    { shown: visible; omitted: order.count - visible.size() }.freeze()
 }
 
 /// Prepares post-run inspection over the authoritative `results` and their

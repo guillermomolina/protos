@@ -347,6 +347,23 @@ opened. If restoring or releasing the terminal itself failed, later
 Always close in `ensure`: garbage collection and abrupt process termination
 do not restore the terminal.
 
+## How widget presentation uses the Screen
+
+`std:ui/terminal` (see [the widgets guide](ui.md)) consumes only the Screen
+operations described here. Its default modern appearance uses
+`textWidth(glyph, allowUnsupported: true)` to decide, glyph by glyph, whether
+generated box and progress decorations such as `┌` or `█` occupy exactly one
+cell; `null` or any other width selects their ASCII fallback for that family.
+That fallback applies only to decorations the presentation generates. Your
+application text is always admitted whole with strict `textWidth(text)`, so an
+unsupported title or label still signals the Screen's Error instead of being
+substituted. Modern styling uses the ordinary styled
+`put(row, column, text, foreground:, background:, reverse:)`. Plain modal
+presentations, and plain regional rendering without explicit styles, use only
+`textWidth(text)` and the three-argument `put`; an explicit regional
+`setStyle` still uses the styled `put`, even under the plain appearance.
+Screen acquisition, publication, polling and close are unchanged.
+
 ## Native editing keys
 
 `Screen.openControlling(mouse: "none", keys: "basic")` keeps existing defaults.

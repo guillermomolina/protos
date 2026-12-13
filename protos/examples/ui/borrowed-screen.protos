@@ -27,7 +27,9 @@
 // Terminal.showOn(screen, dialog) borrows the Screen: it never acquires,
 // closes or restores it, and it does not bring back what was drawn before.
 // While it runs, the application does not touch the Screen itself; afterwards
-// it recomposes its own image explicitly.
+// it recomposes its own image explicitly. Press P instead of E to edit the
+// same draft in the explicit plain appearance, which keeps the historical
+// ASCII button strings and neutral colors on the same borrowed Screen.
 
 Screen: import("std:terminal/screen")
 UI: import("std:ui")
@@ -53,13 +55,13 @@ compose: (status) => {
     show(2, "Theme:    " + settings.theme)
     show(3, "Autosave: " + autosave)
     show(5, status, "yellow")
-    show(size.rows - 1, "E edits the settings; Escape exits", "green")
+    show(size.rows - 1, "E edits (modern), P edits (plain); Escape exits", "green")
     screen.present()
 }
 
 // Builds a fresh draft dialog from the current settings and presents it on
 // the borrowed Screen. Answers the status line to show afterwards.
-edit: () => {
+edit: (appearance) => {
     theme: TextBox("Theme", text: settings.theme)
     autosave: CheckBox("Save automatically", checked: settings.autosave)
     dialog: Dialog("Settings", Column(Array(theme, autosave)), validate: () => {
@@ -71,7 +73,7 @@ edit: () => {
     }, acceptLabel: "Apply", cancelLabel: "Cancel")
 
     status: "Changes discarded"
-    if(Terminal.showOn(screen, dialog)) {
+    if(Terminal.showOn(screen, dialog, appearance: appearance)) {
         // Apply the draft only after validated acceptance.
         settings.theme = theme.text()
         settings.autosave = autosave.checked()
@@ -91,7 +93,10 @@ edit: () => {
             } else {
                 status: "Ready"
                 if((event.kind == "text") && ((event.text == "e") || (event.text == "E"))) {
-                    status = edit()
+                    status = edit("modern")
+                }
+                if((event.kind == "text") && ((event.text == "p") || (event.text == "P"))) {
+                    status = edit("plain")
                 }
                 // The dialog left its own drawing behind: recompose everything.
                 compose(status)
