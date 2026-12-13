@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -284,6 +285,43 @@ final class ProtosI115SharedEngineInternalExecutionTest {
                     count = count + 1
                 })
                 count
+            }
+            Arrays: import("std:collections/array")
+            ordered: (collection) => {
+                seen: []
+                collection.each((v) => {
+                    seen = Arrays.append(seen, v)
+                })
+                seen
+            }
+            orderedText: "xyz"
+            orderedArray: [3, 1, 2]
+            orderedBytes: Encoding.UTF8.encode("az")
+            orderedVector: Vector(4, 5, 6)
+            orderedMatrix: Matrix(2, 2, 7, 8, 9, 10)
+            orderedMap: () => {
+                m: Map()
+                m[2] = 20
+                m[1] = 10
+                m
+            }
+            orderedIdentityMap: () => {
+                im: IdentityMap()
+                im[5] = 50
+                im[6] = 60
+                im
+            }
+            stringEquality: (left, right) => { left == right }
+            textA: "a"
+            textB: "b"
+            textAgain: "a"
+            redefinedEquality: { equals: (other) => 42 }.alias("equals", "==")
+            stringKeys: (key) => {
+                m: Map()
+                m["a"] = 1
+                m["b"] = 2
+                m["a"] = m["a"] + 10
+                (m[key] * 10) + m.size()
             }
             threeValues: [1, 2, 3]
             twoValues: [4, 5]
@@ -686,6 +724,128 @@ final class ProtosI115SharedEngineInternalExecutionTest {
             assertLowered(first, "literalCases", "AdmitsDirectLongCaseOf", "AdmitsStandardCaseAny");
             assertLowered(first, "structuredCases", "GetCaseOfSnapshot");
         });
+    }
+
+    /*
+     * One generic each site in both Contexts sees every indexed and association cursor class,
+     * including the String, Vector and Matrix variants of the value cursor, interleaved so the
+     * site turns polymorphic. Each call snapshots once, visits each position exactly once in
+     * order and answers the collected callback arguments. The Environment cursor has its own
+     * shared-Context evidence in the PERF026-D3 Environment each test.
+     */
+    @Test
+    void oneSharedEachSiteVisitsIndexedAndAssociationCursorsInOrder() throws Exception {
+        Map<String, String> expected = new java.util.LinkedHashMap<>();
+        expected.put("orderedText", "[x, y, z]");
+        expected.put("orderedArray", "[3, 1, 2]");
+        expected.put("orderedBytes", "[97, 122]");
+        expected.put("orderedVector", "[4, 5, 6]");
+        expected.put("orderedMatrix", "[7, 8, 9, 10]");
+        withSharedContexts((engine, first, second) -> {
+            var root = functionRoot(first, "ordered");
+            assertSame(root, functionRoot(second, "ordered"));
+            root.getBytecodeNode().setUncachedThreshold(0);
+            for (int round = 0; round < 3; round++) {
+                for (Context context : List.of(first, second)) {
+                    Value bindings = context.getBindings(ProtosLanguage.ID);
+                    for (Map.Entry<String, String> entry : expected.entrySet()) {
+                        Value result = assertDoesNotThrow(
+                                () -> call(context, "ordered", bindings.getMember(entry.getKey())),
+                                entry.getKey());
+                        assertEquals(entry.getValue(),
+                                elements(result),
+                                entry.getKey());
+                    }
+                    assertEquals("[2, 1]",
+                            elements(call(context, "ordered", call(context, "orderedMap"))), "Map keys");
+                    assertEquals("[5, 6]",
+                            elements(call(context, "ordered", call(context, "orderedIdentityMap"))),
+                            "IdentityMap keys");
+                }
+            }
+            assertEquals(BytecodeTier.CACHED, root.getBytecodeNode().getTier());
+        });
+    }
+
+    /*
+     * The shared equality site classifies String and Boolean operands dynamically: standard
+     * String equality and inequality, standard Boolean equality, and a receiver whose
+     * redefined equality must be selected ordinarily, interleaved in both Contexts.
+     */
+    @Test
+    void sharedStringAndBooleanEqualityClassifyDynamicSelections() throws Exception {
+        withSharedContexts((engine, first, second) -> {
+            for (int round = 0; round < 3; round++) {
+                for (Context context : List.of(first, second)) {
+                    Value bindings = context.getBindings(ProtosLanguage.ID);
+                    assertTrue(call(context, "stringEquality",
+                            bindings.getMember("textA"), bindings.getMember("textAgain")).asBoolean());
+                    assertFalse(call(context, "stringEquality",
+                            bindings.getMember("textA"), bindings.getMember("textB")).asBoolean());
+                    assertTrue(call(context, "stringEquality",
+                            bindings.getMember("trueValue"), bindings.getMember("trueValue")).asBoolean());
+                    assertFalse(call(context, "stringEquality",
+                            bindings.getMember("falseValue"), bindings.getMember("trueValue")).asBoolean());
+                    assertFalse(call(context, "stringEquality",
+                            bindings.getMember("textA"), bindings.getMember("trueValue")).asBoolean());
+                    assertEquals(42L, call(context, "stringEquality",
+                            bindings.getMember("redefinedEquality"), bindings.getMember("textA")).asLong(),
+                            "the redefined equality is selected");
+                }
+            }
+            assertInternal(engine, first, second, "stringEquality",
+                    value -> assertTrue(value.asBoolean()),
+                    context -> call(context, "stringEquality",
+                            context.getBindings(ProtosLanguage.ID).getMember("textA"),
+                            context.getBindings(ProtosLanguage.ID).getMember("textAgain")));
+            assertInternal(engine, first, second, "stringEquality",
+                    value -> assertFalse(value.asBoolean()),
+                    context -> call(context, "stringEquality",
+                            context.getBindings(ProtosLanguage.ID).getMember("textA"),
+                            context.getBindings(ProtosLanguage.ID).getMember("textB")));
+            assertInternal(engine, first, second, "stringEquality",
+                    value -> assertTrue(value.asBoolean()),
+                    context -> call(context, "stringEquality",
+                            context.getBindings(ProtosLanguage.ID).getMember("falseValue"),
+                            context.getBindings(ProtosLanguage.ID).getMember("falseValue")));
+            // The warmed shared site still selects the redefined behavior in both Contexts.
+            for (Context context : List.of(first, second)) {
+                Value bindings = context.getBindings(ProtosLanguage.ID);
+                assertEquals(42L, call(context, "stringEquality",
+                        bindings.getMember("redefinedEquality"), bindings.getMember("textA")).asLong(),
+                        "the redefined equality is selected after warming");
+                assertTrue(call(context, "stringEquality",
+                        bindings.getMember("textA"), bindings.getMember("textAgain")).asBoolean());
+            }
+            assertSame(functionRoot(first, "stringKeys"), functionRoot(second, "stringKeys"),
+                    "stringKeys is one physical executable in both Contexts");
+            assertInternal(engine, first, second, "stringKeys",
+                    value -> assertEquals(112L, value.asLong()),
+                    context -> call(context, "stringKeys",
+                            context.getBindings(ProtosLanguage.ID).getMember("textA")));
+            assertInternal(engine, first, second, "stringKeys",
+                    value -> assertEquals(22L, value.asLong()),
+                    context -> call(context, "stringKeys",
+                            context.getBindings(ProtosLanguage.ID).getMember("textB")));
+        });
+    }
+
+    private static String elements(Value array) {
+        List<String> values = new ArrayList<>();
+        for (long index = 0; index < array.getArraySize(); index++) {
+            values.add(text(array.getArrayElement(index)));
+        }
+        return values.toString();
+    }
+
+    private static String text(Value element) {
+        if (element.isString()) {
+            return element.asString();
+        }
+        if (element.fitsInLong()) {
+            return Long.toString(element.asLong());
+        }
+        return element.toString();
     }
 
     @Test

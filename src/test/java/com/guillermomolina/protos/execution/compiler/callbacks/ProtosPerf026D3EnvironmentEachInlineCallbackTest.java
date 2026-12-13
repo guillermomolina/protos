@@ -343,6 +343,24 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
                                 .getCallTarget()
                                 .call(emptyProbe.module(prelude, empty)));
                 assertEquals(0, emptyProbe.calls.get());
+
+                // A callback whose selected call is not a Closure signals before any visit.
+                for (List<ProtosEnvironmentValue.NativeEntry> entries : List.of(List.<ProtosEnvironmentValue.NativeEntry>of(), TWO)) {
+                    Probe invalidCallback = new Probe();
+                    assertInteger(
+                            42,
+                            lowerRoot(
+                                            """
+                                            run: () => {
+                                                environment.each({ call: 5 })
+                                            }
+                                            Error.handle(() => { run() }, (caught) => { 42 })
+                                            """)
+                                    .getCallTarget()
+                                    .call(invalidCallback.module(
+                                            prelude, standardEnvironment(prelude, entries))));
+                    assertEquals(0, invalidCallback.calls.get());
+                }
             } finally {
                 context.leave();
             }

@@ -201,10 +201,10 @@ CHECKS = [
         "Signed-64 division has a primitive rounding implementation",
     ),
     (
-        "F4_INTEGER_AND_RICH_IDENTITY",
+        "F4_NUMERIC_FAMILY_IDENTITY",
         "runtime/ProtosIdentity.java",
-        "ProtosNumericValueSupport.sameRichNumericIdentity(left,right)",
-        "Identity distinguishes the rich numeric family contract",
+        "ProtosNumericValueSupport.sameCurrentFamilyIdentity(left,right)",
+        "Identity delegates numeric value identity to the current numeric families",
     ),
     (
         "F4_NUMERIC_IDENTITY_HASH",

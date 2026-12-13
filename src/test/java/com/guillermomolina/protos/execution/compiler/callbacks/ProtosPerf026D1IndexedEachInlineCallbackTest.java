@@ -714,6 +714,31 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
     }
 
     /**
+     * A callback whose selected call is not a Closure signals an Error before
+     * any element is visited, including on empty receivers.
+     */
+    @Test
+    void nonInvokableCallbackSignalsEvenForEmptyIndexedReceivers() throws Exception {
+        assertCompletedWith(
+                1111,
+                execute(
+                        "perf026-d1-non-invokable.protos",
+                        """
+                        invalid: { call: 5 }
+                        attempt: (action, marker) => {
+                            Error.handle(() => {
+                                action()
+                                0
+                            }, (caught) => { marker })
+                        }
+                        run: () => {
+                            attempt(() => { [].each(invalid) }, 1) + attempt(() => { [1, 2].each(invalid) }, 10) + attempt(() => { Encoding.UTF8.encode("").each(invalid) }, 100) + attempt(() => { Encoding.UTF8.encode("a").each(invalid) }, 1000)
+                        }
+                        run()
+                        """));
+    }
+
+    /**
      * A custom each receives a genuine Closure whose lexical capture remains
      * the original object. Native Array iteration must not take this path.
      */

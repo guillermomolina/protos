@@ -290,7 +290,10 @@ public final class ProtosValueLookup {
          * only the chain observed when the selection was made: the proof rests
          * on the captured Shapes, each of which must carry the FROZEN state
          * and still describe its object. A FROZEN Shape is final, so a chain
-         * proven here keeps its selection for good. Specialization-time only.
+         * proven here keeps its selection for good. Used both when
+         * specializing and by dynamic classification, where the selection is
+         * obtained at run time and the chain length is not a compilation
+         * constant, so the traversal is an ordinary loop.
          */
         public boolean allOwnersFrozen() {
             requireOwners();

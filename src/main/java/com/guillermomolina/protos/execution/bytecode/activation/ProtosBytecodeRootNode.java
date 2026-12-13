@@ -61,7 +61,6 @@ import com.guillermomolina.protos.runtime.ProtosMapValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
-import com.guillermomolina.protos.runtime.ProtosSemanticTransferValue;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
@@ -6753,18 +6752,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static Object transferredValues(
-                boolean negated,
-                ProtosSemanticTransferValue left,
-                ProtosSemanticTransferValue right) {
-            return ProtosIdentity.identical(left, right) != negated
-                    ? Boolean.TRUE
-                    : Boolean.FALSE;
-        }
-
-        @Fallback
         public static Object perform(boolean negated, Object left, Object right) {
-            return ProtosIdentity.identicalWithoutRichNumeric(left, right) != negated
+            return ProtosIdentity.identical(left, right) != negated
                     ? Boolean.TRUE
                     : Boolean.FALSE;
         }

@@ -20,17 +20,6 @@ package com.guillermomolina.protos.runtime;
 public final class ProtosIdentity {
     private ProtosIdentity() {}
     public static boolean identical(Object left,Object right) {
-        return identicalWithoutRichNumeric(left, right)
-                || ProtosNumericValueSupport.sameRichNumericIdentity(left, right);
-    }
-
-    /**
-     * Identity without the rich-family value comparison; reference identity still applies.
-     * The full entry combines this with that comparison. Specialized callers may use this
-     * result alone only after excluding a pair of rich numeric values, so their compiled
-     * path does not retain an unobserved family implementation call.
-     */
-    public static boolean identicalWithoutRichNumeric(Object left,Object right) {
         if(left==right)return true;
         if(left instanceof Boolean a && right instanceof Boolean b)return a.booleanValue()==b.booleanValue();
         if(ProtosNumericValueSupport.sameCurrentFamilyIdentity(left,right))return true;
@@ -44,7 +33,6 @@ public final class ProtosIdentity {
     public static long identityHash(Object value){
         java.util.Objects.requireNonNull(value,"value");
         if(ProtosNumericValueSupport.isCurrentNumber(value))return ProtosNumericValueSupport.currentNumericIdentityHash(value);
-        if(ProtosNumericValueSupport.isRichNumericValue(value))return ProtosNumericValueSupport.richNumericIdentityHash(value);
         if(value instanceof ProtosStringValue st)return tagged(31,st.textForRuntime().hashCodeUncached(ProtosStringValue.UTF_32));
         if(value instanceof ProtosActorRefValue ref)return tagged(34,Long.hashCode(ref.incarnationIdentityForRuntime()));
         if(value instanceof ProtosGroupRefValue ref)return tagged(35,ref.semanticIdentityForRuntime().hashCode());
