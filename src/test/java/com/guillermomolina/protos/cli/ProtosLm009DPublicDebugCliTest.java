@@ -302,6 +302,127 @@ final class ProtosLm009DPublicDebugCliTest {
         }
     }
 
+    private static final String ASSURE = "--assure-filesystem-ordinary-access-profile";
+    private static final String REINFORCED = "--filesystem-mode=reinforced";
+
+    /** Publishes a new target, replaces it with the exact expected Bytes and prints the result. */
+    private static final String PUBLISH_DEBUG_MAIN =
+            """
+            Files: import("std:io/files")
+            path: Path.relative().child("published")
+            old: Encoding.UTF8.encode("old")
+            created: Files.publishBytes(filesystem, path, entropy, null, old, 3)
+            created.completion.value()
+            replaced: Files.publishBytes(filesystem, path, entropy, old, Encoding.UTF8.encode("new"), 3)
+            replaced.completion.value()
+            print("published-" + Encoding.UTF8.decode(Files.readBoundedBytes(filesystem, path, 3).value()))
+            """;
+
+    /**
+     * D296-C1: an explicitly assured reinforced grant with explicit Entropy keeps the exact
+     * readiness protocol, and the debugged application publishes through it.
+     */
+    @Test
+    void assuredFilesystemDebugPublishesAndKeepsReadinessProtocol(@TempDir Path work)
+            throws Exception {
+        Path data = Files.createDirectories(work.resolve("data"));
+        if (Files.getFileStore(data).supportsFileAttributeView("unix")) {
+            Files.setAttribute(data, "unix:mode", 0700);
+        }
+        ByteArrayOutputStream probeOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream probeErr = new ByteArrayOutputStream();
+        int probe =
+                new ProtosCli()
+                        .run(
+                                new String[] {REINFORCED, "--allow-filesystem=" + data, "-e", "null"},
+                                InputStream.nullInputStream(),
+                                new PrintStream(probeOut),
+                                new PrintStream(probeErr));
+        if (probe != 0) {
+            String refusal = probeErr.toString(StandardCharsets.UTF_8);
+            assertEquals(1, probe, refusal);
+            assertTrue(refusal.contains("cannot authorize Filesystem root"), refusal);
+        }
+        assertEquals("", probeOut.toString(StandardCharsets.UTF_8));
+        assertFalse(
+                probeErr.toString(StandardCharsets.UTF_8).contains("Internal error"));
+        try (var entries = Files.list(data)) {
+            assertEquals(0, entries.count());
+        }
+        assumeTrue(probe == 0, "ADMISSION: host cannot provide the reinforced primitives");
+        Path source = Files.writeString(work.resolve("main.protos"), PUBLISH_DEBUG_MAIN);
+
+        DebugRun run =
+                debugToTermination(
+                        List.of(
+                                "--allow-entropy",
+                                ASSURE,
+                                "debug",
+                                REINFORCED,
+                                "--allow-filesystem=" + data,
+                                source.toString(),
+                                ASSURE),
+                        List.of("published-new"));
+
+        assertEquals(0, run.exitCode(), run.diagnostics());
+        assertFalse(run.diagnostics().contains("PROTOS_DEBUG_READY"), run.diagnostics());
+        assertFalse(run.diagnostics().contains("published-new"), run.diagnostics());
+        assertEquals("new", Files.readString(data.resolve("published")));
+        try (var entries = Files.list(data)) {
+            assertEquals(
+                    List.of("published"),
+                    entries.map(path -> path.getFileName().toString()).toList());
+        }
+    }
+
+    /**
+     * D296-C1: an invalid assurance combination is a usage failure and a refused provisioning is
+     * an application failure; neither publishes readiness or runs the guest.
+     */
+    @Test
+    void invalidOrUnprovisionedAssuranceNeverPublishesReadiness(@TempDir Path work)
+            throws Exception {
+        Path data = Files.createDirectories(work.resolve("data"));
+        Path source = Files.writeString(work.resolve("main.protos"), "print(\"ran\")\n");
+        List<List<String>> usage =
+                List.of(
+                        List.of("debug", ASSURE, "--allow-filesystem=" + data, source.toString()),
+                        List.of(ASSURE, "debug", REINFORCED, source.toString()),
+                        List.of("debug", ASSURE + "=true", REINFORCED,
+                                "--allow-filesystem=" + data, source.toString()),
+                        List.of(ASSURE, "debug", ASSURE, REINFORCED,
+                                "--allow-filesystem=" + data, source.toString()));
+        for (List<String> arguments : usage) {
+            assertNoReadiness(arguments, 2, ASSURE);
+        }
+        assertNoReadiness(
+                List.of("--allow-entropy", "debug", REINFORCED, ASSURE,
+                        "--allow-filesystem=" + work.resolve("missing"), source.toString()),
+                1,
+                "cannot authorize Filesystem root");
+        assertFalse(Files.exists(work.resolve("missing")));
+        try (var entries = Files.list(data)) {
+            assertEquals(0, entries.count());
+        }
+    }
+
+    private static void assertNoReadiness(List<String> arguments, int status, String diagnostic)
+            throws InterruptedException {
+        ByteArrayOutputStream controlOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
+        AtomicInteger exitCode = new AtomicInteger(Integer.MIN_VALUE);
+        Thread cliThread =
+                startDebug(controlOut, diagnostics, exitCode, arguments.toArray(String[]::new));
+        cliThread.join(TIMEOUT.toMillis());
+        assertFalse(cliThread.isAlive(), arguments::toString);
+        String diagnosticText = diagnostics.toString(StandardCharsets.UTF_8);
+        assertEquals(status, exitCode.get(), () -> arguments + ": " + diagnosticText);
+        assertEquals("", controlOut.toString(StandardCharsets.UTF_8), arguments::toString);
+        assertTrue(diagnosticText.contains(diagnostic), diagnosticText);
+        assertFalse(diagnosticText.contains("Internal error"), diagnosticText);
+        assertFalse(diagnosticText.contains("PROTOS_DEBUG_READY"), diagnosticText);
+    }
+
     /**
      * I169: a program that calls one authorized C function through protos-ffm. It prints its
      * first application argument so that argument isolation after {@code <file>} is observable.

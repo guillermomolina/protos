@@ -43,8 +43,11 @@
 // Safe Files.publishBytes is a different contract: it needs genuine Entropy
 // and an explicitly host-assured supported Filesystem, creates private staging,
 // and reports publication and cleanup separately through a receipt. The CLI
-// grant used by this lesson does not assert that access profile. This lesson
-// therefore keeps its explicit temporary-resource ownership and cleanup.
+// grant used by this lesson does not assert that access profile. A host can
+// assert it with the independent --assure-filesystem-ordinary-access-profile
+// launch option on an explicitly reinforced grant, but this lesson does not
+// request it because it needs no safe publication: it keeps its explicit
+// temporary-resource ownership and cleanup.
 
 Files: import("std:io/files")
 Paths: import("std:io/paths")

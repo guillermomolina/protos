@@ -936,6 +936,225 @@ print("ran")'
     fi
 fi
 
+# I210 / D296-C1: the explicit --assure-filesystem-ordinary-access-profile
+# assertion for one reinforced grant on the real Native executable. Syntactic
+# cases run on every host; publication cases run only after an explicit
+# reinforced probe succeeds. Failures increment the I155 Filesystem counter.
+i210_assure='--assure-filesystem-ordinary-access-profile'
+i210_reinforced='--filesystem-mode=reinforced'
+i210_cwd="${tmp_dir}"
+i210_publish_body='Assertions: import("std:test/assertions")
+Files: import("std:io/files")
+path: Path.relative().child("published")
+old: Encoding.UTF8.encode("old")
+created: Files.publishBytes(filesystem, path, entropy, null, old, 3)
+Assertions.require(created.completion.value() === filesystem)
+Assertions.require(created.outcome().published && (created.outcome().stagingPath === null))
+Assertions.require(created.outcome().cleanupError === null)
+replaced: Files.publishBytes(filesystem, path, entropy, old, Encoding.UTF8.encode("new"), 3)
+Assertions.require(replaced.completion.value() === filesystem)
+Assertions.require(replaced.outcome().published && (replaced.outcome().stagingPath === null))
+Assertions.require(replaced.outcome().cleanupError === null)'
+i210_publish="${i210_publish_body}"$'\n''print(Encoding.UTF8.decode(Files.readBoundedBytes(filesystem, path, 3).value()))'
+i210_publish_module="${i210_publish_body}"$'\n''writer: TextWriter(process.stdout(), process.stdoutEncoding())
+writer.writeLine(Encoding.UTF8.decode(Files.readBoundedBytes(filesystem, path, 3).value())).value()
+null'
+i210_refuse='Assertions: import("std:test/assertions")
+Files: import("std:io/files")
+refused: Files.publishBytes(filesystem, Path.relative().child("refused"), entropy, null, Encoding.UTF8.encode("x"), 1)
+Assertions.signals(IOError, () => { refused.completion.value() })
+observed: refused.outcome()
+Assertions.require(!observed.published && (observed.stagingPath === null) && (observed.cleanupError === null))
+print("refused")'
+i210_entropy_probe='Files: import("std:io/files")
+Files.writeAllText(filesystem, Path.relative().child("access.txt"), "written", Encoding.UTF8).value()
+print(Files.readAllText(filesystem, Path.relative().child("access.txt"), Encoding.UTF8).value())
+print(context.hasSlot("entropy"))'
+
+# name, expected status, exact expected stdout, stderr fragment ('' for none), arguments.
+run_i210_case() {
+    local name="$1"
+    local expected_status="$2"
+    local expected_output="$3"
+    local expected_diagnostic="$4"
+    shift 4
+    local case_out="${tmp_dir}/i210-${name}.out"
+    local case_err="${tmp_dir}/i210-${name}.err"
+    (cd "${i210_cwd}" && PROTOS_HOME="${root}" "${native_bin}" "$@") \
+        >"${case_out}" 2>"${case_err}"
+    local case_status=$?
+    echo "NATIVE_I210_${name}_STATUS=${case_status}"
+    if [[ "${case_status}" -ne "${expected_status}" ]] ||
+       [[ "$(cat "${case_out}")" != "${expected_output}" ]] ||
+       { [[ -n "${expected_diagnostic}" ]] && ! grep -Fq -- "${expected_diagnostic}" "${case_err}"; } ||
+       grep -Fq 'Internal error' "${case_err}"; then
+        cat "${case_out}" "${case_err}" >&2
+        echo "NATIVE_I210_CASE_FAILURE=${name}" >&2
+        fs_failures=$((fs_failures + 1))
+    fi
+}
+
+# Fails the harness unless the directory holds exactly the listed entries.
+expect_i210_entries() {
+    local name="$1"
+    local directory="$2"
+    local expected="$3"
+    local actual
+    actual="$(ls -A "${directory}" | tr '\n' ' ')"
+    if [[ "${actual}" != "${expected}" ]]; then
+        echo "NATIVE_I210_CASE_FAILURE=${name}_ENTRIES:${actual}" >&2
+        fs_failures=$((fs_failures + 1))
+    fi
+}
+
+# Fails the harness unless one published file holds "new" with mode 600.
+expect_i210_published() {
+    local name="$1"
+    local directory="$2"
+    if [[ "$(cat "${directory}/published" 2>/dev/null)" != "new" ]] ||
+       [[ "$(stat -c '%a' "${directory}/published" 2>/dev/null)" != "600" ]]; then
+        echo "NATIVE_I210_CASE_FAILURE=${name}_PUBLISHED" >&2
+        fs_failures=$((fs_failures + 1))
+    fi
+    expect_i210_entries "${name}" "${directory}" "published "
+}
+
+i210_root="${tmp_dir}/i210-data"
+mkdir -p "${i210_root}"
+chmod 700 "${i210_root}"
+i210_missing="${tmp_dir}/i210-missing"
+
+for i210_value in EMPTY:'' TRUE:true FALSE:false ONE:1; do
+    i210_valued="${i210_assure}=${i210_value#*:}"
+    run_i210_case "VALUED_${i210_value%%:*}" 2 '' 'does not accept a value' \
+        "${i210_valued}" "${i210_reinforced}" "--allow-filesystem=${i210_root}" -e 'print("ran")'
+    run_i210_case "RUN_VALUED_${i210_value%%:*}" 2 '' 'does not accept a value' \
+        run "${i210_reinforced}" "--allow-filesystem=${i210_root}" "${i210_valued}" Main
+done
+run_i210_case DUPLICATE 2 '' 'may be given only once' \
+    "${i210_assure}" "${i210_assure}" "${i210_reinforced}" "--allow-filesystem=${i210_root}" -e 'null'
+run_i210_case RUN_DUPLICATE_ACROSS_REGIONS 2 '' 'may be given only once' \
+    "${i210_assure}" run "${i210_assure}" "${i210_reinforced}" "--allow-filesystem=${i210_root}" Main
+run_i210_case DEBUG_DUPLICATE_ACROSS_REGIONS 2 '' 'may be given only once' \
+    "${i210_assure}" debug "${i210_reinforced}" "--allow-filesystem=${i210_root}" "${i210_assure}" entry.protos
+run_i210_case WITHOUT_MODE 2 '' 'requires --filesystem-mode=reinforced' \
+    "${i210_assure}" "--allow-filesystem=${i210_root}" -e 'print("ran")'
+run_i210_case WITH_PORTABLE 2 '' 'requires --filesystem-mode=reinforced' \
+    "${i210_assure}" --filesystem-mode=portable "--allow-filesystem=${i210_root}" -e 'print("ran")'
+run_i210_case WITHOUT_ROOT 2 '' 'requires --allow-filesystem=<directory>' \
+    "${i210_assure}" "${i210_reinforced}" -e 'print("ran")'
+for i210_tool in package test format lint language-server; do
+    run_i210_case "TOOL_PREFIX_${i210_tool}" 2 '' 'not available to bundled Tools' \
+        "${i210_assure}" "${i210_tool}"
+    run_i210_case "TOOL_SUFFIX_${i210_tool}" 2 '' 'not available to bundled Tools' \
+        "${i210_tool}" "${i210_assure}"
+done
+run_i210_case HELP 2 '' 'application options require application execution' "${i210_assure}" --help
+run_i210_case VERSION 2 '' 'application options require application execution' "${i210_assure}" --version
+run_i210_case POST_ENTRY_DATA 0 $'--assure-filesystem-ordinary-access-profile\n--assure-filesystem-ordinary-access-profile=true' '' \
+    -e 'process.args().each((argument) => print(argument))' "${i210_assure}" "${i210_assure}=true"
+# A valid combination over an absent root fails provisioning without fallback.
+run_i210_case PROVISIONING_REFUSED 1 '' 'cannot authorize Filesystem root' \
+    "${i210_assure}" "${i210_reinforced}" "--allow-filesystem=${i210_missing}" --allow-entropy -e 'print("ran")'
+if [[ -e "${i210_missing}" ]]; then
+    echo "NATIVE_I210_CASE_FAILURE=PROVISIONING_REFUSED_ROOT_CREATED" >&2
+    fs_failures=$((fs_failures + 1))
+fi
+run_i210_case PORTABLE_REFUSES_PUBLICATION 0 'refused' '' \
+    --filesystem-mode=portable "--allow-filesystem=${i210_root}" --allow-entropy -e "${i210_refuse}"
+expect_i210_entries PORTABLE_REFUSES_PUBLICATION "${i210_root}" ""
+
+# Explicit reinforced probe; the unqualified I155 probe above selects portable.
+i210_platform="SUPPORTED"
+PROTOS_HOME="${root}" "${native_bin}" "${i210_reinforced}" "--allow-filesystem=${i210_root}" -e 'null' \
+    >"${tmp_dir}/i210-probe.out" 2>"${tmp_dir}/i210-probe.err"
+i210_probe_status=$?
+if [[ "${i210_probe_status}" -ne 0 ]]; then
+    if [[ "${i210_probe_status}" -eq 1 ]] && \
+       grep -Fq 'cannot authorize Filesystem root' "${tmp_dir}/i210-probe.err" && \
+       ! grep -Fq 'Internal error' "${tmp_dir}/i210-probe.err"; then
+        i210_platform="UNSUPPORTED"
+        run_i210_case UNSUPPORTED_FAIL_CLOSED 1 '' 'cannot authorize Filesystem root' \
+            "${i210_reinforced}" "${i210_assure}" "--allow-filesystem=${i210_root}" --allow-entropy -e "${i210_publish}"
+        expect_i210_entries UNSUPPORTED_FAIL_CLOSED "${i210_root}" ""
+    else
+        i210_platform="PROBE_FAILED"
+        cat "${tmp_dir}/i210-probe.out" "${tmp_dir}/i210-probe.err" >&2
+        echo "NATIVE_I210_CASE_FAILURE=PROBE" >&2
+        fs_failures=$((fs_failures + 1))
+    fi
+else
+    run_i210_case UNASSURED_REFUSES_PUBLICATION 0 'refused' '' \
+        "${i210_reinforced}" "--allow-filesystem=${i210_root}" --allow-entropy -e "${i210_refuse}"
+    run_i210_case POST_ENTRY_DOES_NOT_ASSURE 0 'refused' '' \
+        "${i210_reinforced}" "--allow-filesystem=${i210_root}" --allow-entropy -e "${i210_refuse}" "${i210_assure}"
+    expect_i210_entries UNASSURED_REFUSES_PUBLICATION "${i210_root}" ""
+
+    run_i210_case ENTROPY_ABSENT 0 $'written\nfalse' '' \
+        "${i210_assure}" "${i210_reinforced}" "--allow-filesystem=${i210_root}" -e "${i210_entropy_probe}"
+    run_i210_case ENTROPY_PRESENT 0 $'written\ntrue' '' \
+        --allow-entropy "${i210_assure}" "${i210_reinforced}" "--allow-filesystem=${i210_root}" -e "${i210_entropy_probe}"
+
+    i210_eval_root="${tmp_dir}/i210-eval"
+    mkdir -p "${i210_eval_root}" && chmod 700 "${i210_eval_root}"
+    run_i210_case EVAL_PUBLISH 0 'new' '' \
+        "--allow-filesystem=${i210_eval_root}" "${i210_reinforced}" "${i210_assure}" --allow-entropy -e "${i210_publish}"
+    expect_i210_published EVAL_PUBLISH "${i210_eval_root}"
+
+    i210_source_root="${tmp_dir}/i210-source"
+    mkdir -p "${i210_source_root}" && chmod 700 "${i210_source_root}"
+    printf '%s\n' "${i210_publish}" >"${tmp_dir}/i210-publish.protos"
+    run_i210_case SOURCE_PUBLISH 0 'new' '' \
+        "${i210_assure}" --allow-entropy "${i210_reinforced}" "--allow-filesystem=${i210_source_root}" \
+        "${tmp_dir}/i210-publish.protos" argument
+    expect_i210_published SOURCE_PUBLISH "${i210_source_root}"
+
+    # Real workspace run and MODULE service, with the existing package/lock fixture.
+    i210_project="${tmp_dir}/i210-project"
+    cp -R "${root}/protos/tests/package-tool/execution-plan/cases/workspace" "${i210_project}"
+    mkdir -p "${i210_project}/Main"
+    printf '%s\n' "${i210_publish_module}" >"${i210_project}/Main/module.protos"
+    cp "${i210_project}/protos.lock" "${tmp_dir}/i210-lock-before"
+    i210_cwd="${i210_project}"
+    i210_run_root="${tmp_dir}/i210-run"
+    mkdir -p "${i210_run_root}" && chmod 700 "${i210_run_root}"
+    run_i210_case WORKSPACE_RUN 0 'new' '' \
+        run "--allow-filesystem=${i210_run_root}" "${i210_reinforced}" "${i210_assure}" --allow-entropy Main
+    expect_i210_published WORKSPACE_RUN "${i210_run_root}"
+    i210_regions_root="${tmp_dir}/i210-regions"
+    mkdir -p "${i210_regions_root}" && chmod 700 "${i210_regions_root}"
+    run_i210_case WORKSPACE_RUN_BOTH_REGIONS 0 'new' '' \
+        "${i210_assure}" --allow-entropy run "${i210_reinforced}" "--allow-filesystem=${i210_regions_root}" Main
+    expect_i210_published WORKSPACE_RUN_BOTH_REGIONS "${i210_regions_root}"
+    printf '%s\n' 'Files: import("std:io/files")
+this.service: () => {
+    Actor.current().send("finish")
+    {
+        finish: () => {
+            path: Path.relative().child("published")
+            receipt: Files.publishBytes(filesystem, path, entropy, null, Encoding.UTF8.encode("new"), 3)
+            receipt.completion.value()
+            writer: TextWriter(process.stdout(), process.stdoutEncoding())
+            writer.writeLine(Files.readAllText(filesystem, path, Encoding.UTF8).value()).value()
+            Actor.current().stop()
+            null
+        }
+    }
+}' >"${i210_project}/Main/module.protos"
+    i210_service_root="${tmp_dir}/i210-service"
+    mkdir -p "${i210_service_root}" && chmod 700 "${i210_service_root}"
+    run_i210_case MODULE_SERVICE 0 'new' '' \
+        run --service=service "--allow-filesystem=${i210_service_root}" "${i210_reinforced}" "${i210_assure}" --allow-entropy Main
+    expect_i210_published MODULE_SERVICE "${i210_service_root}"
+    i210_cwd="${tmp_dir}"
+    if ! cmp -s "${tmp_dir}/i210-lock-before" "${i210_project}/protos.lock" ||
+       [[ -e "${i210_project}/published" ]]; then
+        echo "NATIVE_I210_CASE_FAILURE=WORKSPACE_PROJECT_EFFECT" >&2
+        fs_failures=$((fs_failures + 1))
+    fi
+fi
+echo "NATIVE_I210_PLATFORM=${i210_platform}"
+
 # I156 / PLAT073-C: the Filesystem bridge is Java FFM only. The executable must
 # not ship or depend on a private Protos JNI library.
 native_private_libraries="$(

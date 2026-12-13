@@ -124,6 +124,10 @@ public final class ProtosCli {
     private static final String FILESYSTEM_MODE_PREFIX = "--filesystem-mode=";
     private static final String FILESYSTEM_MODE_PORTABLE = "portable";
     private static final String FILESYSTEM_MODE_REINFORCED = "reinforced";
+    private static final String FILESYSTEM_ASSURANCE_OPTION =
+            "--assure-filesystem-ordinary-access-profile";
+    private static final String FILESYSTEM_ASSURANCE_PREFIX =
+            FILESYSTEM_ASSURANCE_OPTION + "=";
     private static final String FILESYSTEM_DEFAULT_MIGRATION_WARNING =
             "protos: --allow-filesystem now selects portable confinement by default; use"
                     + " --filesystem-mode=reinforced to retain reinforced confinement."
@@ -278,6 +282,8 @@ public final class ProtosCli {
             Path grantedFilesystemRoot = null;
             // Provider-policy selection of the Filesystem grant; null means unspecified.
             String filesystemMode = null;
+            // Explicit host assertion of the ordinary access profile; local to this invocation.
+            boolean ordinaryAccessProfileAssured = false;
             String requestedService = null;
             int first = 0;
             while (first < args.length
@@ -295,6 +301,17 @@ public final class ProtosCli {
                             || isFilesystemOption(args[first])
                             || args[first].equals("--service")
                             || args[first].startsWith("--service="))) {
+                if (args[first].startsWith(FILESYSTEM_ASSURANCE_PREFIX)) {
+                    return usage(err, FILESYSTEM_ASSURANCE_OPTION + " does not accept a value");
+                }
+                if (args[first].equals(FILESYSTEM_ASSURANCE_OPTION)) {
+                    if (ordinaryAccessProfileAssured) {
+                        return usage(err, FILESYSTEM_ASSURANCE_OPTION + " may be given only once");
+                    }
+                    ordinaryAccessProfileAssured = true;
+                    first++;
+                    continue;
+                }
                 if (isFilesystemModeOption(args[first])) {
                     if (filesystemMode != null) {
                         return usage(err, "--filesystem-mode may be given only once");
@@ -482,6 +499,7 @@ public final class ProtosCli {
                             || allowEntropy || allowClock || allowTiming || allowExecution
                             || grantedFilesystemRoot != null
                             || filesystemMode != null
+                            || ordinaryAccessProfileAssured
                             || requestedService != null
                             || Arrays.stream(args).anyMatch(
                                     value -> (!testToolCommand
@@ -507,6 +525,7 @@ public final class ProtosCli {
                     || allowExecution
                     || grantedFilesystemRoot != null
                     || filesystemMode != null
+                    || ordinaryAccessProfileAssured
                     || requestedService != null)
                     && args.length > 0
                     && (args[0].equals("--help")
@@ -518,10 +537,16 @@ public final class ProtosCli {
 
             if (args.length == 0 || !(args[0].equals("run") || args[0].equals("debug"))) {
                 // Outside run/debug the options before the input are the only option region.
+                String assuranceError = filesystemAssuranceError(
+                        ordinaryAccessProfileAssured, grantedFilesystemRoot, filesystemMode);
+                if (assuranceError != null) {
+                    return usage(err, assuranceError);
+                }
                 if (filesystemMode != null && grantedFilesystemRoot == null) {
                     return usage(err, "--filesystem-mode requires --allow-filesystem=<directory>");
                 }
-                filesystemGrant = filesystemGrant(grantedFilesystemRoot, filesystemMode, err);
+                filesystemGrant = filesystemGrant(
+                        grantedFilesystemRoot, filesystemMode, ordinaryAccessProfileAssured, err);
             }
             if (args.length == 0) {
                 if (requestedService != null) {
@@ -579,6 +604,13 @@ public final class ProtosCli {
                             return usage(err, invalid);
                         }
                         entry++;
+                    } else if (args[entry].startsWith(FILESYSTEM_ASSURANCE_PREFIX)) {
+                        return usage(err, FILESYSTEM_ASSURANCE_OPTION + " does not accept a value");
+                    } else if (args[entry].equals(FILESYSTEM_ASSURANCE_OPTION)) {
+                        if (ordinaryAccessProfileAssured) {
+                            return usage(err, FILESYSTEM_ASSURANCE_OPTION + " may be given only once");
+                        }
+                        ordinaryAccessProfileAssured = true;
                     } else if (isFilesystemModeOption(args[entry])) {
                         if (filesystemMode != null) {
                             return usage(err, "--filesystem-mode may be given only once");
@@ -669,10 +701,16 @@ public final class ProtosCli {
                 timingAuthorized = allowTiming;
                 executionAuthorized = allowExecution;
                 // Both option regions are merged before the mode is checked against the root.
+                String assuranceError = filesystemAssuranceError(
+                        ordinaryAccessProfileAssured, grantedFilesystemRoot, filesystemMode);
+                if (assuranceError != null) {
+                    return usage(err, assuranceError);
+                }
                 if (filesystemMode != null && grantedFilesystemRoot == null) {
                     return usage(err, "--filesystem-mode requires --allow-filesystem=<directory>");
                 }
-                filesystemGrant = filesystemGrant(grantedFilesystemRoot, filesystemMode, err);
+                filesystemGrant = filesystemGrant(
+                        grantedFilesystemRoot, filesystemMode, ordinaryAccessProfileAssured, err);
                 if (args[0].equals("debug")) {
                     if (requestedService != null) {
                         return usage(err, "--service is not supported by debug");
@@ -766,9 +804,32 @@ public final class ProtosCli {
         return value.equals(FILESYSTEM_MODE_OPTION) || value.startsWith(FILESYSTEM_MODE_PREFIX);
     }
 
-    /** The Filesystem grant root or its provider-policy selector. */
+    /**
+     * The Filesystem grant root, its provider-policy selector or the ordinary access-profile
+     * assertion. Valued forms of the assertion are recognized only to be rejected.
+     */
     private static boolean isFilesystemOption(String value) {
-        return isFilesystemGrantOption(value) || isFilesystemModeOption(value);
+        return isFilesystemGrantOption(value)
+                || isFilesystemModeOption(value)
+                || value.equals(FILESYSTEM_ASSURANCE_OPTION)
+                || value.startsWith(FILESYSTEM_ASSURANCE_PREFIX);
+    }
+
+    /**
+     * The usage diagnostic of a requested ordinary access-profile assertion whose explicit
+     * root or explicit reinforced mode is missing, or {@code null} when none applies.
+     */
+    private static String filesystemAssuranceError(boolean assured, Path root, String mode) {
+        if (!assured) {
+            return null;
+        }
+        if (root == null) {
+            return FILESYSTEM_ASSURANCE_OPTION + " requires --allow-filesystem=<directory>";
+        }
+        if (!FILESYSTEM_MODE_REINFORCED.equals(mode)) {
+            return FILESYSTEM_ASSURANCE_OPTION + " requires --filesystem-mode=reinforced";
+        }
+        return null;
     }
 
     /**
@@ -814,16 +875,22 @@ public final class ProtosCli {
 
     /**
      * The application Filesystem grant of one invocation (D280-P2): no root grants nothing; an
-     * explicit reinforced mode selects the unchanged reinforced grant; an explicit portable mode
-     * or no mode selects the portable grant. An unqualified grant reports the changed default
-     * once, on the diagnostic stream, before guest execution. No mode ever falls back to another.
+     * explicit reinforced mode selects the reinforced grant, which carries the host's explicit
+     * ordinary access-profile assertion only when {@code ordinaryAccessProfileAssured} was given
+     * and otherwise stays the unchanged reinforced grant; an explicit portable mode or no mode
+     * selects the portable grant. An unqualified grant reports the changed default once, on the
+     * diagnostic stream, before guest execution. No mode ever falls back to another, and the
+     * assertion is never inferred from the root, its metadata or the mode.
      */
-    private static FilesystemGrant filesystemGrant(Path root, String mode, PrintStream err) {
+    private static FilesystemGrant filesystemGrant(
+            Path root, String mode, boolean ordinaryAccessProfileAssured, PrintStream err) {
         if (root == null) {
             return FilesystemGrant.NONE;
         }
         if (FILESYSTEM_MODE_REINFORCED.equals(mode)) {
-            return FilesystemGrant.directory(root);
+            return ordinaryAccessProfileAssured
+                    ? FilesystemGrant.directoryWithOrdinaryAccessProfile(root)
+                    : FilesystemGrant.directory(root);
         }
         if (mode == null) {
             err.println(FILESYSTEM_DEFAULT_MIGRATION_WARNING);
@@ -3480,6 +3547,8 @@ public final class ProtosCli {
                         + "  protos --allow-filesystem=<dir> --filesystem-mode=portable|reinforced <file> [args...]\n"
                         + "  protos run --allow-filesystem=<dir> --filesystem-mode=portable|reinforced <entry> [args...]\n"
                         + "  protos debug --allow-filesystem=<dir> --filesystem-mode=portable|reinforced <file> [args...]\n"
+                        + "  protos run --allow-filesystem=<dir> --filesystem-mode=reinforced "
+                        + "--assure-filesystem-ordinary-access-profile --allow-entropy <entry> [args...]\n"
                         + "  protos run [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] <entry> [args...]\n"
                         + "  protos debug [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] <file> [args...]\n"
                         + "  protos [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] run|debug ...\n\n"
@@ -3500,6 +3569,8 @@ public final class ProtosCli {
                         + "directory)\n"
                         + "  --filesystem-mode=portable|reinforced (with --allow-filesystem only; "
                         + "default portable)\n"
+                        + "  --assure-filesystem-ordinary-access-profile (with --allow-filesystem and\n"
+                        + "      explicit --filesystem-mode=reinforced only; host assertion, no value, once)\n"
                         + "  --service=<binding> (direct SOURCE message-service entry)\n"
                         + "  -h, --help\n"
                         + "  -v, --version\n\n"
@@ -3596,6 +3667,17 @@ public final class ProtosCli {
                         + "are not met. There is no fallback between modes. A grant without "
                         + "--filesystem-mode prints a migration notice on stderr; use "
                         + "--filesystem-mode=reinforced to keep the former default.\n"
+                        + "--assure-filesystem-ordinary-access-profile is default-off and "
+                        + "takes no value. It requires --allow-filesystem=<dir> and an explicit "
+                        + "--filesystem-mode=reinforced, may be given once before the input "
+                        + "(for run and debug, before or after the subcommand) and is not "
+                        + "available to bundled Tools, help or version; after the input it is "
+                        + "an ordinary process.args() element. It is the host's assertion that "
+                        + "the granted directory meets the ordinary access profile and the "
+                        + "access and protected-binding obligations of Files.publishBytes "
+                        + "during publication and cleanup; Protos does not certify, detect or "
+                        + "infer it. Reinforced mode alone does not enable safe publication. "
+                        + "It grants no Entropy: publication still needs --allow-entropy.\n"
                         + "--allow-resolver is default-off, independent of --allow-network and "
                         + "all other grants, and grants no TCP. Give it once before a SOURCE, "
                         + "-e, REPL, run or debug application entry, including SOURCE and MODULE "

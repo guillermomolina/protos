@@ -209,7 +209,11 @@ starting the Process selects with `--filesystem-mode` (D280-P2):
 - `reinforced` uses the kernel-confined Linux provider described below.
 
 The selection happens once at startup and never falls back in either
-direction. A grant without `--filesystem-mode` prints one migration notice on
+direction. Safe byte publication additionally requires the host's explicit
+`--assure-filesystem-ordinary-access-profile` on a `reinforced` grant (see
+[Filesystem: explicit open, write, and close](#filesystem-explicit-open-write-and-close));
+like the grant itself it stays host-local to this Process and implies no other
+capability. A grant without `--filesystem-mode` prints one migration notice on
 stderr, because before I194 the unqualified grant meant `reinforced`; existing
 deployments that rely on kernel confinement add `--filesystem-mode=reinforced`.
 Neither mode sandboxes the whole process.
@@ -1928,14 +1932,30 @@ The helpers always close the File they open.
 
 Safe byte publication through `std:io/files.publishBytes` additionally needs
 explicit Entropy and a host-assured supported Filesystem. The ordinary
-`--allow-filesystem=<dir>` grant does not assert an ordinary POSIX access profile
-and therefore does not enable publication. An embedder may explicitly use
-`FilesystemGrant.directoryWithOrdinaryAccessProfile(root)` after establishing
-the access-metadata and protected-binding obligations described in the
-[I/O library guide](library/io.md#safe-byte-publication). No CLI publication
-assurance option is provided here. Observe both the receipt's completion and
-outcome, since cancellation can follow committed publication and cleanup can
-retain staging. There is no target rollback.
+`--allow-filesystem=<dir>` grant, portable or reinforced, does not assert an
+ordinary POSIX access profile and therefore does not enable publication. The
+person starting a standalone application may assert it explicitly for one
+reinforced grant:
+
+```sh
+protos \
+    --allow-filesystem=./publication-demo \
+    --filesystem-mode=reinforced \
+    --assure-filesystem-ordinary-access-profile \
+    --allow-entropy \
+    protos/examples/filesystem/safe-publication.protos
+```
+
+An embedder may equivalently use
+`FilesystemGrant.directoryWithOrdinaryAccessProfile(root)`. Either way it is a
+host assertion made after establishing the access-metadata and
+protected-binding obligations described in the
+[I/O library guide](library/io.md#safe-byte-publication), not something Protos
+detects, and it grants no Entropy: `--allow-entropy` stays a separate decision.
+Observe both the receipt's completion and outcome, since cancellation can
+follow committed publication and cleanup can retain staging. There is no target
+rollback. The complete program is
+[`examples/filesystem/safe-publication.protos`](../../protos/examples/filesystem/safe-publication.protos).
 
 The same effect through the File capability, with the open options spelled out
 as named arguments and the File closed by `ensure`:

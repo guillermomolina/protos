@@ -30,7 +30,9 @@
 // granted directory is reachable, whatever the Path text says.
 // Safe publishBytes additionally needs an explicitly host-assured supported
 // Filesystem and genuine Entropy. The CLI grant above does not assert that
-// access profile, so this runnable example does not attempt publication.
+// access profile, so this runnable example does not attempt publication; the
+// separate --assure-filesystem-ordinary-access-profile launch option and
+// examples/filesystem/safe-publication.protos show that contract.
 
 Files: import("std:io/files")
 Paths: import("std:io/paths")

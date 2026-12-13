@@ -286,9 +286,28 @@ exact grant. Embedders use
 ordinary POSIX access conditions: no relevant ACL/default ACL/security metadata,
 stable access profile and protected stage and parent bindings throughout
 publication and cleanup. This is a host assertion, not runtime detection.
-The ordinary directory factory, the portable factory and both CLI filesystem
-modes do not assert it, so publication over them is refused before any
-Entropy is requested or any Filesystem effect happens.
+Standalone applications obtain the same assured grant from the launcher with
+`--assure-filesystem-ordinary-access-profile`, the launch equivalent of that
+factory. It is accepted only together with `--allow-filesystem=<dir>` and an
+explicit `--filesystem-mode=reinforced`, carries exactly the same host
+obligations, and grants no Entropy, which still comes only from the independent
+`--allow-entropy`:
+
+```sh
+protos \
+    --allow-filesystem=./publication-demo \
+    --filesystem-mode=reinforced \
+    --assure-filesystem-ordinary-access-profile \
+    --allow-entropy \
+    protos/examples/filesystem/safe-publication.protos
+```
+
+The ordinary directory factory, the portable factory, the portable CLI mode
+(default or explicit) and the reinforced CLI mode without that option do not
+assert it, so publication over them is refused before any Entropy is requested
+or any Filesystem effect happens. See the
+[CLI guide](../tools/cli.md#safe-publication-assurance---assure-filesystem-ordinary-access-profile)
+for placement and diagnostics.
 
 With an assured host-provisioned `fs` and genuine `entropy`:
 

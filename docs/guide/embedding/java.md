@@ -194,6 +194,14 @@ profile, does not offer `File.sync` or `Files.setTimes`, and never falls back
 to or from the reinforced provider. Each provisioned grant belongs to exactly
 one Process and is revoked when that Process terminates.
 
+The standalone CLI selects the same grants: `--allow-filesystem=<dir>` with
+`--filesystem-mode=reinforced` corresponds to `FilesystemGrant.directory(root)`,
+and adding `--assure-filesystem-ordinary-access-profile` corresponds to
+`FilesystemGrant.directoryWithOrdinaryAccessProfile(root)`, with the same host
+obligations. Neither the factory nor the option grants Entropy, and neither
+changes the Polyglot `Context` policy above, which offers no publication
+assurance.
+
 ## Explicit Entropy authorization
 
 Use one independent option on the `Context` builder. It is **not** inferred
