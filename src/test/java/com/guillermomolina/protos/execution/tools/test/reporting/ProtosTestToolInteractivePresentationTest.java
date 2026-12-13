@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -28,11 +29,14 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /**
  * Executes the private interactive Test Tool presentation fixtures against the production
@@ -91,15 +95,21 @@ final class ProtosTestToolInteractivePresentationTest {
         completed(discovery, filename + " discovery");
         assertEquals(Long.valueOf(expected), discovery.value());
 
+        // Independent cases all run; their assertion failures are reported together.
+        List<Executable> cases = new ArrayList<>();
         for (long index = 0; index < expected; index++) {
-            // Each case receives a fresh Actor-local module state.
-            ProtosExecutionOutcome outcome =
-                    ProtosTestExecutionSupport.execute(
-                            source + "\ntests[" + index + "].call()\ntrue\n",
-                            ProtosTestExecutionSupport.toolHarnessActivation(prelude, "test"));
-            completed(outcome, filename + " case " + index);
-            assertSame(Boolean.TRUE, outcome.value());
+            long current = index;
+            cases.add(() -> {
+                // Each case receives a fresh Actor-local module state.
+                ProtosExecutionOutcome outcome =
+                        ProtosTestExecutionSupport.execute(
+                                source + "\ntests[" + current + "].call()\ntrue\n",
+                                ProtosTestExecutionSupport.toolHarnessActivation(prelude, "test"));
+                completed(outcome, filename + " case " + current);
+                assertSame(Boolean.TRUE, outcome.value(), filename + " case " + current);
+            });
         }
+        assertAll(filename, cases);
     }
 
     @Test
@@ -109,12 +119,12 @@ final class ProtosTestToolInteractivePresentationTest {
 
     @Test
     void interactiveProgressModel() throws Exception {
-        verify("InteractiveProgressTest.protos", 13L);
+        verify("InteractiveProgressTest.protos", 20L);
     }
 
     @Test
     void interactiveScreenLifetime() throws Exception {
-        verify("InteractiveScreenTest.protos", 37L, true);
+        verify("InteractiveScreenTest.protos", 56L, true);
     }
 
     @Test
@@ -165,7 +175,7 @@ final class ProtosTestToolInteractivePresentationTest {
                         fixture("InteractiveScreenTimingTest.protos", true) + "\ntests.size()\n",
                         ProtosTestExecutionSupport.toolHarnessActivation(prelude(), "test"));
         completed(discovery, "InteractiveScreenTimingTest.protos discovery");
-        assertEquals(Long.valueOf(4L), discovery.value());
+        assertEquals(Long.valueOf(5L), discovery.value());
     }
 
     @Test
@@ -208,6 +218,13 @@ final class ProtosTestToolInteractivePresentationTest {
                                 configured.scheduleFailure =
                                         new IllegalStateException("scheduling failed"));
         assertEquals(0, provider.scheduled.size());
+    }
+
+    @Test
+    void realAdaptiveCompositionAddsNoTimerOrWait() throws Exception {
+        ProtosTimingTestProvider provider = runWithRealTiming(4, configured -> {});
+        assertEquals(1, provider.scheduled.size());
+        assertEquals(0, provider.liveNotifications());
     }
 
     @Test
@@ -275,9 +292,10 @@ final class ProtosTestToolInteractivePresentationTest {
         assertTrue(main.contains("live: !tui"));
         assertEquals(1, occurrences(main, "LogicalCaseResult.project(completion)"));
         assertFalse(main.contains("LogicalCaseResult.projectAll("));
-        // Each presentation operation that escapes text applies the policy once; evidence
-        // fragments are written unchanged.
-        assertEquals(2, occurrences(presentation, "CapturedOutput.escapedText("));
+        // Exactly three paths escape their text once each: putText, the empty list
+        // message and the omitted-reference summary. Already escaped reference and
+        // captured-output fragments are written unchanged.
+        assertEquals(3, occurrences(presentation, "CapturedOutput.escapedText("));
         assertTrue(inspection.contains("putEscaped(screen, size, row, line.text, foreground: foreground)"));
         assertFalse(inspection.contains(".future()"));
         assertFalse(inspection.contains("nextEvent("));

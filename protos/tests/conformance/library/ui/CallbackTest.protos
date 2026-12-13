@@ -24,12 +24,25 @@ UI: import("std:ui")
 Label: UI.Label
 Button: UI.Button
 Dialog: UI.Dialog
+Panel: UI.Panel
+Terminal: import("std:ui/terminal")
+S: import("./Support.protos")
 
 Boom: Error {}
 
 rejects: (body) => {
     Assertions.signals(Error, body)
     true
+}
+
+// A measure-then-escape inside a modern regional callback.
+measureEscape: () => {
+    presentation: Terminal.presentationOn(S.screen(4, 40, Array(), probe: S.admitAll),
+        Panel("P", Button("Leave", () => { ^"escaped" })))
+    Assertions.require(presentation.measure().minimumHeight == 3)
+    Assertions.require(presentation.draw(0, 0, 3, 40))
+    presentation.handle(S.key("enter"))
+    "normal"
 }
 
 // Each establishes its own return home; the stored callback escapes to it.
@@ -140,6 +153,43 @@ tests: [
     Test("callback non-local returns propagate to their home", () => {
         Assertions.require(actionEscape() == "escaped")
         Assertions.require(validatorEscape() == "escaped")
+    }),
+    Test("a modern measure is rejected from inside a callback", () => {
+        holder: { presentation: null; outcome: null }
+        button: Button("Nested", () => {
+            holder.outcome = Error.handle(() => { holder.presentation.measure(); "entered" }, (error) => "rejected")
+            null
+        })
+        holder.presentation = Terminal.presentationOn(S.screen(4, 40, Array(), probe: S.admitAll), Panel("P", button))
+        Assertions.require(holder.presentation.draw(0, 0, 3, 40))
+        Assertions.require(holder.presentation.handle(S.key("enter")))
+        Assertions.require(holder.outcome == "rejected")
+        Assertions.require(holder.presentation.measure().minimumWidth == 14)
+    }),
+    Test("callback Errors and non-local returns release the guard for measure", () => {
+        failure: Boom {}
+        presentation: Terminal.presentationOn(S.screen(4, 40, Array()), Button("Fail", () => failure.signal()))
+        Assertions.require(presentation.draw(0, 0, 1, 40))
+        Assertions.require(Assertions.signals(Boom, () => presentation.handle(S.key("enter"))) === failure)
+        Assertions.require(presentation.measure().minimumWidth == 10)
+        Assertions.require(measureEscape() == "escaped")
+        Assertions.require(Terminal.presentationOn(S.screen(4, 40, Array()), Label("after")).measure().naturalWidth == 5)
+    }),
+    Test("suspended callbacks keep measure rejected until they complete", () => {
+        observed: { value: null }
+        other: Terminal.presentationOn(S.screen(4, 40, Array()), Label("other"))
+        button: Button("Suspend", () => {
+            attempt: (() => {
+                Error.handle(() => { other.measure(); "entered" }, (error) => "rejected")
+            }).future()
+            observed.value = attempt.value()
+            null
+        })
+        presentation: Terminal.presentationOn(S.screen(4, 40, Array()), button)
+        Assertions.require(presentation.draw(0, 0, 1, 40))
+        Assertions.require(presentation.handle(S.key("enter")))
+        Assertions.require(observed.value == "rejected")
+        Assertions.require(other.measure().minimumWidth == 5)
     })
 ]
 tests.freeze()

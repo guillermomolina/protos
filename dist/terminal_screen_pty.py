@@ -725,6 +725,10 @@ class _Session:
 
 
 UI_PASS_MARKER = "TERMINAL-UI-PASS"
+# Decoded foreground indexes of the modern initial styles.
+DEFAULT_COLOR = -1
+GREEN = 2
+CYAN = 6
 UI_SMALL = (3, 20)
 # The insufficient-size warning as clipped at UI_SMALL; no repeated characters.
 UI_WARNING = b"! Terminal t"
@@ -776,8 +780,70 @@ UI_SCRIPT = {
     "editor-resize": (("size", RESIZED),),
     "editor-redrawn": (("wait", b"UI-EDITOR-RESIZED-4Z"), ("send", b"g")),
     "editor-closed": _restored_step(),
+    "modal-plain": (("wait", b"UI-PLAIN-CONFIRM-4C"), ("wait", b">[ OK ]<"), ("send", ENTER)),
+    "modal-plain-closed": _restored_step(),
+    "modal-modern": (("wait", b"UI-MODERN-MODAL-3J"),
+                     ("styled", b"UI-MODERN-MODAL-3J", (CYAN, DEFAULT_COLOR, False)),
+                     ("styled", b"UI-CHECK-7A", (DEFAULT_COLOR, DEFAULT_COLOR, True)),
+                     ("mark",), ("send", b"\t"),
+                     ("styled", b"Yes", (DEFAULT_COLOR, DEFAULT_COLOR, True)),
+                     ("styled", b"UI-CHECK-7A", (GREEN, DEFAULT_COLOR, False)),
+                     ("send", ENTER)),
+    "modal-modern-closed": _restored_step(),
+    "appearance-measure": (("wait", b"UI-MEASURE-ONLY-2T"), ("settle", 0.3),
+                           ("absent", b"UI-MODERN-PANEL-2K"), ("send", b"g")),
+    "appearance": (("wait", b"UI-STYLE-DRAWN-5S"), ("family",),
+                   ("styled", b"UI-MODERN-PANEL-2K", (CYAN, DEFAULT_COLOR, False)),
+                   ("styled", b"UI-PLAIN-PANEL-5W", (DEFAULT_COLOR, DEFAULT_COLOR, False)),
+                   ("styled", b"UI-GO-8B", (DEFAULT_COLOR, DEFAULT_COLOR, True)),
+                   ("send", ENTER)),
+    "appearance-resize": (("size", INITIAL_SIZE),),
+    "appearance-redrawn": (("wait", b"UI-STYLE-RESIZED-8N"), ("send", b"g")),
+    "appearance-closed": _restored_step(),
 }
 UI_STAGES = tuple(UI_SCRIPT)
+# Generated decoration glyphs of the modern families, as UTF-8.
+UI_BOX_GLYPHS = tuple(glyph.encode("utf-8") for glyph in "┌┐└┘─│")
+UI_BAR_GLYPHS = tuple(glyph.encode("utf-8") for glyph in "█░")
+
+
+def decoration_problems(segment: bytes) -> list[str]:
+    """Check decoration families in the printable stream text of one frame.
+
+    ``segment`` is printable text emitted since the frame's mark, as produced
+    by ``rendition_bytes``: control sequences (cursor motion, SGR, REP) are
+    removed, so it is stream evidence, not a reconstructed terminal image.
+    The acceptance program draws ``UI-BOX-UNICODE-4H`` or ``UI-BOX-PLAIN-9N``
+    (and the BAR equivalents) from the real Screen's representability; each
+    family is checked independently against its announcement, and the
+    explicit plain presentation must show its ASCII border and bar.
+    """
+    problems = []
+    families = ((b"BOX", UI_BOX_GLYPHS), (b"BAR", UI_BAR_GLYPHS))
+    for name, glyphs in families:
+        unicode = b"UI-" + name + b"-UNICODE-"
+        plain = b"UI-" + name + b"-PLAIN-"
+        if unicode in segment and plain in segment:
+            problems.append(f"both {name.decode()} family markers were drawn")
+        elif unicode in segment:
+            missing = [glyph for glyph in glyphs if glyph not in segment]
+            if missing:
+                problems.append(f"modern {name.decode()} decoration missing {missing!r}")
+        elif plain in segment:
+            present = [glyph for glyph in glyphs if glyph in segment]
+            if present:
+                problems.append(f"refused {name.decode()} decoration still drew {present!r}")
+            if name == b"BOX" and not (b"+" in segment and b"|" in segment):
+                problems.append("refused modern BOX family did not draw the ASCII border")
+        else:
+            problems.append(f"no {name.decode()} family marker was drawn")
+    # The explicit plain Panel and ProgressBar: ASCII border, title, fill and
+    # empty. Blank cells may be skipped by cursor motion, so no evidence
+    # depends on emitted spaces.
+    for evidence in (b"UI-PLAIN-PANEL-5W", b"+", b"|", b"[=", b"=-", b"-]", b"50%"):
+        if evidence not in segment:
+            problems.append(f"explicit plain decoration {evidence!r} was not drawn")
+    return problems
 # A lone Escape must resolve before any following byte arrives.
 UI_ESCAPE_SETTLE = 0.6
 
@@ -792,6 +858,38 @@ class _UiSession(_Session):
     def __init__(self, result: Result, timeout: float) -> None:
         super().__init__(result, timeout, marker=UI_PASS_MARKER)
         self.offset = 0
+        # Raw output offset from which decoded-cell checks of a stage start.
+        self.mark = 0
+
+    def decoded_since(self) -> tuple[bytes, list[tuple[int, int, bool]]]:
+        """Printable stream text and its SGR renditions emitted since the mark.
+
+        This is emission evidence only: cursor motion and overwrites are not
+        replayed, so it is not the final terminal image. Output emitted before
+        the mark (earlier frames and stages) never satisfies a check.
+        """
+        text, styles, offsets = rendition_bytes(self.result.screen)
+        start = next((index for index, offset in enumerate(offsets)
+                      if offset >= self.mark), len(text))
+        return text[start:], styles[start:]
+
+    def styled(self, marker: bytes, rendition: tuple[int, int, bool]) -> None:
+        """Block until marker is emitted with exactly (foreground, background, reverse).
+
+        The marker may be split across output operations: controls between
+        its fragments are ignored by ``rendition_bytes``.
+        """
+        while True:
+            text, styles = self.decoded_since()
+            found = text.find(marker)
+            while found >= 0:
+                if all(style == rendition for style in styles[found:found + len(marker)]):
+                    return
+                found = text.find(marker, found + 1)
+            if self.expired() or self.exited():
+                self.problem(f"marker {marker!r} never appeared with rendition {rendition}")
+                raise UiStepFailure(marker)
+            self.pump(0.1)
 
     def wait_for(self, marker: bytes) -> None:
         """Block until marker appears past the offset, then move the offset past it."""
@@ -839,6 +937,7 @@ class _UiSession(_Session):
         if name == "editor-before":
             self.pump(0)
             self.editor_start = len(self.result.screen)
+        self.mark = self.offset
         steps = UI_SCRIPT.get(name)
         if steps is None:
             self.problem("unexpected stage " + name)
@@ -859,6 +958,20 @@ class _UiSession(_Session):
                 set_size(self.master, *step[1])
             elif kind == "settle":
                 self.settle(step[1])
+            elif kind == "mark":
+                # Only cells published after this point satisfy later checks.
+                self.pump(0)
+                self.mark = len(self.result.screen)
+            elif kind == "styled":
+                self.styled(step[1], step[2])
+            elif kind == "absent":
+                text, _ = self.decoded_since()
+                if step[1] in text:
+                    self.problem(f"{step[1]!r} was published by {name}")
+            elif kind == "family":
+                text, _ = self.decoded_since()
+                for problem in decoration_problems(text):
+                    self.problem(problem)
             elif kind == "restored":
                 after = attributes(self.slave)
                 if not restored(self.before, after):
@@ -985,6 +1098,8 @@ TEST_TOOL_SECOND_IDENTITY = b"second failure | tests/FailingTest.protos"
 TEST_TOOL_INFRA_IDENTITY = b"signals a non-transferable error | tests/InfraTest.protos"
 TEST_TOOL_INFRA_DIAGNOSTIC = b"diagnostic: case outcome transfer failed: NonTransferableValue"
 TINY = (3, 12)
+# Too narrow for the wide header, one-row controls and the Stop confirmation.
+NARROW = (8, 40)
 
 # Each scenario: (group, Case options, expected exit, steps, stderr evidence).
 # Steps: ("wait", marker) needs marker in physical output after the current
@@ -1128,6 +1243,35 @@ TEST_TOOL_SCENARIOS.update({
         ("wait", _CONTROL_RUNNING), ("key", b"p"), ("wait", b"PAUSING"),
         ("release", 4), ("wait", b"PAUSED"), ("interrupt", "keyboard"),
     ), ()),
+    # Adaptive composition: compact header with two-row controls, the
+    # minimal 1x1 status with Resume, and the wide dashboard again.
+    # The minimal 1x1 frame shows only the first cell of the trusted status:
+    # "P" while admission is paused and "R" after Resume.
+    "adaptive-controls": ("controlled", _CONTROL_OPTIONS, 1, (
+        ("wait", _CONTROL_RUNNING), ("resize", NARROW), ("wait", b"S 9 A 5"),
+        ("key", b"p"), ("wait", b"PAUSING"),
+        ("resize", (1, 1)), ("wait", b"P"),
+        ("key", b"r"), ("wait", b"R"),
+        ("resize", INITIAL_SIZE), ("wait", b"RUNNING elapsed"), ("wait", b"admitted 5"),
+        ("release", 8), ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"8 passed, 1 failed",)),
+    # A confirmation that cannot be shown completely is cancelled, and a
+    # following y cannot stop admission.
+    "invisible-confirmation": ("controlled", _CONTROL_OPTIONS, 1, (
+        ("wait", _CONTROL_RUNNING), ("resize", NARROW), ("wait", b"S 9 A 5"),
+        # Stop is requested, and the forced republication at this geometry
+        # (which cancels the prompt) is observed before y is typed.
+        ("key", b"s"), ("wait", b"S 9 A 5"), ("key", b"y"),
+        ("resize", INITIAL_SIZE), ("wait", b"RUNNING elapsed"), ("wait", b"queued 4"),
+        ("release", 8), ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"8 passed, 1 failed",)),
+    # Resume stays available while live failure inspection is shown.
+    "resume-inspection": ("controlled", _CONTROL_OPTIONS, 1, (
+        ("wait", _CONTROL_RUNNING), ("key", b"p"), ("wait", b"PAUSING"),
+        ("key", b"i"), ("wait", TEST_TOOL_FAILURES), ("key", b"r"),
+        ("key", b"q"), ("wait", b"RUNNING"),
+        ("release", 8), ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"8 passed, 1 failed",)),
     "interrupt-draining": ("controlled", _CONTROL_OPTIONS, 130, (
         ("wait", _CONTROL_RUNNING), ("key", b"s"), ("wait", b"Confirm Stop"),
         ("key", b"y"), ("wait", b"STOPPING"), ("interrupt", "keyboard"),

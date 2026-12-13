@@ -1,0 +1,100 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private presentation-local appearance. "plain" always uses the ASCII
+//! decoration families and neutral initial styles. "modern" selects each
+//! decoration family independently and lazily, the first time structurally
+//! validated content needs it, by probing every glyph of the family in order
+//! with Screen.textWidth(glyph, allowUnsupported: true). A family is kept only
+//! after a normally completed selection; application text is never probed or
+//! substituted here.
+
+Domains: import("../../internal/Domains.protos")
+
+// Probe order: top-left, top-right, bottom-left, bottom-right, horizontal,
+// vertical.
+MODERN_BOX: Array("┌", "┐", "└", "┘", "─", "│").freeze()
+PLAIN_BOX: Array("+", "+", "+", "+", "-", "|").freeze()
+// Probe order: filled, empty.
+MODERN_PROGRESS: Array("█", "░").freeze()
+PLAIN_PROGRESS: Array("=", "-").freeze()
+
+/// Fresh selection state for one modal or regional presentation of the
+/// admitted `appearance`. Construction calls no Screen operation.
+create: (appearance) => {
+    state: {
+        modern: appearance == "modern"
+        box: null
+        progress: null
+    }
+    state
+}
+
+// Whether every glyph of `glyphs` occupies exactly one cell. The first null or
+// other valid nonnegative width refuses the family immediately; any other
+// normal result signals an Error and every failure propagates unchanged.
+admits: (screen, glyphs) => {
+    admitted: true
+    index: 0
+    while(admitted && (index < glyphs.size())) {
+        width: screen.textWidth(glyphs[index], allowUnsupported: true)
+        if(width === null) {
+            admitted = false
+        } else {
+            Domains.nonnegativeInteger(width)
+            if(width != 1) { admitted = false }
+        }
+        index = index + 1
+    }
+    admitted
+}
+
+select: (state, screen, modern) => {
+    glyphs: null
+    if(state.modern) {
+        if(admits(screen, modern)) { glyphs = modern }
+    }
+    glyphs
+}
+
+/// The selected box family: { topLeft; topRight; bottomLeft; bottomRight;
+/// horizontal; vertical }.
+box: (state, screen) => {
+    if(state.box === null) {
+        glyphs: select(state, screen, MODERN_BOX)
+        if(glyphs === null) { glyphs = PLAIN_BOX }
+        family: {
+            topLeft: glyphs[0]
+            topRight: glyphs[1]
+            bottomLeft: glyphs[2]
+            bottomRight: glyphs[3]
+            horizontal: glyphs[4]
+            vertical: glyphs[5]
+        }
+        state.box = family.freeze()
+    }
+    state.box
+}
+
+/// The selected progress family: { filled; empty }.
+progress: (state, screen) => {
+    if(state.progress === null) {
+        glyphs: select(state, screen, MODERN_PROGRESS)
+        if(glyphs === null) { glyphs = PLAIN_PROGRESS }
+        family: { filled: glyphs[0]; empty: glyphs[1] }
+        state.progress = family.freeze()
+    }
+    state.progress
+}

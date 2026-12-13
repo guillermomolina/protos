@@ -29,6 +29,8 @@ TextBox: UI.TextBox
 CheckBox: UI.CheckBox
 Column: UI.Column
 Dialog: UI.Dialog
+Panel: UI.Panel
+ProgressBar: UI.ProgressBar
 Terminal: import("std:ui/terminal")
 S: import("./Support.protos")
 
@@ -74,6 +76,19 @@ configure: (settings, events) => {
     outcome: { accepted: accepted; host: host; secure: secure; fake: fake }
     outcome
 }
+
+// The first recorded put of exactly `text`.
+putOf: (fake, text) => {
+    found: null
+    for(record in fake.puts) {
+        if((found === null) && (record.text == text)) { found = record }
+    }
+    Assertions.require(found !== null)
+    found
+}
+
+decorated: () => Dialog("Deco", Column(Array(Panel("P", Label("x")), ProgressBar(1, 2)), spacing: "none"),
+    acceptLabel: "Y", cancelLabel: "N")
 
 tests: [
     Test("successful acceptance validates exactly once", () => {
@@ -278,6 +293,124 @@ tests: [
         fake: S.screen(2, 4, Array(enter, S.text(" "), escape))
         Assertions.require(Terminal.showOn(fake, dialog) === false)
         Assertions.require(calls.value == 0)
+  }),
+    Test("default appearance equals explicit modern", () => {
+        implicit: S.screen(8, 40, Array(escape), probe: S.admitAll)
+        explicit: S.screen(8, 40, Array(escape), probe: S.admitAll)
+        Assertions.require(Terminal.showOn(implicit, decorated()) === false)
+        Assertions.require(Terminal.showOn(explicit, decorated(), appearance: "modern") === false)
+        for(index in Range(0, 8)) {
+            Assertions.require(S.frame(implicit)[index] == S.frame(explicit)[index])
+        }
+        Assertions.require("".concat(...implicit.probes) == "┌┐└┘─│█░")
+        Assertions.require(S.showsAt(implicit, 1, "┌ P "))
+        Assertions.require(S.showsAt(implicit, 4, "[█"))
+        Assertions.require(S.showsAt(implicit, 6, " > Y < "))
+        Assertions.require(S.showsAt(implicit, 6, " [ N ] "))
+    }),
+    Test("modern selects ASCII decoration when the Screen refuses a glyph", () => {
+        fake: S.screen(8, 40, Array(escape))
+        Assertions.require(Terminal.showOn(fake, decorated()) === false)
+        Assertions.require("".concat(...fake.probes) == "┌█")
+        Assertions.require(S.showsAt(fake, 1, "+ P -"))
+        Assertions.require(S.showsAt(fake, 4, "[=="))
+    }),
+    Test("plain runs on a legacy structural Screen with the historical strings", () => {
+        fake: S.screen(8, 40, Array(tab, tab, escape))
+        legacy: S.legacy(fake)
+        Assertions.require(Terminal.showOn(legacy, decorated(), appearance: "plain") === false)
+        Assertions.require(fake.probes.size() == 0)
+        Assertions.require(fake.closes == 0)
+        Assertions.require(S.showsAt(fake, 1, "+ P -"))
+        Assertions.require(S.showsAt(fake, 3, "+--"))
+        Assertions.require(S.has(fake.frames[0][6], ">[ Y ]<"))
+        Assertions.require(S.has(fake.frames[0][6], " [ N ] "))
+        Assertions.require(S.has(fake.frames[1][6], ">[ N ]<"))
+        for(record in fake.puts) {
+            Assertions.require(record.foreground == "default")
+            Assertions.require(record.reverse === false)
+        }
+        // The modern default needs the expanded Screen protocol.
+        Assertions.signals(Error, () => Terminal.showOn(S.legacy(S.screen(8, 40, Array(escape))), decorated()))
+    }),
+    Test("modern modal title and focused footer styles", () => {
+        fake: S.screen(8, 40, Array(tab, escape))
+        Assertions.require(Terminal.showOn(fake, Dialog("Styled", CheckBox("C", checked: true), acceptLabel: "Y", cancelLabel: "N")) === false)
+        Assertions.require(putOf(fake, "Styled").foreground == "cyan")
+        Assertions.require(putOf(fake, ">[x] C").reverse === true)
+        Assertions.require(putOf(fake, " [x] C").foreground == "green")
+        focused: putOf(fake, " > Y < ")
+        Assertions.require(focused.reverse === true)
+        Assertions.require(focused.foreground == "default")
+        Assertions.require(putOf(fake, " [ N ] ").reverse === false)
+    }),
+    Test("the complete modern status is admitted before the image changes", () => {
+        // The unsupported scalar lies beyond the visible right edge, and no
+        // known width answer exists for the complete String.
+        message: "Rejected status that is much wider than the dialog 界"
+        calls: counter()
+        clears: counter()
+        puts: counter()
+        presents: counter()
+        fake: S.screen(8, 40, Array(enter))
+        dialog: Dialog("T", Label("x"), validate: () => {
+            calls.value = calls.value + 1
+            clears.value = fake.clears
+            puts.value = fake.puts.size()
+            presents.value = fake.presents
+            message
+        })
+        Assertions.signals(S.ScriptFailure, () => Terminal.showOn(fake, dialog))
+        Assertions.require(calls.value == 1)
+        Assertions.require(fake.measured.size() > 0)
+        Assertions.require(fake.measured[fake.measured.size() - 1] == message)
+        Assertions.require(fake.clears == clears.value)
+        Assertions.require(fake.puts.size() == puts.value)
+        Assertions.require(fake.presents == presents.value)
+        Assertions.require(fake.closes == 0)
+        null
+    }),
+    Test("appearance is validated before structural queries", () => {
+        queried: counter()
+        bogus: { role: () => { queried.value = queried.value + 1; "label" } }
+        fake: S.screen(8, 40, Array())
+        for(value in Array("Plain", "", null, 1, true)) {
+            Assertions.signals(Error, () => Terminal.showOn(fake, Dialog("T", Label("x")), appearance: value))
+            Assertions.signals(Error, () => Terminal.showOn(fake, bogus, appearance: value))
+            // Ordinary argument Errors, signaled before any acquisition.
+            Assertions.require(Assertions.signals(Error, () => Terminal.showModal(bogus, appearance: value)).parent() === Error)
+            Assertions.require(Assertions.signals(Error, () => Terminal.confirm("Sure?", appearance: value)).parent() === Error)
+            Assertions.require(Assertions.signals(Error, () => Terminal.message("Done", appearance: value)).parent() === Error)
+        }
+        Assertions.require(queried.value == 0)
+        Assertions.require(fake.polls + fake.clears + fake.presents + fake.measured.size() == 0)
+        Assertions.require(Terminal.showOn(S.screen(8, 40, Array(escape)), simple(), appearance: "plain") === false)
+    }),
+    Test("modern insufficient size, resize and single validation per attempt", () => {
+        label: Label("x")
+        calls: counter()
+        dialog: Dialog("V", label, validate: () => {
+            calls.value = calls.value + 1
+            if(calls.value == 1) { label.setText("a label that is far too wide for thirty columns") }
+            null
+        })
+        fake: S.screen(12, 30, Array(enter, enter, S.resize(12, 60), enter), probe: S.admitAll)
+        Assertions.require(Terminal.showOn(fake, dialog) === true)
+        Assertions.require(calls.value == 2)
+        Assertions.require(S.has(fake.frames[1][0], "! Terminal too small"))
+        Assertions.require(fake.closes == 0)
+    }),
+    Test("modern Errors propagate with identity and borrowed Screens stay open", () => {
+        thrown: Boom {}
+        fake: S.screen(8, 40, Array(enter))
+        failing: Dialog("F", Label("x"), validate: () => thrown.signal())
+        Assertions.require(Assertions.signals(Boom, () => Terminal.showOn(fake, failing)) === thrown)
+        Assertions.require(fake.closes == 0)
+        probing: S.screen(8, 40, Array(escape), probe: (glyph) => thrown.signal())
+        Assertions.require(Assertions.signals(Boom, () => Terminal.showOn(probing, decorated())) === thrown)
+        Assertions.require(probing.presents == 0)
+        Assertions.require(probing.closes == 0)
+        Assertions.require(Terminal.showOn(S.screen(8, 40, Array(escape)), simple()) === false)
     })
 ]
 tests.freeze()

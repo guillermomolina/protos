@@ -15,6 +15,7 @@
 
 //! Borrowed regional widget conformance.
 
+Arrays: import("std:collections/array")
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 UI: import("std:ui")
@@ -64,13 +65,73 @@ escapeFromCallback: () => {
     "normal"
 }
 
+// Counts every Screen operation of a structural Screen without drawing.
+recording: (probe: null) => {
+    answer: probe
+    if(answer === null) { answer = S.refuseAll }
+    calls: { size: 0; strict: 0; probes: Array(); puts: 0; clears: 0; presents: 0; polls: 0; closes: 0 }
+    screen: {
+        size: () => {
+            calls.size = calls.size + 1
+            geometry: { rows: 12; columns: 60 }
+            geometry.freeze()
+        }
+        textWidth: (value, allowUnsupported: null) => {
+            result: null
+            if(allowUnsupported === null) {
+                calls.strict = calls.strict + 1
+                result = value.size()
+            } else {
+                calls.probes = Arrays.append(calls.probes, value)
+                result = answer(value)
+            }
+            result
+        }
+        put: (row, column, value, foreground: "default", background: "default", reverse: false) => {
+            calls.puts = calls.puts + 1
+            null
+        }
+        clear: () => { calls.clears = calls.clears + 1; null }
+        present: (forceRedraw: false) => { calls.presents = calls.presents + 1; null }
+        nextEvent: (timeout) => { calls.polls = calls.polls + 1; null }
+        close: () => { calls.closes = calls.closes + 1; null }
+    }
+    { screen: screen; calls: calls }
+}
+
+// A probe answering `value` for every glyph.
+answering: (value) => (glyph) => value
+
+slots: (dimensions) => {
+    Assertions.require(dimensions.slotNames().size() == 4)
+    for(name in Array("minimumWidth", "minimumHeight", "naturalWidth", "naturalHeight")) {
+        Assertions.require(Integer.recognizes(dimensions.slotValue(name)))
+        Assertions.require(dimensions.slotValue(name) >= 0)
+    }
+    Assertions.require(dimensions.parent() === Object)
+    rejects(() => { dimensions.minimumWidth = 1 })
+    rejects(() => { dimensions.extra: 1 })
+    dimensions
+}
+
+repeat: (text, count) => {
+    result: ""
+    for(index in Range(0, count)) { result = result + text }
+    result
+}
+
+// `text` followed by blank cells up to the 30-column scripted Screen width.
+padded: (text, width) => text + repeat(" ", 30 - width)
+
+decorated: () => Column(Array(Panel("P", Label("x")), ProgressBar(1, 2)), spacing: "none")
+
 tests: [
     Test("construction preflights without Screen operations", () => {
         screen: {}
         presentation: Terminal.presentationOn(screen, Label("x"))
         Assertions.require(presentation.handle(null) === false)
-        Assertions.require(presentation.slotNames().size() == 4)
-        for(name in Array("draw", "handle", "setEnabled", "setStyle")) {
+        Assertions.require(presentation.slotNames().size() == 5)
+        for(name in Array("draw", "measure", "handle", "setEnabled", "setStyle")) {
             Assertions.require(presentation.hasSlot(name))
         }
         rejects(() => Terminal.presentationOn(screen, Panel("P", null)))
@@ -197,7 +258,7 @@ tests: [
         presentation: Terminal.presentationOn(screen, button)
         presentation.setEnabled(button, false)
         Assertions.require(presentation.draw(0, 0, 1, 20))
-        Assertions.require(S.has(line(screen, 0), "![ Run ]!"))
+        Assertions.require(S.has(line(screen, 0), " ( Run ) "))
         Assertions.require(presentation.handle(enter) === false)
         Assertions.require(presentation.handle(tab) === false)
         presentation.setEnabled(button, true)
@@ -216,7 +277,7 @@ tests: [
         }
         Assertions.require(screen.puts.size() == 0)
         Assertions.require(presentation.draw(0, 0, 1, 30))
-        Assertions.require(S.has(line(screen, 0), ">[ Run ]<"))
+        Assertions.require(S.has(line(screen, 0), " > Run < "))
     }),
     Test("presentations sharing Screen and widget retain independent state", () => {
         screen: fake()
@@ -232,8 +293,9 @@ tests: [
         Assertions.require(first.handle(enter) === false)
         Assertions.require(second.handle(enter))
         Assertions.require(calls.count == 1)
-        Assertions.require(lastPut(screen, "![ Run ]!").foreground == "red")
-        Assertions.require(lastPut(screen, ">[ Run ]<").foreground == "default")
+        Assertions.require(lastPut(screen, " ( Run ) ").foreground == "red")
+        Assertions.require(lastPut(screen, " > Run < ").foreground == "default")
+        Assertions.require(lastPut(screen, " > Run < ").reverse === true)
         untouched(screen)
     }),
     Test("Panel style affects border and title without inheritance", () => {
@@ -440,6 +502,328 @@ tests: [
         other: Terminal.presentationOn(screen, Label("after cancellation"))
         Assertions.require(other.draw(1, 0, 1, 20))
         untouched(screen)
+  }),
+    Test("default appearance equals explicit modern and plain is explicit", () => {
+        drawn: (appearance) => {
+            screen: S.screen(6, 30, Array(), probe: S.admitAll)
+            presentation: null
+            if(appearance === null) {
+                presentation = Terminal.presentationOn(screen, decorated())
+            } else {
+                presentation = Terminal.presentationOn(screen, decorated(), appearance: appearance)
+            }
+            Assertions.require(presentation.draw(0, 0, 4, 30))
+            screen
+        }
+        implicit: drawn(null)
+        modern: drawn("modern")
+        plain: drawn("plain")
+        index: 0
+        while(index < 4) {
+            Assertions.require(line(implicit, index) == line(modern, index))
+            index = index + 1
+        }
+        Assertions.require(line(modern, 0) == "┌ P " + repeat("─", 25) + "┐")
+        Assertions.require(line(modern, 3) == "[" + repeat("█", 11) + repeat("░", 12) + "]  50%")
+        Assertions.require(line(plain, 0) == "+ P " + repeat("-", 25) + "+")
+        Assertions.require(line(plain, 3) == "[" + repeat("=", 11) + repeat("-", 12) + "]  50%")
+        Assertions.require(plain.probes.size() == 0)
+        Assertions.require("".concat(...modern.probes) == "┌┐└┘─│█░")
+    }),
+    Test("invalid appearance arguments are rejected inside the guard", () => {
+        screen: {}
+        for(value in Array("Modern", "PLAIN", " plain", "plain ", "", null, true, 0, Array("plain"), {})) {
+            rejects(() => Terminal.presentationOn(screen, Label("x"), appearance: value))
+            rejects(() => Terminal.showOn(screen, Dialog("D", Label("x")), appearance: value))
+        }
+        Assertions.require(Terminal.presentationOn(screen, Label("x"), appearance: "plain").handle(null) === false)
+    }),
+    Test("construction calls no Screen operation and plain never probes", () => {
+        for(appearance in Array("modern", "plain")) {
+            fixture: recording()
+            presentation: Terminal.presentationOn(fixture.screen, decorated(), appearance: appearance)
+            Assertions.require(fixture.calls.size == 0)
+            Assertions.require(fixture.calls.strict == 0)
+            Assertions.require(fixture.calls.probes.size() == 0)
+            presentation.measure()
+            if(appearance == "plain") { Assertions.require(fixture.calls.probes.size() == 0) }
+        }
+        true
+    }),
+    Test("modern probes each family in exact order and selects Unicode on unit widths", () => {
+        fixture: recording(probe: S.admitAll)
+        presentation: Terminal.presentationOn(fixture.screen, decorated())
+        presentation.measure()
+        Assertions.require("".concat(...fixture.calls.probes) == "┌┐└┘─│█░")
+        presentation.measure()
+        Assertions.require(presentation.draw(0, 0, 4, 30))
+        // Completed selections are cached independently; text is not.
+        Assertions.require(fixture.calls.probes.size() == 8)
+        strict: fixture.calls.strict
+        presentation.measure()
+        Assertions.require(fixture.calls.strict > strict)
+    }),
+    Test("null and every non-unit nonnegative width select ASCII immediately", () => {
+        for(value in Array(null, 0, 2, 3, 340282366920938463463374607431768211456)) {
+            screen: S.screen(6, 30, Array(), probe: answering(value))
+            presentation: Terminal.presentationOn(screen, decorated())
+            Assertions.require(presentation.draw(0, 0, 4, 30))
+            Assertions.require("".concat(...screen.probes) == "┌█")
+            Assertions.require(line(screen, 0) == "+ P " + repeat("-", 25) + "+")
+            Assertions.require(S.has(line(screen, 3), "[===========-"))
+        }
+        refusing: (glyph) => {
+            width: 1
+            if(glyph == "┘") { width = null }
+            width
+        }
+        partial: S.screen(6, 30, Array(), probe: refusing)
+        Assertions.require(Terminal.presentationOn(partial, decorated()).draw(0, 0, 4, 30))
+        Assertions.require("".concat(...partial.probes) == "┌┐└┘█░")
+        Assertions.require(line(partial, 0) == "+ P " + repeat("-", 25) + "+")
+    }),
+    Test("invalid width results signal Error and commit no family", () => {
+        for(value in Array(true, false, 1.0, -1, "1", {}, Array(1))) {
+            fixture: recording(probe: answering(value))
+            presentation: Terminal.presentationOn(fixture.screen, decorated())
+            rejects(() => presentation.measure())
+            rejects(() => presentation.measure())
+            Assertions.require("".concat(...fixture.calls.probes) == "┌┌")
+            Assertions.require(fixture.calls.puts == 0)
+        }
+        true
+    }),
+    Test("probe failures propagate with identity and commit no partial selection", () => {
+        failure: Boom {}
+        state: { fail: true; count: 0 }
+        probe: (glyph) => {
+            state.count = state.count + 1
+            if(state.fail && (glyph == "└")) { failure.signal() }
+            1
+        }
+        fixture: recording(probe: probe)
+        presentation: Terminal.presentationOn(fixture.screen, decorated())
+        Assertions.require(Assertions.signals(Boom, () => presentation.draw(0, 0, 4, 30)) === failure)
+        Assertions.require(fixture.calls.puts == 0)
+        state.fail = false
+        Assertions.require(presentation.draw(0, 0, 4, 30))
+        Assertions.require("".concat(...fixture.calls.probes) == "┌┐└┌┐└┘─│█░")
+    }),
+    Test("unused families are never probed", () => {
+        boxes: S.screen(6, 30, Array(), probe: S.admitAll)
+        Assertions.require(Terminal.presentationOn(boxes, Panel("P", Label("x"))).draw(0, 0, 3, 30))
+        Assertions.require("".concat(...boxes.probes) == "┌┐└┘─│")
+        bars: S.screen(6, 30, Array(), probe: S.admitAll)
+        Assertions.require(Terminal.presentationOn(bars, ProgressBar(0, 1)).draw(0, 0, 1, 30))
+        Assertions.require("".concat(...bars.probes) == "█░")
+        none: S.screen(6, 30, Array(), probe: S.admitAll)
+        Assertions.require(Terminal.presentationOn(none, Row(Array(Label("a"), Button("B", () => null)))).draw(0, 0, 1, 30))
+        Assertions.require(none.probes.size() == 0)
+    }),
+    Test("independent presentations over shared widgets select independently", () => {
+        bar: ProgressBar(1, 2)
+        screen: S.screen(6, 30, Array(), probe: S.admitAll)
+        first: Terminal.presentationOn(screen, bar)
+        second: Terminal.presentationOn(screen, bar)
+        Assertions.require(first.draw(0, 0, 1, 15))
+        Assertions.require(second.draw(1, 0, 1, 15))
+        Assertions.require("".concat(...screen.probes) == "█░█░")
+        Assertions.require(line(screen, 0) == line(screen, 1))
+        plain: Terminal.presentationOn(screen, bar, appearance: "plain")
+        Assertions.require(plain.draw(2, 0, 1, 15))
+        Assertions.require(S.has(line(screen, 2), "[====----]  50%"))
+        Assertions.require(screen.probes.size() == 4)
+    }),
+    Test("generated border and progress cells are exact", () => {
+        screen: S.screen(6, 30, Array(), probe: S.admitAll)
+        presentation: Terminal.presentationOn(screen, decorated())
+        Assertions.require(presentation.draw(0, 0, 4, 12))
+        Assertions.require(line(screen, 0) == padded("┌ P " + repeat("─", 7) + "┐", 12))
+        Assertions.require(line(screen, 1) == padded("│x" + repeat(" ", 9) + "│", 12))
+        Assertions.require(line(screen, 2) == padded("└" + repeat("─", 10) + "┘", 12))
+        Assertions.require(line(screen, 3) == padded("[██░░░]  50%", 12))
+    }),
+    Test("complete application text is refused without writes", () => {
+        screen: S.screen(6, 30, Array(), probe: S.admitAll)
+        label: Label("ok")
+        presentation: Terminal.presentationOn(screen, Panel("P", label))
+        Assertions.require(presentation.draw(0, 0, 3, 30))
+        count: screen.puts.size()
+        label.setText("ok 界")
+        Assertions.signals(S.ScriptFailure, () => presentation.measure())
+        Assertions.signals(S.ScriptFailure, () => presentation.draw(0, 0, 3, 30))
+        Assertions.require(screen.puts.size() == count)
+        untouched(screen)
+    }),
+    Test("measure answers a fresh frozen object of exactly four exact slots", () => {
+        presentation: Terminal.presentationOn(fake(), Column(Array(Label("abc"), Button("Go", () => null))))
+        first: slots(presentation.measure())
+        second: slots(presentation.measure())
+        Assertions.require(first !== second)
+        Assertions.require(first.minimumWidth == 8)
+        Assertions.require(first.minimumHeight == 3)
+        Assertions.require(first.naturalWidth == 8)
+        Assertions.require(first.naturalHeight == 3)
+        for(empty in Array(Row(Array()), Column(Array()))) {
+            dimensions: slots(Terminal.presentationOn(fake(), empty).measure())
+            Assertions.require(dimensions.minimumWidth + dimensions.naturalHeight == 0)
+        }
+        true
+    }),
+    Test("measure follows mutable content without Screen side effects", () => {
+        fixture: recording()
+        calls: { count: 0 }
+        label: Label("ab")
+        button: Button("Go", () => { calls.count = calls.count + 1 })
+        presentation: Terminal.presentationOn(fixture.screen, Row(Array(label, button), spacing: "none"))
+        Assertions.require(presentation.measure().minimumWidth == 10)
+        label.setText("abcd")
+        Assertions.require(presentation.measure().minimumWidth == 12)
+        Assertions.require(fixture.calls.size == 0)
+        Assertions.require(fixture.calls.puts == 0)
+        Assertions.require(fixture.calls.clears + fixture.calls.presents + fixture.calls.polls + fixture.calls.closes == 0)
+        // No event eligibility is established before a draw.
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("measure neither establishes nor invalidates drawn geometry", () => {
+        screen: fake()
+        calls: { count: 0 }
+        label: Label("ab")
+        button: Button("Go", () => { calls.count = calls.count + 1 })
+        presentation: Terminal.presentationOn(screen, Column(Array(label, button), spacing: "none"))
+        Assertions.require(presentation.draw(0, 0, 2, 20))
+        count: screen.puts.size()
+        presentation.measure()
+        Assertions.require(screen.puts.size() == count)
+        Assertions.require(presentation.handle(enter))
+        // After an unsuccessful draw, measure does not restore eligibility.
+        Assertions.require(presentation.draw(0, 0, 1, 20) === false)
+        presentation.measure()
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(presentation.draw(0, 0, 2, 20))
+        // A failed measure keeps the previous successful geometry.
+        label.setText("界")
+        Assertions.signals(S.ScriptFailure, () => presentation.measure())
+        label.setText("ab")
+        Assertions.require(presentation.handle(enter))
+        // Resize still invalidates; handle revalidates independently.
+        Assertions.require(presentation.handle(S.resize(12, 60)) === false)
+        presentation.measure()
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(presentation.draw(0, 0, 2, 20))
+        label.setText("a label far wider than twenty")
+        Assertions.require(presentation.measure().minimumWidth > 20)
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(calls.count == 2)
+        untouched(screen)
+    }),
+    Test("measure rejects structural change and shares the guard", () => {
+        current: { child: Label("first") }
+        custom: { role: () => "panel"; title: () => "P"; content: () => current.child }
+        presentation: Terminal.presentationOn(fake(), custom)
+        presentation.measure()
+        current.child = Label("second")
+        rejects(() => presentation.measure())
+        holder: { inner: null; observed: null }
+        button: Button("Nested", () => {
+            holder.observed = Error.handle(() => { holder.inner.measure(); "entered" }, (error) => "rejected")
+            null
+        })
+        outer: Terminal.presentationOn(fake(), button)
+        holder.inner = outer
+        Assertions.require(outer.draw(0, 0, 1, 20))
+        Assertions.require(outer.handle(enter))
+        Assertions.require(holder.observed == "rejected")
+        Assertions.require(outer.measure().minimumWidth == 12)
+    }),
+    Test("every modern initial style", () => {
+        screen: fake()
+        first: Button("First", () => null)
+        disabled: Button("Off", () => null)
+        checked: CheckBox("Done", checked: true)
+        field: TextBox("Name")
+        content: Column(Array(first, disabled, checked, field, Label("plain text"),
+            Panel("Box", Label("inside")), ProgressBar(1, 2)), spacing: "none")
+        presentation: Terminal.presentationOn(screen, content)
+        presentation.setEnabled(disabled, false)
+        Assertions.require(presentation.draw(0, 0, 10, 40))
+        Assertions.require(lastPut(screen, " > First < ").reverse === true)
+        Assertions.require(lastPut(screen, " ( Off ) ").foreground == "default")
+        Assertions.require(lastPut(screen, " ( Off ) ").reverse === false)
+        Assertions.require(lastPut(screen, " [x] Done").foreground == "green")
+        Assertions.require(lastPut(screen, " Name [").reverse === false)
+        Assertions.require(lastPut(screen, "plain text").foreground == "default")
+        Assertions.require(lastPut(screen, "Box").foreground == "cyan")
+        Assertions.require(lastPut(screen, "|").foreground == "cyan")
+        Assertions.require(lastPut(screen, "inside").foreground == "default")
+        Assertions.require(lastPut(screen, "inside").reverse === false)
+        bar: null
+        for(record in screen.puts) { if(S.has(record.text, "%")) { bar = record } }
+        Assertions.require(bar.foreground == "cyan")
+        // Focus precedes checked styling.
+        presentation.handle(tab)
+        Assertions.require(presentation.draw(0, 0, 10, 40))
+        Assertions.require(lastPut(screen, ">[x] Done").reverse === true)
+        Assertions.require(lastPut(screen, ">[x] Done").foreground == "default")
+        Assertions.require(lastPut(screen, " [ First ] ").reverse === false)
+    }),
+    Test("explicit complete style wins and neutral reset stays explicit", () => {
+        screen: fake()
+        check: CheckBox("Done", checked: true)
+        bar: ProgressBar(0, 1)
+        presentation: Terminal.presentationOn(screen, Column(Array(check, bar), spacing: "none"))
+        presentation.setStyle(check, background: "blue")
+        presentation.setStyle(bar)
+        Assertions.require(presentation.draw(0, 0, 2, 30))
+        record: lastPut(screen, ">[x] Done")
+        Assertions.require(record.foreground == "default")
+        Assertions.require(record.background == "blue")
+        Assertions.require(record.reverse === false)
+        progress: null
+        for(entry in screen.puts) { if(S.has(entry.text, "%")) { progress = entry } }
+        Assertions.require(progress.foreground == "default")
+        Assertions.require(progress.reverse === false)
+    }),
+    Test("plain regional presentation keeps neutral implicit styles", () => {
+        screen: fake()
+        check: CheckBox("Done", checked: true)
+        presentation: Terminal.presentationOn(screen, Panel("P", check), appearance: "plain")
+        Assertions.require(presentation.draw(0, 0, 3, 30))
+        for(record in screen.puts) {
+            Assertions.require(record.foreground == "default")
+            Assertions.require(record.reverse === false)
+        }
+        presentation.setStyle(check, foreground: "red")
+        Assertions.require(presentation.draw(0, 0, 3, 30))
+        Assertions.require(lastPut(screen, ">[x] Done").foreground == "red")
+    }),
+    Test("states stay distinguishable without color or reverse video", () => {
+        screen: fake()
+        on: Button("On", () => null)
+        off: Button("Off", () => null)
+        other: Button("Other", () => null)
+        presentation: Terminal.presentationOn(screen, Column(Array(on, off, other), spacing: "none"))
+        presentation.setEnabled(off, false)
+        for(widget in Array(on, off, other)) { presentation.setStyle(widget) }
+        Assertions.require(presentation.draw(0, 0, 3, 20))
+        Assertions.require(S.has(line(screen, 0), " > On < "))
+        Assertions.require(S.has(line(screen, 1), " ( Off ) "))
+        Assertions.require(S.has(line(screen, 2), " [ Other ] "))
+        for(record in screen.puts) { Assertions.require(record.reverse === false) }
+        true
+    }),
+    Test("unused cells are blanked without styling", () => {
+        screen: fake()
+        presentation: Terminal.presentationOn(screen, Panel("P", Label("x")))
+        Assertions.require(presentation.draw(0, 0, 3, 10))
+        for(record in screen.puts) {
+            if(record.text == "          ") {
+                Assertions.require(record.foreground == "default")
+                Assertions.require(record.reverse === false)
+            }
+        }
+        true
     })
 ]
 tests.freeze()

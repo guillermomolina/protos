@@ -37,8 +37,33 @@ screenError: (operation, kind) => {
     }
 }
 
+// Generated one-cell decoration glyphs admitted by the Screen double.
+decorations: Array("┌", "┐", "└", "┘", "─", "│", "█", "░")
+
+// The cells of `text`: printable ASCII or decoration glyphs, one cell each.
+cellsOf: (text) => {
+    cells: Array()
+    for(scalar in text) {
+        octets: Encoding.UTF8.encode(scalar)
+        ascii: (octets.size() == 1) && (octets[0] >= 32) && (octets[0] <= 126)
+        require(ascii || Arrays.contains(decorations, scalar))
+        cells = Array(...cells, scalar)
+    }
+    cells
+}
+
+// Representability answers: refuse every glyph (ASCII decoration), admit
+// every glyph as one cell (Unicode decoration), or answer a fixed width.
+refuseGlyphs: (glyph) => null
+unicodeGlyphs: (glyph) => 1
+glyphWidth: (width) => (glyph) => width
+
 // Scripted Screen double; every coordinate must be valid and every row fits.
-fakeScreen: (rows, columns) => {
+// Strict application-text measurement and representability probes are
+// recorded separately; `probe` answers the latter.
+fakeScreen: (rows, columns, probe: null) => {
+    answer: probe
+    if(answer === null) { answer = refuseGlyphs }
     state: {
         rows: rows
         columns: columns
@@ -55,6 +80,10 @@ fakeScreen: (rows, columns) => {
         // Called on every Screen operation; tests use it to observe custody.
         observer: null
         clears: 0
+        probes: Array()
+        strictWidths: 0
+        // The pending writes of each successfully published frame.
+        published: Array()
         presentFailure: null
         eventFailure: null
         closeFailure: null
@@ -63,9 +92,17 @@ fakeScreen: (rows, columns) => {
     screen = {
         state: state
         size: () => { { rows: state.rows; columns: state.columns }.freeze() }
-        textWidth: (text) => {
-            for(octet in Encoding.UTF8.encode(text)) { require((octet >= 32) && (octet <= 126)) }
-            text.size()
+        textWidth: (text, allowUnsupported: null) => {
+            result: null
+            if(allowUnsupported === null) {
+                state.strictWidths = state.strictWidths + 1
+                result = cellsOf(text).size()
+            } else {
+                require(allowUnsupported === true)
+                state.probes = Array(...state.probes, text)
+                result = answer(text)
+            }
+            result
         }
         clear: () => {
             state.clears = state.clears + 1
@@ -75,34 +112,31 @@ fakeScreen: (rows, columns) => {
         }
         put: (row, column, text, foreground: "default", background: "default", reverse: false) => {
             require((row >= 0) && (row < state.rows) && (column >= 0) && (column < state.columns))
-            written: Encoding.UTF8.encode(text)
+            written: cellsOf(text)
             require(column + written.size() <= state.columns)
             colors: Array("default", "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
             require(Arrays.contains(colors, foreground))
             require(Arrays.contains(colors, background))
             require((reverse === true) || (reverse === false))
-            for(octet in written) {
-                require((octet >= 32) && (octet <= 126))
-            }
             while(state.rowsWritten.size() <= row) {
                 state.rowsWritten = Array(...state.rowsWritten, "")
             }
             // Compose the actual pending row, preserving gaps and untouched suffixes.
-            previous: Encoding.UTF8.encode(state.rowsWritten[row])
+            previous: cellsOf(state.rowsWritten[row])
             extent: column + written.size()
             if(previous.size() > extent) { extent = previous.size() }
-            composed: Encoding.UTF8.encode("")
+            composed: ""
             index: 0
             while(index < extent) {
-                octet: 32
-                if(index < previous.size()) { octet = previous[index] }
+                cell: " "
+                if(index < previous.size()) { cell = previous[index] }
                 if((index >= column) && (index < column + written.size())) {
-                    octet = written[index - column]
+                    cell = written[index - column]
                 }
-                composed.add(octet)
+                composed = composed + cell
                 index = index + 1
             }
-            state.rowsWritten[row] = Encoding.UTF8.decode(composed)
+            state.rowsWritten[row] = composed
             state.puts = Array(...state.puts, Array(row, column, text, foreground, background, reverse))
             screen
         }
@@ -111,6 +145,7 @@ fakeScreen: (rows, columns) => {
             if(!forceRedraw) { state.unforced = state.unforced + 1 }
             if(state.presentFailure !== null) { state.presentFailure.signal() }
             state.presents = state.presents + 1
+            state.published = Array(...state.published, state.puts)
             screen
         }
         nextEvent: (timeoutMs) => {
@@ -262,8 +297,8 @@ requireDisjointWrites: (fake) => {
         for(right in fake.state.puts) {
             // Regional default-space erasure intentionally precedes content.
             if((left !== right) && (left[0] == right[0]) && !blankWrite(left[2]) && !blankWrite(right[2])) {
-                require((left[1] + Encoding.UTF8.encode(left[2]).size() <= right[1]) ||
-                    (right[1] + Encoding.UTF8.encode(right[2]).size() <= left[1]))
+                require((left[1] + cellsOf(left[2]).size() <= right[1]) ||
+                    (right[1] + cellsOf(right[2]).size() <= left[1]))
             }
         }
     }
@@ -330,11 +365,69 @@ blankWrite: (text) => {
 // The pending image retains explicit regional background spaces. Assertions
 // about visible headings ignore those trailing default-space cells only.
 rowText: (fake, row) => {
-    bytes: Encoding.UTF8.encode(fake.state.rowsWritten[row])
-    end: bytes.size()
-    while((end > 0) && (bytes[end - 1] == 32)) { end = end - 1 }
-    result: Encoding.UTF8.encode("")
-    index: 0
-    while(index < end) { result.add(bytes[index]); index = index + 1 }
-    Encoding.UTF8.decode(result)
+    result: ""
+    if(row < fake.state.rowsWritten.size()) {
+        cells: cellsOf(fake.state.rowsWritten[row])
+        end: cells.size()
+        while((end > 0) && (cells[end - 1] == " ")) { end = end - 1 }
+        index: 0
+        while(index < end) { result = result + cells[index]; index = index + 1 }
+    }
+    result
+}
+
+// Whether any pending row contains `part`.
+showsText: (fake, part) => {
+    found: false
+    row: 0
+    while(row < fake.state.rowsWritten.size()) {
+        line: rowText(fake, row)
+        start: 0
+        while(!found && (start + part.size() <= line.size())) {
+            index: 0
+            matching: true
+            while(matching && (index < part.size())) {
+                matching = line[start + index] == part[index]
+                index = index + 1
+            }
+            found = matching
+            start = start + 1
+        }
+        row = row + 1
+    }
+    found
+}
+
+// The first pending row containing `part`, or null.
+rowOf: (fake, part) => {
+    found: null
+    row: 0
+    while((found === null) && (row < fake.state.rowsWritten.size())) {
+        line: fake.state.rowsWritten[row]
+        start: 0
+        while((found === null) && (start + part.size() <= line.size())) {
+            index: 0
+            matching: true
+            while(matching && (index < part.size())) {
+                matching = line[start + index] == part[index]
+                index = index + 1
+            }
+            if(matching) { found = row }
+            start = start + 1
+        }
+        row = row + 1
+    }
+    found
+}
+
+// A controlled presentation of `selected` Cases, `admitted` admitted, on a
+// rows x columns Screen double, rendered once.
+controlledAt: (rows, columns, probe: null, selected: 8, admitted: 4) => {
+    presentation: InteractiveScreen.over(fakeScreen(rows, columns, probe: probe))
+    model: createModel(selected)
+    model.control = Admission.create(selected, fakeTiming(0), (body) => { body(); true }, InteractiveScreen.cancelledState)
+    model.control.admitted = admitted
+    presentation.model = model
+    InteractiveScreen.renderLive(presentation)
+    presentation
 }

@@ -233,12 +233,16 @@ prepareDashboard: (presentation) => {
         failures: Button("Failures", () => inspectLive(presentation))
         yes: Button("Yes", () => confirmStop(presentation))
         no: Button("No", () => rejectStop(presentation))
-        wide: Terminal.presentationOn(screen, Panel("Invocation", Column(Array(
+        wide: Terminal.presentationOn(screen, Column(Array(
             title, status, Row(Array(selected, admitted, completed, pending)),
-            Row(Array(passed, failed, infra)), progress), spacing: "none")))
+            Row(Array(passed, failed, infra)), progress), spacing: "none"))
         small: Terminal.presentationOn(screen, Column(Array(title, status, compact, progress), spacing: "none"))
         least: Terminal.presentationOn(screen, minimal)
+        // Two arrangements of the same four Buttons, each with its own
+        // presentation-local focus and geometry.
         controls: Terminal.presentationOn(screen, Row(Array(pause, resume, stop, failures)))
+        stacked: Terminal.presentationOn(screen, Column(Array(Row(Array(pause, resume)),
+            Row(Array(stop, failures))), spacing: "none"))
         confirmation: Terminal.presentationOn(screen, Panel("Confirm Stop", Column(Array(
             Label("Stop admission? Admitted Cases will drain."), Row(Array(yes, no))), spacing: "none")))
         running: Terminal.presentationOn(screen, Panel("Running", Label("")))
@@ -256,7 +260,6 @@ prepareDashboard: (presentation) => {
         detailTitle: Row(Array(detailStatus, detailName), spacing: "none")
         detailHeader: Terminal.presentationOn(screen, Column(Array(detailTitle, detailPath), spacing: "none"))
         diagnosedHeader: Terminal.presentationOn(screen, Column(Array(detailTitle, detailPath, detailDiagnostic), spacing: "none"))
-        controls.setStyle(stop, foreground: "yellow")
         wide.setStyle(passed, foreground: "green")
         wide.setStyle(failed, foreground: "red")
         wide.setStyle(infra, foreground: "yellow")
@@ -264,7 +267,7 @@ prepareDashboard: (presentation) => {
             status: status; selected: selected; admitted: admitted; completed: completed; passed: passed
             failed: failed; infra: infra; pending: pending; compact: compact; minimal: minimal
             progress: progress; pause: pause; resume: resume; stop: stop; failures: failures
-            wide: wide; small: small; least: least; controls: controls
+            wide: wide; small: small; least: least; controls: controls; stacked: stacked
             confirmation: confirmation; running: running; recent: recent
             listTitle: listTitle; inspectionHeader: inspectionHeader
             detailStatus: detailStatus; detailName: detailName; detailPath: detailPath
@@ -359,8 +362,130 @@ sampleElapsed: (presentation) => {
     changed
 }
 
+// Answers { region; height; confirmation } when the measured minimum of
+// `region` fits the width and leaves the one-row minimal header; else null.
+reservation: (region, size, confirmation) => {
+    measured: region.measure()
+    result: null
+    if((measured.minimumWidth <= size.columns) && (measured.minimumHeight + 1 <= size.rows)) {
+        result = { region: region; height: measured.minimumHeight; confirmation: confirmation }
+    }
+    result
+}
+
+// Draws the largest header whose measured minimum fits above `below`
+// reserved rows: wide, compact, then the always nonempty minimal status.
+// Answers the first row after it.
+drawHeader: (widgets, size, below) => {
+    row: 0
+    for(candidate in Array(widgets.wide, widgets.small)) {
+        if(row == 0) {
+            measured: candidate.measure()
+            if((measured.minimumWidth <= size.columns) &&
+                    (measured.minimumHeight + below <= size.rows)) {
+                if(candidate.draw(0, 0, measured.minimumHeight, size.columns)) {
+                    row = measured.minimumHeight
+                }
+            }
+        }
+    }
+    // The minimal status starts with the trusted state; one row is reported
+    // as occupied only when its draw actually succeeded.
+    if(row == 0) {
+        if(widgets.least.draw(0, 0, 1, size.columns)) { row = 1 }
+    }
+    row
+}
+
+// Fills one drawn list Panel of `height` rows at `row` from `listing`
+// (limit, width) => { shown; omitted }. Every line is bounded to the interior
+// width, so the right border is never overwritten. A summary row is reserved
+// only when references are omitted and its complete text fits the interior;
+// its count is that of the references actually left hidden, known from
+// `total` without reading them. Otherwise that row shows a reference.
+drawList: (screen, size, row, height, total, listing, noun, empty) => {
+    interior: height - 2
+    width: size.columns - 2
+    at: row + 1
+    if(total == 0) {
+        putEscaped(screen, size, at, CapturedOutput.escapedText(empty, width), 1)
+    } else {
+        limit: interior
+        summary: null
+        if((total > interior) && (interior >= 2)) {
+            candidate: "... " + Progress.countText(total - (interior - 1)) + " more " + noun
+            // ASCII summary: its scalar count is its width.
+            if(candidate.size() <= width) {
+                limit = interior - 1
+                summary = candidate
+            }
+        }
+        view: listing(limit, width)
+        for(reference in view.shown) {
+            putEscaped(screen, size, at, reference, 1)
+            at = at + 1
+        }
+        if(summary !== null) {
+            putEscaped(screen, size, at, CapturedOutput.escapedText(summary, width), 1)
+        }
+    }
+    null
+}
+
+// Allocates the optional Running and Recent failures regions only from the
+// remaining rows, each with at least one interior row; either may be absent.
+drawOptional: (presentation, widgets, size, row) => {
+    screen: presentation.screen
+    model: presentation.model
+    remaining: size.rows - row
+    // Two border rows and one interior row are needed before any optional
+    // Panel is measured or drawn.
+    if(remaining < 3) { ^row }
+    runningMeasured: widgets.running.measure()
+    recentMeasured: widgets.recent.measure()
+    runningFits: (runningMeasured.minimumWidth <= size.columns) && (remaining >= runningMeasured.minimumHeight)
+    recentFits: (recentMeasured.minimumWidth <= size.columns) && (remaining >= recentMeasured.minimumHeight)
+    runningHeight: 0
+    recentHeight: 0
+    if(runningFits && recentFits &&
+            (remaining >= runningMeasured.minimumHeight + recentMeasured.minimumHeight)) {
+        runningHeight = remaining.div(2)
+        if(runningHeight < runningMeasured.minimumHeight) { runningHeight = runningMeasured.minimumHeight }
+        recentHeight = remaining - runningHeight
+        if(recentHeight < recentMeasured.minimumHeight) {
+            recentHeight = recentMeasured.minimumHeight
+            runningHeight = remaining - recentHeight
+        }
+    } else {
+        if(runningFits) {
+            runningHeight = remaining
+        } else {
+            if(recentFits) { recentHeight = remaining }
+        }
+    }
+    if(runningHeight > 0) {
+        if(widgets.running.draw(row, 0, runningHeight, size.columns)) {
+            drawList(screen, size, row, runningHeight, InteractiveProgress.runningCount(model),
+                (limit, width) => InteractiveProgress.running(model, limit, width),
+                "running", "No running Cases.")
+        }
+        row = row + runningHeight
+    }
+    if(recentHeight > 0) {
+        if(widgets.recent.draw(row, 0, recentHeight, size.columns)) {
+            drawList(screen, size, row, recentHeight, model.failureOrder.count,
+                (limit, width) => InteractiveProgress.recent(model, limit, width),
+                "failed", "No failures yet.")
+        }
+        row = row + recentHeight
+    }
+    row
+}
+
 /// One clear and one forced publication. No regional operation owns Screen.
-/// No-fit probes use the same layout engine and do not write pending cells.
+/// Candidates are chosen from measured minima, which write no pending cells;
+/// placement is established only by the actual draw result. Visible-control
+/// and confirmation eligibility are committed only after the forced present.
 renderLive: (presentation) => {
     screen: presentation.screen
     model: presentation.model
@@ -395,75 +520,65 @@ renderLive: (presentation) => {
     widgets.progress.setValue(model.completed)
     enabled: canAdmit(presentation)
     paused: (control !== null) && (control.gate == "paused") && !control.terminal
-    widgets.controls.setEnabled(widgets.pause, enabled && !paused)
-    widgets.controls.setEnabled(widgets.resume, paused)
-    widgets.controls.setEnabled(widgets.stop, enabled)
-    widgets.controls.setEnabled(widgets.failures, InteractiveProgress.failureCount(model) > 0)
+    for(arrangement in Array(widgets.controls, widgets.stacked)) {
+        arrangement.setEnabled(widgets.pause, enabled && !paused)
+        arrangement.setEnabled(widgets.resume, paused)
+        arrangement.setEnabled(widgets.stop, enabled)
+        arrangement.setEnabled(widgets.failures, InteractiveProgress.failureCount(model) > 0)
+    }
+    // Previously published geometry is invalid before the new frame.
     presentation.visibleControls = null
     presentation.controlsGeometry = null
     presentation.confirmationGeometry = null
-    screen.clear()
-    row: 0
-    if((size.rows >= 7) && widgets.wide.draw(0, 0, 7, size.columns)) {
-        row = 7
-    } else {
-        if((size.rows >= 4) && widgets.small.draw(0, 0, 4, size.columns)) {
-            row = 4
-        } else {
-            widgets.least.draw(0, 0, 1, size.columns)
-            row = 1
-        }
-    }
     if(presentation.confirming && !enabled) { rejectStop(presentation) }
-    confirmationDrawn: false
+    screen.clear()
+    // A complete pending confirmation, otherwise the highest-priority fitting
+    // controls arrangement, is reserved before the header is chosen.
+    reserved: null
     if(presentation.confirming) {
-        if((size.rows - row >= 4) && widgets.confirmation.draw(row, 0, 4, size.columns)) {
-            row = row + 4
-            confirmationDrawn = true
-            presentation.visibleControls = widgets.confirmation
-        } else {
-            rejectStop(presentation)
-        }
+        reserved = reservation(widgets.confirmation, size, true)
+        if(reserved === null) { rejectStop(presentation) }
     }
-    if(!presentation.confirming && (row < size.rows)) {
-        if(widgets.controls.draw(row, 0, 1, size.columns)) {
-            row = row + 1
-            presentation.visibleControls = widgets.controls
-        }
+    if(!presentation.confirming) {
+        reserved = reservation(widgets.controls, size, false)
+        if(reserved === null) { reserved = reservation(widgets.stacked, size, false) }
     }
-    remaining: size.rows - row
-    if((remaining >= 3) && (size.columns >= screen.textWidth("Recent failures") + 4)) {
-        runningHeight: remaining.div(2)
-        if(runningHeight < 3) { runningHeight = 3 }
-        if(widgets.running.draw(row, 0, runningHeight, size.columns)) {
-            running: InteractiveProgress.running(model, runningHeight - 3, size.columns - 2)
-            at: row + 1
-            for(reference in running.shown) {
-                putEscaped(screen, size, at, reference, 1)
-                at = at + 1
-            }
-            if(running.omitted > 0) {
-                // The omitted count replaces the last visible name, bounded
-                // by the same viewport rather than rendering hidden names.
-                putEscaped(screen, size, row + runningHeight - 2,
-                    CapturedOutput.escapedText("... " + Progress.countText(running.omitted) + " more running",
-                        size.columns - 2), 1)
-            }
-            row = row + runningHeight
+    below: 0
+    if(reserved !== null) { below = reserved.height }
+    row: drawHeader(widgets, size, below)
+    candidate: null
+    confirmationDrawn: false
+    if(reserved !== null) {
+        drawn: false
+        if(row + reserved.height <= size.rows) {
+            drawn = reserved.region.draw(row, 0, reserved.height, size.columns)
         }
-        if(size.rows - row >= 3) {
-            if(widgets.recent.draw(row, 0, size.rows - row, size.columns)) {
-                at: row + 1
-                for(reference in InteractiveProgress.recent(model, size.rows - row - 2, size.columns - 2)) {
-                    putEscaped(screen, size, at, reference, 1)
-                    at = at + 1
+        if(!drawn && !reserved.confirmation && (reserved.region === widgets.controls)) {
+            // The remaining permitted arrangement, when it fits what is left.
+            alternative: reservation(widgets.stacked, size, false)
+            if(alternative !== null) {
+                if(row + alternative.height <= size.rows) {
+                    reserved = alternative
+                    drawn = reserved.region.draw(row, 0, reserved.height, size.columns)
                 }
             }
         }
+        if(drawn) {
+            row = row + reserved.height
+            candidate = reserved.region
+            confirmationDrawn = reserved.confirmation
+        } else {
+            // An invisible confirmation never stays eligible.
+            if(reserved.confirmation) { rejectStop(presentation) }
+        }
     }
+    drawOptional(presentation, widgets, size, row)
     screen.present(forceRedraw: true)
-    if(presentation.visibleControls !== null) { presentation.controlsGeometry = size }
-    // Publication is the commit point for confirmation eligibility.
+    // Publication is the commit point for control and confirmation eligibility.
+    if(candidate !== null) {
+        presentation.visibleControls = candidate
+        presentation.controlsGeometry = size
+    }
     if(confirmationDrawn) { presentation.confirmationGeometry = size }
     null
 }

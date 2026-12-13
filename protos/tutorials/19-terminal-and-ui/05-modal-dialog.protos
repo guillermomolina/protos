@@ -31,6 +31,11 @@
 // Terminal.showModal owns its Screen: it acquires the controlling terminal,
 // presents the dialog, and closes the Screen before it answers. The message
 // afterwards is a separate owned presentation.
+//
+// The dialog uses the default modern appearance: reverse-video focus, accent
+// colors and, when the terminal measures them as one cell, Unicode borders.
+// The closing message passes appearance: "plain", which keeps the historical
+// ASCII button strings such as ">[ OK ]<" and neutral colors.
 
 UI: import("std:ui")
 Label: UI.Label
@@ -60,11 +65,12 @@ if(Terminal.showModal(dialog)) {
     // Commit the draft only after validated acceptance.
     preferences.name = name.text()
     preferences.notifications = notifications.checked()
-    Terminal.message("Saved preferences for " + preferences.name, title: "Applied")
+    Terminal.message("Saved preferences for " + preferences.name, title: "Applied",
+        appearance: "plain")
 } else {
     // Cancellation leaves the configuration unchanged. The widgets keep
     // whatever was typed; nothing is rolled back for us, and nothing needs
     // to be, because the draft was never committed.
     Terminal.message("Kept preferences for " + preferences.name +
-        " (draft: " + name.text() + ")", title: "Discarded")
+        " (draft: " + name.text() + ")", title: "Discarded", appearance: "plain")
 }

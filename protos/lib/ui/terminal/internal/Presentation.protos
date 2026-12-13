@@ -21,6 +21,7 @@ Structure: import("./Structure.protos")
 Layout: import("./Layout.protos")
 Rendering: import("./Rendering.protos")
 Interaction: import("./Interaction.protos")
+Appearance: import("./Appearance.protos")
 
 member: (view, widget) => {
     result: null
@@ -58,12 +59,14 @@ compatible: (screen, rectangle) => {
     (size.rows == rectangle.rows) && (size.columns == rectangle.columns)
 }
 
-/// Creates a new preflighted presentation using the shared Actor-local guard.
-create: (screen, content, guarded) => {
+/// Creates a new preflighted presentation of the admitted `appearance` using
+/// the shared Actor-local guard. Construction calls no Screen operation.
+create: (screen, content, appearance, guarded) => {
     root: { content: content }
     established: Structure.read(root)
     state: Interaction.create(regional: true)
     Interaction.sync(state, established)
+    decoration: Appearance.create(appearance)
     geometry: { rectangle: null }
     presentation: {
         /// Draws only the requested rectangle, answering false on no-fit.
@@ -71,13 +74,26 @@ create: (screen, content, guarded) => {
             geometry.rectangle = null
             rectangle: Layout.region(screen, row, column, height, width)
             view: Structure.refresh(root, established)
-            layout: Layout.computeRegion(screen, view, rectangle)
+            layout: Layout.computeRegion(screen, view, rectangle, decoration)
             if(layout.fits) {
                 Interaction.sync(state, view)
-                Rendering.composeRegion(screen, view, rectangle, state)
+                Rendering.composeRegion(screen, view, rectangle, state, decoration)
                 geometry.rectangle = rectangle
             }
             layout.fits
+        })
+        /// Answers the current minimum and natural extents as a fresh frozen
+        /// object without querying size, allocating, writing, presenting,
+        /// polling, invoking callbacks or changing focus or prior geometry.
+        measure: () => guarded(() => {
+            view: Structure.refresh(root, established)
+            Layout.measure(screen, view.body, decoration, regional: true)
+            {
+                minimumWidth: view.body.minWidth
+                minimumHeight: view.body.minHeight
+                naturalWidth: view.body.naturalWidth
+                naturalHeight: view.body.naturalHeight
+            }.freeze()
         })
         /// Handles one caller-supplied event; answers whether it was consumed.
         handle: (event) => guarded(() => {
@@ -94,7 +110,7 @@ create: (screen, content, guarded) => {
                     } else {
                         if(event !== null) {
                             view: Structure.refresh(root, established)
-                            layout: Layout.computeRegion(screen, view, rectangle)
+                            layout: Layout.computeRegion(screen, view, rectangle, decoration)
                             if(layout.fits) {
                                 Interaction.sync(state, view)
                                 consumed = Interaction.handleRegion(state, view, layout, event)

@@ -455,7 +455,7 @@ tests: [
         }
     }),
     Test("completion followed by immediate retirement still publishes the final counters", () => {
-        fake: fakeScreen(6, 60)
+        fake: fakeScreen(5, 60)
         model: createModel(1)
         presentation: InteractiveScreen.over(fake)
         InteractiveScreen.start(presentation, model, fakeTiming(0))
@@ -683,7 +683,8 @@ tests: [
         require(fixture.model.control.stop())
         InteractiveScreen.renderLive(fixture)
         requireRendition(fake, "not run 4", "default")
-        fake.state.rows = 6
+        // Five rows leave the compact header above the one-row controls.
+        fake.state.rows = 5
         fake.state.columns = 60
         InteractiveScreen.renderLive(fixture)
         require(rowText(fake, 2) == "S 8 A 4 C 0 W 4 P 0 F 0 I 0 N 4")
@@ -739,5 +740,284 @@ tests: [
         require(!fixture.inspecting)
         InteractiveScreen.routeLive(fixture, key("enter"))
         require(fixture.model.control.gate == "open")
+  }),
+    Test("wide dashboard reserves one-row controls before optional lists", () => {
+        fixture: controlledAt(16, 100)
+        fake: fixture.screen
+        widgets: fixture.dashboard
+        require((fake.state.clears == 1) && (fake.state.presents == 1) && (fake.state.unforced == 0))
+        require(rowText(fake, 0) == "Protos Test Tool")
+        require(rowOf(fake, "selected 8") == 2)
+        require(rowOf(fake, "PASS 0") == 3)
+        require(rowOf(fake, " > Pause < ") == 5)
+        require(rowOf(fake, " ( Resume ) ") == 5)
+        require(rowOf(fake, "Running") == 6)
+        require(rowOf(fake, "No running Cases.") == 7)
+        require(rowOf(fake, "Recent failures") == 11)
+        require(rowOf(fake, "No failures yet.") == 12)
+        require(fixture.visibleControls === widgets.controls)
+        require(fixture.controlsGeometry !== null)
+        requireDisjointWrites(fake)
+    }),
+    Test("compact header and two-row controls follow measured minima", () => {
+        compact: controlledAt(5, 60)
+        require(rowText(compact.screen, 2) == "S 8 A 4 C 0 W 4 P 0 F 0 I 0 Q 4")
+        require(rowOf(compact.screen, " > Pause < ") == 4)
+        require(compact.visibleControls === compact.dashboard.controls)
+        narrow: controlledAt(8, 40)
+        require(rowText(narrow.screen, 0) == "Protos Test Tool")
+        require(rowOf(narrow.screen, " > Pause < ") == 4)
+        require(rowOf(narrow.screen, " [ Stop ] ") == 5)
+        require(narrow.visibleControls === narrow.dashboard.stacked)
+        require(!showsText(narrow.screen, "Running"))
+    }),
+    Test("minimal geometry keeps a trusted status prefix and no controls", () => {
+        tiny: controlledAt(1, 1)
+        require(rowText(tiny.screen, 0) == "R")
+        require(tiny.visibleControls === null)
+        require((tiny.screen.state.clears == 1) && (tiny.screen.state.presents == 1))
+        small: controlledAt(3, 20)
+        require(small.visibleControls === null)
+        require(rowText(small.screen, 0) == "RUNNING S 8 A 4 C 0")
+        InteractiveScreen.routeLive(small, text("p"))
+        InteractiveScreen.routeLive(small, text("s"))
+        require(small.model.control.gate == "open")
+        require(!small.confirming)
+    }),
+    Test("publication failure leaves no new control eligibility", () => {
+        fixture: controlledAt(16, 100)
+        require(fixture.visibleControls !== null)
+        fixture.screen.state.presentFailure = screenError("present", "render")
+        Assertions.signals(ScreenModule.ScreenError, () => InteractiveScreen.renderLive(fixture))
+        require((fixture.visibleControls === null) && (fixture.controlsGeometry === null))
+        InteractiveScreen.routeLive(fixture, text("p"))
+        InteractiveScreen.routeLive(fixture, key("enter"))
+        require(fixture.model.control.gate == "open")
+        fixture.screen.state.presentFailure = null
+        InteractiveScreen.renderLive(fixture)
+        InteractiveScreen.routeLive(fixture, text("p"))
+        require(fixture.model.control.gate == "paused")
+    }),
+    Test("a complete confirmation is reserved before the header", () => {
+        fixture: controlledAt(8, 50)
+        InteractiveScreen.requestStop(fixture)
+        InteractiveScreen.renderLive(fixture)
+        fake: fixture.screen
+        require(fixture.confirmationGeometry !== null)
+        require(fixture.visibleControls === fixture.dashboard.confirmation)
+        require(rowOf(fake, "Stop admission? Admitted Cases will drain.") == 5)
+        require(rowOf(fake, " > Yes < ") == 6)
+        require(rowOf(fake, " [ No ] ") == 6)
+        require(rowText(fake, 2) == "S 8 A 4 C 0 W 4 P 0 F 0 I 0 Q 4")
+        fake.state.rows = 5
+        InteractiveScreen.renderLive(fixture)
+        require(fixture.confirming && (fixture.confirmationGeometry !== null))
+        require(rowOf(fake, "Stop admission? Admitted Cases will drain.") == 2)
+        InteractiveScreen.routeLive(fixture, text("y"))
+        require(fixture.model.control.gate == "stopped")
+    }),
+    Test("a confirmation without complete space is cancelled and cannot stop", () => {
+        fixture: controlledAt(8, 40)
+        InteractiveScreen.requestStop(fixture)
+        // Not yet published: an invisible confirmation is never accepted.
+        InteractiveScreen.routeLive(fixture, text("y"))
+        require(fixture.model.control.gate == "open")
+        InteractiveScreen.renderLive(fixture)
+        require(!fixture.confirming && (fixture.confirmationGeometry === null))
+        require(fixture.visibleControls === fixture.dashboard.stacked)
+        require(!showsText(fixture.screen, "Stop admission?"))
+        InteractiveScreen.routeLive(fixture, text("y"))
+        require(fixture.model.control.gate == "open")
+    }),
+    Test("Pause and Resume work with either control arrangement", () => {
+        for(geometry in Array(Array(16, 100), Array(8, 40))) {
+            fixture: controlledAt(geometry[0], geometry[1])
+            require(rowOf(fixture.screen, " > Pause < ") !== null)
+            InteractiveScreen.routeLive(fixture, key("enter"))
+            require(fixture.model.control.gate == "paused")
+            InteractiveScreen.renderLive(fixture)
+            // Pause is disabled before Resume is enabled, so focus has
+            // already advanced to Stop and stays there.
+            require(rowOf(fixture.screen, " [ Resume ] ") !== null)
+            require(rowOf(fixture.screen, " ( Pause ) ") !== null)
+            require(rowOf(fixture.screen, " > Stop < ") !== null)
+            InteractiveScreen.routeLive(fixture, key("up"))
+            InteractiveScreen.renderLive(fixture)
+            require(rowOf(fixture.screen, " > Resume < ") !== null)
+            InteractiveScreen.routeLive(fixture, key("enter"))
+            require(fixture.model.control.gate == "open")
+            InteractiveScreen.routeLive(fixture, text("p"))
+            require(fixture.model.control.gate == "paused")
+            InteractiveScreen.routeLive(fixture, text("r"))
+            require(fixture.model.control.gate == "open")
+        }
+        true
+    }),
+    Test("each control arrangement keeps its own local focus", () => {
+        fixture: controlledAt(16, 100)
+        fake: fixture.screen
+        InteractiveScreen.routeLive(fixture, key("tab"))
+        InteractiveScreen.renderLive(fixture)
+        require(rowOf(fake, " > Stop < ") == 5)
+        fake.state.rows = 8
+        fake.state.columns = 40
+        InteractiveScreen.renderLive(fixture)
+        require(fixture.visibleControls === fixture.dashboard.stacked)
+        require(rowOf(fake, " > Pause < ") == 4)
+        fake.state.rows = 16
+        fake.state.columns = 100
+        InteractiveScreen.renderLive(fixture)
+        require(rowOf(fake, " > Stop < ") == 5)
+    }),
+    Test("optional lists show actual references and truthful summaries", () => {
+        fixture: controlledAt(12, 100)
+        model: fixture.model
+        shared: Array("fixture", "tests/Shared.protos")
+        entries: Array()
+        index: 0
+        while(index < 6) {
+            entries = Array(...entries, Array(shared, "case" + Progress.countText(index), index))
+            index = index + 1
+        }
+        model.lifecycle = Array(entries)
+        InteractiveScreen.renderLive(fixture)
+        fake: fixture.screen
+        // Running occupies rows 6..8: one interior row, which shows a
+        // reference rather than a summary.
+        require(rowOf(fake, "Running") == 6)
+        require(rowOf(fake, "|case0 | tests/Shared.protos | fixture") == 7)
+        require(!showsText(fake, "more running"))
+        fake.state.rows = 16
+        InteractiveScreen.renderLive(fixture)
+        // Five rows: three interior rows, two references and an exact summary.
+        require(rowOf(fake, "case0 | tests/Shared.protos | fixture") == 7)
+        require(rowOf(fake, "|case1") == 8)
+        require(rowOf(fake, "... 4 more running") == 9)
+        require(!showsText(fake, "case2"))
+    }),
+    Test("a stopped run without failures never claims success", () => {
+        fixture: controlledAt(16, 100)
+        require(fixture.model.control.stop())
+        InteractiveScreen.renderLive(fixture)
+        require(showsText(fixture.screen, "No failures yet."))
+        require(showsText(fixture.screen, "not run 4"))
+        require(!showsText(fixture.screen, "passed"))
+    }),
+    Test("modern decoration is selected from Screen representability", () => {
+        unicode: controlledAt(16, 100, probe: unicodeGlyphs)
+        require(showsText(unicode.screen, "┌ Running ─"))
+        require(showsText(unicode.screen, "[░"))
+        require(Arrays.contains(unicode.screen.state.probes, "┌"))
+        requireDisjointWrites(unicode.screen)
+        refusal: controlledAt(16, 100)
+        require(showsText(refusal.screen, "+ Running -"))
+        require(showsText(refusal.screen, "[-"))
+        wide: controlledAt(16, 100, probe: glyphWidth(2))
+        require(showsText(wide.screen, "+ Running -"))
+        // One refused probe each: the header progress family and the
+        // independent box families of the Running and Recent presentations.
+        require(wide.screen.state.probes.size() == 3)
+    }),
+    Test("every adaptive frame clears once and forces one publication", () => {
+        fixture: controlledAt(16, 100)
+        fake: fixture.screen
+        for(geometry in Array(Array(1, 1), Array(3, 20), Array(5, 60), Array(8, 40), Array(16, 100))) {
+            fake.state.rows = geometry[0]
+            fake.state.columns = geometry[1]
+            clears: fake.state.clears
+            presents: fake.state.presents
+            InteractiveScreen.renderLive(fixture)
+            require(fake.state.clears == clears + 1)
+            require(fake.state.presents == presents + 1)
+            require(fake.state.unforced == 0)
+        }
+        true
+  }),
+    Test("a narrow Running Panel bounds its empty state inside its borders", () => {
+        fixture: controlledAt(4, 12)
+        fake: fixture.screen
+        require(rowOf(fake, "Running") == 1)
+        // "No running Cases." is clipped to the ten interior cells.
+        require(rowText(fake, 2) == "|No running|")
+        require(rowText(fake, 3) == "+----------+")
+        requireDisjointWrites(fake)
+    }),
+    Test("the Recent failures Panel keeps its right border", () => {
+        fixture: controlledAt(7, 20)
+        fake: fixture.screen
+        require(rowText(fake, 2) == "|No running Cases. |")
+        require(rowOf(fake, "Recent failures") == 4)
+        require(rowText(fake, 5) == "|No failures yet.  |")
+        require(rowText(fake, 6) == "+------------------+")
+    }),
+    Test("a summary that cannot fit leaves the row to a reference and the border intact", () => {
+        fixture: controlledAt(6, 12)
+        shared: Array("fixture", "tests/Shared.protos")
+        entries: Array()
+        index: 0
+        while(index < 6) {
+            entries = Array(...entries, Array(shared, "case" + Progress.countText(index), index))
+            index = index + 1
+        }
+        fixture.model.lifecycle = Array(entries)
+        InteractiveScreen.renderLive(fixture)
+        fake: fixture.screen
+        // Clipped context is repeated, so each row shows its own context.
+        require(rowText(fake, 2) == "|case0 | te|")
+        require(rowText(fake, 3) == "|case1 | te|")
+        require(rowText(fake, 4) == "|case2 | te|")
+        require(!showsText(fake, "more"))
+        requireDisjointWrites(fake)
+    }),
+    Test("a fitting summary reports the exact omitted count inside the interior", () => {
+        fixture: controlledAt(11, 30)
+        shared: Array("fixture", "tests/Shared.protos")
+        entries: Array()
+        index: 0
+        while(index < 6) {
+            entries = Array(...entries, Array(shared, "case" + Progress.countText(index), index))
+            index = index + 1
+        }
+        fixture.model.lifecycle = Array(entries)
+        InteractiveScreen.renderLive(fixture)
+        fake: fixture.screen
+        require(fixture.visibleControls === fixture.dashboard.stacked)
+        require(rowOf(fake, "Running") == 3)
+        require(rowText(fake, 4) == "|case0 | tests/Shared.protos |")
+        require(rowText(fake, 5) == "|... 5 more running          |")
+        require(rowText(fake, 6) == "+----------------------------+")
+        requireDisjointWrites(fake)
+    }),
+    Test("minimal geometry without optional rows never probes box decoration", () => {
+        fixture: controlledAt(1, 1, probe: unicodeGlyphs)
+        require(rowText(fixture.screen, 0) == "R")
+        require(!Arrays.contains(fixture.screen.state.probes, "┌"))
+    }),
+    Test("a box probe failure cannot affect a minimal frame that needs no box", () => {
+        failing: (glyph) => {
+            if(glyph == "┌") { screenError("textWidth", "probe").signal() }
+            1
+        }
+        fixture: controlledAt(2, 1, probe: failing)
+        require(rowText(fixture.screen, 0) == "R")
+        require((fixture.screen.state.clears == 1) && (fixture.screen.state.presents == 1))
+        require(!Arrays.contains(fixture.screen.state.probes, "┌"))
+    }),
+    Test("control eligibility is committed only after the forced present succeeds", () => {
+        fixture: controlledAt(16, 100)
+        fake: fixture.screen
+        observed: { checked: 0 }
+        fake.state.observer = (operation) => {
+            if(operation == "present") {
+                require((fixture.visibleControls === null) && (fixture.controlsGeometry === null))
+                observed.checked = observed.checked + 1
+            }
+            null
+        }
+        InteractiveScreen.renderLive(fixture)
+        require(observed.checked == 1)
+        require(fixture.visibleControls === fixture.dashboard.controls)
+        require(fixture.controlsGeometry !== null)
+        require(fake.state.unforced == 0)
     })
 ]

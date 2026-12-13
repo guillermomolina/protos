@@ -89,7 +89,11 @@ What to observe:
 - **05**: the dialog edits a draft. Apply with an empty name shows the
   validation message and keeps the dialog open; Apply with a name commits it;
   Discard or Escape keeps the original preferences, and the closing message
-  shows both the kept value and the discarded draft.
+  shows both the kept value and the discarded draft. The dialog uses the
+  default modern appearance (focused buttons read `" > Apply < "` in reverse
+  video, Unicode borders when the terminal measures them as one cell); the
+  closing message passes `appearance: "plain"` and keeps the historical
+  `">[ OK ]<"` ASCII strings and neutral colors.
 
 Closing in `ensure` attempts to restore the terminal state owned by the Screen;
 observe the close result. Abrupt process termination and backend restoration
@@ -147,6 +151,10 @@ The application acquires Screen, clears and publishes frames, passes events to
 The regional presentation owns none of those duties. No-fit draws nothing;
 resize requires a successful new draw before interaction. Regional writes follow
 Screen's normal wide-glyph overwrite rules, including a glyph crossing a border.
+Before drawing, the lesson asks `presentation.measure()` for the panel's minimum
+extent; when the terminal is smaller it draws a one-line plain presentation of
+the same ProgressBar instead. `measure()` writes no cells and never makes a
+presentation interactive: only a successful `draw` does.
 
 ## Exact editor model and borrowed presentation
 

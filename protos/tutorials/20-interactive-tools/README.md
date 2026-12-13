@@ -107,3 +107,20 @@ controls; `r` remains available when a paused dashboard is minimal or during
 live inspection. During live inspection `q` returns to the dashboard. Up/Down select or scroll, Enter opens
 detail, Escape/Backspace return, `v` changes mode and Left/Right change blocks,
 then streams. Cases continue while confirmation or inspection is open.
+
+The layout is chosen each frame from `presentationOn(...).measure()` minima,
+the same technique available to your own tools:
+
+```protos
+for(candidate in Array(wide, compact)) {
+    extent: candidate.measure()
+    // measure() never writes; only draw's Boolean establishes placement.
+    if((extent.minimumWidth <= columns) && (extent.minimumHeight + reserved <= rows)) { ... }
+}
+```
+
+A complete Stop confirmation is reserved before the header, then one-row or
+two-row controls, then the largest fitting header (wide, compact or a one-line
+status). Running and Recent failures receive only the remaining rows and show
+truthful empty states. Adjacent references of the identical source association
+show their path and corpus once.

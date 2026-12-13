@@ -495,6 +495,49 @@ class TestToolTuiPlanTest(unittest.TestCase):
         self.assertIn(self.harness.TEST_TOOL_PRESENTATION_ERROR,
                       scenarios["presentation-failure"][4])
 
+    def test_adaptive_scenarios_cover_narrow_minimal_confirmation_and_inspection(self) -> None:
+        scenarios = self.harness.TEST_TOOL_SCENARIOS
+        for name in ("adaptive-controls", "invisible-confirmation", "resume-inspection"):
+            self.assertEqual("controlled", scenarios[name][0])
+            self.assertEqual(1, scenarios[name][2])
+            self.assertEqual((b"8 passed, 1 failed",), scenarios[name][4])
+            steps = scenarios[name][3]
+            # Every controlled Case completes and is inspected at the end.
+            self.assertEqual([("release", 8), ("wait", self.harness.TEST_TOOL_FAILURES),
+                              ("key", b"q")], list(steps[-3:]))
+        adaptive = list(scenarios["adaptive-controls"][3])
+        narrow = adaptive.index(("resize", self.harness.NARROW))
+        self.assertEqual(("wait", b"S 9 A 5"), adaptive[narrow + 1])
+        pause = adaptive.index(("key", b"p"))
+        minimal = adaptive.index(("resize", (1, 1)))
+        resume = adaptive.index(("key", b"r"))
+        # Paused (observed) before the minimal resize; minimal observed before Resume;
+        # fresh resumed evidence afterwards; then the wide running dashboard.
+        self.assertLess(narrow, pause)
+        self.assertEqual(("wait", b"PAUSING"), adaptive[pause + 1])
+        self.assertLess(pause + 1, minimal)
+        self.assertEqual(("wait", b"P"), adaptive[minimal + 1])
+        self.assertEqual(minimal + 2, resume)
+        self.assertEqual(("wait", b"R"), adaptive[resume + 1])
+        self.assertEqual(("resize", self.harness.INITIAL_SIZE), adaptive[resume + 2])
+        self.assertEqual(("wait", b"RUNNING elapsed"), adaptive[resume + 3])
+        self.assertEqual(1, adaptive.count(("key", b"p")))
+        invisible = list(scenarios["invisible-confirmation"][3])
+        stop = invisible.index(("key", b"s"))
+        # A republished frame is observed after Stop is requested and before y.
+        self.assertEqual(("wait", b"S 9 A 5"), invisible[stop + 1])
+        self.assertEqual(("key", b"y"), invisible[stop + 2])
+        self.assertNotIn(("wait", b"Confirm Stop"), invisible)
+        self.assertIn(("wait", b"queued 4"), invisible)
+        inspection = list(scenarios["resume-inspection"][3])
+        self.assertLess(inspection.index(("wait", b"PAUSING")), inspection.index(("key", b"i")))
+        self.assertLess(inspection.index(("wait", self.harness.TEST_TOOL_FAILURES)),
+                        inspection.index(("key", b"r")))
+        self.assertLess(inspection.index(("key", b"r")), inspection.index(("wait", b"RUNNING")))
+        for name in ("adaptive-controls", "invisible-confirmation", "resume-inspection"):
+            key = "I202_TEST_TOOL_TUI_" + name.upper().replace("-", "_")
+            self.assertIn(key, test_external_foreign_providers.FOREIGN_PARTITIONS["tui-control"])
+
     def test_interruption_scenarios_cover_both_routes_while_running_and_inspecting(self) -> None:
         scenarios = self.harness.TEST_TOOL_SCENARIOS
         expected = {
@@ -971,6 +1014,102 @@ class TerminalUiHarnessTest(unittest.TestCase):
         self.assertFalse(session.result.ok)
         self.assertIn("error-closed", session.result.problems[0])
         acknowledge.assert_called_once_with(b"restored\n")
+
+    def test_appearance_stages_follow_measure_draw_resize_and_restoration(self) -> None:
+        stages = self.harness.UI_STAGES
+        expected = ["modal-plain", "modal-plain-closed", "modal-modern", "modal-modern-closed",
+                    "appearance-measure", "appearance", "appearance-resize",
+                    "appearance-redrawn", "appearance-closed"]
+        self.assertEqual(expected, list(stages[-len(expected):]))
+        self.assertIn(("wait", b">[ OK ]<"), self.harness.UI_SCRIPT["modal-plain"])
+        self.assertIn(("absent", b"UI-MODERN-PANEL-2K"), self.harness.UI_SCRIPT["appearance-measure"])
+        self.assertIn(("family",), self.harness.UI_SCRIPT["appearance"])
+
+    PLAIN_EVIDENCE = b"+ UI-PLAIN-PANEL-5W -+ | [==========-----------]  50%"
+
+    def test_decoration_requires_exactly_the_announced_family(self) -> None:
+        unicode = ("UI-BOX-UNICODE-4H UI-BAR-UNICODE-6P \u250c\u2510\u2514\u2518\u2500\u2502"
+                   " \u2588\u2591 ").encode("utf-8") + self.PLAIN_EVIDENCE
+        self.assertEqual([], self.harness.decoration_problems(unicode))
+        ascii_only = b"UI-BOX-PLAIN-9N UI-BAR-PLAIN-1L " + self.PLAIN_EVIDENCE
+        self.assertEqual([], self.harness.decoration_problems(ascii_only))
+
+    def test_decoration_families_are_checked_independently(self) -> None:
+        box_only = ("UI-BOX-UNICODE-4H UI-BAR-PLAIN-1L \u250c\u2510\u2514\u2518\u2500\u2502 "
+                    ).encode("utf-8") + self.PLAIN_EVIDENCE
+        self.assertEqual([], self.harness.decoration_problems(box_only))
+        bar_only = ("UI-BOX-PLAIN-9N UI-BAR-UNICODE-6P \u2588\u2591 ").encode("utf-8") \
+            + self.PLAIN_EVIDENCE
+        self.assertEqual([], self.harness.decoration_problems(bar_only))
+        # A refused family must not draw its modern glyphs.
+        refused = ("UI-BOX-PLAIN-9N UI-BAR-PLAIN-1L \u2588 ").encode("utf-8") + self.PLAIN_EVIDENCE
+        self.assertEqual(1, len(self.harness.decoration_problems(refused)))
+        both = b"UI-BOX-PLAIN-9N UI-BOX-UNICODE-4H UI-BAR-PLAIN-1L " + self.PLAIN_EVIDENCE
+        self.assertEqual(1, len(self.harness.decoration_problems(both)))
+
+    def test_missing_decoration_evidence_is_reported(self) -> None:
+        missing = b"UI-BOX-UNICODE-4H UI-BAR-PLAIN-1L " + self.PLAIN_EVIDENCE
+        self.assertEqual(1, len(self.harness.decoration_problems(missing)))
+        no_plain = b"UI-BOX-PLAIN-9N UI-BAR-PLAIN-1L + | UI-PLAIN-PANEL-5W 50%"
+        problems = self.harness.decoration_problems(no_plain)
+        self.assertEqual(3, len(problems))
+        self.assertTrue(all("explicit plain decoration" in problem for problem in problems))
+        self.assertEqual(2 + 7, len(self.harness.decoration_problems(b"nothing")))
+
+    def test_styled_marker_requires_exact_foreground_background_and_reverse(self) -> None:
+        harness = self.harness
+        session = self.session()
+        session.result.screen = b"\x1b[36mUI-MODERN-MODAL-3J\x1b[0m \x1b[7mUI-CHECK-7A\x1b[0m"
+        session.styled(b"UI-MODERN-MODAL-3J", (harness.CYAN, harness.DEFAULT_COLOR, False))
+        session.styled(b"UI-CHECK-7A", (harness.DEFAULT_COLOR, harness.DEFAULT_COLOR, True))
+        self.assertEqual([], session.result.problems)
+        session.deadline = 0
+        for rendition in ((harness.GREEN, harness.DEFAULT_COLOR, True),
+                          (harness.DEFAULT_COLOR, harness.CYAN, True),
+                          (harness.DEFAULT_COLOR, harness.DEFAULT_COLOR, False)):
+            with mock.patch.object(session, "exited", return_value=False):
+                with self.assertRaises(harness.UiStepFailure):
+                    session.styled(b"UI-CHECK-7A", rendition)
+        self.assertEqual(3, len(session.result.problems))
+
+    def test_styled_marker_may_be_split_but_history_never_counts(self) -> None:
+        harness = self.harness
+        session = self.session()
+        reversed_check = (harness.DEFAULT_COLOR, harness.DEFAULT_COLOR, True)
+        # Split by cursor motion inside one emission.
+        session.result.screen = b"\x1b[7mUI-CHE\x1b[5;9HCK-7A\x1b[0m"
+        session.styled(b"UI-CHECK-7A", reversed_check)
+        self.assertEqual([], session.result.problems)
+        # A frame before the mark cannot satisfy a later assertion.
+        session.mark = len(session.result.screen)
+        session.result.screen += b"\x1b[32mUI-CHECK-7A\x1b[0m"
+        session.deadline = 0
+        with mock.patch.object(session, "exited", return_value=False):
+            with self.assertRaises(harness.UiStepFailure):
+                session.styled(b"UI-CHECK-7A", reversed_check)
+        session.styled(b"UI-CHECK-7A", (harness.GREEN, harness.DEFAULT_COLOR, False))
+
+    def test_historical_family_markers_are_rejected(self) -> None:
+        session = self.session()
+        unicode = ("UI-BOX-UNICODE-4H UI-BAR-UNICODE-6P \u250c\u2510\u2514\u2518\u2500\u2502"
+                   " \u2588\u2591 ").encode("utf-8") + self.PLAIN_EVIDENCE
+        session.result.screen = unicode
+        session.mark = len(session.result.screen)
+        session.result.screen += b"UI-STYLE-DRAWN-5S"
+        text, _ = session.decoded_since()
+        self.assertEqual(9, len(self.harness.decoration_problems(text)))
+
+    def test_measure_stage_rejects_published_widget_cells(self) -> None:
+        session = self.session()
+        session.result.screen = b"UI-MEASURE-ONLY-2T UI-MODERN-PANEL-2K"
+        with mock.patch.object(session, "pump"), \
+                mock.patch.object(session, "settle"), \
+                mock.patch.object(session, "exited", return_value=False), \
+                mock.patch.object(session, "send") as send:
+            session.stage("appearance-measure")
+        send.assert_called_once_with(b"g")
+        self.assertIn("b'UI-MODERN-PANEL-2K' was published by appearance-measure",
+                      session.result.problems)
 
     def test_ui_timeout_kills_the_child_and_releases_descriptors(self) -> None:
         sleeper = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]

@@ -19,6 +19,7 @@
 //! measurement through Screen.textWidth, insufficient geometry and status
 //! clipping delegated to Screen.put.
 //
+// The historical cases present the explicit "plain" appearance.
 // Footer captions "Y" and "N" draw as " [ Y ] " and " [ N ] ": the footer
 // needs 15 columns. With no interactive body control the initially focused
 // accept target draws as ">[ Y ]<", so the cancel target marks the footer row. Dialog rows: title, body, footer, status.
@@ -46,7 +47,7 @@ dialog: (body) => Dialog("T", body, acceptLabel: "Y", cancelLabel: "N")
 // Presents `body` once (Escape) on a rows x columns scripted Screen.
 show: (body, rows, columns, widths: null) => {
     fake: S.screen(rows, columns, escape, widths)
-    Assertions.require(Terminal.showOn(fake, dialog(body)) == false)
+    Assertions.require(Terminal.showOn(fake, dialog(body), appearance: "plain") == false)
     fake
 }
 
@@ -62,12 +63,52 @@ putOf: (fake, text) => {
 
 columnOf: (fake, text) => putOf(fake, text).column
 
+// The column of the last recorded put of exactly `text`.
+lastColumn: (fake, text) => {
+    found: null
+    for(record in fake.puts) {
+        if(record.text == text) { found = record }
+    }
+    Assertions.require(found !== null)
+    found.column
+}
+
 rowOf: (fake, text) => putOf(fake, text).row
 
 warned: (fake) => S.showsAt(fake, 0, "!") && !S.shows(fake, "[ Y ]")
 
 labels: (texts) => {
     Arrays.map(texts, (text) => Label(text))
+}
+
+// Presents `body` once under the default modern appearance.
+showModern: (body, rows, columns, widths: null, probe: null) => {
+    fake: S.screen(rows, columns, escape, widths, probe: probe)
+    Assertions.require(Terminal.showOn(fake, dialog(body)) == false)
+    fake
+}
+
+// Measures `content` regionally on a fresh scripted Screen.
+measured: (content, widths: null, probe: null) => {
+    fake: S.screen(12, 60, Array(), widths, probe: probe)
+    Terminal.presentationOn(fake, content).measure()
+}
+
+// Box glyphs admitted, progress glyphs refused.
+boxOnly: (glyph) => {
+    width: 1
+    if((glyph == "█") || (glyph == "░")) { width = null }
+    width
+}
+
+captionWidths: () => {
+    widths: Map()
+    widths[" [ 界 ] "] = 8
+    widths[" > 界 < "] = 9
+    widths[" ( 界 ) "] = 10
+    widths[">[ 界 ]<"] = 9
+    widths["![ 界 ]!"] = 10
+    widths
 }
 
 tests: [
@@ -265,12 +306,12 @@ tests: [
         widths: Map()
         widths["設定"] = 4
         fits: S.screen(5, 15, escape, widths)
-        Assertions.require(Terminal.showOn(fits, Dialog("設定", Label(""), acceptLabel: "Y", cancelLabel: "N")) == false)
+        Assertions.require(Terminal.showOn(fits, Dialog("設定", Label(""), acceptLabel: "Y", cancelLabel: "N"), appearance: "plain") == false)
         Assertions.require(putOf(fits, "設定").column == 0)
         wide: Map()
         wide["設定"] = 16
         small: S.screen(5, 15, escape, wide)
-        Assertions.require(Terminal.showOn(small, Dialog("設定", Label(""), acceptLabel: "Y", cancelLabel: "N")) == false)
+        Assertions.require(Terminal.showOn(small, Dialog("設定", Label(""), acceptLabel: "Y", cancelLabel: "N"), appearance: "plain") == false)
         Assertions.require(warned(small))
     }),
     Test("the insufficient-size warning keeps one ASCII marker at 1x1", () => {
@@ -282,7 +323,7 @@ tests: [
         message: "This validation message is longer than the screen"
         fake: S.screen(4, 20, Array(S.key("tab"), S.key("enter"), S.key("escape")))
         result: Terminal.showOn(fake, Dialog("T", Button("B", () => null),
-            validate: () => message, acceptLabel: "Y", cancelLabel: "N"))
+            validate: () => message, acceptLabel: "Y", cancelLabel: "N"), appearance: "plain")
         Assertions.require(result == false)
         record: putOf(fake, message)
         Assertions.require(record.row == 3)
@@ -295,7 +336,7 @@ tests: [
         message: "This message ends badly 界"
         fake: S.screen(4, 20, Array(S.key("tab"), S.key("enter"), S.key("escape")))
         dialog: Dialog("T", Button("B", () => null), validate: () => message, acceptLabel: "Y", cancelLabel: "N")
-        Assertions.signals(S.ScriptFailure, () => Terminal.showOn(fake, dialog))
+        Assertions.signals(S.ScriptFailure, () => Terminal.showOn(fake, dialog, appearance: "plain"))
         Assertions.require(fake.clears == 2)
         Assertions.require(fake.presents == 2)
         for(record in fake.puts) { Assertions.require(record.text != message) }
@@ -308,9 +349,111 @@ tests: [
         message: "Wide status 界界 past the edge"
         fake: S.screen(4, 20, Array(S.key("tab"), S.key("enter"), S.key("escape")), widths)
         dialog: Dialog("T", Button("B", () => null), validate: () => message, acceptLabel: "Y", cancelLabel: "N")
-        Assertions.require(Terminal.showOn(fake, dialog) == false)
+        Assertions.require(Terminal.showOn(fake, dialog, appearance: "plain") == false)
         record: putOf(fake, message)
         Assertions.require((record.row == 3) && (record.column == 0))
+    }),
+    Test("modern and plain button strings keep every literal space", () => {
+        modern: showModern(Button("Go", () => null), 6, 40)
+        Assertions.require(S.showsAt(modern, 1, " > Go < "))
+        Assertions.require(putOf(modern, " [ Y ] ").row == 4)
+        Assertions.require(putOf(modern, " [ N ] ").column == 8)
+        plain: show(Button("Go", () => null), 6, 40)
+        Assertions.require(S.showsAt(plain, 1, ">[ Go ]<"))
+        Assertions.require(putOf(plain, " [ N ] ").column == 8)
+        for(pair in Array(Array("modern", " ( Go ) "), Array("plain", "![ Go ]!"))) {
+            screen: S.screen(2, 40, Array())
+            button: Button("Go", () => null)
+            presentation: Terminal.presentationOn(screen, button, appearance: pair[0])
+            presentation.setEnabled(button, false)
+            Assertions.require(presentation.draw(0, 0, 1, 40))
+            Assertions.require(S.has("".concat(...screen.lines[0]), pair[1]))
+        }
+        true
+    }),
+    Test("button width reserves every eligible variant independently of state", () => {
+        // Modal body buttons need only their enabled forms.
+        modal: showModern(Row(Array(Button("界", () => null), Label("z")), spacing: "none"), 6, 40, widths: captionWidths())
+        Assertions.require(columnOf(modal, "z") == 9)
+        plainModal: show(Row(Array(Button("界", () => null), Label("z")), spacing: "none"), 6, 40, widths: captionWidths())
+        Assertions.require(columnOf(plainModal, "z") == 9)
+        // Regional buttons also reserve the disabled form, focused or not.
+        for(appearance in Array("modern", "plain")) {
+            fake: S.screen(4, 40, Array(), captionWidths())
+            button: Button("界", () => null)
+            presentation: Terminal.presentationOn(fake, Row(Array(button, Label("z")), spacing: "none"), appearance: appearance)
+            Assertions.require(presentation.measure().minimumWidth == 11)
+            Assertions.require(presentation.draw(0, 0, 1, 40))
+            Assertions.require(lastColumn(fake, "z") == 10)
+            presentation.setEnabled(button, false)
+            Assertions.require(presentation.measure().minimumWidth == 11)
+            Assertions.require(presentation.draw(1, 0, 1, 40))
+            Assertions.require(lastColumn(fake, "z") == 10)
+        }
+        true
+    }),
+    Test("modern Panel geometry is exact with Unicode decoration", () => {
+        fake: showModern(Panel("Title", Label("child")), 6, 20, probe: S.admitAll)
+        Assertions.require(S.frame(fake)[1] == "┌ Title ───────────┐")
+        Assertions.require(S.frame(fake)[2] == "│child             │")
+        Assertions.require(S.frame(fake)[3] == "└──────────────────┘")
+        Assertions.require(columnOf(fake, "Title") == 2)
+        Assertions.require(columnOf(fake, "child") == 1)
+        Assertions.require(warned(showModern(Panel("1234567890123456", Label("x")), 6, 19, probe: S.admitAll)))
+    }),
+    Test("modern Panel falls back to the exact ASCII family", () => {
+        fake: showModern(Panel("Title", Label("child")), 6, 20)
+        Assertions.require(S.frame(fake)[1] == "+ Title -----------+")
+        Assertions.require(S.frame(fake)[3] == "+------------------+")
+    }),
+    Test("modern ProgressBar keeps exact dimensions and Integer percentages", () => {
+        dimensions: measured(ProgressBar(1, 2))
+        Assertions.require(dimensions.minimumWidth == 8)
+        Assertions.require(dimensions.naturalWidth == 24)
+        Assertions.require(dimensions.minimumHeight == 1)
+        Assertions.require(dimensions.naturalHeight == 1)
+        half: showModern(Row(Array(ProgressBar(1, 2), Label("1234567")), spacing: "none"), 4, 15, probe: S.admitAll)
+        Assertions.require(columnOf(half, "[░]  50%") == 0)
+        Assertions.require(columnOf(half, "1234567") == 8)
+        done: showModern(ProgressBar(0, 0), 4, 15, probe: S.admitAll)
+        Assertions.require(columnOf(done, "[████████] 100%") == 0)
+        huge: 340282366920938463463374607431768211456
+        large: showModern(ProgressBar(huge - 1, huge), 4, 15, probe: S.admitAll)
+        Assertions.require(columnOf(large, "[███████░]  99%") == 0)
+        ascii: showModern(ProgressBar(huge - 1, huge), 4, 15)
+        Assertions.require(columnOf(ascii, "[=======-]  99%") == 0)
+    }),
+    Test("modern weighted allocation and empty compositions are unchanged", () => {
+        even: showModern(Row(labels(Array("aa", "bbb", "c")), spacing: "none", weights: Array(1, 1, 1)), 6, 40)
+        Assertions.require(columnOf(even, "bbb") == 13)
+        Assertions.require(columnOf(even, "c") == 27)
+        for(empty in Array(Row(Array()), Column(Array()))) {
+            dimensions: measured(empty)
+            Assertions.require(dimensions.minimumWidth == 0)
+            Assertions.require(dimensions.minimumHeight == 0)
+            Assertions.require(dimensions.naturalWidth == 0)
+            Assertions.require(dimensions.naturalHeight == 0)
+        }
+        true
+    }),
+    Test("box and progress families are selected independently", () => {
+        body: Row(Array(Panel("P", Label("x")), ProgressBar(1, 2)), spacing: "none")
+        fake: showModern(body, 6, 40, probe: boxOnly)
+        Assertions.require("".concat(...fake.probes) == "┌┐└┘─│█")
+        Assertions.require(S.has(S.frame(fake)[1], "┌ P ┐"))
+        Assertions.require(S.has(S.frame(fake)[1], "[========---------]  50%"))
+    }),
+    Test("application text is admitted whole even when decorations are Unicode", () => {
+        fake: S.screen(6, 40, escape, probe: S.admitAll)
+        Assertions.signals(S.ScriptFailure, () => Terminal.showOn(fake, dialog(Panel("界", Label("x")))))
+        Assertions.require(fake.presents == 0)
+        for(text in fake.probes) { Assertions.require(text != "界") }
+        widths: Map()
+        widths["界"] = 2
+        wide: showModern(Panel("界", Label("x")), 6, 40, widths: widths, probe: S.admitAll)
+        Assertions.require(columnOf(wide, "界") == 2)
+        Assertions.require(S.has(S.frame(wide)[1], "┌ #"))
+        Assertions.require(S.has(S.frame(wide)[2], "│x"))
     })
 ]
 tests.freeze()

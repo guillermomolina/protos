@@ -68,5 +68,29 @@ tests: [
         require(fake.state.closes == 1)
         require(InteractiveScreen.diagnostics(presentation)[0] ==
             "Test tool presentation error: timing IOError")
+  }),
+    Test("adaptive composition and resize add no timer task poll or wait", () => {
+        fake: fakeScreen(16, 100)
+        presentation: InteractiveScreen.over(fake)
+        model: createModel(2)
+        InteractiveScreen.start(presentation, model, timing)
+        yieldUntil(() => presentation.timer !== null)
+        outstanding: presentation.timer
+        child: presentation.child
+        polls: fake.state.polls
+        for(geometry in Array(Array(8, 40), Array(1, 1), Array(5, 60), Array(16, 100))) {
+            fake.state.rows = geometry[0]
+            fake.state.columns = geometry[1]
+            InteractiveScreen.renderLive(presentation)
+            InteractiveScreen.routeLive(presentation, { kind: "resize"; rows: geometry[0]; columns: geometry[1] }.freeze())
+        }
+        require(presentation.timer === outstanding)
+        require(presentation.child === child)
+        require(fake.state.polls == polls)
+        for(timeout in fake.state.timeouts) { require(timeout == 0) }
+        InteractiveScreen.stop(presentation)
+        require(presentation.retiredTimer === outstanding)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
     })
 ]

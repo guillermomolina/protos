@@ -15,6 +15,11 @@
 
 // Borrowed regional composition. The application owns the Screen and loop.
 // Run in a real terminal with ncursesw/libc grants (and the JVM FFM provider).
+// Each frame draws the modern panel when its measured minimum fits and its
+// draw answers true; otherwise it tries a one-line plain presentation of the
+// same ProgressBar. Below that fallback's minimum width nothing is drawn.
+// measure() writes nothing; only a successful draw followed by the single
+// present makes a presentation the one that receives events.
 Screen: import("std:terminal/screen")
 UI: import("std:ui")
 Terminal: import("std:ui/terminal")
@@ -37,14 +42,31 @@ content: Panel("Borrowed progress", Column(Array(status, progress, Row(Array(adv
 screen: Screen.openControlling()
 (() => {
     presentation: Terminal.presentationOn(screen, content)
+    fallback: Terminal.presentationOn(screen, progress, appearance: "plain")
     presentation.setStyle(progress, foreground: "green")
+    // The presentation actually shown by the last published frame, or null.
+    published: null
+    fits: (candidate, size) => {
+        extent: candidate.measure()
+        (extent.minimumWidth <= size.columns) && (extent.minimumHeight <= size.rows)
+    }
     redraw: () => {
+        published = null
         size: screen.size()
         screen.clear()
-        // False is ordinary no-fit: no region is drawn, and its interaction
-        // is invalid until a successful draw at a compatible geometry.
-        presentation.draw(0, 0, size.rows, size.columns)
+        candidate: null
+        if(fits(presentation, size)) {
+            if(presentation.draw(0, 0, size.rows, size.columns)) { candidate = presentation }
+        }
+        if(candidate === null) {
+            if(fits(fallback, size)) {
+                if(fallback.draw(0, 0, 1, size.columns)) { candidate = fallback }
+            }
+        }
+        // Below the fallback's minimum width nothing fits: the frame is empty.
         screen.present()
+        // Only a published composition receives events.
+        published = candidate
     }
     redraw()
     while(!finished) {
@@ -53,7 +75,8 @@ screen: Screen.openControlling()
             if((event.kind == "key") && (event.key == "escape")) {
                 finished = true
             } else {
-                presentation.handle(event)
+                if(event.kind == "resize") { published = null }
+                if(published !== null) { published.handle(event) }
                 // Enablement is updated after handle releases the shared guard.
                 presentation.setEnabled(advance, progress.value() < progress.maximum())
                 redraw()
