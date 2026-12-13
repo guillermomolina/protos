@@ -13,6 +13,223 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.287
+
+- Detect prospective directory-file limit violations during local validation before staging, while preserving the canonical Git-index inventory used by CI.
+
+- Restore ordinary Truffle direct and indirect call dispatch to avoid
+  Native Image deoptimized frame inspection failures during caller
+  recovery and exception reporting, preserving runtime compilation,
+  activation identity, return homes and suspension semantics.
+
+- Remove unused rich numeric family identity infrastructure, preserving identity
+  and hashing for existing numeric values and ordinary semantic transfer objects.
+- Simplify Closure method binding through direct Shape property-count inspection,
+  preserving local slot copying, independent storage and object lifecycle states.
+- Extend regression coverage for mixed identity operations, IdentityMap keys,
+  semantic transfer and Closure binding.
+
+- Preserve guest exit status and diagnostics on early termination in real Wayland Clipboard interoperability tests.
+- Wait for exact Clipboard acknowledgements during selection replacement and require a deterministic replacement regression before real compositor acceptance.
+
+- Fixed the persistent REPL so asynchronous RootActor work keeps progressing while the REPL awaits input and `value()` on a pending Future waits and resumes the same input instead of failing (D298-C2-R1).
+- Compatibility: in the persistent REPL, guest `process.stdin()` and `process.stdinEncoding()` are now unavailable because REPL input belongs to the REPL; file and `-e` execution keep guest stdin.
+- Fixed Task-free CLI print to reuse canonical C-prime Future observation and successful-result projection, preserving guest null after output completes. Corrected asynchronous output and termination witnesses and added retained-state cleanup and scheduler observation regressions.
+
+- Eliminate redundant Maven lifecycle traversals in integrated local validation,
+  reducing `make check-all` to one JVM package preparation and reusing its
+  compiled artifacts for Native Image analysis, Java smoke tests and Protos
+  Core validation.
+- Reuse identical packaged Core resources through content-based comparison,
+  preserving resource metadata and detecting missing, modified and residual
+  files and directories.
+- Preserve standalone target preparation, exhaustive CI validation and all
+  existing Truffle compilation controls.
+
+- Compile the JVM product and Java tests once in CI and reuse the verified build
+  across Java, Protos and Native Image build consumers. Run the existing foreign
+  provider coverage in nine independent partitions against one portable JVM
+  distribution and one external FFM provider. Reuse the production Native Image
+  for independent Native regressions, with the exact portable JVM artifact
+  for LSP parity. Require isolated real Wayland Clipboard
+  interoperability for both JVM and Native in the pinned Fedora environment,
+  with exact artifact identity, checksums, retained diagnostics, retry-aware
+  evidence and aggregate acceptance.
+
+- **Breaking:** `--allow-filesystem=<dir>` now selects the portable ordinary Filesystem provider by default instead of the reinforced Linux provider; add `--filesystem-mode=reinforced` to keep reinforced confinement. An unqualified grant prints one migration notice on stderr before guest execution.
+- Add `--filesystem-mode=portable|reinforced`, accepted once before the input (and on either side of `run`/`debug`), only together with `--allow-filesystem`; there is no fallback between modes and bundled Tools still reject both options.
+- Add the portable writable ordinary controlled-namespace backend, extracted from the existing read-only fixture implementation, with exclusive creation, open-or-create re-selection, selected-channel truncate-on-open, atomic replace and nonrecursive remove; it never advertises durable sync, timestamp mutation or safe publication.
+- Add the explicit `FilesystemGrant.portableDirectory(Path)` Java host factory; the existing `FilesystemGrant` constructors and factories keep selecting the reinforced provider.
+
+- Add the explicit interactive Test Tool presentation `protos test --tui` (D292-C1-R1): a read-only live view of PASS/FAIL/INFRA counts and bounded running Cases on the controlling terminal, keyboard inspection of unsuccessful Cases with bounded escaped captured output after the run, automatic close on success, and the ordinary summaries written after the Screen closes. The selector is valid only as the first argument after `test` and never with `--list-cases`; a selector error fails with exit 1 before any Case runs, and there is no automatic fallback. A terminal failure during a run stops presentation and attempts terminal restoration immediately, while the running Cases continue; a failed restoration is reported as a secondary presentation error. A successful run publishes its final counters before closing automatically.
+- The interactive Tool Process alone receives the fixed `ncursesw`/`libc` native aliases and host Timing; Cases run on one separate shared runtime host with the original configuration. The portable JVM distribution accepts `--foreign-provider-path` before `test` only with `--tui`.
+- Ctrl+C, or `SIGINT` sent to the process, during a `--tui` run or its failure view requests cooperative cancellation of the Test Tool's own run; the Tool's ordinary cleanup restores the terminal (leaving the alternate screen and restoring its modes), already started Cases may drain, and the invocation exits with 130. An interruption is never reported as a Case failure or presentation error, a repeated interrupt during cleanup is ignored, and only the executable `protos test --tui` invocation temporarily handles `SIGINT`. Non-suspending code is not stopped immediately, and termination by an unhandleable signal cannot restore the terminal.
+- A presentation failure is reported separately and changes only an otherwise successful exit 0 to 1; Case classifications and INFRA exit 3 are unchanged.
+- Interactive failure lists and details show authoritative human-readable Case selectors, logical source paths and corpus context while preserving opaque CaseRefs for selection and output attribution. PASS, FAIL and INFRA request green, red and yellow; selected entries retain the textual marker and request reverse video. Stream headings use semantic stdout/stderr styling, captured bytes remain escaped exactly once in bounded pages, and a diagnostic consumes a separate row only when one exists. Narrow layouts wrap counters and clip safely without a minimum terminal size.
+- `std:terminal/screen`: `screen.present(forceRedraw: false)` can republish the complete unchanged pending image.
+
+- Add the optional Protos-first Standard Library MODULE `std:observable`
+  (D288-C1) exporting `Observable` and `Computed`. An Observable stores any
+  value by exact reference, detects changes only by semantic identity (`===`),
+  commits before notifying explicitly registered Closure callbacks
+  synchronously in registration order, and rejects every write to a source
+  while it is emitting. Subscriptions are fresh, idempotently removable
+  handles that release their source and callback. A Computed evaluates its
+  calculation on every request over an explicit, frozen list of Observable
+  sources, never caches, and reports source changes through grouped
+  `onInvalidate` subscriptions without evaluating anything. Ordinary slots and
+  mutation inside stored objects are not observed; there is no batching,
+  dependency tracking, reliable delivery or cross-Actor propagation. Each
+  Observable and subscription keeps its mutable state in its own ordinary
+  state record, so shallowly freezing the public object neither blocks writes
+  nor prevents release of the emission guard; a Computed retains the state
+  records of its admitted sources and captures from them without sending
+  `value()` or reflection messages to the sources, and a grouped
+  registration that fails removes its earlier registrations. The
+  implementation is ordinary Protos over IdentityMap, Array, `Error.handle`
+  and `ensure`, with no Java change.
+- Add suite-native conformance coverage under
+  `protos/tests/conformance/library/observable/` (import contract, values,
+  subscriptions, reentrancy, Computed, Actor-local Task interleaving and P
+  transfer) and Actor-corpus transfer coverage in
+  `protos/tests/conformance/actor/observable-transfer.protos`, plus a library
+  guide, four tutorials and three examples.
+
+- Add portable internationalization to the Standard Library (D289-C1-R1), implemented in ordinary Protos: `std:i18n/locale` normalizes a bounded language-tag profile, `std:i18n/catalog` builds immutable message catalogs, `std:i18n/translator` translates with explicit ordered catalog fallback, and `std:i18n/plural` selects cardinal plural categories. No host locale is read and no grant is required.
+- Translation is explicit: the first catalog containing the exact message identifier is used, a wrong-kind message or missing argument signals an Error without falling back, plural variants are chosen with the selected catalog's own language, and the displayed count is an ordinary String argument.
+- Templates are strict: `{name}` placeholders, `{{` and `}}` literal braces and nothing else; arguments are validated in full and inserted as literal text without escaping or evaluation.
+- Cardinal plural rules and parent locales come from versioned Unicode CLDR 49 data projected offline by `tools/i18n/cldr_data_projection.py`, with exact arbitrary-size Integer counts and no root fallback.
+- Add the `library:i18n` conformance scope with locale, catalog, template, translation, plural, limit and isolation suites plus a generated cardinal-vector suite, a guide, a tutorial lesson and two examples.
+
+- Add the Protos-first Standard Library MODULE `std:clipboard` (D287,
+  I205) exporting `openWayland`. Each Clipboard owns one private Wayland
+  connection to an explicitly supplied socket and seat and exchanges UTF-8
+  text with the CLIPBOARD selection through `ext_data_control_manager_v1`
+  version 1 only: synchronous `readText()` and `writeText(text)` bounded by
+  one absolute deadline per operation, non-blocking cooperative `poll()` and
+  idempotent synchronous `close()`. Everything is written in Protos over
+  `std:ffi` and the host-authorized `libc`; no process, thread, Task or
+  callback is created and PRIMARY is never requested.
+- Descriptor and memory custody is explicit: each normally acquired descriptor has one owner
+  (adoption through `fdopen`, retirement through `fclose`, never a second
+  release or a retried destructor), received SCM_RIGHTS descriptors are
+  adopted before their octets are exposed, request descriptors pass to the
+  outgoing queue on entry and are never resent after a partial send, and a
+  failed or closed connection retires its registered resources and drops its state,
+  including retained publications. Secondary cleanup inside the ABI adapter
+  (failed adoptions, partially opened pipes, extracted descriptors of an
+  abandoned receive) checks every close and release result through a private
+  synchronous notification, never stops at the first failure and never hides
+  the primary Error. If an exceptional foreign acquisition leaves the
+  outcome indeterminate, the adapter avoids a second close and records the
+  unconfirmed retirement; acquired but unpublished FILEs remain in provider
+  custody. Unreported cleanup failures are reported once by `close()`. A compositor disconnection observed while a read reaches the
+  end of its transfer is fatal, never an empty or absent selection.
+- Events and descriptors are associated independently: a `source.send`
+  whose descriptor has not arrived yet stops dispatch in order until it
+  arrives, before, with or after its octets. Client identifiers are reused
+  only after `delete_id`; destroyed compositor offers are forgotten, so any
+  number of successive offers is supported.
+- Publication transfers are served only to pipes and FIFOs (checked with
+  `fstat`), through a private nonblocking pipe and
+  `splice(SPLICE_F_NONBLOCK)`, without changing the receiver's status flags;
+  other receivers are refused without data and the publication stays
+  available. Closing a Clipboard stops it from serving its text; neither
+  disappearance nor persistence of the text is guaranteed.
+- Register the six physical signatures of its libc declarations for Native
+  Image (`I(I,I,I)`, `I(I,P,I)`, `P(I,P)`, `L(I,P,I)`, `L(I,P,L)`,
+  `L(I,P,I,P,L,I)`) in the provider shape inventory and the reachability
+  metadata; `fstat` uses the existing `I(I,P)`.
+- Add foreign-provider coverage under
+  `protos/tests/foreign-provider/clipboard/` (denial and argument admission,
+  protocol and publication programs against the scripted test-only
+  compositor of `dist/clipboard_tests/clipboard_wayland.py`, which supervises every worker
+  and requires mandatory evidence stages, and interoperability under an
+  isolated headless `sway` with external `wl-copy`/`wl-paste` in
+  `dist/clipboard_tests/clipboard_wayland_compositor.py`), intended for
+  both the JVM (`dist/test_external_foreign_providers.py`) and the extracted
+  Native executable (`dist/validate_native.py`). The simulated compositor also
+  checks fatal malformed framing and cooperative publication during a real
+  Screen event loop through the existing PTY harness. The Native regression
+  suite requires the simulated cases, without selecting real Sway.
+  Includes a library guide, a tutorial and two examples.
+
+- Add Panel and exact Integer ProgressBar widgets and borrowed regional terminal presentation with local focus, enablement and styles.
+- Add interactive Test Tool admission controls, confirmed Stop with draining and partial results, live failure inspection and bounded Readable/Raw capture blocks.
+
+- Add Protos-first `std:io/files.readBoundedBytes(fs, path, maxBytes)` for strict
+  existing regular-file loading with an explicit inclusive octet limit,
+  sequential bounded reads, no partial result and retained File cleanup custody.
+
+- Connect safe byte publication to explicit host-assured reinforced Linux Filesystem grants through the existing private library bridge, namespace/open lifecycles and ordered File operations. Preserve guest policy, initial staging identity, exact operation Futures, no-clobber creation, replacement modes and conservative owned cleanup.
+- Export `std:io/files.publishBytes` with synchronous independent byte snapshots and frozen completion/outcome receipts; document the host assurance boundary, cancellation and possible retained staging.
+
+- Add the private Protos file-publication composition and controlled guest policy/cancellation fixtures. The helper is not connected to the real provider or exported by `std:io/files`; safe publication is not publicly available.
+
+- Extend the internal Linux confined-filesystem native bridge with link-count and unsigned owner/group metadata, explicit directory creation modes, no-clobber link creation, descriptor permission changes, and effective identity queries. Add native ABI and restricted-worker coverage; public filesystem APIs and safe publication availability are unchanged.
+
+Add authority-free std:text/graphemes and std:ui/editor, with Unicode 17 scalar
+grapheme selection, monotonic revisions and bounded inverse undo/redo history.
+Extract shared Protos segmentation and generated property tables from Screen;
+add opt-in null representability measurement and native editing keys while
+preserving strict drawing and basic input. Add borrowed regional editorOn with
+canonical source highlighting, exact text projection and caller-owned custody.
+Segmentation uses deduplicated generated Unicode class pages and one cached
+canonical transition table. Editor revisions maintain an immutable incremental
+block index instead of resegmenting whole documents; editorOn reuses only the
+single most recently published Editor index whose String is exactly equal,
+and otherwise traverses the observed text canonically.
+All production changes are Protos; Java changes are limited to test harnesses.
+
+Implement D295-C1-R1 terminal appearance in std:ui/terminal. Modal and regional
+presentations default to the modern appearance, which lazily and independently
+selects Unicode box and progress decorations only when the Screen measures
+every glyph as one cell, otherwise their ASCII forms, and applies accent,
+checked and reverse-focus initial styles while keeping every state textually
+visible. The explicit plain appearance keeps the historical ASCII strings,
+neutral styling and the structural Screen protocol. Regional presentations add
+measure(), answering frozen minimum and natural extents without Screen writes.
+The interactive Test Tool dashboard now selects measured wide, compact or
+minimal headers, one-row or two-row controls and a complete Stop confirmation
+before bounded Running and Recent failures regions, shows truthful empty
+states and groups adjacent references of the identical source association.
+Runner, admission, Timing, capture, interaction semantics and Screen ownership
+are unchanged. All production changes are Protos; Java changes are limited to
+test harnesses.
+
+- Add the valueless, default-off `--assure-filesystem-ordinary-access-profile` launcher option: given at most once before the application entry (on either side of `run`/`debug`), and only with `--allow-filesystem=<dir>` and an explicit `--filesystem-mode=reinforced`, it selects the existing reinforced grant carrying the host's ordinary-access-profile assertion, so `Files.publishBytes` safe publication becomes available to SOURCE, `-e`, REPL, `run`, `debug` and SOURCE/MODULE service applications. Valued forms, duplicates, a missing root or a missing/non-reinforced mode are usage errors (exit 2); bundled Tools, help and version reject it; after the entry it is an ordinary `process.args()` element.
+- The portable default and the unassured reinforced grant are unchanged and still refuse safe publication. The option grants no Entropy; publication still requires the independent `--allow-entropy`.
+- No new library operations, Filesystem providers, grant representations or runtime infrastructure: the CLI selects the existing `FilesystemGrant.directoryWithOrdinaryAccessProfile(Path)`.
+- Add JVM CLI, workspace, MODULE service and debug coverage and Native harness coverage for parsing, authority isolation and real assured publication.
+- Document the option in the CLI, I/O, embedding and Process I/O guides, and add the `protos/examples/filesystem/safe-publication.protos` example.
+
+- Add executable-only `--cooperative-interrupt` for SOURCE, inline source and ordinary package MODULE execution on Linux x86-64 JVM/Native. SIGINT requests existing cooperative cancellation of the exact application RootTask, with idempotent requests, terminal acceptance sealing and previous-handler restoration.
+- Preserve application and cleanup failure precedence; return 130 for accepted interruption without prevailing failure and 70 for handler-restoration failure. Add terminal examples, documentation and shared JVM/Native subprocess acceptance.
+- Preserve exact host Task failure provenance and primary/suppressed retirement failures in selected launcher paths. Strengthen isolated executable, lifecycle, publication and ordered signal evidence; run nonterminal acceptance independently of ncurses and foreign-provider admission.
+
+- Eliminate repeated structural selection for primitive numeric operators whose standard selection is immutable, preserving dynamic behavior for uncertified selections and shared executable ownership.
+
+- Give declared builtins inert, statically indexed code identities and Language-owned roots shared only by compatible Contexts. Resolve builtin PICs by effective root identity and megamorphic calls by indexed access, without temporary keys or a builtin target map.
+- Adopt concrete NodeFactory kernels lazily for String size, indexing, concatenation and hash, Encoding encode/decode, and ordinary Array indexed access, update and size. Keep installation resources in the invoked Closure and clone kernels independently.
+- Separate externally supplied Java callbacks from declared builtins while preserving the existing invocation and continuation transport. Extend executable ownership, shared-context, callback and kernel architecture coverage.
+- Separate rich numeric identity admission from ordinary Bytecode identity specialization so ordinary identity compilation does not retain an unobserved virtual family call. Preserve family/value identity and identity hashing, with regression coverage for ordinary/rich selection changes at one guest identity site.
+- Restrict structural-selection loop explosion to partial-evaluation-constant, bounded shape and owner chains; retain complete ordinary traversal for dynamic and longer chains.
+- Specialize shared structured iteration phases on concrete state carriers, retaining one Bytecode DSL loop, snapshot semantics and continuation transport.
+- Separate installed owner-free Object equality call proofs from live Boolean and String equality classification, including shared map-key admission. Keep the actual behavior and Prelude checks and preserve internal primitive and String equality.
+- Replace callback-validation suppliers with explicit absence checks in structured Array, Bytes, Environment, IdentityMap and Map iteration while preserving the original signal, validation order and continuation semantics.
+- Query the authoritative object Shape when binding methods to distinguish empty Closures from Closures with local slots, without virtual lexical-authority dispatch or extra storage. Preserve slot copying and mutation state.
+- Retain resolved Map.match subjects in one lazily allocated, exactly sized array; reuse the immutable matcher snapshot and existing requirement count through the child phases. Preserve requirement resolution, insertion order, captures and suspension.
+- Project ready operation-owned Futures directly at their concrete callers after the existing observation handshake, retaining the deferred projection only in the existing one-shot suspension. Preserve terminal and pending outcomes, flush bookkeeping and Actor-local continuation ownership.
+- Adopt builtin structured-call dispatch lazily on the first admitted structured invocation. Cache up to three CallTarget identities with Truffle DSL DirectCallNode specializations and use Truffle IndirectCallNode infrastructure for megamorphic dispatch with the same target and invocation ABI.
+- Preserve the 31 concrete Language-owned structured roots and their single generated interpreter. Keep admission on the current invocation and leave protocol semantics, unwind, cancellation and continuation transport unchanged.
+- Extend executable-ownership and structured-control regression coverage, and retain `tools/diagnostics/Plat084MapConstruction.protos` as the focal Map construction workload (expected output: `24700`).
+- Validation of this dispatch change remains pending: no compilation, tests, diagnostics or gates have been executed for it. No resolution of deoptimization cycles is claimed.
+- Request standard Truffle splitting for structured builtins at their direct function and method call sites, and for their auxiliary structured roots at the inner DirectCallNodes. Retain original Language-published target identities for lookup and guards; Truffle owns the effective split targets.
+- Reuse the immutable set of 31 structured declarations solely for direct-call creation policy. Preserve the existing invocation admission, Bytecode DSL interpreter and plans, primitive guest carriers, control transfers, unwind and continuation transport; leave indirect dispatch and global compiler policy unchanged.
+- Extend ownership regressions to distinguish original and effective targets, independent adaptive children and compatible-Context definition sharing across repeated normal, handled Error and non-local-return Array.each calls. Retain suspension, resumption and cancellation coverage and check that ordinary Encoding.encode does not request splitting.
+- Add `tools/diagnostics/Plat084EachMixedTransfers.protos` and `tools/diagnostics/Plat084EachSharedCallSiteTransfers.protos` for separate-site and shared-site callback transfers respectively (expected output for each: `3080`); retain the Map construction workload.
+- Batch 14 validation remains pending: no compilation, tests, workloads or validation gates were executed for this slice. No resolution of the deoptimization cycle is claimed.
+
 ## 0.4.286
 
 - Temporarily increase the CLI and Test Tool guest carrier stack budget from 16 MiB to 64 MiB to accommodate deep recursive Closure calls during host JVM warmup, preserving the unchanged regression and exhaustive CI validation.
