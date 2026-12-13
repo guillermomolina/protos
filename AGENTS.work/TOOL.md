@@ -36,7 +36,8 @@ Keep the following boundaries explicit:
   selection/dispatch, and general command-line UX mechanics. A bundled tool does
   not become `CLIxxx` work merely because users reach it through `protos`.
 - `TOOLxxx` owns bundled-tool and official standalone application policy,
-  lifecycle and tool-specific orchestration.
+  lifecycle and tool-specific orchestration, implemented primarily as
+  ordinary Protos code where the selected architecture permits it.
 - Bundled Tools retain their exact toolchain acquisition and authority
   boundaries.
 - Official standalone applications use ordinary public Protos facilities,

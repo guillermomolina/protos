@@ -51,7 +51,7 @@ privileged access to bundled Tool internals or implicit host capabilities.
 
 The selected standalone source Editor uses an ordinary package with a
 matching manifest and lockfile, executed through the existing
-\`protos run Main\` entry from its package root. Host options precede the
+`protos run Main` entry from its package root. Host options precede the
 entry; application arguments follow it.
 
 This is the selected distribution model, not an announcement of an available
