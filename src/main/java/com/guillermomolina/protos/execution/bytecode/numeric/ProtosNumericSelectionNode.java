@@ -45,7 +45,7 @@ import com.oracle.truffle.api.nodes.Node;
  * operator selector on an evaluated receiver, under the caller's Prelude, is
  * exactly the standard behavior. Nothing is invoked.
  *
- * <p>Primitive entries in shared and uncached execution read immutable operator flags from the
+ * <p>Primitive entries in cached and uncached execution read immutable operator flags from the
  * admitted caller's Prelude. Construction establishes these flags using the same frozen
  * selection proofs as the single-context entries, without retaining owners in shared nodes.
  * Uncertified selections continue through the structural and dynamic entries.
@@ -74,15 +74,10 @@ import com.oracle.truffle.api.nodes.Node;
  * behavior could have changed. When that assumption is no longer valid the
  * typed entry is not installed and the general entries apply.
  *
- * <p>Each receiver type has two families of entries with the same guards and
- * invalidation. The captured family binds the running compact invocation's
- * own Closure and caches its identity, deriving the Prelude once from the
- * Closure's final field when the entry is installed; it binds null once the
- * invocation published its activation, and never applies when the Closure
- * captured no Prelude. The general family
- * binds the Prelude admitted by the invocation's arguments, which keeps
- * caller inheritance, and serves every invocation the captured family does
- * not.
+ * <p>Selection observes the admitted Prelude, independently of the identity
+ * of the executing Closure. Its immutable primitive certificates are tried
+ * before cached structural selection; uncertified selections retain the
+ * existing live behavior and invalidation rules.
  *
  * <p>A receiver that is neither a real Number nor a String, or a frame
  * without an admitted Prelude, is never standard.
@@ -96,79 +91,23 @@ public abstract class ProtosNumericSelectionNode extends Node {
     static final String SMALL_INTEGER_BINDING = "SmallInteger";
     static final String FLOAT_BINDING = "Float";
 
-    /*
-     * A SmallInteger receiver of a compact invocation whose own Closure captured
-     * its Prelude, read from the Closure's final field without the general
-     * Prelude resolution. Once the invocation publishes its activation, or
-     * when the Closure captured no Prelude, the bound Prelude is null and the
-     * general entries resolve it, keeping caller inheritance. The frozen
-     * classification is proven at installation for this Prelude identity.
-     */
-    @Specialization(
-            excludeForUncached = true,
-            guards = {
-                "isSingleContext()",
-                "closure != null",
-                "selector == cachedSelector",
-                "closure == cachedClosure",
-                "cachedPrelude != null",
-                "frozen"
-            },
-            limit = "3")
-    static boolean doCapturedFrozenLong(
+    /* Immutable Prelude facts are safe for cached and uncached shared execution alike. */
+    @Specialization(guards = "hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), false)")
+    static boolean doFrozenPrimitiveLong(
             VirtualFrame frame,
             String selector,
             long receiver,
-            @Bind("capturedClosure(frame)")
-                    ProtosClosureValue closure,
-            @Cached("selector") String cachedSelector,
-            @Cached("closure")
-                    ProtosClosureValue cachedClosure,
-            @Cached("cachedClosure.preludeOrNullForRuntime()")
-                    ProtosPrelude cachedPrelude,
-            @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, SMALL_INTEGER_BINDING)), cachedSelector)")
-                    ProtosValueLookup.StructuralSelection selection,
-            @Cached(value = "allOwnersFrozen(selection)") boolean frozen,
-            @Cached(value = "frozenStandard(frozen, cachedSelector, receiver, selection, cachedPrelude)") boolean standard) {
-        return standard;
+            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
+        return true;
     }
 
-    /*
-     * A SmallInteger receiver of a compact invocation whose own Closure captured
-     * its Prelude, with a mutable owner along the operator chain. The
-     * selection is checked structurally on each execution and the selected
-     * location's final-value assumption invalidates the entry when the slot
-     * is rewritten in place; an already invalid assumption is not installed.
-     */
-    @Specialization(
-            excludeForUncached = true,
-            guards = {
-                "isSingleContext()",
-                "closure != null",
-                "selector == cachedSelector",
-                "closure == cachedClosure",
-                "cachedPrelude != null",
-                "selection != null",
-                "selection.isValid()"
-            },
-            assumptions = "selectionAssumption",
-            limit = "3")
-    static boolean doCapturedMutableLong(
+    @Specialization(guards = "hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), true)")
+    static boolean doFrozenPrimitiveDouble(
             VirtualFrame frame,
             String selector,
-            long receiver,
-            @Bind("capturedClosure(frame)")
-                    ProtosClosureValue closure,
-            @Cached("selector") String cachedSelector,
-            @Cached("closure")
-                    ProtosClosureValue cachedClosure,
-            @Cached("cachedClosure.preludeOrNullForRuntime()")
-                    ProtosPrelude cachedPrelude,
-            @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, SMALL_INTEGER_BINDING)), cachedSelector)")
-                    ProtosValueLookup.StructuralSelection selection,
-            @Cached("finalAssumption(selection)") Assumption selectionAssumption,
-            @Cached(value = "stableStandard(cachedSelector, receiver, selection, cachedPrelude)") boolean standard) {
-        return standard;
+            double receiver,
+            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
+        return true;
     }
 
     /*
@@ -227,81 +166,6 @@ public abstract class ProtosNumericSelectionNode extends Node {
             @Cached("selector") String cachedSelector,
             @Cached("prelude") ProtosPrelude cachedPrelude,
             @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, SMALL_INTEGER_BINDING)), cachedSelector)")
-                    ProtosValueLookup.StructuralSelection selection,
-            @Cached("finalAssumption(selection)") Assumption selectionAssumption,
-            @Cached(value = "stableStandard(cachedSelector, receiver, selection, cachedPrelude)") boolean standard) {
-        return standard;
-    }
-
-    /*
-     * A Float receiver of a compact invocation whose own Closure captured
-     * its Prelude, read from the Closure's final field without the general
-     * Prelude resolution. Once the invocation publishes its activation, or
-     * when the Closure captured no Prelude, the bound Prelude is null and the
-     * general entries resolve it, keeping caller inheritance. The frozen
-     * classification is proven at installation for this Prelude identity.
-     */
-    @Specialization(
-            excludeForUncached = true,
-            guards = {
-                "isSingleContext()",
-                "closure != null",
-                "selector == cachedSelector",
-                "closure == cachedClosure",
-                "cachedPrelude != null",
-                "frozen"
-            },
-            limit = "3")
-    static boolean doCapturedFrozenDouble(
-            VirtualFrame frame,
-            String selector,
-            double receiver,
-            @Bind("capturedClosure(frame)")
-                    ProtosClosureValue closure,
-            @Cached("selector") String cachedSelector,
-            @Cached("closure")
-                    ProtosClosureValue cachedClosure,
-            @Cached("cachedClosure.preludeOrNullForRuntime()")
-                    ProtosPrelude cachedPrelude,
-            @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, FLOAT_BINDING)), cachedSelector)")
-                    ProtosValueLookup.StructuralSelection selection,
-            @Cached(value = "allOwnersFrozen(selection)") boolean frozen,
-            @Cached(value = "frozenStandard(frozen, cachedSelector, receiver, selection, cachedPrelude)") boolean standard) {
-        return standard;
-    }
-
-    /*
-     * A Float receiver of a compact invocation whose own Closure captured
-     * its Prelude, with a mutable owner along the operator chain. The
-     * selection is checked structurally on each execution and the selected
-     * location's final-value assumption invalidates the entry when the slot
-     * is rewritten in place; an already invalid assumption is not installed.
-     */
-    @Specialization(
-            excludeForUncached = true,
-            guards = {
-                "isSingleContext()",
-                "closure != null",
-                "selector == cachedSelector",
-                "closure == cachedClosure",
-                "cachedPrelude != null",
-                "selection != null",
-                "selection.isValid()"
-            },
-            assumptions = "selectionAssumption",
-            limit = "3")
-    static boolean doCapturedMutableDouble(
-            VirtualFrame frame,
-            String selector,
-            double receiver,
-            @Bind("capturedClosure(frame)")
-                    ProtosClosureValue closure,
-            @Cached("selector") String cachedSelector,
-            @Cached("closure")
-                    ProtosClosureValue cachedClosure,
-            @Cached("cachedClosure.preludeOrNullForRuntime()")
-                    ProtosPrelude cachedPrelude,
-            @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, FLOAT_BINDING)), cachedSelector)")
                     ProtosValueLookup.StructuralSelection selection,
             @Cached("finalAssumption(selection)") Assumption selectionAssumption,
             @Cached(value = "stableStandard(cachedSelector, receiver, selection, cachedPrelude)") boolean standard) {
@@ -370,53 +234,6 @@ public abstract class ProtosNumericSelectionNode extends Node {
         return standard;
     }
 
-    /*
-     * A String or other admitted receiver of a compact invocation whose own
-     * Closure captured its Prelude. The entry and its classification follow
-     * exactly the general cached entry: a FROZEN chain answers its installed
-     * classification, a mutable chain classifies the selected slot's current
-     * value on every execution.
-     */
-    @Specialization(
-            excludeForUncached = true,
-            guards = {
-                "isSingleContext()",
-                "closure != null",
-                "selector == cachedSelector",
-                "closure == cachedClosure",
-                "cachedPrelude != null",
-                "prototype != null",
-                "prototype == cachedPrototype",
-                "selection != null",
-                "selection.isValid()"
-            },
-            limit = "3")
-    static boolean doCapturedGeneric(
-            VirtualFrame frame,
-            String selector,
-            Object receiver,
-            @Bind("capturedClosure(frame)")
-                    ProtosClosureValue closure,
-            @Cached("selector") String cachedSelector,
-            @Cached("closure")
-                    ProtosClosureValue cachedClosure,
-            @Cached("cachedClosure.preludeOrNullForRuntime()")
-                    ProtosPrelude cachedPrelude,
-            @Bind("prototype(receiver, cachedPrelude)") ProtosObjectValue prototype,
-            @Cached("prototype") ProtosObjectValue cachedPrototype,
-            @Cached("selectNumeric(cachedPrototype, cachedSelector)")
-                    ProtosValueLookup.StructuralSelection selection,
-            @Cached(value = "allOwnersFrozen(selection)") boolean frozen,
-            @Cached(value = "frozenStandard(frozen, cachedSelector, receiver, selection, cachedPrelude)") boolean frozenStandard,
-            @Cached("rootEqualityCall(cachedSelector)")
-                    ProtosValueLookup.StructuralSelection equalityCall) {
-        if (frozen) {
-            return frozenStandard;
-        }
-        return standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude,
-                equalityCall);
-    }
-
     @Specialization(
             excludeForUncached = true,
             guards = {
@@ -449,25 +266,6 @@ public abstract class ProtosNumericSelectionNode extends Node {
         }
         return standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude,
                 equalityCall);
-    }
-
-    /* Immutable Prelude facts are safe for cached and uncached shared execution alike. */
-    @Specialization(guards = "hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), false)")
-    static boolean doFrozenPrimitiveLong(
-            VirtualFrame frame,
-            String selector,
-            long receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
-        return true;
-    }
-
-    @Specialization(guards = "hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), true)")
-    static boolean doFrozenPrimitiveDouble(
-            VirtualFrame frame,
-            String selector,
-            double receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
-        return true;
     }
 
     /*

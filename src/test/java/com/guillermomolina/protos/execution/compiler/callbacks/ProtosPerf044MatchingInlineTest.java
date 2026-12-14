@@ -1205,6 +1205,46 @@ final class ProtosPerf044MatchingInlineTest {
     }
 
     @Test
+    void recreatedClosuresPreserveCertifiedAndRedefinedNumericSelection() throws Exception {
+        ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
+
+        String program = """
+                total: 0
+                i: 0
+                while(i < 12) {
+                    n: i
+                    worker: () => { n ~ 3 }
+                    total = total + worker()
+                    i = i + 1
+                }
+                total
+                """;
+
+        long bit = ProtosNumericSelectionNode.primitiveOperatorBit("bitXor");
+        assertTrue(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core, bit, false));
+        assertEquals(66L, ProtosTestExecutionSupport.evaluate(
+                program, core.newModuleActivation()));
+
+        AtomicInteger calls = new AtomicInteger();
+        ProtosObjectValue custom = new ProtosObjectValue(core.smallIntegerPrototype());
+        custom.createLocalSlot("bitXor",
+                ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    calls.incrementAndGet();
+                    return 991L;
+                }));
+        custom.freeze();
+
+        ProtosPrelude changed = matchingPrelude(core, custom);
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(changed, bit, false));
+        assertEquals(11892L, ProtosTestExecutionSupport.evaluate(
+                program, changed.newModuleActivation()));
+        assertEquals(12, calls.get());
+
+        assertEquals(66L, ProtosTestExecutionSupport.evaluate(
+                program, core.newModuleActivation()));
+    }
+
+    @Test
     void oneNumericSelectionNodeAdmitsBothContextsAndRejectsChangedBehavior() throws Exception {
         try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create();
                 org.graalvm.polyglot.Context first = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID)
