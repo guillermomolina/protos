@@ -15,12 +15,15 @@ integrated; a pending fragment neither defers nor grants normative authority.
 - Do not use `#` or `##` headings and do not assign a specification revision.
 
 Fragments are moved into `spec/PROTOS_SPEC_CHANGELOG.md` as one new global
-revision only by an explicit consolidation, normally during release
-preparation:
-
-```sh
-python3 dist/consolidate_changelog.py specification           # preview
-python3 dist/consolidate_changelog.py specification --apply   # consolidate
-```
+revision only by the integration finalization of the Pull Request that carries
+them (`tools/merge_metadata/finalize.py`), immediately before its required
+exhaustive remote validation. A Pull Request without fragments here assigns no
+revision. The revision date is the UTC calendar date of the committer
+timestamp of the unfinalized Pull Request head. A normative change also adds
+the implementation fragment every Pull Request requires under
+`../../../changelog/pending/`. The same finalization archives every completed
+hundred-revision block into a new file under `spec/changelog/` without
+assigning a revision; archives are never edited by hand. This README is never
+consumed.
 
 See `spec/AGENTS.md` for the complete policy.

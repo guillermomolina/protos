@@ -39,9 +39,10 @@ UPSTREAM_PREFIX = (
     "protos/tests/conformance/library/toml/"
     "official/upstream/v2.2.0/"
 )
-# GITHUB028: pending changelog fragments accumulate during a release cycle and
-# are drained by consolidation; ordinary PRs must not fail because of their
-# number. Only these exact directories are exempt, not their descendants.
+# Pending changelog fragments are drained by each PR's integration
+# finalization (GITHUB034); they may still accumulate transiently (several
+# fragments per PR, inherited fragments during migration), so ordinary PRs
+# must not fail because of their number. Only these exact directories are exempt, not their descendants.
 PENDING_FRAGMENT_DIRECTORIES = frozenset(
     ("changelog/pending", "spec/changelog/pending")
 )

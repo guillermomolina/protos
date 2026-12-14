@@ -50,6 +50,11 @@ class AggregateTests(unittest.TestCase):
         identity = patch.dict("os.environ", {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"})
         identity.start()
         self.addCleanup(identity.stop)
+        # Git-bound integration identity is covered by IntegrationIdentityTests.
+        integration = patch.object(gate, "integration_identity",
+                                   side_effect=lambda result, *args, **kwargs: {"bound": True})
+        integration.start()
+        self.addCleanup(integration.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name)
@@ -1118,6 +1123,73 @@ class AggregateTests(unittest.TestCase):
             with self.subTest(attempts=attempts), self.assertRaises(ValueError):
                 self.accept()
 
+
+
+class IntegrationIdentityTests(unittest.TestCase):
+    """GITHUB034: passing evidence names the exact validated Git identities."""
+
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_merge_metadata import Repository
+        self.repo = Repository(self)
+        self.base = self.repo.base
+        self.head = self.repo.finalize(self.base, self.repo.substantive())
+        self.candidate = self.repo.candidate(self.base, self.head)
+        self.repo.checkout(self.candidate)
+        self.pull = {"number": "1510", "base": self.base, "head": self.head}
+        self.result = {"status": "pass", "validationProfile": "FULL"}
+
+    def identity(self, event="pull_request", rev=None, pull="default", run_id=5, attempt=2):
+        pull = self.pull if pull == "default" else pull
+        return gate.integration_identity(self.result, event, rev or self.candidate,
+                                         run_id, attempt, pull, root=self.repo.root)
+
+    def test_pull_request_identity(self):
+        identity = self.identity()
+        self.assertEqual("protos.ci.integration-identity/v1", identity["schema"])
+        self.assertEqual("guillermomolina/protos", identity["repository"])
+        self.assertEqual((5, 2), (identity["runId"], identity["runAttempt"]))
+        self.assertEqual(self.candidate, identity["validatedCommit"])
+        self.assertEqual(self.repo.git("rev-parse", self.head + "^{tree}"), identity["validatedTree"])
+        self.assertEqual([self.base, self.head], identity["validatedParents"])
+        self.assertEqual({"number": 1510, "base": self.base, "head": self.head},
+                         identity["pullRequest"])
+        self.assertEqual("0.4.289-SNAPSHOT", identity["implementationVersion"])
+        self.assertEqual(("FULL", "pass"), (identity["validationProfile"], identity["verdict"]))
+
+    def test_rejected_pull_request_identities(self):
+        unfinalized = self.repo.git("rev-parse", self.head + "^")
+        cases = [
+            ("candidate", dict(rev=self.head)),
+            ("base", dict(pull=dict(self.pull, base=self.head))),
+            ("head", dict(pull=dict(self.pull, head=unfinalized))),
+            ("pr", dict(pull=dict(self.pull, number="x"))),
+            ("missing pr", dict(pull=None)),
+        ]
+        for label, arguments in cases:
+            with self.subTest(label=label), self.assertRaises((ValueError, RuntimeError)):
+                self.identity(**arguments)
+        self.repo.checkout(self.head)
+        with self.assertRaises((ValueError, RuntimeError)):
+            self.identity()
+
+    def test_manual_and_scheduled_runs_keep_actual_revision(self):
+        self.repo.checkout(self.head)
+        for event in ("workflow_dispatch", "schedule"):
+            identity = self.identity(event, rev=self.head, pull=None)
+            self.assertIsNone(identity["pullRequest"])
+            self.assertEqual(self.head, identity["validatedCommit"])
+            self.assertEqual("FULL", identity["validationProfile"])
+        with self.assertRaises(ValueError):
+            self.identity("workflow_dispatch", rev=self.head)
+        self.result["validationProfile"] = "SELECTIVE"
+        self.assertEqual("SELECTIVE", self.identity("schedule", rev=self.head, pull=None)
+                         ["validationProfile"])
+
+    def test_repository_must_be_canonical(self):
+        with patch.dict("os.environ", {"GITHUB_REPOSITORY": "someone/protos"}), \
+                self.assertRaises(ValueError):
+            self.identity()
 
 
 if __name__ == "__main__":

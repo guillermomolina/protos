@@ -17,8 +17,10 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 from ci_java_test_shards import check_plan, require, revision, write_json, RESULT_SCHEMA
@@ -497,6 +499,63 @@ def summary(result, dependencies):
     return "\n".join(lines) + "\n"
 
 
+CANONICAL_REPOSITORY = "guillermomolina/protos"
+INTEGRATION_SCHEMA = "protos.ci.integration-identity/v1"
+
+
+def git_object(root, expression):
+    result = subprocess.run(["git", "rev-parse", "--verify", expression], cwd=root,
+                            capture_output=True, text=True)
+    require(result.returncode == 0, "cannot inspect Git object " + expression)
+    value = result.stdout.strip()
+    require(bool(re.fullmatch(r"[0-9a-f]{40}", value)), "invalid Git object " + expression)
+    return value
+
+
+def integration_identity(result, event, rev, run_id, attempt, pull_request, root=Path(".")):
+    """Bind a passing result to the actual checked-out revision (GITHUB034).
+
+    Commit, tree and parents come from Git object inspection; PR runs are
+    additionally bound to the verified finalization metadata of the candidate.
+    Manual and scheduled runs keep their actual revision and claim no PR.
+    """
+    require(os.environ.get("GITHUB_REPOSITORY", CANONICAL_REPOSITORY) == CANONICAL_REPOSITORY,
+            "evidence repository is not canonical")
+    commit = git_object(root, "HEAD^{commit}")
+    require(not rev or commit == rev.lower(), "checked-out commit differs from the validated revision")
+    parents = subprocess.run(["git", "rev-list", "--parents", "-n", "1", commit], cwd=root,
+                             capture_output=True, text=True).stdout.split()[1:]
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "merge_metadata"))
+    import finalize
+    if event == "pull_request":
+        require(pull_request is not None and all(pull_request.values()),
+                "pull request evidence requires PR number, base and head")
+        number = pull_request["number"]
+        require(re.fullmatch(r"[1-9][0-9]*", str(number)) is not None, "invalid PR number")
+        verified = finalize.verify_pr(Path(root), pull_request["base"], pull_request["head"], commit)
+        version = verified.version
+        pull = {"number": int(number), "base": pull_request["base"], "head": pull_request["head"]}
+    else:
+        require(pull_request is None or not any(pull_request.values()),
+                "non-PR evidence must not claim a pull request")
+        version = finalize.root_version(finalize.text_at(Path(root), commit, finalize.POM), "pom.xml")
+        pull = None
+    return {
+        "schema": INTEGRATION_SCHEMA,
+        "repository": CANONICAL_REPOSITORY,
+        "event": event,
+        "runId": run_id,
+        "runAttempt": attempt,
+        "validatedCommit": commit,
+        "validatedTree": git_object(root, commit + "^{tree}"),
+        "validatedParents": parents,
+        "pullRequest": pull,
+        "implementationVersion": version,
+        "validationProfile": result.get("validationProfile", "UNSCOPED"),
+        "verdict": result["status"],
+    }
+
+
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=protos_shards.unique_object)
 
@@ -551,6 +610,9 @@ def main():
     parser.add_argument("--foreign-results", type=Path, required=True)
     parser.add_argument("--run-id", type=int)
     parser.add_argument("--attempt", type=int)
+    parser.add_argument("--pr-number", default="")
+    parser.add_argument("--pr-base", default="")
+    parser.add_argument("--pr-head", default="")
     args = parser.parse_args()
     require_exhaustive = args.event == "pull_request"
     dependencies = {}
@@ -600,7 +662,13 @@ def main():
                                interop_results=args.interop_results,
                                foreign_results=args.foreign_results,
                                run_id=run_id, attempt=attempt)
-    except (ValueError, TypeError, KeyError, OSError) as error:
+        if result.get("status") == "pass":
+            pull_request = {"number": args.pr_number, "base": args.pr_base, "head": args.pr_head}
+            if not any(pull_request.values()):
+                pull_request = None
+            result["integration"] = integration_identity(
+                result, args.event, rev, run_id, attempt, pull_request)
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
         result = dict(schema="protos.ci.validation-result/v1", status="fail", reason=str(error))
     write_json(args.output, result)
     args.summary.parent.mkdir(parents=True, exist_ok=True)

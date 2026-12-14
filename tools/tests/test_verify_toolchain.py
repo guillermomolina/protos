@@ -61,6 +61,16 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 CACHE_ACTION_PATH = Path(".github") / "actions" / "maven-cache-restore" / "action.yml"
 DIAGNOSTICS_PATH = Path(".github") / "workflows" / "ci-diagnostics.yml"
 
+METADATA_ADMISSION_STEP = (
+    "      - name: Verify finalized integration metadata\n"
+    "        if: github.event_name == 'pull_request'\n"
+    "        env:\n"
+    "          METADATA_BASE: ${{ github.event.pull_request.base.sha }}\n"
+    "          METADATA_HEAD: ${{ github.event.pull_request.head.sha }}\n"
+    "          METADATA_CANDIDATE: ${{ github.sha }}\n"
+    "        run: python3 tools/merge_metadata/finalize.py verify-pr"
+    ' --base "$METADATA_BASE" --head "$METADATA_HEAD" --candidate "$METADATA_CANDIDATE"\n'
+)
 RESTORE_STEP = """      - name: Restore Maven dependency cache
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
@@ -412,6 +422,9 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
     body = "  %s:\n%s    container:\n      image: %s\n    steps:\n" % (
         name, extra, image)
 
+    if name == "prepare":
+        body += METADATA_ADMISSION_STEP
+
     if name in FIXTURE_MAVEN_JOBS:
         body += RESTORE_STEP
 
@@ -489,11 +502,15 @@ def ci_workflow(test_image, test_command, cache_action="actions/cache/save@v6", 
     }
     text = """name: CI
 on:
-  push:
-    branches:
-      - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      exhaustive:
+        description: Require exhaustive functional coverage
+        type: boolean
+        default: true
+  schedule:
+    - cron: '0 3 * * 0'
 env:
   JAVA_TEST_SHARD_COUNT: "4"
   JAVA_TEST_JOBS: "%s"
@@ -558,15 +575,17 @@ jobs:
           merge-multiple: true
       - name: Verify dependencies and coverage
         if: always()
-        run: python3 tools/ci_validation_aggregate.py --plan p --results r --dependencies "$DEPENDENCIES" --protos-plan target/protos-test-shards/plan.json --protos-results target/ci-protos-evidence --protos-shard-count "$PROTOS_TEST_SHARD_COUNT" --interop-results target/ci-interop-evidence --foreign-results target/ci-foreign-results
+        run: python3 tools/ci_validation_aggregate.py --plan p --results r --dependencies "$DEPENDENCIES" --protos-plan target/protos-test-shards/plan.json --protos-results target/ci-protos-evidence --protos-shard-count "$PROTOS_TEST_SHARD_COUNT" --interop-results target/ci-interop-evidence --foreign-results target/ci-foreign-results --pr-number "$INTEGRATION_PR" --pr-base "$INTEGRATION_BASE" --pr-head "$INTEGRATION_HEAD"
         env:
           DEPENDENCIES: ${{ toJSON(needs) }}
+          INTEGRATION_PR: ${{ github.event.pull_request.number }}
+          INTEGRATION_BASE: ${{ github.event.pull_request.base.sha }}
+          INTEGRATION_HEAD: ${{ github.event.pull_request.head.sha }}
       - name: Upload aggregate evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: aggregate-${{ github.sha }}
-          overwrite: true
+          name: aggregate-${{ github.sha }}-${{ github.run_attempt }}
           if-no-files-found: error
           path: target/ci-aggregate/result.json
 """
@@ -1230,8 +1249,39 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             write(workflow, changed)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "interoperability identity drift accepted: " + before)
-        for before, after in (("  push:\n", "  disabled-push:\n"),
+        for before, after in (("on:\n  pull_request:\n", "on:\n  push:\n    branches:\n      - main\n  pull_request:\n"),
                               ("  pull_request:\n", "  disabled-pr:\n"),
+                              ("  workflow_dispatch:\n", "  disabled-dispatch:\n"),
+                              ("  schedule:\n    - cron: '0 3 * * 0'\n", ""),
+                              ("        default: true\n", "        default: false\n"),
+                              ("on:\n", "on:\n  pull_request_target:\n"),
+                              ("on:\n", "on:\n  merge_group:\n"),
+                              ("  pull_request:\n", "  pull_request:\n    paths:\n      - src/**\n"),
+                              ("  pull_request:\n", "  pull_request:\n    types: [opened]\n"),
+                              ("- cron: '0 3 * * 0'", "- cron: '0 4 * * 1'"),
+                              ("- cron: '0 3 * * 0'", "- cron: '0 3 * * *'"),
+                              ("        run: python3 tools/merge_metadata/finalize.py",
+                               "        continue-on-error: true\n        run: python3 tools/merge_metadata/finalize.py"),
+                              ('--candidate "$METADATA_CANDIDATE"\n',
+                               '--candidate "$METADATA_CANDIDATE" || true\n'),
+                              ("      - name: Verify finalized integration metadata\n",
+                               "      - run: make check-static\n      - name: Verify finalized integration metadata\n"),
+                              ("      - name: Verify finalized integration metadata\n", "      - name: Verify metadata\n"),
+                              ('--base "$METADATA_BASE"', '--base "$METADATA_HEAD"'),
+                              ("METADATA_HEAD: ${{ github.event.pull_request.head.sha }}",
+                               "METADATA_HEAD: ${{ github.sha }}"),
+                              ("METADATA_CANDIDATE: ${{ github.sha }}",
+                               "METADATA_CANDIDATE: ${{ github.event.pull_request.head.sha }}"),
+                              ("        if: github.event_name == 'pull_request'\n        env:\n          METADATA_BASE",
+                               "        if: false\n        env:\n          METADATA_BASE"),
+                              (' --pr-number "$INTEGRATION_PR"', ""),
+                              ("INTEGRATION_BASE: ${{ github.event.pull_request.base.sha }}",
+                               "INTEGRATION_BASE: ${{ github.event.pull_request.head.sha }}"),
+                              ("INTEGRATION_HEAD: ${{ github.event.pull_request.head.sha }}",
+                               "INTEGRATION_HEAD: ${{ github.sha }}"),
+                              ("name: aggregate-${{ github.sha }}-${{ github.run_attempt }}\n",
+                               "name: aggregate-${{ github.sha }}\n          overwrite: true\n"),
+                              ("interoperability-jvm, interoperability-native]", "interoperability-jvm]"),
                               ("native-image, native-regressions, interoperability-jvm, interoperability-native]", "protos-suite, interoperability-jvm, interoperability-native]"),
                               ("protos-plan, protos-suite", "protos-suite"),
                               ("run: make check-static", "continue-on-error: true\n        run: make check-static")):
@@ -1760,10 +1810,12 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
 
         retry_drift = (
             (
-                "aggregate evidence cannot be retried",
+                "aggregate evidence overwritten by another attempt",
                 mutate_job(
                     good_ci, "aggregate",
-                    "          overwrite: true\n", ""),
+                    "          name: aggregate-${{ github.sha }}-${{ github.run_attempt }}\n",
+                    "          name: aggregate-${{ github.sha }}-${{ github.run_attempt }}\n"
+                    "          overwrite: true\n"),
             ),
             (
                 "stable Protos plan cannot be retried",

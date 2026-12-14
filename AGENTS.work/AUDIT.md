@@ -126,5 +126,6 @@ integration boundary defined in `AGENTS.md`:
   reaches `main`.
 
 Focal audit validation does not waive the mandatory exhaustive remote PR
-gate. Branch protection and its activation follow the GITHUB028 publication
-policy in `AGENTS.md`.
+gate. The exact candidate is the finalized Pull Request (GITHUB034 metadata
+finalization included). Branch protection and its activation follow the
+publication policy in `AGENTS.md`.

@@ -497,7 +497,11 @@ Under the GITHUB028 Pull Request integration boundary, product publication is
 accepted integration into `main`; a pushed PR branch or an open/green Pull
 Request is not yet publication. `PROTOS_REVISION` below names the exact commit
 integrated into `main` (the merge, squash, or rebased commit), not the PR
-branch head.
+branch head. Under GITHUB034 the validated revision (the synthetic CI
+candidate of the finalized PR) and the integrated revision are distinct
+identities with equal trees; closure evidence names the integrated revision
+and, where validation is cited, the validated revision and run as verified by
+`tools/merge_metadata/evidence.py`, never one relabeled as the other.
 
 When a bounded implementation slice is successfully published, its Protos
 publication commit MUST still record every durable artifact owned by
@@ -546,8 +550,9 @@ paste raw terminal/build logs. Suggested headings such as `WORK UPDATE`,
 `BLOCKER`, `PUBLICATION`, and `DECISION` are presentation only, not lifecycle
 states.
 
-`CHANGELOG.md`, together with its pending fragments under `changelog/pending/`
-(GITHUB028), records published durable changes to Protos and maintained
+`CHANGELOG.md`, whose sections are consolidated from `changelog/pending/`
+fragments when each Pull Request is finalized for integration (GITHUB034),
+records published durable changes to Protos and maintained
 artifacts; it is not an execution diary. Failed/unpublished attempts,
 validation-only activity, diagnostics without publication, live
 status/assignee/priority/roadmap changes, and dependency/blocker transitions

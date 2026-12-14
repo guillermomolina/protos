@@ -316,6 +316,16 @@ rest of GITHUB002-C remains historical authority:
 - a stale candidate MUST be updated against current main and remotely
   revalidated before integration.
 
+GITHUB034 supersedes the GITHUB028 release-cycle versioning and the redundant
+post-merge push CI: every integrated Pull Request is finalized, immediately
+before its required exhaustive remote validation, by one separate metadata
+commit that increments the root Maven PATCH version once and consolidates the
+pending changelog fragments (`AGENTS.work/IMPLEMENTATION.md`). The strict,
+mandatory, current-base `protos-pr-exhaustive` acceptance of the exact
+finalized candidate is unchanged and rejects unfinalized candidates early;
+integration into main runs no further test suite. Manual and weekly FULL
+validation remain available.
+
 Branch protection (mandatory PR plus the strict required `protos-pr-exhaustive`
 status check) is established by the human through GitHub settings only after
 the workflow is published and its genuine PR check has been observed. Until
@@ -347,8 +357,17 @@ Narrow exception (GITHUB031): when the repository owner has explicitly enabled
 it, the dedicated `.github/workflows/auto-rebase.yml` workflow may rebase one
 explicitly eligible maintainer Pull Request branch per execution through
 GitHub's native `updatePullRequestBranch` operation guarded by
-`expectedHeadOid`. This exception never covers `main`, manual or agent
-force-pushes, branch-protection bypass, or any other history rewriting.
+`expectedHeadOid`. Under GITHUB034 the same workflow may additionally append
+exactly one integration-metadata finalization commit, calculated by
+`tools/merge_metadata/finalize.py` and limited to the root POM, the two
+consolidated changelogs, the consumed pending fragments and the creation of
+exactly the calculated new completed-block specification changelog archive
+(never overwriting, modifying or deleting an existing archive), to one eligible
+current maintainer Pull Request branch per execution through GitHub's native
+`createCommitOnBranch` operation guarded by `expectedHeadOid`. This exception
+never covers `main`, external or fork branches, general agent-direct commits,
+manual or agent force-pushes, branch-protection or acceptance bypass, or any
+other history rewriting.
 
 Commit messages the agent suggests to the human MUST be a single line
 (`<ID>: <summary>`, in English, matching recent history) with no body and no

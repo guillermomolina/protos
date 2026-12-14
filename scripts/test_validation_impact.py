@@ -579,7 +579,9 @@ class ValidationImpactTest(unittest.TestCase):
         self.assertEqual(["core", "libraries"], document["scopes"])
 
     def test_non_pull_request_events_remain_impact_aware(self):
-        for arguments in ((), ("--event", "push"), ("--event", "workflow_dispatch")):
+        # GITHUB034: ordinary push CI no longer exists; manual non-exhaustive
+        # runs remain impact-aware.
+        for arguments in ((), ("--event", "workflow_dispatch")):
             with self.subTest(arguments=arguments):
                 document, classify = self.run_selector_main(*arguments)
                 classify.assert_called_once()
@@ -593,6 +595,26 @@ class ValidationImpactTest(unittest.TestCase):
         self.assertEqual("explicit exhaustive validation", document["reason"])
         self.assertEqual(["core", "libraries"], document["scopes"])
 
+    def test_finalized_integration_metadata_has_no_pull_request_exemption(self):
+        # GITHUB034: a finalization delta touches only metadata paths, yet the
+        # required PR gate stays FULL whatever the classification would be.
+        metadata = IMPACT.classify_paths([
+            "pom.xml", "CHANGELOG.md", "spec/PROTOS_SPEC_CHANGELOG.md",
+            "changelog/pending/GITHUB999.md", "spec/changelog/pending/D999.md",
+        ])
+        document, classify = self.run_selector_main("--event", "pull_request", selection=metadata)
+        classify.assert_not_called()
+        self.assertEqual("FULL", document["validation_impact"])
+        self.assertEqual(["core", "libraries"], document["scopes"])
+
+    def test_manual_recovery_and_scheduled_runs_are_full(self):
+        for event in ("workflow_dispatch", "schedule"):
+            with self.subTest(event=event):
+                document, classify = self.run_selector_main("--exhaustive", "--event", event)
+                classify.assert_not_called()
+                self.assertEqual("FULL", document["validation_impact"])
+                self.assertEqual(["core", "libraries"], document["scopes"])
+
     def test_full_static_shard_configuration(self):
         document, _ = self.run_selector_main("--event", "pull_request")
         self.assertEqual("a" * 40, document["revision"])
@@ -603,7 +625,7 @@ class ValidationImpactTest(unittest.TestCase):
         self.assertEqual(8, len(self.outputs["matrix"]))
 
     def test_core_static_shard_configuration(self):
-        document, _ = self.run_selector_main("--event", "push")
+        document, _ = self.run_selector_main("--event", "workflow_dispatch")
         self.assertEqual("CORE", document["validation_impact"])
         self.assert_static_matrices(document, {"core": 2})
         self.assertEqual(1, len(self.outputs["planning_matrix"]))
@@ -613,7 +635,7 @@ class ValidationImpactTest(unittest.TestCase):
         selective = IMPACT.classify_paths(["protos/lib/semver/module.protos",
                                            "protos/lib/toml/module.protos"])
         self.assertEqual(["semver", "toml"], selective.libraries)
-        document, _ = self.run_selector_main("--event", "push", selection=selective)
+        document, _ = self.run_selector_main("--event", "workflow_dispatch", selection=selective)
         self.assertEqual("SELECTIVE", document["validation_impact"])
         self.assert_static_matrices(document, {"core": 2, "library:semver": 4, "library:toml": 4})
         self.assertNotIn("libraries", document["scopes"])

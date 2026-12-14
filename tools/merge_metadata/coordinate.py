@@ -1,0 +1,440 @@
+# THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+# ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+# DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+# DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+# OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+# THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+# OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+# THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+# FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+# https://github.com/guillermomolina/protos
+#
+# Software distributed under the License is distributed on an "AS IS" basis,
+# WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+# the specific language governing rights and limitations under the License.
+
+"""Trusted integration-queue coordinator for eligible maintainer Pull Requests.
+
+Runs only from trusted main code in .github/workflows/auto-rebase.yml. Each
+execution performs at most one mutation on one PR branch, never on main.
+One effective selection decides the work, both initially and immediately
+before mutation:
+
+- eligible, non-conflicting PRs are ordered by Auto-merge activation time,
+  then PR number;
+- an already finalized, current candidate is never preempted: it waits for
+  the required check and native Auto-merge (no-op);
+- candidates carrying stale finalization, and current candidates that cannot
+  be finalized, are reported and skipped;
+- the earliest remaining candidate is rebased with GitHub's native
+  expected-head-guarded ``updatePullRequestBranch`` when stale, or receives
+  exactly one expected-head-guarded ``createCommitOnBranch`` metadata commit
+  calculated by finalize.py when current.
+
+If main, the trusted checkout, the selection, its operation, or the selected
+PR's identity or head changes, the execution stops without mutation. Candidate
+Git objects are fetched as data only; no candidate code runs.
+"""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from typing import Any, Callable
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import finalize  # noqa: E402
+
+REPOSITORY = "guillermomolina/protos"
+REMOTE_URL = "https://github.com/guillermomolina/protos.git"
+OWNER = "guillermomolina"
+MAIN = "main"
+MERGEABILITY_ATTEMPTS = 13
+MERGEABILITY_DELAY_SECONDS = 5
+DIAGNOSTIC_LIMIT = 300
+
+QUERY = """
+query($endCursor: String) {
+  repository(owner: "guillermomolina", name: "protos") {
+    pullRequests(first: 100, after: $endCursor, states: [OPEN], baseRefName: "main") {
+      nodes {
+        id number state isDraft isCrossRepository
+        author { login }
+        authorAssociation baseRefName headRefName headRefOid
+        headRepository { nameWithOwner }
+        mergeable viewerCanUpdateBranch
+        autoMergeRequest { enabledAt enabledBy { login } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
+
+UPDATE_BRANCH = """
+mutation($id: ID!, $head: GitObjectID!) {
+  updatePullRequestBranch(
+    input: { pullRequestId: $id, expectedHeadOid: $head, updateMethod: REBASE }
+  ) {
+    pullRequest { number headRefOid baseRefOid }
+  }
+}
+"""
+
+CREATE_COMMIT = """
+mutation($input: CreateCommitOnBranchInput!) {
+  createCommitOnBranch(input: $input) {
+    commit { oid }
+  }
+}
+"""
+
+RECOVERY = (
+    "Human recovery (no force-push): revert only the provably generated "
+    "finalization commit with an ordinary `git revert`, which restores the "
+    "consumed fragments without losing substantive changes; incorporate current "
+    "main with an ordinary history-preserving update when replaying the old "
+    "generated commit would conflict; push; the coordinator then recalculates "
+    "finalization and fresh exhaustive PR validation runs."
+)
+
+WAIT, REBASE, FINALIZE = "wait", "rebase", "finalize"
+
+
+class CoordinationError(RuntimeError):
+    """Coordination stopped; GitHub state may need human attention."""
+
+
+def bounded(text: str) -> str:
+    return text.strip()[:DIAGNOSTIC_LIMIT]
+
+
+def eligible(node: dict[str, Any]) -> bool:
+    """The existing eligibility contract of the automatic rebase workflow."""
+    request = node.get("autoMergeRequest") or None
+    return bool(
+        node.get("state") == "OPEN"
+        and node.get("isDraft") is False
+        and node.get("isCrossRepository") is False
+        and node.get("baseRefName") == MAIN
+        and node.get("headRefName") not in (None, "", MAIN)
+        and (node.get("headRepository") or {}).get("nameWithOwner") == REPOSITORY
+        and (node.get("author") or {}).get("login") == OWNER
+        and node.get("authorAssociation") == "OWNER"
+        and request is not None
+        and (request.get("enabledBy") or {}).get("login") == OWNER
+        and node.get("id")
+        and type(node.get("number")) is int
+        and finalize.FULL_SHA_RE.fullmatch(node.get("headRefOid") or "")
+        and request.get("enabledAt")
+    )
+
+
+def queue(pages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[int]]:
+    """Return (ordered non-conflicting eligible PRs, conflicting PR numbers)."""
+    nodes = []
+    for page in pages:
+        if page.get("errors"):
+            raise CoordinationError("GraphQL errors while listing PRs: "
+                                    + bounded(json.dumps(page["errors"])))
+        nodes += page["data"]["repository"]["pullRequests"]["nodes"]
+    candidates = [node for node in nodes if eligible(node)]
+    blocked = sorted(node["number"] for node in candidates if node.get("mergeable") == "CONFLICTING")
+    ordered = sorted((node for node in candidates if node.get("mergeable") != "CONFLICTING"),
+                     key=lambda node: (node["autoMergeRequest"]["enabledAt"], node["number"]))
+    return ordered, blocked
+
+
+def identity(node: dict[str, Any]) -> dict[str, Any]:
+    """PR identity and eligibility, excluding the volatile update state."""
+    return {key: value for key, value in node.items()
+            if key not in ("mergeable", "viewerCanUpdateBranch")}
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class Selection:
+    main: str
+    node: dict[str, Any]
+    operation: str
+    change: finalize.Transformation | None = None
+
+    def same_as(self, other: "Selection | None") -> bool:
+        return (other is not None and other.main == self.main
+                and other.operation == self.operation
+                and identity(other.node) == identity(self.node)
+                and other.change == self.change)
+
+
+class GitHub:
+    """The narrow GitHub API boundary, through the gh CLI."""
+
+    def __init__(self, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run):
+        self._run = run
+
+    def _api(self, *args: str) -> Any:
+        result = self._run(["gh", "api", *args], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise CoordinationError("gh api failed: " + bounded(result.stderr))
+        return json.loads(result.stdout)
+
+    def pull_requests(self) -> list[dict[str, Any]]:
+        return self._api("graphql", "--paginate", "--slurp", "-f", "query=" + QUERY)
+
+    def main_head(self) -> str:
+        sha = self._api(f"repos/{REPOSITORY}/git/ref/heads/{MAIN}")["object"]["sha"]
+        if not isinstance(sha, str) or finalize.FULL_SHA_RE.fullmatch(sha) is None:
+            raise CoordinationError(f"invalid main OID {sha!r}")
+        return sha
+
+    def behind(self, base: str, head: str) -> int:
+        comparison = self._api(f"repos/{REPOSITORY}/compare/{base}...{head}")
+        behind = comparison.get("behind_by")
+        if type(behind) is not int or behind < 0:
+            raise CoordinationError("invalid comparison result")
+        return behind
+
+    def mutate(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        payload = json.dumps({"query": query, "variables": variables})
+        result = self._run(["gh", "api", "graphql", "--input", "-"], input=payload,
+                           capture_output=True, text=True)
+        if result.returncode != 0:
+            raise CoordinationError("GraphQL mutation failed: " + bounded(result.stderr))
+        response = json.loads(result.stdout)
+        if response.get("errors"):
+            raise CoordinationError("GraphQL mutation rejected: "
+                                    + bounded(json.dumps(response["errors"])))
+        return response["data"]
+
+
+class Coordinator:
+    def __init__(self, github: Any, fetch: Callable[[str], None], root: Path,
+                 trusted: str | None,
+                 log: Callable[[str], None] = print,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.github = github
+        self.fetch = fetch
+        self.root = root
+        self.trusted = trusted
+        self.log = log
+        self.sleep = sleep
+
+    def snapshot(self) -> tuple[str, list[dict[str, Any]], list[int]]:
+        ordered, blocked = queue(self.github.pull_requests())
+        return self.github.main_head(), ordered, blocked
+
+    def finalized(self, main: str, node: dict[str, Any]) -> bool:
+        try:
+            finalize.verify_finalization(self.root, main, node["headRefOid"])
+        except finalize.FinalizationError:
+            return False
+        return True
+
+    def carries_version_change(self, main: str, node: dict[str, Any]) -> bool:
+        """True when the head changed the version of its fork point from main."""
+        head = node["headRefOid"]
+        fork = finalize.git_text(self.root, "merge-base", main, head)
+        return (finalize.root_version(finalize.text_at(self.root, head, finalize.POM), "head")
+                != finalize.root_version(finalize.text_at(self.root, fork, finalize.POM), "fork"))
+
+    def select(self, main: str, ordered: list[dict[str, Any]]) -> Selection | None:
+        """The one effective queue selection, used before every decision."""
+        self.fetch(main)
+        current = {}
+        for node in ordered:
+            current[node["number"]] = self.github.behind(main, node["headRefOid"]) == 0
+            if current[node["number"]]:
+                self.fetch(node["headRefOid"])
+                if self.finalized(main, node):
+                    return Selection(main, node, WAIT)
+        for node in ordered:
+            number = node["number"]
+            self.fetch(node["headRefOid"])
+            if self.carries_version_change(main, node):
+                self.log(f"::warning::PR #{number} carries stale finalization metadata or "
+                         "a direct version change; skipping. " + RECOVERY)
+                continue
+            if not current[number]:
+                return Selection(main, node, REBASE)
+            try:
+                change = finalize.calculate(self.root, main, node["headRefOid"])
+            except finalize.FinalizationError as exc:
+                self.log(f"::warning::PR #{number} cannot be finalized: {exc}")
+                continue
+            return Selection(main, node, FINALIZE, change)
+        return None
+
+    def recheck(self, selected: Selection) -> Selection | None:
+        """Re-read everything and require the identical effective selection."""
+        main, ordered, _ = self.snapshot()
+        if main != selected.main:
+            self.log("Main changed since selection; stopping without mutation.")
+            return None
+        fresh = self.select(main, ordered)
+        if not selected.same_as(fresh):
+            self.log(f"Selection of PR #{selected.node['number']} changed; "
+                     "stopping without mutation.")
+            return None
+        return fresh
+
+    def run(self) -> str:
+        main, ordered, blocked = self.snapshot()
+        if self.trusted is not None and main != self.trusted:
+            self.log(f"Trusted checkout {self.trusted} is no longer main {main}; stopping "
+                     "without mutation. A fresh event or manual dispatch recovers.")
+            return "stale-checkout"
+        if blocked:
+            self.log("::warning::Skipping conflicting PRs: " + ", ".join(map(str, blocked)))
+        if not ordered:
+            if blocked:
+                raise CoordinationError("all eligible Auto-merge PRs have conflicts")
+            self.log("No eligible Auto-merge PR; nothing to do.")
+            return "idle"
+        selected = self.select(main, ordered)
+        if selected is None:
+            self.log("::warning::No eligible PR can be updated or finalized.")
+            return "blocked"
+        if selected.operation == WAIT:
+            self.log(f"PR #{selected.node['number']} is finalized and current; waiting for "
+                     "the required check and native Auto-merge.")
+            return "waiting"
+        if selected.operation == REBASE:
+            return self.update_branch(selected)
+        return self.finalize(selected)
+
+    def update_branch(self, selected: Selection) -> str:
+        number = selected.node["number"]
+        for attempt in range(MERGEABILITY_ATTEMPTS):
+            fresh = self.recheck(selected)
+            if fresh is None:
+                return "stopped"
+            # Permission and mergeability come only from this coherent re-read
+            # of the exact selected PR.
+            candidate = fresh.node
+            if candidate.get("viewerCanUpdateBranch") is not True:
+                self.log(f"::warning::PR #{number} cannot be updated.")
+                return "stopped"
+            state = candidate.get("mergeable")
+            if state == "MERGEABLE":
+                break
+            if state == "CONFLICTING":
+                self.log(f"::warning::PR #{number} has conflicts.")
+                return "stopped"
+            if state != "UNKNOWN":
+                raise CoordinationError(f"unexpected mergeability: {state}")
+            if attempt == MERGEABILITY_ATTEMPTS - 1:
+                self.log(f"::warning::PR #{number} mergeability remains UNKNOWN.")
+                return "stopped"
+            self.log(f"PR #{number} mergeability UNKNOWN; retrying.")
+            self.sleep(MERGEABILITY_DELAY_SECONDS)
+        head = candidate["headRefOid"]
+        data = self.github.mutate(UPDATE_BRANCH, {"id": candidate["id"], "head": head})
+        pull = (data.get("updatePullRequestBranch") or {}).get("pullRequest") or {}
+        reported = pull.get("headRefOid") or ""
+        if pull.get("number") != number or finalize.FULL_SHA_RE.fullmatch(reported) is None:
+            raise CoordinationError(f"invalid updatePullRequestBranch result for PR #{number}")
+        _, ordered, _ = self.snapshot()
+        actual = next((n["headRefOid"] for n in ordered if n["number"] == number), None)
+        self.log(f"Requested native rebase of PR #{number}: previous head {head}, reported "
+                 f"head {reported}, current head {actual} (may still be converging). "
+                 "The synchronize event resumes coordination; nothing is claimed here.")
+        return "updated"
+
+    def finalize(self, selected: Selection) -> str:
+        fresh = self.recheck(selected)
+        if fresh is None:
+            return "stopped"
+        node, change = fresh.node, fresh.change
+        number, head = node["number"], node["headRefOid"]
+        if node["headRefName"] == MAIN:
+            raise CoordinationError("refusing to commit to main")
+        for path in change.files:
+            if path not in finalize.MODIFIABLE:
+                raise CoordinationError(f"refusing to modify unexpected path {path}")
+        for path in change.additions:
+            if finalize.SPECIFICATION_ARCHIVE_RE.fullmatch(path) is None:
+                raise CoordinationError(f"refusing to create unexpected path {path}")
+            if finalize.git(self.root, "cat-file", "-e", f"{head}:{path}",
+                            check=False).returncode == 0:
+                raise CoordinationError(f"refusing to overwrite existing archive {path}")
+        for path in change.deletions:
+            if path.rpartition("/")[0] not in finalize.PENDING_DIRECTORIES:
+                raise CoordinationError(f"refusing to delete unexpected path {path}")
+        contents = {**change.files, **change.additions}
+        variables = {"input": {
+            "branch": {"repositoryNameWithOwner": REPOSITORY, "branchName": node["headRefName"]},
+            "expectedHeadOid": head,
+            "message": {"headline": change.headline},
+            "fileChanges": {
+                "additions": [{"path": path, "contents": base64.b64encode(data).decode("ascii")}
+                              for path, data in sorted(contents.items())],
+                "deletions": [{"path": path} for path in change.deletions],
+            },
+        }}
+        data = self.github.mutate(CREATE_COMMIT, variables)
+        oid = ((data.get("createCommitOnBranch") or {}).get("commit") or {}).get("oid")
+        if not oid or finalize.FULL_SHA_RE.fullmatch(oid) is None:
+            raise CoordinationError(f"missing createCommitOnBranch result for PR #{number}")
+        self.fetch(oid)
+        finalize.verify_finalization(self.root, selected.main, oid)
+        _, ordered, _ = self.snapshot()
+        actual = next((n["headRefOid"] for n in ordered if n["number"] == number), None)
+        self.log(f"Finalized PR #{number} as {change.version} with commit {oid}; "
+                 f"current PR head {actual}. Native Auto-merge and the required check decide.")
+        return "finalized"
+
+
+def fetch_pull(root: Path, token: str,
+               run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run
+               ) -> Callable[[str], None]:
+    """Fetch exact OIDs from the canonical repository as data.
+
+    The authentication header is supplied only through the per-process Git
+    environment configuration (GIT_CONFIG_COUNT/KEY/VALUE): never in process
+    arguments, repository configuration, exceptions or logs.
+    """
+    header = "AUTHORIZATION: basic " + base64.b64encode(
+        ("x-access-token:" + token).encode()).decode("ascii")
+
+    def fetch(expected: str) -> None:
+        if not isinstance(expected, str) or finalize.FULL_SHA_RE.fullmatch(expected) is None:
+            raise CoordinationError("refusing to fetch an invalid OID")
+        if finalize.git(root, "cat-file", "-e", expected + "^{commit}", check=False).returncode == 0:
+            return
+        environment = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="1",
+                           GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+                           GIT_CONFIG_VALUE_0=header)
+        result = run(["git", "fetch", "--no-tags", "--quiet", REMOTE_URL, expected],
+                     cwd=root, env=environment, capture_output=True)
+        if result.returncode != 0:
+            # Raw Git output is deliberately not echoed.
+            raise CoordinationError(f"authenticated fetch of {expected} from {REPOSITORY} "
+                                    f"failed with exit status {result.returncode}")
+        finalize.commit(root, expected, "fetched object")
+    return fetch
+
+
+def main() -> int:
+    root = finalize.ROOT
+    try:
+        trusted = finalize.git_text(root, "rev-parse", "HEAD")
+        coordinator = Coordinator(GitHub(), fetch_pull(root, os.environ["GH_TOKEN"]), root, trusted)
+        coordinator.run()
+    except KeyError:
+        print("::error::integration coordination failed: GH_TOKEN is not set")
+        return 1
+    except (CoordinationError, finalize.FinalizationError) as exc:
+        print(f"::error::integration coordination failed: {exc}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

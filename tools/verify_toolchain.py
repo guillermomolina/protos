@@ -1138,6 +1138,77 @@ def stable_artifact_retry_contract(path):
     return True
 
 
+METADATA_ADMISSION = (
+    "      - name: Verify finalized integration metadata\n"
+    "        if: github.event_name == 'pull_request'\n"
+    "        env:\n"
+    "          METADATA_BASE: ${{ github.event.pull_request.base.sha }}\n"
+    "          METADATA_HEAD: ${{ github.event.pull_request.head.sha }}\n"
+    "          METADATA_CANDIDATE: ${{ github.sha }}\n"
+    "        run: python3 tools/merge_metadata/finalize.py verify-pr"
+    ' --base "$METADATA_BASE" --head "$METADATA_HEAD" --candidate "$METADATA_CANDIDATE"\n'
+)
+INTEGRATION_BINDINGS = (
+    "          INTEGRATION_PR: ${{ github.event.pull_request.number }}\n",
+    "          INTEGRATION_BASE: ${{ github.event.pull_request.base.sha }}\n",
+    "          INTEGRATION_HEAD: ${{ github.event.pull_request.head.sha }}\n",
+    '--pr-number "$INTEGRATION_PR"',
+    '--pr-base "$INTEGRATION_BASE"',
+    '--pr-head "$INTEGRATION_HEAD"',
+)
+AGGREGATE_EVIDENCE_NAME = "          name: aggregate-${{ github.sha }}-${{ github.run_attempt }}\n"
+
+
+def ci_trigger_contract(text):
+    # GITHUB034: exactly the required PR run, manual exhaustive recovery and
+    # the existing weekly schedule; ordinary push CI, privileged PR triggers,
+    # unexpected triggers and restrictive PR filters are forbidden.
+    on = yaml_block(text.splitlines(), "on", 0)
+    keys = yaml_keys(on, 2)
+    if keys is None or "pull_request_target" in text:
+        return False
+    if sorted(keys) != ["pull_request", "schedule", "workflow_dispatch"]:
+        return False
+    # No types, paths, paths-ignore or branches filter may narrow PR validation.
+    pull_request = yaml_block(on, "pull_request", 2)
+    if pull_request is None or yaml_content(pull_request) != []:
+        return False
+    exhaustive = yaml_content(yaml_block(workflow_dispatch_inputs(text), "exhaustive", 6) or [])
+    if sorted(line.strip() for line in exhaustive if line.strip().startswith(("type:", "default:"))) \
+            != ["default: true", "type: boolean"]:
+        return False
+    schedule = yaml_content(yaml_block(on, "schedule", 2) or [])
+    return [line.strip() for line in schedule] == ["- cron: '0 3 * * 0'"]
+
+
+def integration_metadata_contract(path):
+    # The finalized-metadata admission runs exactly once, for pull requests,
+    # without failure tolerance, early in prepare before any Maven, Native
+    # Image or functional work, with the immutable PR identities; the
+    # aggregate binds the same identities into its per-attempt evidence.
+    prepare = workflow_job_text(path, "prepare")
+    if prepare.count(METADATA_ADMISSION) != 1 or prepare.count("finalize.py") != 1:
+        return False
+    blocks = workflow_step_blocks(prepare)
+    admission = step_with(blocks, "tools/merge_metadata/finalize.py verify-pr")
+    if admission is None or blocks[admission].strip() != METADATA_ADMISSION[len("      - "):].strip():
+        return False
+    if any(token in block for block in blocks[:admission]
+           for token in ("maven-cache-restore", "make ", "mvn ")):
+        return False
+    aggregate = workflow_job_text(path, "aggregate")
+    blocks = workflow_step_blocks(aggregate)
+    gate = step_with(blocks, "tools/ci_validation_aggregate.py")
+    if gate is None or not all(blocks[gate].count(token) == 1 for token in INTEGRATION_BINDINGS):
+        return False
+    upload = step_with(blocks, AGGREGATE_EVIDENCE_NAME)
+    return (upload is not None and upload > gate
+            and "        if: always()\n" in blocks[upload]
+            and "          overwrite: true\n" not in blocks[upload]
+            and "          if-no-files-found: error\n" in blocks[upload]
+            and "aggregate-${{ github.sha }}\n" not in aggregate)
+
+
 def workflow_job_test_command(path, job_id):
     # Inspect the complete distributed contract, including automatic entry and
     # acceptance wiring. Substring presence alone cannot establish ownership.
@@ -1148,8 +1219,8 @@ def workflow_job_test_command(path, job_id):
         "interoperability-jvm", "interoperability-native", "aggregate"
     }
     valid = len(ids) == len(expected) and set(ids) == expected
-    valid = valid and "\n  push:\n" in text and "\n  pull_request:\n" in text
-    valid = valid and "pull_request_target" not in text
+    valid = valid and ci_trigger_contract(text)
+    valid = valid and integration_metadata_contract(path)
     valid = valid and continue_on_error_confined(text)
     valid = valid and stable_artifact_retry_contract(path)
     valid = valid and "hashFiles(" not in text and not re.search(r"actions/cache@", text)
