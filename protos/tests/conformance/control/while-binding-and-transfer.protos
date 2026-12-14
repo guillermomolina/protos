@@ -377,6 +377,72 @@ tests: [
         Assertions.require(firstContext !== secondContext)
         Assertions.require(first() == 0)
         Assertions.require(second() == 1)
+    }),
+    Test("inline mixed storage keeps scalar reset ranges contiguous", () => {
+        readers: Array(null, null)
+        sum: 0
+        i: 0
+
+        while(i < 2) {
+            aLocal: i + 1
+            mCell: i
+            zLocal: i + 2
+            reader: () => mCell
+
+            readers[i] = reader
+            sum = sum + aLocal + zLocal
+            i = i + 1
+        }
+
+        first: readers[0]
+        second: readers[1]
+
+        Assertions.require(sum == 8)
+        Assertions.require(first() == 0)
+        Assertions.require(second() == 1)
+    }),
+    Test("nested integer mixing preserves contiguous inline storage", () => {
+        run: () => {
+            mask: 4294967295
+            words: Array(
+                1779033703,
+                3144134277,
+                1013904242,
+                2773480762
+            )
+
+            checksum: 0
+            block: 0
+
+            while(block < 256) {
+                a: words[0]
+                round: 0
+
+                while(round < 64) {
+                    slot: round & 3
+
+                    word: if((round & 1) == 0) {
+                        (words[slot] + a) & mask
+                    } else {
+                        (words[(slot + 1) & 3] ~ a) & mask
+                    }
+
+                    mixed: ((word >> 2) | (word << 30)) ~ a
+
+                    a = (mixed + word + block + round) & mask
+                    words[slot] = a
+
+                    round = round + 1
+                }
+
+                checksum = (checksum + a) & mask
+                block = block + 1
+            }
+
+            checksum
+        }
+
+        Assertions.require(run() == 124195751)
     })
 ]
 tests.freeze()

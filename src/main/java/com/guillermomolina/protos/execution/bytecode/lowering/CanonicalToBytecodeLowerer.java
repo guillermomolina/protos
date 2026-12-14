@@ -7770,7 +7770,13 @@ final class CanonicalToBytecodeLowerer {
         java.util.Map<String, BytecodeLocal> locals = new java.util.LinkedHashMap<>();
         java.util.List<String> names =
                 new java.util.ArrayList<>(scope.declaredNames());
-        java.util.Collections.sort(names);
+        // Group physical storage classes so the scalar reset range
+        // remains contiguous. Preserve stable ordering within each class.
+        names.sort(java.util.Comparator
+                .comparing((String name) -> regionScope != null
+                        && regionScope.needsCell(name)
+                        && !promoted.contains(regionScope.identity(name)))
+                .thenComparing(java.util.Comparator.naturalOrder()));
         java.util.List<BytecodeLocal> freshLocals = new java.util.ArrayList<>();
         java.util.List<BytecodeLocal> freshCells = new java.util.ArrayList<>();
         for (String name : names) {
