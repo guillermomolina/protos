@@ -17,12 +17,19 @@
 # GITHUB034). Each execution mutates at most one eligible PR branch, never
 # main: a stale unfinalized queue head is rebased with GitHub's native
 # expected-head-guarded updatePullRequestBranch; a current unfinalized queue
-# head receives exactly one expected-head-guarded createCommitOnBranch
-# metadata finalization calculated by tools/merge_metadata/finalize.py.
-# Native Auto-merge and the required exhaustive PR check decide integration.
+# head whose exact prospective candidate already passed FULL validation
+# receives exactly one expected-head-guarded createCommitOnBranch metadata
+# finalization calculated by tools/merge_metadata/finalize.py. Without that
+# verified evidence nothing is published. Native Auto-merge and the
+# lightweight required protos-pr-exhaustive acceptance decide integration.
+# workflow_run completions of CI are only hints: the coordinator re-reads the
+# run, attempt, workflow, PR and artifacts through the read-only evidence
+# verifier, using the separately scoped read-only Actions token.
 # Only trusted main code is checked out; candidate Git objects are fetched and
-# read as data and no candidate code is executed. Disabled unless
-# vars.PROTOS_AUTO_REBASE_ENABLED is 'true'. See CONTRIBUTING.md.
+# read as data, artifacts are bounded untrusted data, and no candidate code,
+# action, binary, build output or cache is used. Disabled unless
+# vars.PROTOS_AUTO_REBASE_ENABLED is 'true'. Requires Actions policy 31758 to
+# allow workflow_run for this file only. See CONTRIBUTING.md.
 
 name: Automatic PR rebase
 
@@ -31,6 +38,11 @@ on:
     branches:
       - main
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
   pull_request_target:
     types:
       - auto_merge_enabled
@@ -46,6 +58,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  actions: read
 
 jobs:
   rebase-next:
@@ -57,7 +70,13 @@ jobs:
       (github.event_name != 'pull_request_target' || (
         github.event.pull_request.head.repo.full_name == 'guillermomolina/protos' &&
         github.event.pull_request.base.ref == 'main' &&
-        github.event.pull_request.user.login == 'guillermomolina'))
+        github.event.pull_request.user.login == 'guillermomolina')) &&
+      (github.event_name != 'workflow_run' || (
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/tests.yml' &&
+        github.event.workflow_run.repository.full_name == 'guillermomolina/protos' &&
+        github.event.workflow_run.head_repository.full_name == 'guillermomolina/protos'))
     # Job-level, after the eligibility condition: skipped fork or
     # ineligible events never enter or replace the coordinator group.
     concurrency:
@@ -89,5 +108,6 @@ jobs:
       - name: Rebase or finalize earliest eligible PR
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          EVIDENCE_TOKEN: ${{ github.token }}
         shell: bash
         run: python3 tools/merge_metadata/coordinate.py

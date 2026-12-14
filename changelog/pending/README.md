@@ -15,13 +15,16 @@ conflict over shared metadata.
 - Do not edit `CHANGELOG.md` or `pom.xml` in ordinary changes.
 
 Fragments are moved into `CHANGELOG.md` only by integration finalization,
-one separate metadata commit appended to each Pull Request immediately before
-its required exhaustive remote validation. It increments the root Maven PATCH
-version once and consolidates every pending fragment, in bytewise file-name
-order, into one new section named after that version. Eligible maintainer
-Pull Requests are finalized automatically; otherwise the human runs:
+one separate metadata commit appended to each Pull Request after the complete
+FULL validation of its prospective finalized candidate has passed; a failed or
+unfinished validation leaves the fragments and the version untouched. It
+increments the root Maven PATCH version once and consolidates every pending
+fragment, in bytewise file-name order, into one new section named after that
+version. Eligible maintainer Pull Requests are finalized automatically;
+otherwise, after the successful FULL run, the human runs:
 
 ```sh
+python3 tools/merge_metadata/evidence.py prospective --pr <N> --base <main SHA> --head <PR head SHA>
 python3 tools/merge_metadata/finalize.py preview --base <main SHA> --head <PR head SHA>
 python3 tools/merge_metadata/finalize.py apply --base <main SHA> --head <PR head SHA>
 ```

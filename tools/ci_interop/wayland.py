@@ -123,7 +123,7 @@ def execute(args):
     document = dict(
         schema=artifacts.RESULT_SCHEMA,
         repository=artifacts.REPOSITORY,
-        revision=os.environ.get("GITHUB_SHA"),
+        revision=os.environ.get("PROTOS_VALIDATED_REVISION") or os.environ.get("GITHUB_SHA"),
         runId=None,
         consumerAttempt=None,
         profile=profile,
@@ -134,7 +134,7 @@ def execute(args):
     )
     try:
         run_id, attempt = artifacts.run_identity()
-        revision = artifacts.hex_value(os.environ.get("GITHUB_SHA"), 40)
+        revision = artifacts.validated_revision()
         document.update(runId=run_id, consumerAttempt=attempt)
 
         artifacts.require(profile in artifacts.PRODUCERS,

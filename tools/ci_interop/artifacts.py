@@ -134,8 +134,13 @@ def run_identity(run_id=None, attempt=None):
     return tuple(values)
 
 
+def validated_revision():
+    """The tested source revision; GITHUB_SHA is only the event identity (GITHUB034)."""
+    return hex_value(os.environ.get("PROTOS_VALIDATED_REVISION") or os.environ.get("GITHUB_SHA"), 40)
+
+
 def candidate():
-    revision = hex_value(os.environ.get("GITHUB_SHA"), 40)
+    revision = validated_revision()
     require(build_portable.git(ROOT, "rev-parse", "HEAD") == revision, "checkout revision disagreement")
     require(not build_portable.git(ROOT, "status", "--porcelain=v1", "--untracked-files=all"),
             "candidate checkout is dirty")
@@ -969,7 +974,8 @@ def main(argv=None):
             test_native(args)
         else:
             run_id, attempt = run_identity(args.run_id, args.attempt)
-            require(os.environ.get("GITHUB_SHA", args.revision) == args.revision, "revision environment mismatch")
+            require((os.environ.get("PROTOS_VALIDATED_REVISION") or os.environ.get("GITHUB_SHA", args.revision))
+                    == args.revision, "revision environment mismatch")
             verify_result_file(args.result, args.result_sha256, revision=args.revision, run_id=run_id,
                                aggregate_attempt=attempt, consumer_attempt=args.consumer_attempt, image_id=args.image_id,
                                profile=args.profile,

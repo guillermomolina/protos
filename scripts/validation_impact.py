@@ -512,7 +512,8 @@ def main(argv=None):
             parser.error("CI requires --core-shard-count, --libraries-shard-count and --library-shard-count")
         if any(count < 1 for count in configured):
             parser.error("shard counts must be positive")
-        candidate = os.environ.get("GITHUB_SHA", args.head or "")
+        candidate = (os.environ.get("PROTOS_VALIDATED_REVISION") or os.environ.get("GITHUB_SHA")
+                     or args.head or "")
         if len(candidate) != 40 or any(c not in "0123456789abcdef" for c in candidate):
             parser.error("CI requires an exact candidate revision")
         document = dict(selection.to_dict(), revision=candidate)

@@ -32,6 +32,11 @@ IMPACT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(IMPACT)
 
 
+# GITHUB034: CI lanes export the validated revision; these tests model
+# GITHUB_SHA explicitly, so the ambient lane value must not leak in.
+__import__("os").environ.pop("PROTOS_VALIDATED_REVISION", None)
+
+
 class ValidationImpactTest(unittest.TestCase):
 
     def test_external_interoperability_infrastructure_requires_full(self):
@@ -524,19 +529,20 @@ class ValidationImpactTest(unittest.TestCase):
             "CORE", "ALL", "complete ordinary affected coverage", True)
         counts = options.get("counts", self.SHARD_COUNT_ARGUMENTS)
         candidate = "a" * 40
+        environment = dict({"GITHUB_SHA": candidate}, **options.get("environment", {}))
         with tempfile.TemporaryDirectory() as directory:
             output_path = os.path.join(directory, "requirements.json")
             argv = (["--base", "b" * 40, "--head", "c" * 40] + list(counts)
                     + ["--ci-output", output_path] + list(arguments))
             stdout = io.StringIO()
             with mock.patch.object(IMPACT, "classify_delta", return_value=narrow) as classify, \
-                    mock.patch.dict(os.environ, {"GITHUB_SHA": candidate}), \
+                    mock.patch.dict(os.environ, environment), \
                     mock.patch("sys.stdout", new=stdout):
                 self.assertEqual(0, IMPACT.main(argv))
             with open(output_path) as stream:
                 document = json.load(stream)
         IMPACT.validate_requirements(document)
-        self.assertEqual(candidate, document["revision"])
+        self.assertEqual(environment.get("PROTOS_VALIDATED_REVISION") or candidate, document["revision"])
         outputs = {}
         for line in stdout.getvalue().splitlines():
             name, value = line.split("=", 1)
@@ -568,6 +574,13 @@ class ValidationImpactTest(unittest.TestCase):
             self.assertTrue(all(e["scopeIndex"] == i and e["shardCount"] == expected_counts[scope]
                                 for e in entries))
             self.assertEqual(list(range(1, expected_counts[scope] + 1)), [e["shard"] for e in entries])
+
+    def test_validated_revision_is_recorded_instead_of_the_event_sha(self):
+        # GITHUB034: a prospective validated commit differs from GITHUB_SHA.
+        validated = "d" * 40
+        document, _ = self.run_selector_main(
+            "--event", "pull_request", environment={"PROTOS_VALIDATED_REVISION": validated})
+        self.assertEqual(validated, document["revision"])
 
     def test_pull_request_event_selects_full_over_narrow_classification(self):
         document, classify = self.run_selector_main("--event", "pull_request")

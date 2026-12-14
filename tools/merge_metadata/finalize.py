@@ -38,11 +38,30 @@ Ordinary Pull Requests may not modify, remove or create changelog archives;
 only the calculated archive addition may create one.
 
 The transformation reads only immutable Git objects and never executes
-candidate code. Operations:
+candidate code. Publication order (GITHUB034, corrected): the transformation
+is first materialized only as a deterministic *prospective* commit inside
+isolated CI workspaces, the complete FULL validation runs against that exact
+commit, and the real metadata commit may be published to the PR branch only
+after that FULL evidence has been verified. A failed, cancelled or stale
+validation therefore leaves the branch, its version and its pending fragments
+unchanged. Operations:
 
 - ``preview --base SHA --head SHA``: print the calculated transformation.
 - ``apply --base SHA --head SHA``: human-executed local file editing of the
   checkout at the unfinalized head; never stages, commits or contacts GitHub.
+  Committing and pushing its result is permitted only after successful
+  prospective FULL evidence for that exact base and head
+  (``evidence.py prospective``).
+- ``classify --event E --base SHA --head SHA --candidate SHA``: classify the
+  CI candidate as ``revision`` (manual or scheduled), ``prospective``
+  (unfinalized PR requiring FULL validation of the prospective commit) or
+  ``finalized`` (published finalization requiring only evidence acceptance);
+  anything else fails closed. Prints ``key=value`` outputs and ``identity``.
+- ``materialize --identity JSON --candidate SHA``: independently rebuild the
+  classified prospective commit in this CI workspace and check it out
+  detached; prints ``PROTOS_VALIDATED_REVISION=SHA``.
+- ``verify-finalization --base SHA --head SHA``: verify a published
+  finalization commit (also used before a recovery revert).
 - ``verify-pr --base SHA --head SHA --candidate SHA``: verify the finalized
   PR head and the synthetic CI candidate; fail closed with an explicit reason.
 """
@@ -52,6 +71,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+import json
 import os
 from pathlib import Path
 import re
@@ -102,6 +122,11 @@ ARCHIVE_LINK_RE = re.compile(r"^- \[[^\]]+\]\(changelog/PROTOS_SPEC_CHANGELOG-[^
 ARCHIVE_BLOCK = 100
 REGULAR_FILE_MODE = "100644"
 COMMIT_HEADLINE = "Finalize integration metadata for {version}"
+# Fixed identity of the never-published prospective validation commit. Its
+# dates are the committer timestamp of the substantive head, so the commit is
+# a pure function of the immutable inputs.
+PROSPECTIVE_IDENTITY = ("Protos integration validation", "integration-validation@protos.invalid")
+REVISION, PROSPECTIVE, FINALIZED = "revision", "prospective", "finalized"
 
 # One-time migration of the recognized obsolete release-cycle introductions.
 # Each old text is replaced only when it occurs exactly once; no other
@@ -183,9 +208,10 @@ class Transformation:
 # Immutable Git object access. Candidate objects are data only.
 
 
-def git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+def git(root: Path, *args: str, check: bool = True, env: dict[str, str] | None = None,
+        data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     """Run a credential-free Git command; never pass secrets through it."""
-    result = subprocess.run(["git", *args], cwd=root, capture_output=True)
+    result = subprocess.run(["git", *args], cwd=root, capture_output=True, env=env, input=data)
     if check and result.returncode != 0:
         fail("git " + " ".join(args) + " failed: "
              + result.stderr.decode("utf-8", "replace").strip())
@@ -578,6 +604,137 @@ def verify_pr(root: Path, base: str, head: str, candidate: str) -> Transformatio
 
 
 # --------------------------------------------------------------------------
+# Prospective validation candidate (never published).
+
+
+def prospective_message(change: Transformation) -> str:
+    return (f"{change.headline}\n\nProspective validation candidate; never published.\n"
+            f"Base: {change.base}\nSubstantive-Head: {change.head}\n")
+
+
+def prospective_commit(root: Path, base: str, head: str) -> tuple[Transformation, str, str]:
+    """Write the deterministic prospective commit object; return (change, commit, tree).
+
+    Only Git objects are written: an isolated temporary index builds the tree
+    and ``commit-tree`` creates the commit with fixed metadata. No ref, branch,
+    working tree, hook, signature or remote is touched, and the result does
+    not depend on the host, the current time, the temporary path, the Git user
+    configuration, the locale or the run attempt.
+    """
+    change = calculate(root, base, head)
+    seconds = git_text(root, "show", "-s", "--format=%ct", head)
+    if not seconds.isdigit():
+        fail(f"invalid committer timestamp of {head}")
+    name, email = PROSPECTIVE_IDENTITY
+    with tempfile.TemporaryDirectory(prefix="protos-prospective-") as directory:
+        environment = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_", "GIT_INDEX_FILE", "LC_", "LANG"))
+        }
+        environment.update(
+            GIT_INDEX_FILE=os.path.join(directory, "index"), LC_ALL="C", TZ="UTC",
+            GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=f"@{seconds} +0000",
+            GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email,
+            GIT_COMMITTER_DATE=f"@{seconds} +0000")
+        git(root, "read-tree", head, env=environment)
+        for path, data in sorted({**change.files, **change.additions}.items()):
+            oid = git(root, "hash-object", "-w", "--stdin", env=environment,
+                      data=data).stdout.decode("ascii").strip()
+            git(root, "update-index", "--add", "--cacheinfo",
+                f"{REGULAR_FILE_MODE},{oid},{path}", env=environment)
+        for path in change.deletions:
+            git(root, "update-index", "--force-remove", "--", path, env=environment)
+        built = git(root, "write-tree", env=environment).stdout.decode("ascii").strip()
+        created = git(root, "-c", "commit.gpgSign=false", "-c", "i18n.commitEncoding=UTF-8",
+                      "commit-tree", built, "-p", head, env=environment,
+                      data=prospective_message(change).encode("utf-8")).stdout.decode("ascii").strip()
+    if FULL_SHA_RE.fullmatch(created) is None or tree(root, created) != built:
+        fail("prospective commit construction produced an invalid object")
+    if verify_finalization(root, base, created) != change:
+        fail("prospective tree is not the transformation expected by verify_finalization")
+    return change, created, built
+
+
+def verify_synthetic_candidate(root: Path, base: str, head: str, candidate: str) -> None:
+    """The GitHub pull_request merge candidate is exactly base + head, tree of head."""
+    for revision, label in ((base, "base"), (head, "head"), (candidate, "event candidate")):
+        commit(root, revision, label)
+    if parents(root, candidate) != [base, head]:
+        fail(f"event candidate {candidate} parents are not exactly base {base} and head {head}")
+    if not is_ancestor(root, base, head):
+        fail(f"base {base} is not an ancestor of head {head}; update the Pull Request")
+    if tree(root, candidate) != tree(root, head):
+        fail("event candidate tree differs from the head tree; the Pull Request is not current")
+
+
+def classify(root: Path, event: str, base: str, head: str, candidate: str) -> dict[str, object]:
+    """Classify a CI candidate; an invalid candidate fails closed."""
+    if event != "pull_request":
+        commit(root, candidate, "selected revision")
+        version = root_version(text_at(root, candidate, POM), "pom.xml")
+        return {"mode": REVISION, "full": True, "base": "", "head": "", "candidate": candidate,
+                "validatedCommit": candidate, "validatedTree": tree(root, candidate),
+                "version": version}
+    verify_synthetic_candidate(root, base, head, candidate)
+    try:
+        finalized = verify_finalization(root, base, head)
+    except FinalizationError as not_finalized:
+        try:
+            change, created, built = prospective_commit(root, base, head)
+        except FinalizationError as not_finalizable:
+            fail(f"invalid candidate: not a valid finalization ({not_finalized}); "
+                 f"not finalizable ({not_finalizable})")
+        return {"mode": PROSPECTIVE, "full": True, "base": base, "head": head,
+                "candidate": candidate, "validatedCommit": created, "validatedTree": built,
+                "version": change.version}
+    return {"mode": FINALIZED, "full": False, "base": base, "head": head,
+            "candidate": candidate, "validatedCommit": "", "validatedTree": "",
+            "version": finalized.version}
+
+
+def encode_identity(identity: dict[str, object]) -> str:
+    return json.dumps(identity, sort_keys=True, separators=(",", ":"))
+
+
+def classification_outputs(identity: dict[str, object]) -> str:
+    lines = [f"mode={identity['mode']}", f"full={str(identity['full']).lower()}",
+             f"base={identity['base']}", f"head={identity['head']}",
+             f"candidate={identity['candidate']}",
+             f"validated_commit={identity['validatedCommit']}",
+             f"validated_tree={identity['validatedTree']}",
+             f"version={identity['version']}", f"identity={encode_identity(identity)}"]
+    return "\n".join(lines) + "\n"
+
+
+def materialize(root: Path, encoded: str, candidate: str) -> str:
+    """Rebuild and check out, detached, the classified validated revision."""
+    try:
+        declared = json.loads(encoded)
+    except ValueError:
+        fail("invalid validated identity")
+    if not isinstance(declared, dict) or declared.get("candidate") != candidate:
+        fail("validated identity does not belong to this event candidate")
+    mode = declared.get("mode")
+    if mode not in (REVISION, PROSPECTIVE):
+        fail(f"candidate mode {mode!r} must not run FULL validation lanes")
+    event = "pull_request" if mode == PROSPECTIVE else "revision"
+    actual = classify(root, event, str(declared.get("base")), str(declared.get("head")), candidate)
+    if actual != declared:
+        fail("independent reconstruction differs from the classified validated identity")
+    validated = str(actual["validatedCommit"])
+    if mode == PROSPECTIVE:
+        git(root, "-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false",
+            "checkout", "--quiet", "--detach", validated)
+    if git_text(root, "rev-parse", "HEAD") != validated:
+        fail("checked-out commit is not the validated commit")
+    if tree(root, "HEAD") != actual["validatedTree"]:
+        fail("checked-out tree is not the validated tree")
+    if git_text(root, "status", "--porcelain=v1", "--untracked-files=no"):
+        fail("validated checkout has tracked modifications")
+    return f"PROTOS_VALIDATED_REVISION={validated}\n"
+
+
+# --------------------------------------------------------------------------
 # Human-executed local application.
 
 
@@ -666,12 +823,17 @@ def apply(root: Path, base: str, head: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("preview", "apply", "verify-pr"):
+    for name in ("preview", "apply", "verify-pr", "verify-finalization", "classify"):
         command = commands.add_parser(name)
-        command.add_argument("--base", required=True)
-        command.add_argument("--head", required=True)
-        if name == "verify-pr":
+        command.add_argument("--base", required=name != "classify", default="")
+        command.add_argument("--head", required=name != "classify", default="")
+        if name in ("verify-pr", "classify"):
             command.add_argument("--candidate", required=True)
+        if name == "classify":
+            command.add_argument("--event", required=True)
+    command = commands.add_parser("materialize")
+    command.add_argument("--identity", required=True)
+    command.add_argument("--candidate", required=True)
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
@@ -679,6 +841,14 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(calculate(args.root, args.base, args.head).report())
         elif args.command == "apply":
             sys.stdout.write(apply(args.root, args.base, args.head))
+        elif args.command == "verify-finalization":
+            verified = verify_finalization(args.root, args.base, args.head)
+            sys.stdout.write(f"FINALIZATION=PASS\nVERSION={verified.version}\n")
+        elif args.command == "classify":
+            sys.stdout.write(classification_outputs(
+                classify(args.root, args.event, args.base, args.head, args.candidate)))
+        elif args.command == "materialize":
+            sys.stdout.write(materialize(args.root, args.identity, args.candidate))
         else:
             verified = verify_pr(args.root, args.base, args.head, args.candidate)
             sys.stdout.write(f"FINALIZATION=PASS\nVERSION={verified.version}\n")

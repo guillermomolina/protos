@@ -269,6 +269,44 @@ cache service failure therefore cannot turn successful repository tests into a
 failed run, and it never masks a failed one: failure tolerance is confined to
 the cache steps and `tools/verify_toolchain.py` rejects it anywhere else.
 
+Artifact transfer is also infrastructure. Every artifact download in `CI` and
+in the reusable interoperability workflow goes through
+`.github/actions/download-artifact-retry`, which calls the official
+`actions/download-artifact@v4` at most three times: immediately, after 5
+seconds if the first attempt failed, and after another 15 seconds if both
+earlier attempts failed. Every attempt uses the identical selection (exact
+artifact IDs stay exact IDs; a name or pattern is never replaced by another
+artifact, run or producer attempt) and downloads into its own private
+staging directory under `RUNNER_TEMP`; only a complete successful attempt is
+copied into the requested destination, so files left by a failed partial
+attempt are never consumed, and nothing at the destination is ever removed.
+The action fails when no attempt succeeds and starts no attempt after
+cancellation. The official action exposes no reliable error classification,
+so a permanent error (for example an expired or missing artifact) is also
+tried three times before it fails. Only the transfer is retried: no build,
+test, Native Image or coverage step is ever repeated, and every caller keeps
+its mandatory verification (producer manifest digest, producer attempt and
+revision binding, compiled-build restoration, aggregate coverage). Intermediate
+failure tolerance exists only on the three download steps inside that action;
+`tools/verify_toolchain.py` rejects a direct official download, any extra
+selection input such as `run-id`, and tolerance anywhere else. The read-only
+evidence verifier (`tools/merge_metadata/evidence.py`) retries its aggregate
+ZIP transfer for the same immutable artifact ID with the same bounded
+schedule, only for recognized transient connection errors and HTTP 408, 429,
+500, 502, 503 and 504; digest, archive, JSON and identity failures are never
+retried, and diagnostics redact URLs.
+
+After publication, accept the runtime behavior once in GitHub Actions: on a
+disposable branch, add a temporary `workflow_dispatch` workflow whose job
+checks out the branch and calls the action with `artifact-ids: 1` (an ID that
+cannot belong to the run). The step must fail after exactly three attempts,
+logging the 5- and 15-second waits and `artifact download failed after 3
+bounded attempts`, with nothing created at the destination. A second job that
+uploads a small artifact and downloads it by its `artifact-id` output must
+succeed on attempt 1 with identical contents. Cancel a third run during the
+5-second wait and confirm that no further attempt starts. Delete the
+temporary workflow and branch afterward; never publish it.
+
 ### Diagnostic CI
 
 `CI` (`.github/workflows/tests.yml`) is the mandatory acceptance workflow.
@@ -507,7 +545,7 @@ Every ordinary integration into `main` goes through a Pull Request. The same
 boundary applies to maintainers, AI-assisted work, and external contributors:
 
 ```text
-Issue → branch/fork → local validation → Pull Request → finalization → exhaustive remote CI/review → merge
+Issue → branch/fork → local validation → Pull Request → prospective FULL CI/review → finalization → evidence acceptance → merge
 ```
 
 Do not assume that being able to open an Issue grants authority to publish
@@ -517,9 +555,11 @@ operational contract in `AGENTS.md`; this guide does not duplicate it.
 Before opening or updating a Pull Request, run the complete focal checks that
 apply to your change and then `make check-all`. You do not need to run the
 exhaustive suites (`make test`, `make test-all`) locally merely to duplicate CI:
-every Pull Request is validated remotely with the exhaustive `FULL` profile, and
-the `protos-pr-exhaustive` check succeeds only when that complete validation
-succeeds for the exact candidate.
+every Pull Request is validated remotely with the exhaustive `FULL` profile
+(the `protos-pr-validation` check) against its exact prospective finalized
+candidate, and the required `protos-pr-exhaustive` check succeeds only after
+that complete validation succeeded and the published finalization was
+verified to be exactly the tested candidate.
 
 Directory-file limit (at most 30 direct maintained regular files per
 directory):
@@ -557,8 +597,9 @@ change also adds one under `spec/changelog/pending/`. The README in each
 directory explains the format. Fragments from independent Pull Requests never
 conflict during development.
 
-Immediately before integration, each Pull Request is finalized by one
-separate metadata commit appended after its substantive commits: the root
+After its complete FULL validation has passed, and before integration, each
+Pull Request is finalized by one separate metadata commit appended after its
+substantive commits: the root
 Maven PATCH version is incremented exactly once, all pending implementation
 fragments become one new `CHANGELOG.md` section for that version, pending
 specification fragments (only when present) become one new specification
@@ -574,30 +615,66 @@ python3 tools/merge_metadata/finalize.py preview --base <main SHA> --head <PR he
 python3 tools/merge_metadata/finalize.py apply --base <main SHA> --head <PR head SHA>
 ```
 
+Validation happens before publication (GITHUB034):
+
+- On every `pull_request` run the lightweight `classify` job of `CI`
+  classifies the candidate. For an unfinalized Pull Request it calculates the
+  prospective metadata and every FULL lane independently rebuilds the same
+  deterministic prospective finalization commit (fixed metadata derived from
+  the immutable base and head; no ref, push or signature) inside its own
+  isolated workspace, checks it out detached and validates exactly it. The
+  aggregate check of that run is `protos-pr-validation`; it never authorizes
+  a merge, and the required `protos-pr-exhaustive` check is absent from it.
+- A failed, cancelled, timed-out, incomplete or stale FULL run changes
+  nothing: the branch keeps its version and pending fragments, and the
+  developer corrects and pushes normally.
 - Maintainer Pull Requests eligible for the automatic queue (below) are
-  finalized automatically.
+  finalized automatically once successful FULL evidence for their exact head
+  and current `main` has been verified.
 - External and fork Pull Requests are finalized by a maintainer or the
   contributor with the human-executed `apply` on a checkout of the exact
   unfinalized head that is current with `main`, followed by an ordinary
-  commit and push. `apply` never stages, commits, pushes or contacts GitHub,
-  and preserves unrelated working-tree changes.
-- The first step of the required `protos-pr-exhaustive` validation is
-  `finalize.py verify-pr`: an unfinalized, stale or incorrectly finalized
-  candidate fails within minutes, before any Maven, Native Image or
-  functional execution.
+  commit and push, and only after
+  `python3 tools/merge_metadata/evidence.py prospective --pr <N> --base <main SHA> --head <PR head SHA>`
+  reports successful FULL evidence. `apply` never stages, commits, pushes or
+  contacts GitHub, and preserves unrelated working-tree changes.
+- For a finalized Pull Request no compilation, test, Native Image or
+  interoperability lane runs again. The `acceptance` job, named
+  `protos-pr-exhaustive` only for a validly finalized candidate, verifies with
+  `evidence.py accept` that the published commit is exactly the deterministic
+  transformation of its substantive parent, that its tree, base and version
+  equal those of the successful prospective FULL run, and that this evidence
+  predates the publication; it uploads a bounded acceptance record and
+  fabricates no test results. An invalid or failed classification can never
+  produce a successful acceptance check.
 - Integration into `main` runs no further test suite. Manual
   (`workflow_dispatch`, exhaustive by default) and weekly scheduled FULL
   validation remain available.
 - Public releases remain independent, explicitly authorized operations
   (`AGENTS.work/RELEASE.md`).
 
-Stale finalization recovery (for example after `main` moved past a finalized
-Pull Request), without force-push or history rewriting: revert only the
-generated finalization commit with an ordinary `git revert`, which restores
-the consumed fragments without losing substantive changes; incorporate
-current `main` with an ordinary history-preserving update when replaying the
-old generated commit would conflict; push; then finalize again and obtain
-fresh exhaustive PR validation.
+Stale or premature finalization recovery (for example after `main` moved
+past a finalized Pull Request, or for a branch finalized under the earlier
+GITHUB034 v1 contract before its FULL validation, such as PR #1516 whose
+generated commit is `957c16d63fe8cf3bf84595cf666d0dc15a12397d`), without
+reset, force-push or history rewriting:
+
+1. Disable Auto-merge on the Pull Request.
+2. Verify that the commit is genuinely the deterministic finalization of its
+   parent against the base it was calculated for:
+   `python3 tools/merge_metadata/finalize.py verify-finalization --base <base SHA> --head <generated commit>`.
+   Never revert an unverified or unknown commit.
+3. Revert exactly that generated commit with an ordinary `git revert`, which
+   restores the previous version and the consumed fragments while
+   preserving every substantive change; push.
+4. Update the branch against current `main` through the coordinator or an
+   ordinary history-preserving update.
+5. Obtain fresh successful prospective FULL validation; only then may
+   metadata be published again (automatically or with `apply`).
+
+The coordinator recognizes a finalized head without matching prospective FULL
+evidence and fails closed with these instructions; a legacy finalization is
+never accepted merely because its changelog looks valid.
 
 Exact validation evidence of an integrated revision is verified read-only
 with:
@@ -607,13 +684,20 @@ python3 tools/merge_metadata/evidence.py pr --pr <N> --run-id <RUN> --attempt <A
 python3 tools/merge_metadata/evidence.py recovery --pr <N> --revision <SHA> --run-id <RUN> --attempt <ATTEMPT>
 ```
 
-The first binds the FULL `protos-pr-exhaustive` evidence of a merged Pull
-Request to the integrated revision by tree equality. The aggregate must have
-completed before the merge, its dependency inventory must be the exact
-mandatory lane set, and the synthetic commit's tree and parents and the PR
-head's tree are verified independently through GitHub's Git commit API (or an
-exact local object), not taken from the artifact. The validated (synthetic),
-PR head and integrated SHAs stay distinct. A legitimate partial rerun, whose
+The first takes the run and attempt of the merged Pull Request's successful
+`protos-pr-exhaustive` acceptance and follows the complete chain: original
+prospective FULL validation → published metadata finalization → lightweight
+acceptance → integrated tree. The FULL aggregate must have completed before the
+finalization commit, which precedes the acceptance, which precedes the merge;
+its dependency inventory must be the exact mandatory lane set; the GitHub
+event candidate's tree and parents are verified independently through
+GitHub's Git commit API (or an exact local object); the prospective commit and
+tree are reconstructed from immutable objects, never taken from the artifact;
+and the finalized and integrated trees must equal the tested tree. The event
+candidate, validated, finalized and integrated SHAs stay distinct. Evidence of
+historical candidates integrated under the earlier GITHUB034 v1 contract
+(FULL `protos-pr-exhaustive` runs of the finalized head) remains verifiable
+through the same command; it never authorizes a new finalization. A legitimate partial rerun, whose
 aggregate reuses successful producers of an earlier attempt of the same run,
 is accepted. The second accepts only a FULL manual or scheduled run that
 tested exactly the named PR's integration endpoint (its `merge_commit_sha`);
@@ -635,8 +719,8 @@ A useful Pull Request description normally contains:
 
 Opening a Pull Request is not publication; accepted integration into `main` is.
 A Pull Request is ready to merge only when `protos-pr-exhaustive` is green for a
-candidate that is current with `main`; a stale branch must be updated and
-revalidated. External Pull Requests also need appropriate substantive review.
+finalized candidate that is current with `main`; a stale branch must be
+recovered, updated and revalidated. External Pull Requests also need appropriate substantive review.
 Ordinary maintainer Pull Requests do not require a mandatory second approver.
 
 The approved enforcement model is GitHub branch protection on `main` requiring a
@@ -652,7 +736,8 @@ contributor.
 ### Automatic PR rebase and finalization queue
 
 When enabled, `.github/workflows/auto-rebase.yml` runs after every push to
-`main`, on manual dispatch, and on `pull_request_target` Auto-merge enablement or
+`main`, on manual dispatch, on `workflow_run` completion of `CI`, and on
+`pull_request_target` Auto-merge enablement or
 disablement, synchronization, reopening, ready-for-review, conversion to draft
 and closing of same-repository maintainer PRs, so the queue moves on when its
 selected or finalized PR leaves it. One job-level concurrency group, after the
@@ -668,9 +753,12 @@ candidate code, and performs at most one branch mutation per execution
   activation time, then PR number; one effective selection, also repeated
   immediately before any mutation, skips conflicting, stale-finalized and
   unfinalizable PRs and picks the earliest remaining one;
-- an already finalized PR that is current with `main` is never preempted; it
-  waits for the required check and native Auto-merge, and repeated events are
-  no-ops;
+- an already finalized PR that is current with `main` and whose substantive
+  parent has verified prospective FULL evidence for that `main` is never
+  preempted; it waits for the lightweight required check and native
+  Auto-merge, and repeated events are no-ops;
+- a finalized PR without such evidence (premature or stale finalization) is
+  reported with the recovery procedure above and skipped;
 - a stale unfinalized queue head is rebased through GitHub's native
   expected-head-guarded branch update; the resulting synchronize event
   resumes coordination;
@@ -678,10 +766,24 @@ candidate code, and performs at most one branch mutation per execution
   through GitHub's expected-head-guarded `createCommitOnBranch`, limited to the
   root POM, the two consolidated changelogs, consumed fragments and the
   creation of exactly the calculated new completed-block specification
-  archive; no version is reserved for other queued PRs;
-- if `main`, the PR head, its eligibility, the effective selection or its
-  operation changes during preparation, the execution stops without
-  mutation; rebase permission and mergeability are read only from the
+  archive, only when successful prospective FULL evidence for its exact head
+  and current `main` has been verified; the published commit and its tree are
+  verified afterwards; no version is reserved for other queued PRs;
+- a current unfinalized PR whose FULL validation is absent, running, failed,
+  cancelled, stale or invalid is skipped without any publication, so later
+  successfully validated PRs still progress;
+- `workflow_run` event fields are only hints: the run, attempt, workflow, PR
+  and artifacts are re-read through the read-only evidence verifier with the
+  job's separately scoped read-only Actions token (`EVIDENCE_TOKEN`), while
+  the App installation token keeps only its branch-coordination role; only a
+  successful `pull_request` run of `.github/workflows/tests.yml` from this
+  repository starts coordination, artifacts are bounded untrusted data, and
+  no candidate program, action, binary, build output or cache is used; a
+  completed lightweight acceptance run finds a finalized candidate and is a
+  no-op;
+- if `main`, the PR head, its eligibility, the effective selection, its
+  operation or its evidence changes during preparation, the execution stops
+  without mutation; rebase permission and mergeability are read only from the
   coherent re-read of the selected PR;
 - a PR carrying stale finalization metadata, or one that cannot be finalized
   (for example without an implementation fragment), is reported and skipped
@@ -714,12 +816,37 @@ permissions are required, stop and report it instead of broadening the App's
 permissions. The App's write authority is never extended to external
 repositories or forks.
 
+Required external Actions configuration: repository Actions policy 31758,
+which already restricts the coordinator events to
+`.github/workflows/auto-rebase.yml`, must additionally allow the
+`workflow_run` event, still exclusively for `.github/workflows/auto-rebase.yml`.
+This editing never changes GitHub settings; the owner applies it. Without it,
+coordinator runs triggered by `CI` completion end in `startup_failure`.
+`startup_failure` recovery: such a run performed no step and no mutation;
+correct the policy (or the workflow) and then dispatch the coordinator
+manually, which discovers already successful matching FULL evidence and
+proceeds; never re-run a failed run to bypass the policy.
+
+Migration of the GITHUB034 validation-before-finalization correction: the
+corrective Pull Request targets a `main` whose coordinator still has the old
+premature behavior, so `PROTOS_AUTO_REBASE_ENABLED` stays disabled throughout
+the migration. The human executor (1) pushes the corrective PR unfinalized;
+its own new `CI` runs the prospective FULL validation without publishing
+metadata; (2) only after that run succeeds, verifies it with
+`evidence.py prospective` and publishes the deterministic finalization with
+`finalize.py apply` and an ordinary commit; (3) the resulting run satisfies
+the genuine required `protos-pr-exhaustive` check through the new
+lightweight evidence-verification path, with no special bypass; (4) after
+integration and after Actions policy 31758 allows `workflow_run` for
+`.github/workflows/auto-rebase.yml`, the owner re-enables the coordinator.
+The old coordinator never needs to understand the new evidence schema.
+
 Bootstrap: the coordinator cannot finalize the Pull Request that introduces
 it, because only trusted `main` code runs. That first Pull Request is
 finalized by the human: substantive commit after complete local validation,
-synchronization with current `main`, `finalize.py apply` against the exact
-base and head, a separate metadata commit, then the required exhaustive
-remote validation. After integration the owner verifies that the `main`
+synchronization with current `main`, successful prospective FULL validation,
+`finalize.py apply` against the exact base and head, a separate metadata
+commit, then the required lightweight acceptance. After integration the owner verifies that the `main`
 ruleset requires a Pull Request and the strict `protos-pr-exhaustive` check
 with no acceptance bypass, and exercises two sequential automatic
 integrations, including a non-executable-only Pull Request.

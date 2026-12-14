@@ -373,7 +373,9 @@ changes; they never introduce specification authority.
 A consolidated revision describes all accepted normative changes since the
 preceding consolidation. Consolidation happens during Pull Request integration
 finalization (`tools/merge_metadata/finalize.py`, `AGENTS.work/IMPLEMENTATION.md`),
-immediately before the required exhaustive remote PR validation: when the Pull
+which is published only after the complete FULL validation of the prospective
+finalized candidate has passed (the prospective result exists only inside
+isolated CI workspaces until then): when the Pull
 Request carries pending normative fragments, they are consolidated in bytewise
 file-name order into exactly one new `## [0.1.N+1] - DATE` entry and deleted.
 `DATE` is the UTC calendar date of the committer timestamp of the unfinalized
