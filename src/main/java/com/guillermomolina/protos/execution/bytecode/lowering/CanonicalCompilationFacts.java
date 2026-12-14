@@ -1114,11 +1114,9 @@ final class CanonicalCompilationFacts {
         if (inline != null
                 && operand instanceof CanonicalClosure closure
                 && inline.admitsInlineCallback(send, position, closure)) {
-            return demandsPersistentFrame(
-                    closure.body(), analysis, scope, ownBindingsOnly, promotable, inline)
-                    || (inline.materializesInlineCallback(send, position)
-                            && demandsPersistentFrame(
-                                    closure, analysis, scope, ownBindingsOnly, promotable, inline));
+            return inline.materializesInlineCallback(send, position)
+                    && demandsPersistentFrame(
+                            closure, analysis, scope, ownBindingsOnly, promotable, inline);
         }
         return demandsPersistentFrame(
                 operand, analysis, scope, ownBindingsOnly, promotable, inline);
