@@ -87,7 +87,7 @@ abstract class ProtosCallNilaryMethodNode extends Node {
                     "cachedTarget != null",
                     "phaseAdmissible(cachedCallee)"
             },
-            assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
+            assumptions = "cachedCallable.codeStableAssumptionForRuntime()",
             excludeForUncached = true,
             limit = "4")
     static Object callCachedClosure(

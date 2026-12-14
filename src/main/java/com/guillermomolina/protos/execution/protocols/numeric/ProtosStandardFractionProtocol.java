@@ -101,7 +101,7 @@ public final class ProtosStandardFractionProtocol {
                         ProtosBuiltinDeclaration.STANDARD_FRACTION_PROTOCOL_RECOGNIZES,
                         ProtosStandardRecognition.body(
                                 prototype,
-                                ProtosNumericValueSupport::isFraction)));
+                                ProtosBuiltinDeclaration.STANDARD_FRACTION_PROTOCOL_RECOGNIZES)));
 
         if (!kernel.isOpen()
                 || kernel.parent().orElse(null) != ProtosObjectValue.rootObject()

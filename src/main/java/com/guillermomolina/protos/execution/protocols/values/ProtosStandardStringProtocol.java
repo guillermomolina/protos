@@ -258,7 +258,7 @@ public final class ProtosStandardStringProtocol {
                         ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_RECOGNIZES,
                         ProtosStandardRecognition.body(
                                 stringPrototype,
-                                value -> value instanceof ProtosStringValue)));
+                                ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_RECOGNIZES)));
 
         stringPrototype.createLocalSlot("size", STANDARD_SIZE);
         stringPrototype.createLocalSlot("at", STANDARD_AT);

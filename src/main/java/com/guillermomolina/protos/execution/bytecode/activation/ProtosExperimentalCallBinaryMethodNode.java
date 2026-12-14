@@ -90,7 +90,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     "callNode != null",
                     "phaseAdmissible(cachedCallee)"
             },
-            assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
+            assumptions = "cachedCallable.codeStableAssumptionForRuntime()",
             excludeForUncached = true,
             limit = "3")
     static Object callDirectSourceSend(
@@ -162,7 +162,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     "callNode != null",
                     "phaseAdmissible(cachedCallee)"
             },
-            assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
+            assumptions = "cachedCallable.codeStableAssumptionForRuntime()",
             excludeForUncached = true,
             limit = "3")
     static Object callCachedClosure(

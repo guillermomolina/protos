@@ -31,7 +31,6 @@ import com.guillermomolina.protos.runtime.ProtosComplexNumericSupport;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.Predicate;
 
 public final class ProtosStandardIntegerProtocol {
     private ProtosStandardIntegerProtocol() {}
@@ -41,7 +40,7 @@ public final class ProtosStandardIntegerProtocol {
         requireSourceBackedClosure(integerPrototype, "negated");
 
         installRecognizer(
-                integerPrototype, "Integer", ProtosBuiltinDeclaration.INTEGER_RECOGNIZES, ProtosNumericValueSupport::isCurrentInteger);
+                integerPrototype, "Integer", ProtosBuiltinDeclaration.INTEGER_RECOGNIZES);
 
         installCanonical(integerPrototype, CanonicalIntegerOperation.ADD);
         installCanonical(integerPrototype, CanonicalIntegerOperation.SUBTRACT);
@@ -99,13 +98,13 @@ public final class ProtosStandardIntegerProtocol {
         installRecognizer(
                 smallIntegerPrototype,
                 "SmallInteger",
-                ProtosBuiltinDeclaration.SMALL_INTEGER_RECOGNIZES, ProtosNumericValueSupport::isIntegerInLongRange);
+                ProtosBuiltinDeclaration.SMALL_INTEGER_RECOGNIZES);
         installRecognizer(
-                bigIntegerPrototype, "BigInteger", ProtosBuiltinDeclaration.BIG_INTEGER_RECOGNIZES, ProtosNumericValueSupport::isLargeInteger);
+                bigIntegerPrototype, "BigInteger", ProtosBuiltinDeclaration.BIG_INTEGER_RECOGNIZES);
     }
 
     private static void installRecognizer(
-            ProtosObjectValue prototype, String familyName, ProtosBuiltinDeclaration declaration, Predicate<Object> member) {
+            ProtosObjectValue prototype, String familyName, ProtosBuiltinDeclaration declaration) {
         if (prototype.hasLocalSlot("recognizes")) {
             throw new IllegalStateException(
                     "Core " + familyName + " already defines a local recognizes slot");
@@ -114,7 +113,7 @@ public final class ProtosStandardIntegerProtocol {
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
                         declaration,
-                        ProtosStandardRecognition.body(prototype, member)));
+                        ProtosStandardRecognition.body(prototype, declaration)));
     }
 
     /**

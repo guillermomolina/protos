@@ -542,13 +542,20 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
     /* demand-driven caller transport. An effective callee root
      * requests an optional direct caller payload (null, Prelude or
-     * Activation), and its Assumption invalidates incoming PICs whenever
+     * Activation), and its Assumption invalidates compiled consumers whenever
      * the monotonic needs change. No ancestral B5 array is retained.
      */
     static final int NEEDS_EXACT_ACTIVATION = 1;
     static final int NEEDS_CALLER_PRELUDE = 2;
 
-    private final CallerNeeds callerNeeds = new CallerNeeds();
+    @CompilationFinal private transient CallerNeeds callerNeeds = new CallerNeeds();
+
+    @Override
+    public Node copy() {
+        ProtosBytecodeRootNode copy = (ProtosBytecodeRootNode) super.copy();
+        copy.callerNeeds = new CallerNeeds();
+        return copy;
+    }
 
     /**
      * requests {@code need} for this root; see {@link CallerNeeds}.
@@ -574,17 +581,21 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 com.oracle.truffle.api.Truffle.getRuntime()
                         .createAssumption("Protos root caller needs");
 
-        boolean has(int need) {
-            return stable.isValid() && (registered & need) == need;
+        private int getRegisteredNeeds() {
+            if (CompilerDirectives.inCompiledCode()
+                    && CompilerDirectives.isPartialEvaluationConstant(this)
+                    && !stable.isValid()) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+            }
+            return registered;
         }
 
-        /*
-         * Fail-closed absence: true only while the stability Assumption is
-         * valid and no part of {@code need} was ever registered. A change is published together with the
-         * invalidation of the stability Assumption consumed by callers.
-         */
+        boolean has(int need) {
+            return (getRegisteredNeeds() & need) == need;
+        }
+
         boolean lacks(int need) {
-            return stable.isValid() && (registered & need) == 0;
+            return (getRegisteredNeeds() & need) == 0;
         }
 
         Assumption stability() {
@@ -661,9 +672,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * Whether a direct call site that cached this exact root may leave the
      * caller's Task untransported. Requires the static capability together
      * with the non-suspension and unobservable-ReturnHome proofs of this
-     * same root, no registered exact-activation caller need (consumers hold
-     * callerNeedsStability(), so a later publication or materialization
-     * deoptimizes them before the next omitted transport) and no enabled
+     * same root, no registered exact-activation caller need (compiled
+     * consumers depend on its stability Assumption, so a later publication
+     * or materialization deoptimizes the omitted transport) and no enabled
      * trace probe. A materialized activation of an invocation entered this
      * way still recovers its exact caller, and therefore the caller's Task,
      * through the ordinary cold caller recovery.

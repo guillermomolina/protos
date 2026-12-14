@@ -1,0 +1,3 @@
+- PLAT084: Resolve adaptive caller demand and task transport against the effective source call target, and give split bytecode roots independent caller-demand state. Preserve direct-call cache entries while invalidating only compiled consumers of changed demand.
+- Specialize standard recognition kernels on concrete recognition bodies instead of dynamically invoking Java predicates, preserving exact receiver authority and the shared adopted kernel factory.
+- Add regression coverage for split-root caller transport, captured return homes, installed direct-call identity, selective compiled invalidation and recompilation convergence.

@@ -663,8 +663,7 @@ final class ProtosFunctionCallDispatchers {
                     "phaseAdmissible(cachedCallee)"
                 },
                 assumptions = {
-                    "cachedClosure.codeStableAssumptionForRuntime()",
-                    "cachedCallee.callerNeedsStability()"
+                    "cachedClosure.codeStableAssumptionForRuntime()"
                 },
                 limit = "3")
         static Object callFunctionCached(
@@ -733,7 +732,6 @@ final class ProtosFunctionCallDispatchers {
                     "effectiveTarget == cachedTarget",
                     "phaseAdmissible(cachedCallee)"
                 },
-                assumptions = "cachedCallee.callerNeedsStability()",
                 limit = "3",
                 replaces = "callFunctionCached")
         static Object callFunctionCachedCt(
@@ -773,7 +771,6 @@ final class ProtosFunctionCallDispatchers {
                     "cachedTarget != null",
                     "phaseAdmissible(cachedCallee)"
                 },
-                assumptions = "cachedCallee.callerNeedsStability()",
                 limit = "3",
                 replaces = "callFunctionCached")
         static Object callFunctionCachedTemplate(
@@ -1358,7 +1355,7 @@ final class ProtosFunctionCallDispatchers {
      * UNOBSERVABLE route: no physical home exists, so nothing is bound,
      * closed or consumed here and no non-local return handler is installed;
      * transfers crossing the CallTarget propagate unchanged. The Task is
-     * inherited unless the cached callee root admits omitting its transport
+     * inherited unless the effective callee root admits omitting its transport
      * (see omitsTaskTransport), and a Task-free invocation may still suspend
      * and is sealed.
      */
@@ -1372,10 +1369,13 @@ final class ProtosFunctionCallDispatchers {
             ProtosClosureValue closure,
             Object[] arguments,
             Object explicitCaller) {
-        Object caller = prepareCallerForCallee(frame, callee, closure, explicitCaller);
+        ProtosBytecodeRootNode effectiveCallee =
+                calleeRootOrNull(callNode.getCurrentRootNode());
+        Object caller = prepareCallerForCallee(
+                frame, effectiveCallee, closure, explicitCaller);
         ProtosFrameArguments.completeDispatchedHeader(
                 arguments, closure, caller, ProtosReturnHome.unobservable());
-        if (!omitsTaskTransport(frame, callee, explicitCaller)) {
+        if (!omitsTaskTransport(frame, effectiveCallee, explicitCaller)) {
             prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         }
         Object outcome = callNode.call(arguments);
@@ -1404,7 +1404,10 @@ final class ProtosFunctionCallDispatchers {
             ProtosClosureValue closure,
             Object[] arguments,
             Object explicitCaller) {
-        Object caller = prepareCallerForCallee(frame, callee, closure, explicitCaller);
+        ProtosBytecodeRootNode effectiveCallee =
+                calleeRootOrNull(callNode.getCurrentRootNode());
+        Object caller = prepareCallerForCallee(
+                frame, effectiveCallee, closure, explicitCaller);
         ProtosFrameArguments.completeDispatchedHeader(
                 arguments, closure, caller,
                 closure.capturedReturnHomeOrNullForRuntime());
@@ -1458,10 +1461,10 @@ final class ProtosFunctionCallDispatchers {
     }
 
     /*
-     * Task demand of the callee. The callee is the root of the cached
-     * effective CallTarget, so its capability is a compilation constant and
-     * the caller-needs Assumption held by every consuming site deoptimizes
-     * this decision when an exact activation becomes needed. Only a guest
+     * Task demand of the effective callee root. Its static capability and
+     * adaptive caller needs are read from the actual direct CallTarget.
+     * Compiled consumers deoptimize when an exact activation becomes needed,
+     * without discarding the cached executable identity. Only a guest
      * caller frame without an explicit caller Activation qualifies: then
      * the Task the callee would have inherited is exactly the Task of the
      * caller that cold recovery finds on the active stack, so a later
@@ -1644,14 +1647,15 @@ final class ProtosFunctionCallDispatchers {
                 @Cached InlinedConditionProfile callerActivationPresence,
                 @Cached InlinedConditionProfile suspensionPresence) {
             boolean methodInvocation = !ProtosFrameArguments.isFunctionCall(arguments);
+            RootNode effectiveRoot = callNode.getCurrentRootNode();
+            ProtosBytecodeRootNode effectiveCallee = calleeRootOrNull(effectiveRoot);
             ProtosBuiltinCallRootNode builtin =
-                    callee == null
-                            && callNode.getCurrentRootNode() instanceof ProtosBuiltinCallRootNode effective
+                    effectiveRoot instanceof ProtosBuiltinCallRootNode effective
                             ? effective : null;
             boolean deferredCaller =
                     defersBuiltinCaller(frame, inliningTarget, builtin, explicitCaller);
             Object caller = builtin == null
-                    ? prepareCallerForCallee(frame, callee, closure, explicitCaller)
+                    ? prepareCallerForCallee(frame, effectiveCallee, closure, explicitCaller)
                     : prepareCallerForBuiltin(
                             frame, inliningTarget, closure, explicitCaller,
                             methodInvocation, deferredCaller);

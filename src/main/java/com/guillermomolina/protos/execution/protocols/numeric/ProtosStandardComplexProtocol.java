@@ -106,7 +106,7 @@ public final class ProtosStandardComplexProtocol {
                         ProtosBuiltinDeclaration.COMPLEX_RECOGNIZES,
                         ProtosStandardRecognition.body(
                                 prototype,
-                                ProtosComplexNumericSupport::isComplex)));
+                                ProtosBuiltinDeclaration.COMPLEX_RECOGNIZES)));
         // D198: the arguments become the components exactly; only an exact Integer zero
         // imaginary part collapses to the real part. No conversion or callback occurs.
         installNative(prototype, "construct", ProtosBuiltinDeclaration.COMPLEX_CONSTRUCT, 2, (supplied, prelude) ->

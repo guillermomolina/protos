@@ -273,7 +273,7 @@ public final class ProtosStandardArrayProtocol {
                         ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_RECOGNIZES,
                         ProtosStandardRecognition.body(
                                 arrayPrototype,
-                                value -> value instanceof ProtosArrayValue)));
+                                ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_RECOGNIZES)));
 
         if (arrayPrototype.hasLocalSlot("construct")) {
             throw new IllegalStateException("Core Array already defines a local construct slot");

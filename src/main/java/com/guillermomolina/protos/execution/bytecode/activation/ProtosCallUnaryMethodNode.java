@@ -94,7 +94,7 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                     "cachedTarget != null",
                     "phaseAdmissible(cachedCallee)"
             },
-            assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
+            assumptions = "cachedCallable.codeStableAssumptionForRuntime()",
             excludeForUncached = true,
             limit = "4")
     static Object callCachedClosure(
@@ -179,7 +179,6 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                     "cachedCallee != null",
                     "phaseAdmissible(cachedCallee)"
             },
-            assumptions = "cachedCallee.callerNeedsStability()",
             excludeForUncached = true,
             limit = "3",
             replaces = "callCachedClosure")
