@@ -1,0 +1,2 @@
+- Keep scalar locals in a contiguous Bytecode DSL reset range when inline control regions also own captured cells, preserving lexical identity, evaluation order, and fresh cell allocation on each entry.
+- Reconcile structural regression tests for inline while, indexed and association iteration, Environment iteration, and Boolean control. Verify that genuine nested Closures retain their own roots and captured cells, while unsupported callback shapes remain excluded from inlining.

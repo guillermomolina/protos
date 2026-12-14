@@ -380,11 +380,29 @@ final class ProtosPerf026D2AssociationEachInlineCallbackTest {
     }
 
     @Test
+    void nestedClosureLiteralRunsInNativeAssociationEach() throws Exception {
+        for (String receiver : RECEIVERS) {
+            assertInlineTrue(
+                    "run: () => {\n"
+                            + "    m: " + receiver + "\n"
+                            + "    m[1] = 2\n"
+                            + "    m.each((key, value) => {\n"
+                            + "        probe()\n"
+                            + "        step: () => { 1 }\n"
+                            + "        step.call()\n"
+                            + "    }) === m\n"
+                            + "}\n"
+                            + "run()\n",
+                    1);
+        }
+        System.out.println("PERF080_ASSOCIATION_EACH_NESTED_CLOSURE_INLINE=YES");
+    }
+
+    @Test
     void unsupportedLiteralShapesRetainStructuredEach() throws Exception {
         for (String receiver : RECEIVERS) {
             for (String callback :
                     List.of(
-                            "(key, value) => {\n        probe()\n        step: () => { 1 }\n        step.call()\n    }",
                             "(key, value: 7) => { probe() }",
                             "(key, ...rest) => { probe() }",
                             "(...rest) => { probe() }")) {
@@ -397,7 +415,6 @@ final class ProtosPerf026D2AssociationEachInlineCallbackTest {
                                 + "run()\n");
             }
         }
-        System.out.println("PERF026_D2_NESTED_CLOSURE_LITERAL_FALLBACK=YES");
         System.out.println("PERF026_D2_DEFAULT_REST_PARAMETER_FALLBACK=YES");
     }
 

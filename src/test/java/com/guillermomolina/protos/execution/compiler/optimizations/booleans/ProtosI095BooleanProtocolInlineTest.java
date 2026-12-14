@@ -178,7 +178,7 @@ final class ProtosI095BooleanProtocolInlineTest {
                         inner: 1
                         p()
                         inner
-                    }, () => {
+                    }, (unused: 0) => {
                         nested: () => { 2 }
                         p()
                         nested()
@@ -200,7 +200,7 @@ final class ProtosI095BooleanProtocolInlineTest {
                 run: (b) => {
                     p: probe
                     p()
-                    b.ifTrueIfFalse(() => {
+                    b.ifTrueIfFalse((unused: 0) => {
                         nested: () => { 1 }
                         p()
                         nested()
@@ -234,6 +234,67 @@ final class ProtosI095BooleanProtocolInlineTest {
                 """;
         assertParity(dynamicArguments, 4830280);
         System.out.println("I095_D_IF_TRUE_IF_FALSE_PARTIAL_ADMISSION=PASS");
+    }
+
+    @Test
+    void ifTrueIfFalseInlinesBranchesContainingNestedClosures() throws Exception {
+        String inlineTrue = """
+                run: (b) => {
+                    p: probe
+                    p()
+                    b.ifTrueIfFalse(() => {
+                        inner: 1
+                        p()
+                        inner
+                    }, () => {
+                        nested: () => { 2 }
+                        p()
+                        nested()
+                    })
+                }
+                run(true) * 10 + run(false)
+                """;
+        Execution forward = execute(false, inlineTrue);
+        assertInteger(12, forward.value());
+        assertEquals(List.of(INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH),
+                forward.probe().stacks.stream().map(List::size).toList(),
+                forward.probe()::toString);
+        Regions forwardRegions = regions(forward.rootOfFirstProbe());
+        assertAggressive(forwardRegions.onTrue());
+        assertTrue(forwardRegions.onFalse().stream()
+                .anyMatch(name -> name.contains("ResetInlineCallbackLocal")),
+                forwardRegions.onFalse()::toString);
+        assertParity(inlineTrue, 12);
+
+        String inlineFalse = """
+                run: (b) => {
+                    p: probe
+                    p()
+                    b.ifTrueIfFalse(() => {
+                        nested: () => { 1 }
+                        p()
+                        nested()
+                    }, () => {
+                        inner: 2
+                        p()
+                        inner
+                    })
+                }
+                run(true) * 10 + run(false)
+                """;
+        Execution reversed = execute(false, inlineFalse);
+        assertInteger(12, reversed.value());
+        assertEquals(List.of(INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH),
+                reversed.probe().stacks.stream().map(List::size).toList(),
+                reversed.probe()::toString);
+        Regions regions = regions(reversed.rootOfFirstProbe());
+        assertTrue(regions.onTrue().stream()
+                .anyMatch(name -> name.contains("ResetInlineCallbackLocal")),
+                regions.onTrue()::toString);
+        assertAggressive(regions.onFalse());
+        assertParity(inlineFalse, 12);
+
+        System.out.println("PERF080_BOOLEAN_NESTED_CLOSURE_BRANCHES_INLINE=YES");
     }
 
     /** Receiver then both arguments, once and in order, before any callback. */

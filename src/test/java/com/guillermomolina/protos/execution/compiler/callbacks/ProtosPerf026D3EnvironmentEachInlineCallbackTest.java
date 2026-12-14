@@ -517,6 +517,25 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
     }
 
     @Test
+    void nestedClosureLiteralRunsInNativeEnvironmentEach() throws Exception {
+        assertInlineTrue(
+                """
+                run: () => {
+                    environment.each((name, value) => {
+                        probe()
+                        step: () => { 1 }
+                        step.call()
+                    }) === environment
+                }
+                run()
+                """,
+                ONE,
+                1);
+
+        System.out.println("PERF080_ENVIRONMENT_EACH_NESTED_CLOSURE_INLINE=YES");
+    }
+
+    @Test
     void dynamicCallbackAndUnsupportedLiteralShapesRetainStructuredEach()
             throws Exception {
         assertStructuredEachPreserved(
@@ -529,7 +548,6 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
                 """);
         for (String callback :
                 List.of(
-                        "(name, value) => {\n        probe()\n        step: () => { 1 }\n        step.call()\n    }",
                         "(name, value: 7) => { probe() }",
                         "(name, ...rest) => { probe() }",
                         "(...rest) => { probe() }")) {
@@ -540,7 +558,6 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
                             + "run()\n");
         }
         System.out.println("PERF026_D3_DYNAMIC_CALLBACK_FALLBACK=YES");
-        System.out.println("PERF026_D3_NESTED_CLOSURE_FALLBACK=YES");
         System.out.println("PERF026_D3_DEFAULT_REST_FALLBACK=YES");
     }
 

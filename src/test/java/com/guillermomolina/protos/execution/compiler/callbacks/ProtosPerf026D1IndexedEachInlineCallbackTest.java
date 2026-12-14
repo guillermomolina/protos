@@ -594,9 +594,8 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
     }
 
     @Test
-    void unsupportedLiteralShapesRetainStructuredEach() throws Exception {
-        assertStructuredEachPreserved(
-                """
+    void nestedClosureLiteralRunsInNativeIndexedEach() throws Exception {
+        String characters = """
                 run: () => {
                     Array(1).each((element) => {
                         probe()
@@ -605,7 +604,30 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
                     })
                 }
                 run()
-                """);
+                """;
+
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                Probe probe = new Probe();
+                ProtosBytecodeRootNode root = lowerRoot(characters);
+
+                assertInstanceOf(
+                        ProtosArrayValue.class,
+                        root.getCallTarget().call(probe.module()));
+
+                assertNativeArrayProbeFrames(root, probe, 1);
+            } finally {
+                context.leave();
+            }
+        }
+
+        System.out.println("PERF080_INDEXED_EACH_NESTED_CLOSURE_INLINE=YES");
+    }
+
+    @Test
+    void unsupportedLiteralShapesRetainStructuredEach() throws Exception {
         assertStructuredEachPreserved(
                 """
                 run: () => {
@@ -620,7 +642,6 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
                 }
                 run()
                 """);
-        System.out.println("PERF026_D1_NESTED_CLOSURE_LITERAL_FALLBACK=YES");
         System.out.println("PERF026_D1_DEFAULT_REST_PARAMETER_FALLBACK=YES");
     }
 
