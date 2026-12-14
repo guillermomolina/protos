@@ -34,7 +34,8 @@ tests: [
         for(name in Array("_terminalFutureFacility", "_terminalUnicodeFacility", "terminal",
                 "unicodeData", "unicode", "active", "Resources", "UnicodeSource", "ABI",
                 "Mouse", "MouseAbi", "mouseAdapter", "FUNCTION_KEYS", "DRAG_ENABLE",
-                "DRAG_DISABLE", "newDragReporting", "dragReporting", "fputs", "fflush")) {
+                "DRAG_DISABLE", "newDragReporting", "dragReporting", "fputs", "fflush", "Colors",
+                "plan", "colorPairs", "newExtendedColors", "PALETTE", "BASIC", "profile")) {
             Assertions.require(Screen.hasSlot(name) === false)
         }
         // Importing granted no native authority.
@@ -101,6 +102,38 @@ tests: [
                 "std:terminal/screen/internal/MouseAbi.protos", "std:terminal/Mouse", "std:terminal/MouseAbi",
                 "std:terminal/screen/internal/mouse", "std:terminal/screen/internal/mouse_abi")) {
             Assertions.signals(Error, () => import(name))
+        }
+        null
+    }),
+    Test("color sources are private and cannot be imported as public modules", () => {
+        for(name in Array("std:terminal/screen/internal/Colors.protos", "std:terminal/Colors",
+                "std:terminal/screen/Colors", "std:terminal/screen/internal/colors",
+                "std:terminal/screen/colors")) {
+            Assertions.signals(Error, () => import(name))
+        }
+        null
+    }),
+    Test("invalid colorPairs fail as ordinary errors before native authorization", () => {
+        Screen: import("std:terminal/screen")
+        valid: Array("color252", "#1e293b")
+        exact: Array(valid)
+        while(exact.size() < 256) {
+            exact = Array(...exact, ...exact)
+        }
+        many: Array(...exact, valid)
+        for(plan in Array("", true, 0, {}, { size: () => 0 }, Array("red"), Array(Array("red")),
+                Array(Array("red", "blue", "green")), Array(Array("RED", "blue")),
+                Array(valid, Array("red", "#FFF")), Array(valid, Array("color256", "blue")),
+                Array(valid, Array("red", null)), Array(null), many)) {
+            error: Assertions.signals(Error, () => Screen.openControlling(colorPairs: plan))
+            Assertions.require(error.parent() === Error)
+            // Mouse and keys are validated first.
+            first: Assertions.signals(Error, () => Screen.openControlling(mouse: "all", colorPairs: plan))
+            Assertions.require(first.parent() === Error)
+        }
+        for(plan in Array(null, Array(), Array(valid), Array(Array("color1", "default")), exact)) {
+            error: Assertions.signals(Error, () => Screen.openControlling(colorPairs: plan))
+            Assertions.require(error.parent() !== Screen.ScreenError)
         }
         null
     }),

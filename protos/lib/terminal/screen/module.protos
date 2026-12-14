@@ -22,6 +22,7 @@
 //! close() restores the terminal once and answers a fresh Future per call.
 Resources: import("./internal/Resources.protos")
 UnicodeSource: import("./internal/Unicode.protos")
+Colors: import("./internal/Colors.protos")
 terminal: _terminalFutureFacility
 context.removeSlot("_terminalFutureFacility")
 context.removeSlot("_terminalUnicodeFacility")
@@ -47,12 +48,17 @@ unicode: null
 /// button-motion reports; unsupported explicit capture never silently downgrades.
 /// keys admits "basic" (default), "editing" for native Home/End/Delete/Page
 /// keys, or "desktop" for editing keys plus native F1..F12 and BackTab.
-/// Both options are independent and are validated before acquisition.
-this.openControlling: (mouse: "none", keys: "basic") => {
+/// colorPairs admits null (default) or a genuine Array of at most 256
+/// declarations, each a genuine Array(foreground, background) of Screen
+/// colors; the plan is canonicalized, deduplicated by first appearance and
+/// copied, and its pairs are prepared once during acquisition.
+/// All options are independent and are validated before acquisition.
+this.openControlling: (mouse: "none", keys: "basic", colorPairs: null) => {
     String.recognizes(mouse).ifFalse(() => Error().signal())
     if((mouse != "none") && (mouse != "buttons") && (mouse != "drag")) { Error().signal() }
     String.recognizes(keys).ifFalse(() => Error().signal())
     if((keys != "basic") && (keys != "editing") && (keys != "desktop")) { Error().signal() }
+    plan: Colors.plan(colorPairs)
     if(active !== null) {
         busy: ScreenError {
             operation: "openControlling"
@@ -78,7 +84,7 @@ this.openControlling: (mouse: "none", keys: "basic") => {
     mouseAdapter: null
     if(mouse != "none") { mouseAdapter = import("./internal/MouseAbi.protos") }
     acquired = Resources.open(ABI, terminal, ScreenError, unicode, ownership, mouseAdapter, keys,
-        mouse)
+        mouse, plan)
     active = acquired
     acquired
 }

@@ -1,0 +1,66 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Extended Screen colors. Run it in a real terminal with the host-authorized
+// system libraries:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 protos/examples/terminal/extended-colors.protos
+//
+// The Screen declares, before acquisition, the pairs it will draw: the
+// extended widget styles of Terminal.colorPairs() plus its own. Declared
+// pairs render as prepared; an undeclared pair falls back to its prepared
+// foreground over the default background, then to the nearest basic color.
+// The application never inspects TERM and never writes escape sequences.
+// Press Escape to exit.
+
+Screen: import("std:terminal/screen")
+UI: import("std:ui")
+CheckBox: UI.CheckBox
+Panel: UI.Panel
+Terminal: import("std:ui/terminal")
+
+own: Array(
+    Array("color252", "color235"),
+    Array("#82b3ff", "#1e293b"),
+    Array("#fde68a", "default"))
+screen: Screen.openControlling(colorPairs: Array(...Terminal.colorPairs(), ...own))
+(() => {
+    panel: Terminal.presentationOn(screen, Panel("Extended widgets",
+        CheckBox("Prepared by Terminal.colorPairs()", checked: true)), extendedColors: true)
+    done: false
+    while(!done) {
+        size: screen.size()
+        screen.clear()
+        show: (row, text, foreground: "default", background: "default", reverse: false) => {
+            if(row < size.rows) { screen.put(row, 0, text, foreground, background, reverse) }
+        }
+        show(0, " Indexed color252 on color235 ", "color252", "color235")
+        show(1, " RGB #82b3ff on #1e293b ", "#82b3ff", "#1e293b")
+        show(2, " Prepared foreground #fde68a ", "#fde68a")
+        // Undeclared pair: shown as the prepared #fde68a over the default.
+        show(3, " Undeclared #fde68a on #7f1d1d ", "#fde68a", "#7f1d1d")
+        // Undeclared foreground: shown as the nearest basic color.
+        show(4, " Undeclared color208 ", "color208")
+        show(5, " Reverse is independent of color ", "color252", "color235", true)
+        if(size.rows > 10) { panel.draw(7, 0, 3, size.columns) }
+        show(size.rows - 1, " Escape exits ")
+        screen.present()
+        event: screen.nextEvent(200)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) { done = true }
+        }
+    }
+}).ensure(() => screen.close().value())

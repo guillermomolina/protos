@@ -17,15 +17,17 @@
 // The document remains exact; tabs/unsupported clusters are only projected.
 // keys: "editing" enables Home/End/Delete/PageUp/PageDown when recognized.
 // Escape exits. The caller could pass extend:true while its mark mode is active.
+// extendedColors: true selects the extended editor styles; the Screen is
+// opened with Terminal.colorPairs() so those styles are prepared up front.
 // Run with the ordinary ncursesw/libc library grants in a real terminal.
 Screen: import("std:terminal/screen")
 Terminal: import("std:ui/terminal")
 Model: import("std:ui/editor")
 Editor: Model.Editor
 editor: Editor("// Exact document text\nmessage: \"Hello 界\"\n")
-screen: Screen.openControlling(keys: "editing")
+screen: Screen.openControlling(keys: "editing", colorPairs: Terminal.colorPairs())
 (() => {
-    view: Terminal.editorOn(screen, editor)
+    view: Terminal.editorOn(screen, editor, extendedColors: true)
     done: false
     while(!done) {
         size: screen.size()

@@ -1036,6 +1036,13 @@ def validate_native_terminal(
     if not screen.ok:
         fail("TERMINAL_SCREEN_PTY failed:\n" + screen.diagnostics())
     print("NATIVE_DIST_TERMINAL_SCREEN_PTY_CHECK: PASS")
+    for term in terminal_screen_pty.COLOR_PROFILES:
+        colors = terminal_screen_pty.run_screen_colors(
+            [str(launcher)], FFM_CASES / "terminal/terminal-screen-colors.protos",
+            FFM_CASES / "terminal", env, term)
+        if not colors.ok:
+            fail(f"TERMINAL_SCREEN_COLORS {term} failed:\n" + colors.diagnostics())
+        print("NATIVE_DIST_TERMINAL_SCREEN_COLORS_" + term.upper().replace("-", "_") + "_CHECK: PASS")
     unsupported = terminal_screen_pty.run_unsupported(
         [str(launcher)], FFM_CASES / "terminal/terminal-screen-unsupported.protos",
         FFM_CASES / "terminal", env)

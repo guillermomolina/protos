@@ -20,6 +20,12 @@
 //! with Screen.textWidth(glyph, allowUnsupported: true). A family is kept only
 //! after a normally completed selection; application text is never probed or
 //! substituted here.
+//!
+//! Extended colors are a separate explicit selection: they take effect only
+//! under "modern" with extendedColors true. The palette below is private
+//! visual policy; every automatic extended style is listed in STYLES, and
+//! colorPairs() derives the acquisition plan from that same list, so the
+//! plan and the rendered styles cannot diverge.
 
 Domains: import("../../internal/Domains.protos")
 
@@ -31,11 +37,87 @@ PLAIN_BOX: Array("+", "+", "+", "+", "-", "|").freeze()
 MODERN_PROGRESS: Array("█", "░").freeze()
 PLAIN_PROGRESS: Array("=", "-").freeze()
 
+/// Private extended palette.
+PALETTE: {
+    surface: "#1e293b"; raised: "#334155"; active: "#475569"; text: "#e2e8f0"
+    muted: "#94a3b8"; accent: "#82b3ff"; success: "#86efac"; warning: "#fde68a"
+    error: "#fca5a5"; literal: "#c4b5fd"
+}.freeze()
+
+style: (foreground, background, reverse) => {
+    { foreground: foreground; background: background; reverse: reverse }.freeze()
+}
+
+/// Initial basic modern styles; null is the neutral three-argument put.
+BASIC: {
+    accent: style("cyan", "default", false)
+    checked: style("green", "default", false)
+    focused: style("default", "default", true)
+    border: style("cyan", "default", false)
+    status: null
+}.freeze()
+
+/// Initial extended modern styles. Editor and dashboard roles have their
+/// consumers in EditorPresentation and the Test Tool's interactive screen.
+STYLES: {
+    accent: style(PALETTE.accent, "default", false)
+    checked: style(PALETTE.success, "default", false)
+    focused: style(PALETTE.text, PALETTE.active, false)
+    border: style(PALETTE.muted, "default", false)
+    status: style(PALETTE.error, "default", false)
+    success: style(PALETTE.success, "default", false)
+    warning: style(PALETTE.warning, "default", false)
+    error: style(PALETTE.error, "default", false)
+    editorText: style(PALETTE.text, PALETTE.surface, false)
+    editorMuted: style(PALETTE.muted, PALETTE.surface, false)
+    editorAccent: style(PALETTE.accent, PALETTE.surface, false)
+    editorSuccess: style(PALETTE.success, PALETTE.surface, false)
+    editorWarning: style(PALETTE.warning, PALETTE.surface, false)
+    editorLiteral: style(PALETTE.literal, PALETTE.surface, false)
+    editorError: style(PALETTE.error, PALETTE.surface, false)
+    editorStatus: style(PALETTE.text, PALETTE.raised, false)
+}.freeze()
+
+STYLE_NAMES: Array("accent", "checked", "focused", "border", "status", "success",
+    "warning", "error", "editorText", "editorMuted", "editorAccent", "editorSuccess",
+    "editorWarning", "editorLiteral", "editorError", "editorStatus").freeze()
+
+/// A fresh frozen Array of fresh frozen Array(foreground, background) pairs:
+/// every automatic extended style, deduplicated by first appearance.
+colorPairs: () => {
+    answer: Array()
+    for(name in STYLE_NAMES) {
+        entry: STYLES.slotValue(name)
+        known: false
+        for(pair in answer) {
+            if((pair[0] == entry.foreground) && (pair[1] == entry.background)) { known = true }
+        }
+        if(!known) {
+            answer = Array(...answer,
+                Array(entry.foreground, entry.background).freeze())
+        }
+    }
+    answer.freeze()
+}
+
+/// The initial style table of a presentation state: STYLES when extended,
+/// BASIC under modern, and null (neutral) under plain.
+styles: (state) => {
+    answer: null
+    if(state.modern) {
+        answer = BASIC
+        if(state.extended) { answer = STYLES }
+    }
+    answer
+}
+
 /// Fresh selection state for one modal or regional presentation of the
-/// admitted `appearance`. Construction calls no Screen operation.
-create: (appearance) => {
+/// admitted `appearance` and Boolean `extendedColors`. Construction calls no
+/// Screen operation; plain stays neutral even when extendedColors is true.
+create: (appearance, extendedColors: false) => {
     state: {
         modern: appearance == "modern"
+        extended: (appearance == "modern") && extendedColors
         box: null
         progress: null
     }

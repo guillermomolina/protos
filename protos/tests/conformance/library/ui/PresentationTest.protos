@@ -824,6 +824,168 @@ tests: [
             }
         }
         true
+    }),
+    Test("modern presentations stay basic unless extended colors are selected", () => {
+        for(selection in Array(null, false)) {
+            screen: fake()
+            content: Column(Array(CheckBox("Done", checked: true), Panel("Box", Label("inside"))),
+                spacing: "none")
+            presentation: null
+            if(selection === null) {
+                presentation = Terminal.presentationOn(screen, content)
+            } else {
+                presentation = Terminal.presentationOn(screen, content, extendedColors: selection)
+            }
+            Assertions.require(presentation.draw(0, 0, 6, 30))
+            for(record in screen.puts) {
+                Assertions.require(S.isBasicColor(record.foreground))
+                Assertions.require(S.isBasicColor(record.background))
+            }
+            Assertions.require(lastPut(screen, "Box").foreground == "cyan")
+        }
+        true
+    }),
+    Test("plain stays neutral with and without extended colors", () => {
+        for(selection in Array(false, true)) {
+            screen: fake()
+            check: CheckBox("Done", checked: true)
+            presentation: Terminal.presentationOn(screen, Panel("P", check), appearance: "plain",
+                extendedColors: selection)
+            Assertions.require(presentation.draw(0, 0, 3, 30))
+            for(record in screen.puts) {
+                Assertions.require(record.foreground == "default")
+                Assertions.require(record.background == "default")
+                Assertions.require(record.reverse === false)
+            }
+            // A plain legacy Screen still receives three-argument puts only.
+            legacy: S.legacy(S.screen(12, 60, Array()))
+            Assertions.require(Terminal.presentationOn(legacy, Panel("P", CheckBox("Done")),
+                appearance: "plain", extendedColors: selection).draw(0, 0, 3, 30))
+        }
+        true
+    }),
+    Test("extended modern styles are declared, distinct and geometry independent", () => {
+        plan: Terminal.colorPairs()
+        build: () => {
+            first: Button("First", () => null)
+            disabled: Button("Off", () => null)
+            content: Column(Array(first, disabled, CheckBox("Done", checked: true), TextBox("Name"),
+                Label("plain text"), Panel("Box", Label("inside")), ProgressBar(1, 2)),
+                spacing: "none")
+            { content: content; disabled: disabled }
+        }
+        basicScreen: fake()
+        basicParts: build()
+        basic: Terminal.presentationOn(basicScreen, basicParts.content)
+        basic.setEnabled(basicParts.disabled, false)
+        extendedScreen: fake()
+        extendedParts: build()
+        extended: Terminal.presentationOn(extendedScreen, extendedParts.content, extendedColors: true)
+        extended.setEnabled(extendedParts.disabled, false)
+        Assertions.require(basic.draw(0, 0, 10, 40))
+        Assertions.require(extended.draw(0, 0, 10, 40))
+        // Identical text image and measurement; only styles differ.
+        index: 0
+        while(index < 12) {
+            Assertions.require(line(basicScreen, index) == line(extendedScreen, index))
+            index = index + 1
+        }
+        left: basic.measure()
+        right: extended.measure()
+        for(name in Array("minimumWidth", "minimumHeight", "naturalWidth", "naturalHeight")) {
+            Assertions.require(left.slotValue(name) == right.slotValue(name))
+        }
+        Assertions.require(basicScreen.puts.size() == extendedScreen.puts.size())
+        focused: lastPut(extendedScreen, " > First < ")
+        Assertions.require(focused.foreground == "#e2e8f0")
+        Assertions.require(focused.background == "#475569")
+        Assertions.require(lastPut(extendedScreen, " ( Off ) ").foreground == "default")
+        Assertions.require(lastPut(extendedScreen, " [x] Done").foreground == "#86efac")
+        Assertions.require(lastPut(extendedScreen, "Box").foreground == "#82b3ff")
+        Assertions.require(lastPut(extendedScreen, "|").foreground == "#94a3b8")
+        Assertions.require(lastPut(extendedScreen, "inside").foreground == "default")
+        bar: null
+        for(record in extendedScreen.puts) { if(S.has(record.text, "%")) { bar = record } }
+        Assertions.require(bar.foreground == "#82b3ff")
+        Assertions.require(S.declared(extendedScreen, plan))
+        // Focus and checked markers stay textual.
+        extended.handle(tab)
+        Assertions.require(extended.draw(0, 0, 10, 40))
+        Assertions.require(lastPut(extendedScreen, ">[x] Done").foreground == "#e2e8f0")
+        Assertions.require(S.declared(extendedScreen, plan))
+    }),
+    Test("explicit extended styles replace automatic styles whole", () => {
+        screen: fake()
+        check: CheckBox("Done", checked: true)
+        panel: Panel("Box", Label("inside"))
+        presentation: Terminal.presentationOn(screen, Column(Array(check, panel), spacing: "none"),
+            extendedColors: true)
+        styled: presentation.setStyle(check, foreground: "color33", background: "#1e293b")
+        Assertions.require(styled === presentation)
+        presentation.setStyle(panel, foreground: "color214")
+        for(value in Array("#FFFFFF", "#fff", "color256", "color01", "Color33")) {
+            rejects(() => presentation.setStyle(check, foreground: value))
+            rejects(() => presentation.setStyle(check, background: value))
+        }
+        Assertions.require(presentation.draw(0, 0, 5, 30))
+        record: lastPut(screen, ">[x] Done")
+        Assertions.require(record.foreground == "color33")
+        Assertions.require(record.background == "#1e293b")
+        Assertions.require(record.reverse === false)
+        Assertions.require(lastPut(screen, "Box").foreground == "color214")
+        Assertions.require(lastPut(screen, "|").foreground == "color214")
+        Assertions.require(lastPut(screen, "|").background == "default")
+        // The basic presentation admits explicit extended styles too.
+        plainScreen: fake()
+        label: Label("x")
+        regional: Terminal.presentationOn(plainScreen, label, appearance: "plain")
+        regional.setStyle(label, foreground: "#123456", background: "color0")
+        Assertions.require(regional.draw(0, 0, 1, 10))
+        Assertions.require(lastPut(plainScreen, "x").foreground == "#123456")
+        Assertions.require(lastPut(plainScreen, "x").background == "color0")
+    }),
+    Test("a basic structural Screen keeps working and propagates its own rejection", () => {
+        inner: fake()
+        screen: S.basicColors(inner)
+        content: Column(Array(CheckBox("Done", checked: true), Panel("Box", Label("x"))),
+            spacing: "none")
+        Assertions.require(Terminal.presentationOn(screen, content).draw(0, 0, 6, 30))
+        Assertions.require(Terminal.presentationOn(screen, content, appearance: "plain",
+            extendedColors: true).draw(0, 0, 6, 30))
+        Assertions.require(screen.rejections.size() == 0)
+        extended: Terminal.presentationOn(screen, content, extendedColors: true)
+        error: Assertions.signals(S.ColorRejection, () => extended.draw(0, 0, 6, 30))
+        Assertions.require(error === screen.rejections[0])
+        label: Label("y")
+        explicit: Terminal.presentationOn(screen, label, appearance: "plain")
+        explicit.setStyle(label, foreground: "color33")
+        second: Assertions.signals(S.ColorRejection, () => explicit.draw(0, 0, 1, 10))
+        Assertions.require(second === screen.rejections[1])
+        // The guard was released after each propagation.
+        Assertions.require(Terminal.presentationOn(screen, Label("z")).draw(0, 0, 1, 10))
+    }),
+    Test("extended colors add no capability probes or Screen calls at construction", () => {
+        basic: recording(probe: S.admitAll)
+        extended: recording(probe: S.admitAll)
+        content: () => Column(Array(Panel("P", Label("x")), ProgressBar(1, 2)), spacing: "none")
+        first: Terminal.presentationOn(basic.screen, content())
+        second: Terminal.presentationOn(extended.screen, content(), extendedColors: true)
+        Assertions.require(extended.calls.puts == 0)
+        Assertions.require(extended.calls.size == 0)
+        Assertions.require(first.draw(0, 0, 4, 30))
+        Assertions.require(second.draw(0, 0, 4, 30))
+        Assertions.require(basic.calls.probes.size() == extended.calls.probes.size())
+        index: 0
+        while(index < basic.calls.probes.size()) {
+            Assertions.require(basic.calls.probes[index] == extended.calls.probes[index])
+            index = index + 1
+        }
+        Assertions.require(basic.calls.strict == extended.calls.strict)
+        Assertions.require(basic.calls.puts == extended.calls.puts)
+        plain: recording()
+        Assertions.require(Terminal.presentationOn(plain.screen, content(), appearance: "plain",
+            extendedColors: true).draw(0, 0, 4, 30))
+        Assertions.require(plain.calls.probes.size() == 0)
     })
 ]
 tests.freeze()

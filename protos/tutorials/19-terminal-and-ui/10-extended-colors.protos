@@ -1,0 +1,54 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Lesson 10: extended terminal colors.
+// Indexed colors ("color0".."color255") name the terminal's palette; RGB
+// colors ("#rrggbb", lowercase) name exact components. Pairs are prepared
+// once, when the Screen is acquired, from the colorPairs declarations, so
+// declare what you draw. Terminal.colorPairs() answers what the extended
+// widget styles use; compose it with ordinary Arrays. Existing calls keep
+// working: without a plan the Screen approximates with basic colors.
+// Run with the ordinary ncursesw/libc library grants in a real terminal.
+Screen: import("std:terminal/screen")
+UI: import("std:ui")
+Label: UI.Label
+Panel: UI.Panel
+Terminal: import("std:ui/terminal")
+
+plan: Array(...Terminal.colorPairs(),
+    Array("color33", "color236"),
+    Array("#86efac", "default"))
+screen: Screen.openControlling(colorPairs: plan)
+(() => {
+    label: Label("Lesson 10")
+    region: Terminal.presentationOn(screen, Panel("Extended", label), extendedColors: true)
+    done: false
+    while(!done) {
+        size: screen.size()
+        screen.clear()
+        // A declared indexed pair and a declared RGB foreground.
+        screen.put(0, 0, "indexed", "color33", "color236")
+        screen.put(1, 0, "rgb", "#86efac")
+        // An undeclared pair degrades; its logical style is unchanged.
+        screen.put(2, 0, "approximated", "#86efac", "#3f3f46")
+        // The region must lie inside the current geometry.
+        if(size.rows >= 7) { region.draw(4, 0, 3, size.columns) }
+        screen.present()
+        event: screen.nextEvent(200)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) { done = true }
+        }
+    }
+}).ensure(() => screen.close().value())

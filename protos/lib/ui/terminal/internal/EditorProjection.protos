@@ -19,11 +19,23 @@ Builder: import("../../../source/internal/ArrayBuilder.protos")
 Highlight: import("std:source/highlight")
 Lexer: import("std:source/lexer")
 
+// The single semantic role table: each role answers its basic color and the
+// name of its extended editor style in Appearance.STYLES.
 colors: {
-    plain: "default"; comment: "cyan"; string: "green"; escape: "yellow"
-    number: "magenta"; languageVariable: "cyan"; control: "yellow"
-    literal: "magenta"; operator: "default"; punctuation: "default"; invalid: "red"
+    plain: Array("default", "editorText"); comment: Array("cyan", "editorMuted")
+    string: Array("green", "editorSuccess"); escape: Array("yellow", "editorWarning")
+    number: Array("magenta", "editorLiteral")
+    languageVariable: Array("cyan", "editorAccent")
+    control: Array("yellow", "editorWarning"); literal: Array("magenta", "editorLiteral")
+    operator: Array("default", "editorText"); punctuation: Array("default", "editorText")
+    invalid: Array("red", "editorError")
 }.freeze()
+
+/// The basic color of a highlighting role.
+basicColor: (role) => colors.slotValue(role)[0]
+
+/// The extended editor style name of a highlighting role.
+extendedStyle: (role) => colors.slotValue(role)[1]
 
 create: (text, bounds, revision) => {
     runs: Array()
@@ -42,7 +54,7 @@ create: (text, bounds, revision) => {
     }
 }
 
-color: (data, offset) => {
+roleAt: (data, offset) => {
     role: "plain"
     low: 0
     high: data.runs.size()
@@ -51,7 +63,7 @@ color: (data, offset) => {
         if(data.runs[middle].end <= offset) { low = middle + 1 } else { high = middle }
     }
     if(low < data.runs.size()) { role = data.runs[low].role }
-    colors.slotValue(role)
+    role
 }
 
 /// The number of logical lines of the projected revision.
@@ -112,7 +124,7 @@ extend: (data, screen, number, boundary: null, column: null) => {
             width: width
             text: rendered
             tab: tab
-            color: color(data, start)
+            role: roleAt(data, start)
         }.freeze()
         nextWidth: projected.width + width
         projected.pieces.add(piece)
