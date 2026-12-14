@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.numeric.ProtosNumberLiteral;
@@ -425,6 +426,8 @@ final class CanonicalToBytecodeLowerer {
     // Tooling uses this prefix to project a virtual callback scope on demand.
     /* root-level Closure creation never materializes its creator (see beginClosureCapture). */
     private static final boolean COMPACT_ROOT_CLOSURE_CAPTURE = true;
+    private static final ProtosLexicalCell[] EMPTY_CAPTURED_CELLS =
+            new ProtosLexicalCell[0];
 
     /* the name prefix of the root local holding one free cell. */
     static final String FREE_CELL_LOCAL_PREFIX = "freeCell:";
@@ -3328,9 +3331,8 @@ final class CanonicalToBytecodeLowerer {
             builder.beginBlock();
             builder.emitEnsureCurrentClosureLexicalView();
         }
-        java.util.List<CanonicalBindingIdentity> cells = beginClosureCapture(builder, closure);
-        builder.emitLoadConstant(closure);
-        builder.emitLoadConstant(plan);
+        java.util.List<CanonicalBindingIdentity> cells =
+                beginClosureCapture(builder, closure, plan);
         endClosureCapture(builder, cells);
         if (bindsFrame) {
             builder.endBlock();
@@ -9795,16 +9797,14 @@ final class CanonicalToBytecodeLowerer {
      */
     private java.util.List<CanonicalBindingIdentity> beginClosureCapture(
             ProtosBytecodeRootNodeGen.Builder builder,
-            CanonicalClosure closure) {
+            CanonicalClosure closure,
+            ProtosClosureExecutionPlanCell plan) {
         java.util.List<CanonicalBindingIdentity> cells =
                 currentRootAnalysis == null
                         ? java.util.List.of()
                         : currentRootAnalysis.scopeOf(closure)
                                 .map(CanonicalBindingAnalysis::freeCellsOf)
                                 .orElse(java.util.List.of());
-        if (!cells.isEmpty()) {
-            builder.beginCaptureClosureCells();
-        }
         if (currentActivationLocal == null) {
             /*
              * invariant of the compactCapture operand: it answers whether
@@ -9830,9 +9830,11 @@ final class CanonicalToBytecodeLowerer {
                             closure, currentRootAnalysis),
                     CanonicalCompilationFacts.requiresInheritedLexicalEnvironment(
                             closure, currentRootAnalysis),
-                    compilationFacts.mayObserveReturnHome(closure));
+                    compilationFacts.mayObserveReturnHome(closure),
+                    closure,
+                    plan);
         } else {
-            builder.beginMaterializeClosure();
+            builder.beginMaterializeClosure(closure, plan);
             emitCurrentActivation(builder);
         }
         return cells;
@@ -9841,12 +9843,10 @@ final class CanonicalToBytecodeLowerer {
     private void endClosureCapture(
             ProtosBytecodeRootNodeGen.Builder builder,
             java.util.List<CanonicalBindingIdentity> cells) {
-        if (currentActivationLocal == null) {
-            builder.endMaterializeCurrentClosure();
+        if (cells.isEmpty()) {
+            builder.emitLoadConstant(EMPTY_CAPTURED_CELLS);
         } else {
-            builder.endMaterializeClosure();
-        }
-        if (!cells.isEmpty()) {
+            builder.beginCaptureClosureCells();
             for (CanonicalBindingIdentity cell : cells) {
                 if (currentRootPromotedCells.contains(cell)) {
                     throw new AssertionError(
@@ -9862,6 +9862,11 @@ final class CanonicalToBytecodeLowerer {
                 builder.emitLoadLocal(local);
             }
             builder.endCaptureClosureCells();
+        }
+        if (currentActivationLocal == null) {
+            builder.endMaterializeCurrentClosure();
+        } else {
+            builder.endMaterializeClosure();
         }
     }
 

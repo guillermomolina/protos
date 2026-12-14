@@ -78,10 +78,15 @@ final class ProtosI115LazyCapturedFrameTest {
             // The captured x is a cell created once, before the Closure that
             // captures it; nothing binds or publishes the frame.
             assertEquals(1, count(names, "CreateCell"), names::toString);
+            assertEquals(1, count(names, "CaptureClosureCells"), names::toString);
+            assertEquals(1, count(names, "MaterializeCurrentClosure"), names::toString);
             assertTrue(
-                    indexOf(names, "CreateCell") < indexOf(names, "MaterializeCurrentClosure"),
-                    () -> "the cell must exist before the capture: " + names);
-            assertContains(names, "CaptureClosureCells");
+                    indexOf(names, "CreateCell") < indexOf(names, "CaptureClosureCells"),
+                    () -> "the cell must exist before collecting captures: " + names);
+            assertTrue(
+                    indexOf(names, "CaptureClosureCells")
+                            < indexOf(names, "MaterializeCurrentClosure"),
+                    () -> "captures must precede Closure construction: " + names);
             assertNone(names, "PublishCurrentClosureContext");
             assertNone(names, "EnsureCurrentClosureLexicalView");
         });

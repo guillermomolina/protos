@@ -35,6 +35,7 @@ import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosExecutionContextValue;
+import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -634,8 +635,11 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
                     creator, receiver, methodHome, module, new Object[0]);
             Object callerPayload = arguments[3];
+            ProtosLexicalCell[] captures = new ProtosLexicalCell[0];
             ProtosClosureValue inherited = ProtosFrameArguments.materializeCompactClosure(
-                    arguments, definition.definition(), cell, false, true, false);
+                    arguments, definition.definition(), cell, false, true, false,
+                    captures);
+            assertSame(captures, inherited.capturedCellsForRuntime());
             assertSame(creator, arguments[0]);
             assertSame(callerPayload, arguments[3]);
             assertSame(creator.capturedLexicalEnvironmentForRuntime(),
@@ -646,6 +650,59 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     inherited.returnHome().orElseThrow());
             assertSame(module.prelude().orElseThrow(), inherited.prelude().orElseThrow());
             assertSame(cell.plan(), inherited.preparedExecutionPlanOrNullForRuntime());
+        });
+    }
+
+    @Test
+    void compactClosureCreationReceivesCompleteCaptureArrayWithoutPublication()
+            throws Exception {
+        withCore(module -> {
+            ProtosClosureValue creator = closure("() => 42", module);
+            ProtosClosureValue original = closure("""
+                    (() => {
+                        value: 17
+                        () => value
+                    })()
+                    """, module);
+
+            ProtosLexicalCell[] captures = original.capturedCellsForRuntime();
+            assertEquals(1, captures.length);
+            ProtosLexicalCell captured = captures[0];
+
+            ProtosClosureExecutionPlanCell cell =
+                    ProtosClosureExecutionPlanCell.pendingGroup();
+            cell.freeze(original.executionPlan().orElseThrow());
+
+            Object receiver = newObject();
+            ProtosObjectValue methodHome = newObject();
+
+            Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+                    creator, receiver, methodHome, module, new Object[0]);
+
+            Object callerPayload = arguments[3];
+
+            ProtosClosureValue created =
+                    ProtosFrameArguments.materializeCompactClosure(
+                            arguments, original.definition(), cell,
+                            false, true, false, captures);
+
+            assertNotSame(original, created);
+            assertSame(creator, arguments[0]);
+            assertSame(callerPayload, arguments[3]);
+            assertSame(receiver, created.capturedReceiver());
+            assertSame(methodHome, created.methodHome().orElseThrow());
+            assertSame(captures, created.capturedCellsForRuntime());
+            assertSame(captured, created.capturedCellsForRuntime()[0]);
+            assertEquals(17L, captured.valueOrNullForRuntime());
+
+            captured.setForRuntime(23L);
+            assertEquals(23L,
+                    original.capturedCellsForRuntime()[0].valueOrNullForRuntime());
+            assertEquals(23L,
+                    created.capturedCellsForRuntime()[0].valueOrNullForRuntime());
+
+            assertSame(creator, arguments[0]);
+            assertSame(callerPayload, arguments[3]);
         });
     }
 

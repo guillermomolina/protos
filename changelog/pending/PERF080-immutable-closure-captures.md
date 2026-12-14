@@ -1,0 +1,1 @@
+- Construct closures with their complete captured-cell layout and retain immutable capture references for compilation while preserving shared mutable cells, lexical identity, rebinding, and parallel projection semantics.
