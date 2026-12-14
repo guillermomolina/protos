@@ -109,7 +109,7 @@ def interoperability(dependencies, rev, directory, run_id, attempt):
     return evidence
 
 
-def foreign_coverage(dependencies, rev, directory, run_id, attempt):
+def foreign_coverage(dependencies, rev, directory, run_id, attempt, *, event_candidate=None):
     """Accept complete foreign-provider evidence for one exact JVM producer."""
     foreign = interop.foreign_runner
     directory = Path(directory)
@@ -125,8 +125,10 @@ def foreign_coverage(dependencies, rev, directory, run_id, attempt):
         "missing or invalid foreign evidence directory",
     )
 
+    transport_revision = interop.hex_value(
+        rev if event_candidate is None else event_candidate, 40)
     expected_names = {
-        partition: f"foreign-evidence-{partition}-{rev}-{run_id}"
+        partition: f"foreign-evidence-{partition}-{transport_revision}-{run_id}"
         for partition in foreign.FOREIGN_PARTITIONS
     }
 
@@ -294,19 +296,21 @@ def foreign_coverage(dependencies, rev, directory, run_id, attempt):
 
 
 def aggregate(plan, results, dependencies, rev, protos_plan, protos_results, protos_shard_count,
-              *, interop_results, foreign_results, run_id, attempt):
+              *, interop_results, foreign_results, run_id, attempt, event_candidate=None):
     """Java and Protos evidence are accepted independently and reported separately."""
     check_dependencies(dependencies)
     java = java_coverage(plan, results, rev)
     protos = protos_shards.check_results(protos_plan, protos_results, rev, protos_shard_count)
     return dict(java, dependencies={n: dependencies[n]["result"] for n in LANES}, protos=protos,
                 interoperability=interoperability(dependencies, rev, interop_results, run_id, attempt),
-                foreignProvider=foreign_coverage(dependencies, rev, foreign_results, run_id, attempt))
+                foreignProvider=foreign_coverage(
+                    dependencies, rev, foreign_results, run_id, attempt,
+                    event_candidate=event_candidate))
 
 
 def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plans,
                      protos_results, configured_counts, require_exhaustive=False,
-                     *, interop_results, foreign_results, run_id, attempt):
+                     *, interop_results, foreign_results, run_id, attempt, event_candidate=None):
     """Accept exactly the scopes selected for this immutable candidate.
 
     configured_counts is the independently configured (core, libraries,
@@ -356,7 +360,8 @@ def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plan
                   protosScopes=coverage)
     result["interoperability"] = interoperability(dependencies, rev, interop_results, run_id, attempt)
     result["foreignProvider"] = foreign_coverage(
-        dependencies, rev, foreign_results, run_id, attempt)
+        dependencies, rev, foreign_results, run_id, attempt,
+        event_candidate=event_candidate)
     return result
 
 
@@ -648,6 +653,7 @@ def main():
         files = sorted(args.results.rglob("result.json"))
         results = [read_json(file) for file in files]
         rev = revision(args.revision)
+        event_candidate = interop.hex_value(args.event_candidate or rev, 40)
         run_id, attempt = interop.run_identity(args.run_id, args.attempt)
         configured = (args.protos_core_shard_count, args.protos_libraries_shard_count,
                       args.protos_library_shard_count)
@@ -673,7 +679,8 @@ def main():
                                       require_exhaustive=require_exhaustive,
                                       interop_results=args.interop_results,
                                       foreign_results=args.foreign_results,
-                                      run_id=run_id, attempt=attempt)
+                                      run_id=run_id, attempt=attempt,
+                               event_candidate=event_candidate)
         else:
             require(all(count is None for count in configured),
                     "unscoped aggregation rejects scope-specific Protos shard counts")
@@ -684,17 +691,20 @@ def main():
                                protos_plan, protos_results, args.protos_shard_count,
                                interop_results=args.interop_results,
                                foreign_results=args.foreign_results,
-                               run_id=run_id, attempt=attempt)
+                               run_id=run_id, attempt=attempt,
+                               event_candidate=event_candidate)
         if result.get("status") == "pass":
             pull_request = {"number": args.pr_number, "base": args.pr_base, "head": args.pr_head}
             if not any(pull_request.values()):
                 pull_request = None
             result["integration"] = integration_identity(
                 result, args.event, rev, run_id, attempt, pull_request,
-                event_candidate=args.event_candidate or None,
+                event_candidate=event_candidate,
                 classification=args.classification or None)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
         result = dict(schema="protos.ci.validation-result/v1", status="fail", reason=str(error))
+    if result["status"] != "pass":
+        print("CI validation failed: " + result["reason"], file=sys.stderr)
     write_json(args.output, result)
     args.summary.parent.mkdir(parents=True, exist_ok=True)
     with args.summary.open("a", encoding="utf-8") as stream:

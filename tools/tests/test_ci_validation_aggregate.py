@@ -1025,6 +1025,45 @@ class AggregateTests(unittest.TestCase):
 
         self.assertEqual("pass", self.accept()["status"])
 
+    def test_foreign_transport_identity_differs_from_validated_revision(self):
+        transport = "b" * 40
+
+        def accept(candidate):
+            return gate.foreign_coverage(
+                self.dependencies, self.rev, self.foreign_path,
+                123, 2, event_candidate=candidate)
+
+        with self.assertRaises(ValueError):
+            accept(transport)
+
+        for partition in gate.interop.foreign_runner.FOREIGN_PARTITIONS:
+            original = self.foreign_result_path(partition).parent
+            destination = self.foreign_path / (
+                f"foreign-evidence-{partition}-{transport}-123")
+            original.rename(destination)
+
+        accepted = accept(transport)
+        self.assertEqual("PASS", accepted["status"])
+        self.assertEqual(9, accepted["partitionCount"])
+
+        for wrong in (self.rev, "c" * 40, "invalid"):
+            with self.subTest(candidate=wrong), self.assertRaises(ValueError):
+                accept(wrong)
+
+        path = self.foreign_path / (
+            f"foreign-evidence-ffi-{transport}-123") / "result.json"
+
+        original = path.read_bytes()
+        document = gate.interop.decode(original)
+        document["revision"] = transport
+        path.write_bytes(gate.interop.canonical(document))
+
+        with self.assertRaises(ValueError):
+            accept(transport)
+
+        path.write_bytes(original)
+        self.assertEqual("PASS", accept(transport)["status"])
+
     def test_foreign_partial_retry_accepts_same_producer_only(self):
         self.aggregate_attempt = 3
 
