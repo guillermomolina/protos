@@ -1,0 +1,839 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private desktop preflight, opaque composition and successful draw transaction.
+Arrays: import("std:collections/array")
+Layout: import("./Layout.protos")
+Rendering: import("./Rendering.protos")
+Interaction: import("./Interaction.protos")
+Appearance: import("./Appearance.protos")
+Caption: import("./Caption.protos")
+ScrollBar: import("./ScrollBar.protos")
+Editors: import("./EditorPresentation.protos")
+Geometry: import("./DesktopLayout.protos")
+Menu: import("./DesktopMenu.protos")
+
+State: import("./DesktopState.protos")
+fail: State.fail
+larger: State.larger
+smaller: State.smaller
+current: State.current
+memberIndex: State.memberIndex
+activeMember: State.activeMember
+viewport: State.viewport
+cancelCapture: State.cancelCapture
+compatibleCapture: State.compatibleCapture
+
+WARNING: "! Terminal too small; enlarge it"
+CANCEL: "Esc Cancel"
+// Every desktop warning frame needs at least this many columns.
+WARNING_MINIMUM: 3
+
+region: (area, kind, holder: null, ref: null, level: null, index: null, target: null,
+        axis: null) => {
+    result: {
+        area: area
+        kind: kind
+        holder: holder
+        ref: ref
+        level: level
+        index: index
+        target: target
+        axis: axis
+    }
+    result
+}
+
+// Whether `holder` currently has interactive focus.
+interactive: (d, holder) => {
+    eligible: !d.menu.open
+    if(d.overlay !== null) {
+        eligible = eligible && (holder === d.overlay)
+    } else {
+        eligible = eligible && (holder.window === d.active)
+    }
+    eligible
+}
+
+// Allocates `holder`'s content in `area` and prepares its desktop leaves and
+// target regions; answers the regions, topmost first.
+prepareContent: (d, plan, holder, area) => {
+    view: holder.view
+    body: view.body
+    Layout.allocate(body, area.row, area.column, area.width, area.height)
+    focused: Interaction.focused(holder.interaction, view)
+    live: interactive(d, holder)
+    regions: Array()
+    for(target in view.targets) {
+        node: target.node
+        rect: node.rect
+        isFocused: live && (focused !== null) && (focused.widget === target.widget)
+        if(target.kind == "scrollBar") {
+            range: node.range
+            length: rect.height
+            hit: Geometry.rect(rect.row, rect.column, rect.height, 1)
+            if(node.orientation == "horizontal") { length = rect.width }
+            if(node.orientation == "horizontal") {
+                hit = Geometry.rect(rect.row, rect.column, 1, rect.width)
+            }
+            shape: ScrollBar.geometry(length, range.extent, range.page, range.offset)
+            plan.plans[target.widget] = {
+                kind: "scrollBar"; holder: holder; node: node; shape: shape; focused: isFocused; range: range
+                presentation: Appearance.scroll(d.decoration, d.screen) }
+            regions = Arrays.append(regions, region(hit, "scrollBar", holder: holder,
+                ref: target.widget, target: target))
+        }
+        if(target.kind == "editorView") {
+            v: viewport(holder, target)
+            prepared: Editors.prepare(d.screen, v, rect.height, rect.width, isFocused,
+                validated: node, geometry: plan.outer)
+            if(prepared === null) { fail() }
+            prepared.row = rect.row
+            prepared.column = rect.column
+            leaf: { kind: "editor"; holder: holder; viewport: v; plan: prepared
+                presentation: Appearance.editor(d.decoration, d.screen, prepared.normal) }
+            plan.plans[target.widget] = leaf
+            plan.editors = Arrays.append(plan.editors, leaf)
+            text: Geometry.rect(rect.row, rect.column, prepared.rows, prepared.columns)
+            regions = Arrays.append(regions, region(text, "editorText", holder: holder,
+                ref: target.widget, target: target))
+            if(prepared.normal) {
+                regions = Arrays.append(regions, region(
+                    Geometry.rect(rect.row, rect.column + prepared.columns, prepared.rows, 1),
+                    "editorTrack", holder: holder, ref: target.widget, target: target,
+                    axis: "vertical"))
+                regions = Arrays.append(regions, region(
+                    Geometry.rect(rect.row + prepared.rows, rect.column, 1, prepared.columns),
+                    "editorTrack", holder: holder, ref: target.widget, target: target,
+                    axis: "horizontal"))
+            }
+        }
+        if((target.kind == "button") || (target.kind == "checkBox") ||
+                (target.kind == "textBox")) {
+            width: rect.width
+            if(target.kind == "button") {
+                width = d.screen.textWidth(Layout.buttonText(node.label, isFocused, d.decoration,
+                    enabled: Rendering.buttonEnabled(holder.interaction, target.widget)))
+            }
+            if(target.kind == "checkBox") {
+                width = d.screen.textWidth(Layout.checkText(node.label, node.checked, isFocused))
+            }
+            hit: Geometry.rect(rect.row, rect.column, 1, width)
+            regions = Arrays.append(regions, region(hit, "control", holder: holder,
+                ref: target.widget, target: target))
+        }
+    }
+    regions
+}
+
+// The minimum frame of a membership: content minimum plus the border.
+minimumOf: (d, member) => {
+    body: member.view.body
+    Layout.measure(d.screen, body, d.decoration, regional: true)
+    result: { height: body.minHeight + 2; width: larger(body.minWidth + 2, 6) }
+    result
+}
+
+// Plans one window frame over `area`, answering its regions topmost first.
+frameOf: (d, plan, member, area, movable) => {
+    active: member.window === d.active
+    width: area.width
+    controls: Array()
+    used: 0
+    if(width >= 12) {
+        glyph: "[^]"
+        if(d.maximized) { glyph = "[v]" }
+        controls = Arrays.append(controls, { text: glyph; kind: "maximize" })
+        used = used + 3
+    }
+    if(member.view.closable && (width >= 8)) {
+        controls = Arrays.append(controls, { text: "[x]"; kind: "windowClose" })
+        used = used + 3
+    }
+    cells: width - 4 - used
+    caption: Caption.fit(d.screen, member.view.title, larger(cells, 0))
+    marker: " "
+    if(active) { marker = "*" }
+    regions: Array()
+    column: area.column + width - 1 - used
+    placed: Array()
+    for(control in controls) {
+        placed = Arrays.append(placed, { text: control.text; column: column })
+        regions = Arrays.append(regions, region(Geometry.rect(area.row, column, 1, 3),
+            control.kind, holder: member, ref: member.window))
+        column = column + 3
+    }
+    if(movable) {
+        regions = Arrays.append(regions, region(Geometry.rect(area.row + area.height - 1,
+            area.column + area.width - 1, 1, 1), "grip", holder: member, ref: member.window))
+        regions = Arrays.append(regions, region(Geometry.rect(area.row, area.column, 1, width),
+            "title", holder: member, ref: member.window))
+    }
+    inner: Geometry.rect(area.row + 1, area.column + 1, area.height - 2, area.width - 2)
+    content: prepareContent(d, plan, member, inner)
+    regions = Arrays.concat(regions, content)
+    regions = Arrays.append(regions, region(area, "frame", holder: member, ref: member.window))
+    plan.frames = Arrays.append(plan.frames, {
+        member: member; area: area; marker: marker; caption: caption.text; controls: placed
+        active: active })
+    plan.effective[member.window] = area
+    regions
+}
+
+// Plans the requested windows projection; answers false when it cannot fit.
+windowsProjection: (d, plan, workspace) => {
+    count: d.members.size()
+    done: false
+    if(d.maximized) {
+        member: activeMember(d)
+        minimum: minimumOf(d, member)
+        plan.minima[member.window] = minimum
+        if(Geometry.admits(workspace, minimum)) {
+            plan.windowRegions = frameOf(d, plan, member, workspace, false)
+            plan.projection = "maximized"
+            done = true
+        }
+    } else {
+        minima: Arrays.map(d.members, (member) => minimumOf(d, member))
+        rectangles: Array()
+        initialize: Array()
+        fits: true
+        if(d.arrangement == "free") {
+            index: 0
+            while(index < count) {
+                member: d.members[index]
+                preferred: member.preferred
+                if(preferred === null) {
+                    preferred = Geometry.initialFree(workspace, minima[index], count)
+                    initialize = Arrays.append(initialize,
+                        { member: member; preferred: preferred })
+                }
+                effective: Geometry.clampFree(preferred, workspace, minima[index])
+                if(effective === null) { fits = false }
+                rectangles = Arrays.append(rectangles, effective)
+                index = index + 1
+            }
+        } else {
+            rectangles = Geometry.tiles(d.arrangement, workspace, count)
+            index: 0
+            while(index < count) {
+                if(!Geometry.admits(rectangles[index], minima[index])) { fits = false }
+                index = index + 1
+            }
+        }
+        if(fits) {
+            plan.initialize = initialize
+            index: 0
+            while(index < count) {
+                plan.minima[d.members[index].window] = minima[index]
+                index = index + 1
+            }
+            plan.movable = true
+            regions: Array()
+            // Back-to-front drawing; hit regions are topmost first.
+            for(window in d.stacking) {
+                at: memberIndex(d, window)
+                regions = Arrays.concat(frameOf(d, plan, d.members[at], rectangles[at], true), regions)
+            }
+            plan.windowRegions = regions
+            plan.projection = "windows"
+            done = true
+        }
+    }
+    done
+}
+
+// Plans the requested or an adaptive tab projection; false when even the
+// active-only compact content cannot fit.
+tabsProjection: (d, plan, workspace, measured: false) => {
+    member: activeMember(d)
+    active: memberIndex(d, d.active)
+    count: d.members.size()
+    body: member.view.body
+    if(!measured) {
+        Layout.measure(d.screen, body, d.decoration, regional: true)
+    }
+    minimum: { height: body.minHeight; width: body.minWidth }
+    // The confirmed desktop preference, or the candidate of an adjustment in
+    // progress; drawDesktop recomposes without it when the capture is lost.
+    preferred: d.preferredTabWidth
+    adjusting: false
+    if(d.capture !== null) {
+        if(d.capture.kind == "tabSplitter") {
+            preferred = d.capture.candidate
+            adjusting = true
+        }
+    }
+    orientations: Array("horizontal")
+    if(d.tabs == "vertical") { orientations = Array("vertical", "horizontal") }
+    done: false
+    for(orientation in orientations) {
+        if(!done) {
+            strip: null
+            area: null
+            listWidth: null
+            band: null
+            if(orientation == "horizontal") {
+                if(workspace.height >= 2) {
+                    widths: Arrays.map(d.members, (other) =>
+                        Geometry.tabWidth(Caption.width(d.screen, other.view.title)))
+                    strip = Geometry.horizontalStrip(widths, workspace.width, d.leading, active,
+                        keep: !d.follow)
+                    area = Geometry.rect(workspace.row + 1, workspace.column,
+                        workspace.height - 1, workspace.width)
+                    band = Geometry.rect(workspace.row, workspace.column, 1, workspace.width)
+                }
+            } else {
+                listWidth = Geometry.listWidth(workspace.width, preferred: preferred,
+                    contentWidth: minimum.width)
+                if(listWidth !== null) {
+                    strip = Geometry.verticalStrip(count, workspace.height, d.leading, active,
+                        keep: !d.follow)
+                    area = Geometry.rect(workspace.row, workspace.column + listWidth,
+                        workspace.height, workspace.width - listWidth)
+                    band = Geometry.rect(workspace.row, workspace.column, workspace.height,
+                        listWidth)
+                }
+            }
+            if((strip !== null) && (area !== null)) {
+                if(Geometry.admits(area, minimum)) {
+                    splitter: null
+                    if(orientation == "vertical") {
+                        // The separator is the last band column; its limits
+                        // are those of the measured active content.
+                        bounds: Geometry.listBounds(workspace.width, minimum.width)
+                        splitter = {
+                            area: Geometry.rect(band.row, band.column + band.width - 1,
+                                band.height, 1)
+                            width: band.width
+                            minimum: bounds.minimum
+                            maximum: bounds.maximum
+                            eligible: (d.overlay === null) && !d.menu.open
+                            adjusting: adjusting
+                        }
+                    }
+                    plan.strip = { orientation: orientation; strip: strip; width: listWidth
+                        band: band; items: Array(); controls: Array(); splitter: splitter }
+                    plan.leading = strip.leading
+                    regions: stripPlan(d, plan, workspace)
+                    plan.windowRegions = Arrays.concat(prepareContent(d, plan, member, area), regions)
+                    plan.contents = Array(member)
+                    plan.contentArea = area
+                    plan.projection = "tabs"
+                    done = true
+                }
+            }
+        }
+    }
+    if(!done && Geometry.admits(workspace, minimum)) {
+        plan.windowRegions = prepareContent(d, plan, member, workspace)
+        plan.contents = Array(member)
+        plan.contentArea = workspace
+        plan.projection = "compact"
+        done = true
+    }
+    done
+}
+
+// Plans the visible tab items and overflow controls; answers their regions.
+stripPlan: (d, plan, workspace) => {
+    strip: plan.strip
+    regions: Array()
+    // A vertical item keeps its width, title and close positions, but its
+    // last column is the separator, which belongs to no item or control.
+    separator: "|"
+    reserved: 0
+    if(strip.splitter !== null) {
+        separator = ""
+        reserved = 1
+        regions = Arrays.append(regions, region(strip.splitter.area, "tabSplitter"))
+    }
+    items: Array()
+    for(item in strip.strip.items) {
+        member: d.members[item.index]
+        row: workspace.row
+        column: workspace.column
+        width: 0
+        if(strip.orientation == "horizontal") {
+            column = workspace.column + item.column
+            width = item.width
+        } else {
+            row = workspace.row + item.row
+            width = strip.width
+        }
+        caption: Caption.fit(d.screen, member.view.title, width - 4)
+        marker: " "
+        if(member.window === d.active) { marker = "*" }
+        close: " "
+        if(member.view.closable) {
+            close = "x"
+            regions = Arrays.append(regions, region(Geometry.rect(row, column + width - 2, 1, 1),
+                "tabClose", holder: member, ref: member.window))
+        }
+        text: marker + caption.text + Rendering.spaces(width - 4 - caption.width) + " " +
+            close + separator
+        items = Arrays.append(items, { row: row; column: column; text: text
+            active: member.window === d.active })
+        regions = Arrays.append(regions, region(Geometry.rect(row, column, 1, width - reserved),
+            "tab", holder: member, ref: member.window))
+    }
+    controls: Array()
+    if(strip.strip.overflow) {
+        if(strip.orientation == "horizontal") {
+            last: workspace.column + workspace.width - 1
+            controls = Array({ row: workspace.row; column: workspace.column; text: "<" },
+                { row: workspace.row; column: last; text: ">" })
+            regions = Arrays.append(regions, region(Geometry.rect(workspace.row, workspace.column,
+                1, 1), "tabScroll", index: 0 - 1))
+            regions = Arrays.append(regions, region(Geometry.rect(workspace.row, last, 1, 1),
+                "tabScroll", index: 1))
+        } else {
+            last: workspace.row + workspace.height - 1
+            controls = Array(
+                { row: workspace.row; column: workspace.column
+                    text: "^" + Rendering.spaces(strip.width - 2) },
+                { row: last; column: workspace.column
+                    text: "v" + Rendering.spaces(strip.width - 2) })
+            regions = Arrays.append(regions, region(Geometry.rect(workspace.row, workspace.column,
+                1, strip.width - 1), "tabScroll", index: 0 - 1))
+            regions = Arrays.append(regions, region(Geometry.rect(last, workspace.column,
+                1, strip.width - 1), "tabScroll", index: 1))
+        }
+    }
+    strip.items = items
+    strip.controls = controls
+    regions
+}
+
+// Plans the centered overlay; answers whether it fits.
+overlayPlan: (d, plan, workspace) => {
+    holder: d.overlay
+    body: holder.view.body
+    Layout.measure(d.screen, body, d.decoration, regional: true)
+    fits: false
+    if(workspace !== null) {
+        height: smaller(workspace.height, body.naturalHeight + 2)
+        width: smaller(workspace.width, larger(body.naturalWidth + 2, 14))
+        if((height >= (body.minHeight + 2)) && (width >= (body.minWidth + 2))) {
+            area: Geometry.centered(workspace, height, width)
+            inner: Geometry.rect(area.row + 1, area.column + 1, height - 2, width - 2)
+            regions: prepareContent(d, plan, holder, inner)
+            regions = Arrays.append(regions, region(area, "overlayFrame"))
+            plan.overlay = { holder: holder; area: area
+                cancel: (holder.cancel !== null) && (width >= 14) }
+            plan.overlayRegions = regions
+            fits = true
+        }
+    }
+    fits
+}
+
+// A warning plan: the bounded ASCII warning and, for an overlay, the exact
+// visible "Esc Cancel" affordance when it fits. Null when even the warning
+// cannot fit.
+warningPlan: (d, plan, top, height) => {
+    outer: plan.outer
+    result: null
+    if((outer.width >= WARNING_MINIMUM) && (height >= 1)) {
+        scalars: Rendering.scalars(WARNING)
+        text: Rendering.join(scalars, 0, smaller(scalars.size(), outer.width))
+        lines: Array({ row: top; text: text })
+        cancel: false
+        if((d.overlay !== null) && (d.overlay.cancel !== null) && (height >= 2) &&
+                (outer.width >= d.screen.textWidth(CANCEL))) {
+            lines = Arrays.append(lines, { row: top + 1; text: CANCEL })
+            cancel = true
+        }
+        result = { lines: lines; cancel: cancel }
+    }
+    result
+}
+
+/// Preflights a complete frame of the current `views` in `outer`: structure,
+/// layout, every measurement, leaf plans and hit regions. Answers null when
+/// no permitted frame fits. No Screen.put occurs.
+compose: (d, views, outer) => {
+    rows: Geometry.rows(outer, d.menuBar !== null, d.status !== null)
+    workspace: rows.workspace
+    plan: {
+        views: views
+        active: d.active
+        outer: outer
+        workspace: workspace
+        menuRow: rows.menuRow
+        statusRow: null
+        box: Appearance.box(d.decoration, d.screen)
+        surfaces: Appearance.surfaces(d.decoration)
+        menu: null
+        menuBar: null
+        status: null
+        projection: "empty"
+        strip: null
+        frames: Array()
+        contents: Array()
+        contentArea: null
+        overlay: null
+        warning: null
+        plans: IdentityMap()
+        editors: Array()
+        effective: IdentityMap()
+        minima: IdentityMap()
+        movable: false
+        regions: Array()
+        windowRegions: Array()
+        overlayRegions: Array()
+        leading: d.leading
+        initialize: Array()
+    }
+    result: plan
+    exclusive: false
+    if(d.overlay !== null) {
+        if(!overlayPlan(d, plan, workspace)) {
+            // R2: the installed overlay keeps exclusive input ownership while
+            // it cannot fit; nothing underneath is drawn or eligible.
+            exclusive = true
+            plan.warning = warningPlan(d, plan, outer.row, outer.height)
+            if(plan.warning === null) { result = null }
+            plan.projection = "warning"
+        }
+    }
+    if(!exclusive) {
+        if(d.menuView !== null) {
+            plan.menuBar = views.menu.body
+            plan.menu = Menu.plan(d.screen, views.menu.body, d.menu, outer, rows.menuRow)
+        }
+        if((d.statusView !== null) && (rows.statusRow !== null)) {
+            body: views.status.body
+            Layout.measure(d.screen, body, d.decoration, regional: true)
+            if((body.minHeight <= 1) && (body.minWidth <= outer.width)) {
+                Layout.allocate(body, rows.statusRow, outer.column, outer.width, 1)
+                plan.status = views.status
+                plan.statusRow = rows.statusRow
+            }
+        }
+        if(d.members.size() > 0) {
+            done: false
+            if(workspace !== null) {
+                measured: d.mode == "windows"
+                if(measured) {
+                    done = windowsProjection(d, plan, workspace)
+                }
+                if(!done) {
+                    done = tabsProjection(d, plan, workspace, measured: measured)
+                }
+            }
+            if(!done) {
+                plan.warning = null
+                if(workspace !== null) {
+                    plan.warning = warningPlan(d, plan, workspace.row, workspace.height)
+                }
+                plan.projection = "warning"
+                if(plan.warning === null) { result = null }
+            }
+        }
+    }
+    if(result !== null) {
+        regions: plan.overlayRegions
+        if(d.overlay !== null) {
+            regions = Arrays.append(regions, region(Geometry.rect(outer.row, outer.column,
+                outer.height, outer.width), "overlayOutside"))
+        }
+        if(plan.menu !== null) {
+            menuRegions: plan.menu.regions
+            if(d.menu.open) {
+                menuRegions = Arrays.append(menuRegions, region(Geometry.rect(outer.row,
+                    outer.column, outer.height, outer.width), "menuOutside"))
+            }
+            regions = Arrays.concat(regions, menuRegions)
+        }
+        plan.regions = Arrays.concat(regions, plan.windowRegions)
+    }
+    result
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+
+// Fills `area` with spaces, in `style` when one is given.
+fill: (screen, area, style: null) => {
+    blank: Rendering.spaces(area.width)
+    row: area.row
+    while(row < (area.row + area.height)) {
+        if(style === null) {
+            screen.put(row, area.column, blank)
+        } else {
+            Rendering.draw(screen, row, area.column, blank, style: style)
+        }
+        row = row + 1
+    }
+    null
+}
+
+// Draws the box border of `area`, in `style` when one is given.
+border: (screen, area, box, style: null) => {
+    horizontal: Rendering.repeatMarker(box.horizontal, area.width - 2)
+    put: (row, column, text) => {
+        if(style === null) {
+            screen.put(row, column, text)
+        } else {
+            Rendering.draw(screen, row, column, text, style: style)
+        }
+        null
+    }
+    put(area.row, area.column, box.topLeft + horizontal + box.topRight)
+    row: area.row + 1
+    while(row < (area.row + area.height - 1)) {
+        put(row, area.column, box.vertical)
+        put(row, area.column + area.width - 1, box.vertical)
+        row = row + 1
+    }
+    put(area.row + area.height - 1, area.column,
+        box.bottomLeft + horizontal + box.bottomRight)
+    null
+}
+
+drawContent: (d, holder, surface: null) => {
+    state: holder.passive
+    if(interactive(d, holder)) { state = holder.interaction }
+    Rendering.drawNode(d.screen, holder.view.body, holder.view, state, d.decoration,
+        surface: surface)
+    null
+}
+
+// The plain frame: ASCII border with the marker, caption and controls
+// drawn over its top line.
+plainFrame: (d, plan, frame) => {
+    screen: d.screen
+    area: frame.area
+    fill(screen, area)
+    border(screen, area, plan.box)
+    screen.put(area.row, area.column + 1, frame.marker)
+    if(frame.caption.size() > 0) { screen.put(area.row, area.column + 2, frame.caption) }
+    for(control in frame.controls) { screen.put(area.row, control.column, control.text) }
+    drawContent(d, frame.member)
+    null
+}
+
+// The modern frame: opaque content surface, border in the active or
+// inactive frame style and a solid header band between the corners that
+// carries the marker, caption and controls at their planned positions.
+modernFrame: (d, plan, frame) => {
+    screen: d.screen
+    surfaces: plan.surfaces
+    area: frame.area
+    edge: surfaces.frameInactive
+    header: surfaces.titleInactive
+    if(frame.active) {
+        edge = surfaces.frameActive
+        header = surfaces.titleActive
+    }
+    fill(screen, area, style: surfaces.content)
+    border(screen, area, plan.box, style: edge)
+    Rendering.draw(screen, area.row, area.column + 1, Rendering.spaces(area.width - 2),
+        style: header)
+    Rendering.draw(screen, area.row, area.column + 1, frame.marker, style: header)
+    Rendering.draw(screen, area.row, area.column + 2, frame.caption, style: header)
+    for(control in frame.controls) {
+        Rendering.draw(screen, area.row, control.column, control.text, style: header)
+    }
+    drawContent(d, frame.member, surface: surfaces.content)
+    null
+}
+
+// The tab strip: under the modern appearance its whole band is filled first
+// and every item carries its complete active or inactive style.
+paintStrip: (screen, plan) => {
+    strip: plan.strip
+    surfaces: plan.surfaces
+    if(surfaces === null) {
+        for(item in strip.items) {
+            screen.put(item.row, item.column, item.text, reverse: item.active)
+        }
+        for(control in strip.controls) { screen.put(control.row, control.column, control.text) }
+    } else {
+        fill(screen, strip.band, style: surfaces.tabStrip)
+        for(item in strip.items) {
+            style: surfaces.tabInactive
+            if(item.active) { style = surfaces.tabActive }
+            Rendering.draw(screen, item.row, item.column, item.text, style: style)
+        }
+        for(control in strip.controls) {
+            Rendering.draw(screen, control.row, control.column, control.text,
+                style: surfaces.tabStrip)
+        }
+    }
+    if(strip.splitter !== null) { paintSeparator(screen, plan, strip.splitter) }
+    null
+}
+
+// The continuous vertical tab separator, drawn after the items over the
+// whole workspace height with the admitted box family. While adjusted, its
+// middle row carries an ASCII "+" and, under modern, the reverse style.
+paintSeparator: (screen, plan, splitter) => {
+    area: splitter.area
+    surfaces: plan.surfaces
+    style: null
+    if(surfaces !== null) {
+        style = surfaces.tabSeparator
+        if(splitter.adjusting) { style = Appearance.reverseStyle(style) }
+    }
+    middle: null
+    if(splitter.adjusting) { middle = area.row + (area.height - 1).div(2) }
+    row: area.row
+    while(row < (area.row + area.height)) {
+        glyph: plan.box.vertical
+        if(row == middle) { glyph = "+" }
+        if(style === null) {
+            screen.put(row, area.column, glyph)
+        } else {
+            Rendering.draw(screen, row, area.column, glyph, style: style)
+        }
+        row = row + 1
+    }
+    null
+}
+
+/// Emits a preflighted plan: background, strip, opaque windows back to
+/// front, status, menu and overlay. Puts only; every decoration family and
+/// style was resolved by the preflight.
+paint: (d, plan) => {
+    screen: d.screen
+    box: plan.box
+    surfaces: plan.surfaces
+    modern: surfaces !== null
+    d.painter.plans = plan.plans
+    content: null
+    statusSurface: null
+    overlayBorder: null
+    overlayContent: null
+    if(modern) {
+        content = surfaces.content
+        statusSurface = surfaces.desktopStatus
+        overlayBorder = surfaces.overlayBorder
+        overlayContent = surfaces.overlayContent
+        fill(screen, plan.outer, style: surfaces.workspace)
+    } else {
+        fill(screen, plan.outer)
+    }
+    if(plan.strip !== null) { paintStrip(screen, plan) }
+    for(frame in plan.frames) {
+        if(modern) { modernFrame(d, plan, frame) } else { plainFrame(d, plan, frame) }
+    }
+    for(member in plan.contents) {
+        if(modern) {
+            area: plan.contentArea
+            fill(screen, area, style: content)
+        }
+        drawContent(d, member, surface: content)
+    }
+    if(plan.status !== null) {
+        if(modern) {
+            fill(screen, Geometry.rect(plan.statusRow, plan.outer.column, 1, plan.outer.width),
+                style: statusSurface)
+        }
+        Rendering.drawNode(screen, plan.status.body, plan.status, d.statusState, d.decoration,
+            surface: statusSurface)
+    }
+    if(plan.warning !== null) {
+        for(line in plan.warning.lines) { screen.put(line.row, plan.outer.column, line.text) }
+    }
+    if(plan.menu !== null) {
+        Menu.paint(screen, plan.menu, plan.outer, plan.menuRow, box, surfaces: surfaces)
+    }
+    if(plan.overlay !== null) {
+        area: plan.overlay.area
+        fill(screen, area, style: overlayContent)
+        border(screen, area, box, style: overlayBorder)
+        if(plan.overlay.cancel) {
+            text: " " + CANCEL + " "
+            if(modern) {
+                Rendering.draw(screen, area.row + area.height - 1, area.column + 1, text,
+                    style: overlayBorder)
+            } else {
+                screen.put(area.row + area.height - 1, area.column + 1, text)
+            }
+        }
+        drawContent(d, d.overlay, surface: overlayContent)
+    }
+    null
+}
+
+/// Records a successfully drawn plan: free initializations, strip leading,
+/// viewport geometry and the frame. Capture was checked before painting.
+commit: (d, plan) => {
+    for(entry in plan.initialize) { entry.member.preferred = entry.preferred }
+    d.leading = plan.leading
+    if(plan.strip !== null) { d.follow = false }
+    for(leaf in plan.editors) { Editors.commit(leaf.viewport, leaf.plan) }
+    if(plan.menu !== null) {
+        if(d.menu.collapsed != plan.menu.collapsed) {
+            d.menu.collapsed = plan.menu.collapsed
+            Menu.close(d.menu)
+        }
+    }
+    d.frame = plan
+    d.eligible = true
+    null
+}
+
+/// The draw transaction of the borrowed rectangle.
+drawDesktop: (d, row, column, height, width) => {
+    d.eligible = false
+    finished: false
+    drawn: false
+    (() => {
+        outer: Layout.region(d.screen, row, column, height, width)
+        if(d.frame !== null) {
+            previous: d.frame.outer
+            if((outer.rows != previous.rows) || (outer.columns != previous.columns)) {
+                d.frame = null
+                cancelCapture(d)
+                d.follow = true
+            }
+        }
+        views: current(d)
+        plan: compose(d, views, outer)
+        if((plan !== null) && (d.capture !== null)) {
+            if((plan.projection == "warning") || !compatibleCapture(d.capture, plan)) {
+                restoreLayout: (d.provisional !== null) || (d.capture.kind == "tabSplitter")
+                cancelCapture(d)
+                // Roll back before the first write, then preflight the actual
+                // restored arrangement (or confirmed tab width) rather than
+                // publishing provisional hits. Measured structures already
+                // carry their layout slots, so the preflight reads fresh ones.
+                if(restoreLayout) {
+                    views = current(d)
+                    plan = compose(d, views, outer)
+                }
+            }
+        }
+        if(plan === null) {
+            d.frame = null
+            cancelCapture(d)
+        } else {
+            paint(d, plan)
+            commit(d, plan)
+            drawn = true
+        }
+        finished = true
+    }).ensure(() => {
+        if(!finished) {
+            d.frame = null
+            d.eligible = false
+            cancelCapture(d)
+        }
+    })
+    drawn
+}

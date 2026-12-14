@@ -714,10 +714,13 @@ class TerminalScreenValidationTest(unittest.TestCase):
         self.ui_result = harness.Result()
         self.unsupported_result = harness.Result()
         self.colors_result = harness.Result()
+        self.desktop_result = harness.Result()
+        self.desktop_colors_result = harness.Result()
         self.standalone_result = harness.Result()
         self.tui_result = harness.Result()
         for result in (ordinary, ignored, active, self.ui_result,
                        self.unsupported_result, self.colors_result,
+                       self.desktop_result, self.desktop_colors_result,
                        self.standalone_result, self.tui_result):
             result.returncode = 0
         active.stderr = self.HOST_READY + self.HOST_SIGNAL * 3 + self.HOST_PASS
@@ -742,6 +745,11 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 harness, "run_screen_colors", return_value=self.colors_result))
             self.ui_run = stack.enter_context(mock.patch.object(
                 harness, "run_ui", return_value=self.ui_result))
+            self.desktop_run = stack.enter_context(mock.patch.object(
+                harness, "run_desktop", return_value=self.desktop_result))
+            self.desktop_colors_run = stack.enter_context(mock.patch.object(
+                harness, "run_desktop_colors",
+                return_value=self.desktop_colors_result))
             self.standalone_run = stack.enter_context(mock.patch.object(
                 harness, "run_standalone", return_value=self.standalone_result))
             self.tui_run = stack.enter_context(mock.patch.object(
@@ -809,6 +817,28 @@ class TerminalScreenValidationTest(unittest.TestCase):
             self.assertEqual(validate_native.FFM_CASES / "terminal/terminal-ui.protos", ui.args[1])
             self.assertEqual({"PATH": "/usr/bin"}, ui.args[3])
             self.assertIn("NATIVE_DIST_TERMINAL_UI_PTY_CHECK: PASS", output.getvalue())
+            self.desktop_run.assert_called_once()
+            self.assertEqual(
+                validate_native.FFM_CASES / "terminal/terminal-desktop.protos",
+                self.desktop_run.call_args.args[1],
+            )
+            self.assertIn("NATIVE_DIST_TERMINAL_DESKTOP_PTY_CHECK: PASS",
+                          output.getvalue())
+            self.assertEqual(
+                list(validate_native.terminal_screen_pty.DESKTOP_COLOR_PROFILES),
+                [call.args[4] for call in self.desktop_colors_run.call_args_list],
+            )
+            for call in self.desktop_colors_run.call_args_list:
+                self.assertEqual(
+                    validate_native.FFM_CASES / "terminal/terminal-desktop-colors.protos",
+                    call.args[1],
+                )
+            for term in validate_native.terminal_screen_pty.DESKTOP_COLOR_PROFILES:
+                self.assertIn(
+                    "NATIVE_DIST_TERMINAL_DESKTOP_COLORS_"
+                    + term.upper().replace("-", "_") + "_CHECK: PASS",
+                    output.getvalue(),
+                )
             # protos test --tui: every PTY scenario and the no-terminal case,
             # always without application library grants.
             scenarios = tuple(validate_native.terminal_screen_pty.TEST_TOOL_SCENARIOS)
@@ -840,6 +870,22 @@ class TerminalScreenValidationTest(unittest.TestCase):
                     installation / "bin/protos", installation, "libc.so.6", installation, environment)
             self.assertNotIn("NATIVE_DIST_TEST_TOOL_TUI_FAILURES_LIST_CHECK: PASS", output.getvalue())
             self.assertNotIn("NATIVE_DIST_TERMINAL=PASS", output.getvalue())
+
+    def test_native_desktop_color_failure_stops_terminal_validation(self) -> None:
+        with self.host_validation() as data:
+            installation, environment, screen, active, output, compiled = data
+            self.desktop_colors_result.problems.append(
+                "desktop rendition did not match the controlled profile")
+            with self.assertRaises(SystemExit):
+                validate_native.validate_native_terminal(
+                    installation / "bin/protos", installation,
+                    "libc.so.6", installation, environment)
+            self.desktop_run.assert_called_once()
+            self.desktop_colors_run.assert_called_once()
+            self.standalone_run.assert_not_called()
+            self.tui_run.assert_not_called()
+            self.assertNotIn(
+                "NATIVE_DIST_TERMINAL=PASS", output.getvalue())
 
     def test_native_color_failure_stops_terminal_validation(self) -> None:
         with self.host_validation() as data:

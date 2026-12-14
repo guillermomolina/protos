@@ -138,6 +138,45 @@ tests: Array(
         Assertions.signals(Error, () => Ownership.normalizeScope("library:source-extra"))
         Assertions.signals(Error, () => Ownership.classify(conformance, "library/source-extra/a.protos"))
     }),
+    Test("UI has canonical Standard Library ownership and progress", () => {
+        Assertions.require(Ownership.knownOwner("ui"))
+        Assertions.require(Ownership.normalizeScope("library:ui") == "library:ui")
+        for(name in Array("ImportContractTest", "WidgetsTest", "CallbackTest", "StructureTest",
+                "LayoutTest", "InteractionTest", "ModalTest", "PresentationTest", "EditorTest",
+                "EditorPresentationTest", "DesktopWidgetsTest", "DesktopLayoutTest",
+                "DesktopInteractionTest", "DesktopEditorTest", "DesktopAppearanceTest",
+                "DesktopSplitterTest", "DesktopExtendedColorsTest")) {
+            path: "library/ui/" + name + ".protos"
+            Assertions.require(Ownership.classify(conformance, path) == "ui")
+            for(scope in Array("all", "libraries", "library:ui")) {
+                Assertions.require(Ownership.sourceInScope(scope, conformance, path))
+            }
+            Assertions.require(!Ownership.sourceInScope("core", conformance, path))
+            Assertions.require(!Ownership.sourceInScope("library:json", conformance, path))
+            Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "case") ==
+                "conformance/standard-library/ui/" + name)
+        }
+        keys: Array(
+            Array("library/ui/DesktopLayoutTest.protos", "first"),
+            Array("library/ui/WidgetsTest.protos", "first"),
+            Array("library/ui/DesktopLayoutTest.protos", "second")
+        )
+        desktopGroup: libraryGroup("ui") + "/DesktopLayoutTest"
+        widgetsGroup: libraryGroup("ui") + "/WidgetsTest"
+        requireAssignment(conformanceLeaf, keys,
+            Array(...coreGroupsBefore, desktopGroup, widgetsGroup, ...coreGroupsAfter),
+            Array(desktopGroup, widgetsGroup, desktopGroup))
+        requireAssignment(conformanceLeaf, Array(keys[1]),
+            Array(...coreGroupsBefore, widgetsGroup, ...coreGroupsAfter), Array(widgetsGroup))
+        requireStrings(Suite.progressGroupNames(conformanceLeaf, Array()),
+            Array(...coreGroupsBefore, ...coreGroupsAfter))
+        Assertions.require(Suite.progressGroupName(conformanceLeaf,
+            "library/json/parser-positive.protos", "case") == libraryGroup("json"))
+        Assertions.signals(Error, () => Suite.progressGroupName(
+            conformanceLeaf, "library/ui/nested/a.protos", "case"))
+        Assertions.signals(Error, () => Ownership.normalizeScope("library:ui-extra"))
+        Assertions.signals(Error, () => Ownership.classify(conformance, "library/ui-extra/a.protos"))
+    }),
     Test("mixed and dedicated corpus ownership", () => {
         for(pair in Array(
             Array("library/toml/parser-positive.protos", "toml"),
@@ -509,7 +548,7 @@ tests: Array(
             path: "library/" + owner + "/ordinary.protos"
             Assertions.require(Ownership.classify(conformance, path) == owner)
             expected: libraryGroup(owner)
-            if(owner == "source") {
+            if((owner == "source") || (owner == "ui")) {
                 expected = expected + "/ordinary"
             }
             Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "group/case") == expected)

@@ -1,0 +1,295 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Semantic MenuBar, Menu, MenuItem, Window, ScrollBar and EditorView
+//! contracts through the public std:ui and std:ui/editor modules: exact
+//! protocols, receiver-local state, frozen shallow snapshots, exact identity
+//! retention, structural validation and callback invocation.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+EditorModule: import("std:ui/editor")
+S: import("./DesktopScreenSupport.protos")
+
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+Window: UI.Window
+ScrollBar: UI.ScrollBar
+Label: UI.Label
+Editor: EditorModule.Editor
+EditorView: EditorModule.EditorView
+
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+ordinary: (body) => require(rejects(body).parent() === Error)
+Marker: Error {}
+noop: () => null
+
+tests: [
+    Test("every new role and exact public protocol", () => {
+        item: MenuItem("Open", noop)
+        menu: Menu("File", Array(item))
+        bar: MenuBar(Array(menu))
+        window: Window("Doc", Label("x"))
+        bar2: ScrollBar("vertical")
+        view: EditorView(Editor("abc"))
+        require(bar.role() == "menuBar")
+        require(menu.role() == "menu")
+        require(item.role() == "menuItem")
+        require(window.role() == "window")
+        require(bar2.role() == "scrollBar")
+        require(view.role() == "editorView")
+        require(item.mnemonic() === null)
+        require(item.key() === null)
+        require(item.enabled() === true)
+        require(menu.mnemonic() === null)
+        require(window.closable() === false)
+        require((bar2.extent() == 0) && (bar2.page() == 0) && (bar2.offset() == 0))
+        require(bar2.orientation() == "vertical")
+    }),
+    Test("fixed child snapshots are fresh, frozen, shallow and identity preserving", () => {
+        first: MenuItem("One", noop)
+        second: MenuItem("Two", noop)
+        source: Array(first, second)
+        menu: Menu("M", source)
+        source[0] = second
+        items: menu.items()
+        require(items !== source)
+        require((items[0] === first) && (items[1] === second))
+        rejects(() => { items[0] = second })
+        require(items[0] === first)
+        // Freezing applies to the snapshot only, never to the children.
+        first.setEnabled(false)
+        require(first.enabled() === false)
+        bar: MenuBar(Array(menu))
+        menus: bar.menus()
+        require(menus[0] === menu)
+        rejects(() => { menus[0] = menu })
+    }),
+    Test("state is receiver-local and uninitialized descendants fail", () => {
+        ordinary(() => (MenuItem {}).label())
+        ordinary(() => (Menu {}).items())
+        ordinary(() => (MenuBar {}).menus())
+        ordinary(() => (Window {}).content())
+        ordinary(() => (ScrollBar {}).extent())
+        ordinary(() => (EditorView {}).admitInsertion("x"))
+        ordinary(() => MenuItem.label())
+        rejects(() => MenuItem.activate())
+        rejects(() => Window.title())
+        rejects(() => ScrollBar.offset())
+        rejects(() => EditorView.editor())
+        item: MenuItem("A", noop)
+        child: item {}
+        rejects(() => child.setEnabled(false))
+        require(item.enabled() === true)
+    }),
+    Test("frozen receivers reject mutation and keep their state", () => {
+        item: MenuItem("A", noop)
+        item.freeze()
+        rejects(() => item.setEnabled(false))
+        require(item.enabled() === true)
+        window: Window("T", Label("x"))
+        window.freeze()
+        rejects(() => window.setTitle("U"))
+        require(window.title() == "T")
+        range: ScrollBar("horizontal", extent: 10, page: 4, offset: 6)
+        range.freeze()
+        rejects(() => range.setOffset(1))
+        require(range.offset() == 6)
+    }),
+    Test("invalid labels, titles, mnemonics and keys are rejected", () => {
+        for(bad in Array("", "a\nb", null, 1)) {
+            ordinary(() => MenuItem(bad, noop))
+            ordinary(() => Menu(bad, Array()))
+            ordinary(() => Window(bad, Label("x")))
+        }
+        for(bad in Array("", "ab", "-", " ", "é", 1, true)) {
+            ordinary(() => MenuItem("A", noop, mnemonic: bad))
+            ordinary(() => Menu("A", Array(), mnemonic: bad))
+        }
+        for(bad in Array("f0", "f13", "F1", "f6", "f10", "", 1)) {
+            ordinary(() => MenuItem("A", noop, key: bad))
+        }
+        rejects(() => MenuItem("A", null))
+        rejects(() => MenuItem("A", noop, enabled: 1))
+        nonInvokable: { call: 1 }
+        rejects(() => Window("T", Label("x"), close: nonInvokable))
+        require(MenuItem("A", noop, mnemonic: "z", key: "f12").key() == "f12")
+        require(MenuItem("A", noop, mnemonic: "7").mnemonic() == "7")
+    }),
+    Test("duplicate mnemonics, keys, children and cycles are rejected", () => {
+        a: MenuItem("A", noop, mnemonic: "a")
+        b: MenuItem("B", noop, mnemonic: "A")
+        rejects(() => Menu("M", Array(a, b)))
+        // Different levels may reuse a mnemonic.
+        nested: Menu("Sub", Array(MenuItem("C", noop, mnemonic: "a")))
+        require(Menu("M", Array(a, nested)).items().size() == 2)
+        k1: MenuItem("K1", noop, key: "f2")
+        k2: MenuItem("K2", noop, key: "f2")
+        rejects(() => Menu("M", Array(k1, Menu("S", Array(k2)))))
+        rejects(() => MenuBar(Array(Menu("A", Array(k1)), Menu("B", Array(k2)))))
+        rejects(() => Menu("M", Array(a, a)))
+        shared: Menu("S", Array())
+        rejects(() => MenuBar(Array(Menu("A", Array(shared)), Menu("B", Array(shared)))))
+        rejects(() => MenuBar(Array(a)))
+        rejects(() => Menu("M", Array(Label("x"))))
+        cyclic: { role: () => "menu"; label: () => "C"; mnemonic: () => null; items: null }
+        cyclic.items = () => Array(cyclic)
+        rejects(() => Menu("M", Array(cyclic)))
+        malformed: { role: () => "menuItem"; label: () => "X"; mnemonic: () => null
+            key: () => "f99"; enabled: () => true }
+        rejects(() => Menu("M", Array(malformed)))
+    }),
+    Test("structural protocol objects are admitted without prototype identity", () => {
+        custom: { role: () => "menuItem"; label: () => "Custom"; mnemonic: () => "c"
+            key: () => null; enabled: () => true; activate: () => 7 }
+        menu: Menu("M", Array(custom))
+        require(menu.items()[0] === custom)
+        require(MenuBar(Array(menu)).menus()[0] === menu)
+    }),
+    Test("MenuItem activation invokes the exact callback once without arguments", () => {
+        calls: S.counter(result: "done")
+        item: MenuItem("Run", calls.action)
+        require(item.activate() == "done")
+        require((calls.calls == 1) && (calls.arguments[0].size() == 0))
+        item.setEnabled(false)
+        require(item.activate() === null)
+        require(calls.calls == 1)
+        require(item.setEnabled(true) === item)
+        thrown: Marker {}
+        failing: MenuItem("Fail", () => thrown.signal())
+        require(Assertions.signals(Marker, () => failing.activate()) === thrown)
+        rejects(() => item.setEnabled(null))
+    }),
+    Test("MenuItem activation answers a Future unchanged without awaiting", () => {
+        future: (() => 5).future()
+        item: MenuItem("F", () => future)
+        require(item.activate() === future)
+        require(future.value() == 5)
+    }),
+    Test("Window close identity, absence and title replacement", () => {
+        content: Label("body")
+        calls: S.counter(result: false)
+        window: Window("Doc", content, close: calls.action)
+        require(window.content() === content)
+        require(window.closable() === true)
+        require(window.requestClose() === false)
+        require(window.requestClose() === false)
+        require((calls.calls == 2) && (calls.arguments[1].size() == 0))
+        plain: Window("Plain", content)
+        require(plain.requestClose() === null)
+        require(plain.setTitle("Other") === plain)
+        require(plain.title() == "Other")
+        rejects(() => plain.setTitle(""))
+        require(plain.title() == "Other")
+    }),
+    Test("ScrollBar exact range validation and atomic setRange", () => {
+        bar: ScrollBar("horizontal", extent: 100, page: 10, offset: 90)
+        rejects(() => ScrollBar("diagonal"))
+        rejects(() => ScrollBar("vertical", extent: 10, page: 4, offset: 7))
+        rejects(() => ScrollBar("vertical", extent: 0 - 1))
+        rejects(() => ScrollBar("vertical", extent: 1.5))
+        rejects(() => bar.setOffset(91))
+        require(bar.offset() == 90)
+        rejects(() => bar.setRange(50, 0 - 1))
+        require((bar.extent() == 100) && (bar.page() == 10) && (bar.offset() == 90))
+        require(bar.setRange(50, 10) === bar)
+        require(bar.offset() == 40)
+        bar.setRange(5, 10)
+        require(bar.offset() == 0)
+        rejects(() => bar.setOffset(1))
+        require(bar.orientation() == "horizontal")
+    }),
+    Test("ScrollBar ranges are unbounded exact Integers", () => {
+        huge: 1000000000000000000000000000000
+        bar: ScrollBar("vertical", extent: huge, page: 3, offset: huge - 3)
+        require(bar.offset() == (huge - 3))
+        bar.setRange(huge + huge, huge)
+        require(bar.offset() == (huge - 3))
+        bar.setOffset(huge)
+        require(bar.offset() == huge)
+        full: ScrollBar("vertical", extent: 4, page: 9)
+        require(full.offset() == 0)
+        require(full.setOffset(0) === full)
+        require(full.offset() == 0)
+        true
+    }),
+    Test("EditorView keeps exact identities and admits insertions", () => {
+        editor: Editor("abc")
+        plain: EditorView(editor)
+        require(plain.editor() === editor)
+        require(plain.admitInsertion("x") === true)
+        seen: S.counter(result: false)
+        guarded: EditorView(Editor(""), admitInsertion: seen.action)
+        require(guarded.admitInsertion("\t") === false)
+        require((seen.calls == 1) && (seen.arguments[0][0] == "\t"))
+        rejects(() => guarded.admitInsertion(3))
+        require(seen.calls == 1)
+        require(editor.text() == "abc")
+    }),
+    Test("EditorView rejects invalid models, callbacks and results", () => {
+        rejects(() => EditorView(null))
+        rejects(() => EditorView({ text: () => 3; revision: () => 0
+            selection: () => { { anchor: 0; caret: 0 }.freeze() } }))
+        nonInvokable: { call: 1 }
+        rejects(() => EditorView(Editor("ab"), admitInsertion: nonInvokable))
+        bad: EditorView(Editor(""), admitInsertion: (text) => "yes")
+        escape: () => {
+            view: EditorView(Editor(""), admitInsertion: (text) => { ^"escaped" })
+            view.admitInsertion("x")
+            "normal"
+        }
+        require(escape() == "escaped")
+        rejects(() => bad.admitInsertion("x"))
+        pending: (() => true).future()
+        future: EditorView(Editor(""), admitInsertion: (text) => pending)
+        rejects(() => future.admitInsertion("x"))
+        require(pending.value() === true)
+        thrown: Marker {}
+        failing: EditorView(Editor(""), admitInsertion: (text) => thrown.signal())
+        require(Assertions.signals(Marker, () => failing.admitInsertion("x")) === thrown)
+    }),
+    Test("bound callback receivers and exact normal object identities are retained", () => {
+        token: {}
+        owner: { calls: 0 }
+        owner.action: () => { require(this === owner); owner.calls = owner.calls + 1; token }
+        callback: owner.action
+        require(MenuItem("Run", callback).activate() === token)
+        require(Window("Close", Label("x"), close: callback).requestClose() === token)
+        require(owner.calls == 2)
+        owner.admit: (text) => { require(this === owner); text == "x" }
+        view: EditorView(Editor(), admitInsertion: owner.admit)
+        require(view.admitInsertion("x"))
+    }),
+    Test("EditorView admits complete structural Editor protocols without prototype identity", () => {
+        model: {
+            text: () => "a\r\nb"
+            revision: () => 0
+            selection: () => { { anchor: 0; caret: 0 }.freeze() }
+            select: (anchor, caret) => null
+            replaceSelection: (text) => null
+            undo: () => false
+            redo: () => false
+        }
+        require(EditorView(model).editor() === model)
+        model.selection = () => { { anchor: 2; caret: 2 }.freeze() }
+        rejects(() => EditorView(model))
+        model.selection = () => { { anchor: 0; caret: 0 }.freeze() }
+        model.revision = () => 0.5
+        rejects(() => EditorView(model))
+    })
+]
+tests.freeze()

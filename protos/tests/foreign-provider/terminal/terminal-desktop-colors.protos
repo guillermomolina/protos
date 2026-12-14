@@ -1,0 +1,154 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Real-terminal acceptance of the extended desktop appearance.
+// All drawing, input, color-pair acquisition and cleanup use public APIs.
+
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+Screen: import("std:terminal/screen")
+
+Window: UI.Window
+Label: UI.Label
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+Editor: Models.Editor
+EditorView: Models.EditorView
+
+CheckFailure: Error {}
+check: (value) => value.ifFalse(() => CheckFailure().signal())
+stage: (name) => { print("STAGE " + name); null }
+
+ack: TextReader(process.stdin(), process.stdinEncoding())
+
+status: Label("ready")
+commands: 0
+cancels: 0
+
+bar: MenuBar(Array(Menu("File", Array(
+    MenuItem("Run", () => { commands = commands + 1 })
+))))
+
+source: "// ColorNote\n42\n"
+index: 0
+while(index < 40) {
+    source = source + "row data\n"
+    index = index + 1
+}
+
+editor: Editor(source)
+view: EditorView(editor)
+alpha: Window("Alpha", Label("ClrBody"))
+document: Window("Doc", view)
+
+screen: Screen.openControlling(
+    mouse: "drag",
+    keys: "desktop",
+    colorPairs: Terminal.colorPairs()
+)
+
+(() => {
+    desktop: Terminal.desktopOn(screen, menuBar: bar, status: status,
+        extendedColors: true)
+
+    desktop.add(alpha).add(document)
+
+    next: () => {
+        event: null
+        polls: 0
+        while((event === null) && (polls < 200)) {
+            event = screen.nextEvent(100)
+            polls = polls + 1
+        }
+        check(event !== null)
+        event
+    }
+
+    gate: () => {
+        admitted: false
+        polls: 0
+        while(!admitted && (polls < 200)) {
+            event: screen.nextEvent(100)
+            if(event !== null) {
+                if((event.kind == "text") && (event.text == "g")) {
+                    admitted = true
+                }
+            }
+            polls = polls + 1
+        }
+        check(admitted)
+    }
+
+    paint: () => {
+        size: screen.size()
+        screen.clear()
+        check(desktop.draw(0, 0, size.rows, size.columns))
+    }
+
+    frame: (name, marker) => {
+        stage("desktop-colors-before-" + name)
+        gate()
+        status.setText(marker)
+        paint()
+        check(screen.present(forceRedraw: true) === screen)
+        stage("desktop-colors-after-" + name)
+        next()
+    }
+
+    check(desktop.handle(frame("horizontal", "DCLR-A1")))
+    menuClose: frame("menu", "DCLR-B2")
+    check((menuClose.kind == "key") && (menuClose.key == "f10"))
+    check(desktop.handle(menuClose))
+    check(commands == 0)
+
+    desktop.setMode("windows")
+    paint()
+    check(desktop.arrange("tileVertical"))
+
+    event: frame("windows", "DCLR-C3")
+    check((event.kind == "text") && (event.text == "g"))
+
+    desktop.setMode("tabs").setTabs("vertical")
+    press: frame("vertical", "DCLR-D4")
+    check(press.kind == "mouse")
+    check((press.action == "press") && (press.button == "left"))
+    check((press.row == 11) && (press.column == 25))
+    check(desktop.handle(press))
+
+    release: frame("adjusting", "DCLR-E5")
+    check(release.kind == "mouse")
+    check((release.action == "release") && (release.button == "left"))
+    check((release.row == 11) && (release.column == 25))
+    check(desktop.handle(release))
+
+    check(desktop.active() === document)
+
+    desktop.setOverlay(Label("ClrOverlay"),
+        cancel: () => { cancels = cancels + 1 })
+
+    check(desktop.handle(frame("overlay", "DCLR-F6")))
+    check(cancels == 1)
+    check(commands == 0)
+    check(editor.revision() == 0)
+    check(editor.selection().caret == 0)
+}).ensure(() => screen.close().value())
+
+check(screen.close().value() === screen)
+stage("desktop-colors-closed")
+check(ack.readLine().value() == "restored")
+
+print("TERMINAL-DESKTOP-COLORS-PASS")

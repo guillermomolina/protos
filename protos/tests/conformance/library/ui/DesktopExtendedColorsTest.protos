@@ -1,0 +1,682 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Extended desktop appearance through the public presentation contracts.
+//! Inspect complete final cells and every automatic styled contribution.
+//! Expected colors are independent of the private presentation policy.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+S: import("./DesktopScreenSupport.protos")
+
+Window: UI.Window
+Label: UI.Label
+Button: UI.Button
+CheckBox: UI.CheckBox
+TextBox: UI.TextBox
+Panel: UI.Panel
+Column: UI.Column
+ProgressBar: UI.ProgressBar
+Menu: UI.Menu
+MenuBar: UI.MenuBar
+MenuItem: UI.MenuItem
+ScrollBar: UI.ScrollBar
+Editor: Models.Editor
+EditorView: Models.EditorView
+
+require: (value) => Assertions.require(value)
+Marker: Error {}
+noop: () => null
+
+TEXT: "#e2e8f0"
+SURFACE: "#1e293b"
+WORKSPACE: "#111827"
+RAISED: "#334155"
+ACTIVE: "#475569"
+MUTED: "#94a3b8"
+ACCENT: "#82b3ff"
+BORDER: "#64748b"
+SUCCESS: "#86efac"
+WARNING: "#fde68a"
+LITERAL: "#c4b5fd"
+INVALID: "#fca5a5"
+
+desk: (screen, menuBar: null, status: null, appearance: "modern",
+        mode: "tabs", tabs: "horizontal", extended: true) => {
+    result: null
+    if(extended === null) {
+        result = Terminal.desktopOn(screen, menuBar: menuBar, status: status,
+            appearance: appearance, mode: mode, tabs: tabs)
+    } else {
+        result = Terminal.desktopOn(screen, menuBar: menuBar, status: status,
+            appearance: appearance, mode: mode, tabs: tabs,
+            extendedColors: extended)
+    }
+    result
+}
+
+draw: (screen, desktop) =>
+    require(desktop.draw(0, 0, screen.rows, screen.columns))
+
+step: (screen, desktop, event) => {
+    draw(screen, desktop)
+    consumed: desktop.handle(event)
+    draw(screen, desktop)
+    consumed
+}
+
+win: (title, text: "x") => Window(title, Label(text))
+
+fileBar: () =>
+    MenuBar(Array(Menu("File", Array(MenuItem("Open", noop),
+        MenuItem("Quit", noop)))))
+
+styled: (screen, row, column, foreground, background, reverse: false) =>
+    require(S.hasStyle(screen, row, column, foreground, background,
+        reverse: reverse))
+
+band: (screen, row, first, end, foreground, background) => {
+    column: first
+    while(column < end) {
+        styled(screen, row, column, foreground, background)
+        column = column + 1
+    }
+    null
+}
+
+// Checks every recorded contribution, including overwritten contributions.
+// The neutral default/default Screen rendition needs no allocated pair.
+declared: (screen) => {
+    plan: Terminal.colorPairs()
+    for(put in screen.puts) {
+        if((put.foreground != "default") || (put.background != "default")) {
+            known: false
+            for(pair in plan) {
+                if((pair[0] == put.foreground) &&
+                        (pair[1] == put.background)) { known = true }
+            }
+            require(known)
+        }
+    }
+    S.untouched(screen)
+    null
+}
+
+// The complete final image, including reverse and optionally colors.
+sameImage: (left, right, colors: true) => {
+    require((left.rows == right.rows) && (left.columns == right.columns))
+    row: 0
+    while(row < left.rows) {
+        column: 0
+        while(column < left.columns) {
+            require(S.cell(left, row, column) == S.cell(right, row, column))
+            a: S.styleAt(left, row, column)
+            b: S.styleAt(right, row, column)
+            require(a.reverse === b.reverse)
+            if(colors) {
+                require((a.foreground == b.foreground) &&
+                    (a.background == b.background))
+            }
+            column = column + 1
+        }
+        row = row + 1
+    }
+    null
+}
+
+// Exact measurement and decoration admission parity.
+sameMeasurements: (left, right) => {
+    require(left.measurements == right.measurements)
+    require(left.sizeCalls == right.sizeCalls)
+    require(left.measured.size() == right.measured.size())
+    index: 0
+    while(index < left.measured.size()) {
+        a: left.measured[index]
+        b: right.measured[index]
+        require((a.text == b.text) &&
+            (a.allowUnsupported === b.allowUnsupported))
+        index = index + 1
+    }
+    null
+}
+
+// Finds a visible caption so assertions can inspect its final style.
+find: (screen, part) => {
+    found: null
+    row: 0
+    while((found === null) && (row < screen.rows)) {
+        whole: S.line(screen, row)
+        column: 0
+        while((found === null) && ((column + part.size()) <= whole.size())) {
+            if(S.at(whole, column, part)) {
+                found = { row: row; column: column }
+            }
+            column = column + 1
+        }
+        row = row + 1
+    }
+    require(found !== null)
+    found
+}
+
+captionStyle: (screen, caption, foreground, background) => {
+    at: find(screen, caption)
+    band(screen, at.row, at.column, at.column + caption.size(),
+        foreground, background)
+    null
+}
+
+lines: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\n"
+
+editorDesk: (text, extended: true) => {
+    screen: S.screen(rows: 10, columns: 40)
+    editor: Editor(text)
+    view: EditorView(editor)
+    desktop: desk(screen, extended: extended)
+    desktop.add(Window("Doc", view))
+    { screen: screen; editor: editor; view: view; desktop: desktop }
+}
+
+tests: [
+    Test("omitted and explicit false retain identical basic cells and probes", () => {
+        images: Array()
+        for(extended in Array(null, false)) {
+            screen: S.screen(rows: 12, columns: 40)
+            desktop: desk(screen, menuBar: fileBar(), status: Label("ready"),
+                extended: extended)
+            desktop.add(win("A")).add(Window("Doc", EditorView(Editor(lines))))
+            draw(screen, desktop)
+            images = Array(...images, screen)
+        }
+        sameImage(images[0], images[1])
+        sameMeasurements(images[0], images[1])
+        true
+    }),
+    Test("plain false and true are identical including decoration admission", () => {
+        images: Array()
+        for(extended in Array(false, true)) {
+            screen: S.screen(rows: 12, columns: 40)
+            desktop: desk(screen, menuBar: fileBar(), status: Label("ready"),
+                appearance: "plain", extended: extended)
+            desktop.add(win("A")).add(Window("Doc", EditorView(Editor(lines))))
+            draw(screen, desktop)
+            require(step(screen, desktop, S.key("f10")))
+            images = Array(...images, screen)
+        }
+        sameImage(images[0], images[1])
+        sameMeasurements(images[0], images[1])
+        true
+    }),
+    Test("extended argument validation precedes structural observation", () => {
+        observed: 0
+        status: {
+            role: () => {
+                observed = observed + 1
+                "label"
+            }
+            text: () => "ready"
+        }
+        for(value in Array(null, 0, 1, "", "true", Array(), {})) {
+            error: Assertions.signals(Error, () =>
+                Terminal.desktopOn(S.forbidden(), status: status,
+                    extendedColors: value))
+            require(error.parent() === Error)
+        }
+        require(observed == 0)
+        desktop: Terminal.desktopOn(S.forbidden(), extendedColors: true)
+        require(desktop.windows().size() == 0)
+        require(Terminal.colorPairs().size() > 0)
+        true
+    }),
+    Test("color plans are fresh frozen deduplicated and bounded", () => {
+        first: Terminal.colorPairs()
+        second: Terminal.colorPairs()
+        require(first !== second)
+        require((first.size() > 0) && (first.size() <= 256))
+        require(first.size() == second.size())
+        index: 0
+        while(index < first.size()) {
+            pair: first[index]
+            require(pair !== second[index])
+            require((pair[0] == second[index][0]) &&
+                (pair[1] == second[index][1]))
+            previous: 0
+            while(previous < index) {
+                other: first[previous]
+                require((pair[0] != other[0]) || (pair[1] != other[1]))
+                previous = previous + 1
+            }
+            Assertions.signals(Error, () => { pair[0] = "red" })
+            Assertions.signals(Error, () => { pair[1] = "blue" })
+            index = index + 1
+        }
+        Assertions.signals(Error, () => {
+            first[0] = Array("red", "blue")
+        })
+        require(Terminal.colorPairs(appearance: "plain").size() == 0)
+        true
+    }),
+    Test("basic and extended preserve complete image geometry and probes", () => {
+        images: Array()
+        for(extended in Array(false, true)) {
+            screen: S.screen(rows: 12, columns: 40)
+            desktop: desk(screen, menuBar: fileBar(), status: Label("ready"),
+                extended: extended)
+            desktop.add(win("A")).add(Window("Doc", EditorView(Editor(lines))))
+            draw(screen, desktop)
+            require(step(screen, desktop, S.key("f10")))
+            require(step(screen, desktop, S.key("down")))
+            images = Array(...images, screen)
+        }
+        sameImage(images[0], images[1], colors: false)
+        sameMeasurements(images[0], images[1])
+        declared(images[1])
+        true
+    }),
+    Test("empty workspace content and desktop status are complete surfaces", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, status: Label("ready"))
+        draw(screen, desktop)
+        band(screen, 3, 0, 40, TEXT, WORKSPACE)
+        band(screen, 9, 0, 40, TEXT, RAISED)
+        desktop.add(win("A", text: "body"))
+        draw(screen, desktop)
+        require(S.showsAt(screen, 1, 0, "body"))
+        band(screen, 1, 0, 40, TEXT, SURFACE)
+        band(screen, 7, 0, 40, TEXT, SURFACE)
+        require(S.showsAt(screen, 9, 0, "ready"))
+        band(screen, 9, 0, 40, TEXT, RAISED)
+        declared(screen)
+        true
+    }),
+    Test("menu bar selected heading and entries have complete opaque styles", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, menuBar: fileBar())
+        desktop.add(win("A"))
+        draw(screen, desktop)
+        band(screen, 0, 0, 40, TEXT, RAISED)
+        require(step(screen, desktop, S.key("f10")))
+        require(S.showsAt(screen, 0, 0, "[File]"))
+        band(screen, 0, 0, 6, TEXT, ACTIVE)
+        band(screen, 0, 6, 40, TEXT, RAISED)
+        band(screen, 1, 0, 9, TEXT, RAISED)
+        require(S.showsAt(screen, 2, 1, "> Open"))
+        band(screen, 2, 1, 8, TEXT, ACTIVE)
+        require(step(screen, desktop, S.key("down")))
+        require(S.showsAt(screen, 3, 1, "> Quit"))
+        band(screen, 3, 1, 8, TEXT, ACTIVE)
+        band(screen, 2, 1, 8, TEXT, RAISED)
+        declared(screen)
+        true
+    }),
+    Test("nested submenus preserve selected entries and disabled markers", () => {
+        screen: S.screen(rows: 12, columns: 60)
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Disabled", noop, enabled: false),
+            Menu("Sub", Array(MenuItem("Run", noop)))))))
+        desktop: desk(screen, menuBar: bar)
+        desktop.add(win("A"))
+        require(step(screen, desktop, S.key("f10")))
+        require(S.shows(screen, "!Disabled"))
+        require(step(screen, desktop, S.key("down")))
+        require(step(screen, desktop, S.key("right")))
+        require(S.shows(screen, "> Run"))
+        captionStyle(screen, "> Run", TEXT, ACTIVE)
+        at: find(screen, "> Run")
+        styled(screen, at.row - 1, at.column - 1, TEXT, RAISED)
+        declared(screen)
+        true
+    }),
+    Test("horizontal tab band preserves active inactive and unused cells", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen)
+        a: win("A")
+        desktop.add(a).add(win("B"))
+        draw(screen, desktop)
+        require(S.showsAt(screen, 0, 0, " A   |*B   |"))
+        band(screen, 0, 0, 6, MUTED, WORKSPACE)
+        band(screen, 0, 6, 12, TEXT, ACTIVE)
+        band(screen, 0, 12, 40, MUTED, WORKSPACE)
+        desktop.activate(a)
+        draw(screen, desktop)
+        band(screen, 0, 0, 6, TEXT, ACTIVE)
+        band(screen, 0, 6, 12, MUTED, WORKSPACE)
+        declared(screen)
+        true
+    }),
+    Test("vertical tabs and the continuous separator use selected surfaces", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, tabs: "vertical")
+        desktop.add(win("A")).add(win("B"))
+        draw(screen, desktop)
+        band(screen, 0, 0, 12, MUTED, WORKSPACE)
+        band(screen, 1, 0, 12, TEXT, ACTIVE)
+        row: 0
+        while(row < 10) {
+            require(S.cell(screen, row, 12) == "│")
+            styled(screen, row, 12, BORDER, WORKSPACE)
+            if(row >= 2) {
+                band(screen, row, 0, 12, MUTED, WORKSPACE)
+            }
+            row = row + 1
+        }
+        band(screen, 9, 13, 40, TEXT, SURFACE)
+        declared(screen)
+        true
+    }),
+    Test("adjusting separator reverses its selected style and marks its center", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, tabs: "vertical")
+        desktop.add(win("A")).add(win("B"))
+        draw(screen, desktop)
+        require(step(screen, desktop, S.press(5, 25)))
+        row: 0
+        while(row < 24) {
+            glyph: "│"
+            if(row == 11) { glyph = "+" }
+            require(S.cell(screen, row, 25) == glyph)
+            styled(screen, row, 25, BORDER, WORKSPACE, reverse: true)
+            row = row + 1
+        }
+        require(step(screen, desktop, S.release(5, 25)))
+        require(S.cell(screen, 11, 25) == "│")
+        styled(screen, 11, 25, BORDER, WORKSPACE)
+        declared(screen)
+        true
+    }),
+    Test("cascade and tiled windows preserve distinct frames and opaque content", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A")).add(win("B"))
+        draw(screen, desktop)
+        require(S.cell(screen, 0, 0) == "┌")
+        styled(screen, 0, 0, BORDER, WORKSPACE)
+        styled(screen, 0, 1, MUTED, RAISED)
+        require(S.showsAt(screen, 1, 1, "┌*B"))
+        styled(screen, 1, 1, ACCENT, WORKSPACE)
+        styled(screen, 1, 2, TEXT, ACTIVE)
+        styled(screen, 5, 5, TEXT, SURFACE)
+        require(desktop.arrange("tileVertical"))
+        draw(screen, desktop)
+        require(S.cell(screen, 5, 0) == "│")
+        require(S.cell(screen, 5, 40) == "│")
+        styled(screen, 5, 0, BORDER, WORKSPACE)
+        styled(screen, 5, 40, ACCENT, WORKSPACE)
+        styled(screen, 0, 1, MUTED, RAISED)
+        styled(screen, 0, 41, TEXT, ACTIVE)
+        styled(screen, 5, 5, TEXT, SURFACE)
+        styled(screen, 5, 45, TEXT, SURFACE)
+        declared(screen)
+        true
+    }),
+    Test("overlay is opaque and preserves its border and cancel marker", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen)
+        desktop.add(win("A", text: "background"))
+        desktop.setOverlay(Label("modal"), cancel: noop)
+        draw(screen, desktop)
+        at: find(screen, "modal")
+        top: at.row - 1
+        left: at.column - 1
+        require(S.cell(screen, top, left) == "┌")
+        band(screen, top, left, left + 14, ACCENT, RAISED)
+        band(screen, at.row, at.column, left + 13, TEXT, SURFACE)
+        styled(screen, at.row, left, ACCENT, RAISED)
+        cancel: find(screen, "Esc Cancel")
+        require(cancel.row == (top + 2))
+        styled(screen, cancel.row, cancel.column, ACCENT, RAISED)
+        desktop.clearOverlay()
+        draw(screen, desktop)
+        require(!S.shows(screen, "modal"))
+        styled(screen, top, left, TEXT, SURFACE)
+        declared(screen)
+        true
+    }),
+    Test("common widgets compose automatic styles over desktop content", () => {
+        screen: S.screen(rows: 16, columns: 60)
+        desktop: desk(screen)
+        body: Panel("Group", Column(Array(
+            Label("Body"),
+            Button("Go", noop),
+            CheckBox("Agree", checked: true),
+            TextBox("Name", text: "abc"),
+            ProgressBar(3, 10)), spacing: "none"))
+        desktop.add(Window("Widgets", body))
+        draw(screen, desktop)
+        captionStyle(screen, "Body", TEXT, SURFACE)
+        captionStyle(screen, "Group", ACCENT, SURFACE)
+        title: find(screen, "Group")
+        styled(screen, title.row, title.column - 2, MUTED, SURFACE)
+        captionStyle(screen, "Go", TEXT, ACTIVE)
+        require(S.shows(screen, "> Go <"))
+        captionStyle(screen, "[x]", SUCCESS, SURFACE)
+        captionStyle(screen, "Name", TEXT, SURFACE)
+        captionStyle(screen, "%", ACCENT, SURFACE)
+        require(step(screen, desktop, S.key("tab")))
+        captionStyle(screen, "[x]", TEXT, ACTIVE)
+        require(S.shows(screen, ">[x]"))
+        captionStyle(screen, "Go", TEXT, SURFACE)
+        require(step(screen, desktop, S.key("tab")))
+        captionStyle(screen, "Name", TEXT, ACTIVE)
+        declared(screen)
+        true
+    }),
+    Test("overlay widgets use the same initial style composition", () => {
+        screen: S.screen(rows: 16, columns: 60)
+        desktop: desk(screen)
+        desktop.add(win("A"))
+        desktop.setOverlay(Panel("Prompt", Column(Array(
+            Button("Proceed", noop),
+            CheckBox("Agree", checked: true)), spacing: "none")), cancel: noop)
+        draw(screen, desktop)
+        title: find(screen, "Prompt")
+        captionStyle(screen, "Prompt", ACCENT, SURFACE)
+        styled(screen, title.row, title.column - 2, MUTED, SURFACE)
+        captionStyle(screen, "Proceed", TEXT, ACTIVE)
+        captionStyle(screen, "[x]", SUCCESS, SURFACE)
+        require(S.shows(screen, "> Proceed <"))
+        declared(screen)
+        true
+    }),
+    Test("standalone disabled buttons keep their existing neutral style", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        button: Button("Disabled", noop)
+        presentation: Terminal.presentationOn(screen, button, extendedColors: true)
+        presentation.setEnabled(button, false)
+        require(presentation.draw(0, 0, 1, 40))
+        require(S.shows(screen, "( Disabled )"))
+        captionStyle(screen, "Disabled", "default", "default")
+        S.untouched(screen)
+        true
+    }),
+    Test("editor content gutter labels and status use complete selected surfaces", () => {
+        s: editorDesk("a\nb")
+        draw(s.screen, s.desktop)
+        require(S.cell(s.screen, 1, 0) == "1")
+        require(S.cell(s.screen, 2, 0) == "2")
+        styled(s.screen, 1, 0, ACCENT, RAISED)
+        styled(s.screen, 2, 0, MUTED, RAISED)
+        row: 1
+        while(row < 8) {
+            styled(s.screen, row, 1, MUTED, RAISED)
+            styled(s.screen, row, 20, TEXT, SURFACE)
+            row = row + 1
+        }
+        band(s.screen, 7, 0, 2, MUTED, RAISED)
+        band(s.screen, 9, 0, 40, TEXT, RAISED)
+        s.editor.select(2, 2)
+        draw(s.screen, s.desktop)
+        styled(s.screen, 1, 0, MUTED, RAISED)
+        styled(s.screen, 2, 0, ACCENT, RAISED)
+        declared(s.screen)
+        true
+    }),
+    Test("canonical semantic roles are resolved at the shared editor renderer", () => {
+        s: editorDesk("this.x\nsuper.f()\ntrue 42\nx: 'a\\nb'\na @ b\n// c")
+        draw(s.screen, s.desktop)
+        styled(s.screen, 1, 2, ACCENT, SURFACE, reverse: true)
+        styled(s.screen, 1, 6, TEXT, SURFACE)
+        styled(s.screen, 1, 7, TEXT, SURFACE)
+        styled(s.screen, 2, 2, WARNING, SURFACE)
+        styled(s.screen, 2, 7, TEXT, SURFACE)
+        styled(s.screen, 3, 2, LITERAL, SURFACE)
+        styled(s.screen, 3, 7, LITERAL, SURFACE)
+        styled(s.screen, 4, 2, TEXT, SURFACE)
+        styled(s.screen, 4, 3, TEXT, SURFACE)
+        styled(s.screen, 4, 6, SUCCESS, SURFACE)
+        styled(s.screen, 4, 7, WARNING, SURFACE)
+        styled(s.screen, 4, 8, WARNING, SURFACE)
+        styled(s.screen, 5, 4, INVALID, SURFACE)
+        styled(s.screen, 6, 2, MUTED, SURFACE)
+        declared(s.screen)
+        true
+    }),
+    Test("tabs wide graphemes selection caret and EOF retain independent reverse", () => {
+        s: editorDesk("a\t界b\nq")
+        s.editor.select(1, 3)
+        draw(s.screen, s.desktop)
+        column: 3
+        while(column < 6) {
+            require(S.cell(s.screen, 1, column) == " ")
+            styled(s.screen, 1, column, TEXT, SURFACE, reverse: true)
+            column = column + 1
+        }
+        require(S.cell(s.screen, 1, 6) == "界")
+        require(S.cell(s.screen, 1, 7) == "")
+        leader: S.styleAt(s.screen, 1, 6)
+        require(leader.reverse)
+        styled(s.screen, 1, 7, leader.foreground,
+            leader.background, reverse: true)
+        require(S.cell(s.screen, 1, 8) == "b")
+        require(S.reversed(s.screen, 1, 8))
+        s.editor.select(s.editor.text().size(), s.editor.text().size())
+        draw(s.screen, s.desktop)
+        styled(s.screen, 2, 3, TEXT, SURFACE, reverse: true)
+        declared(s.screen)
+        true
+    }),
+    Test("horizontal clipping never contributes a partial wide grapheme", () => {
+        s: editorDesk("界abcdefghijklmnopqrstuvwxyz0123456789abcdefghijk")
+        draw(s.screen, s.desktop)
+        require(s.desktop.focus(s.view, part: "horizontal"))
+        require(step(s.screen, s.desktop, S.key("right")))
+        require(S.cell(s.screen, 1, 2) == " ")
+        require(S.cell(s.screen, 1, 3) == "a")
+        styled(s.screen, 1, 2, TEXT, SURFACE)
+        require(S.showsAt(s.screen, 9, 0, "H "))
+        declared(s.screen)
+        true
+    }),
+    Test("editor tracks thumb focus and corner consume the same appearance", () => {
+        s: editorDesk(lines)
+        draw(s.screen, s.desktop)
+        require(S.cell(s.screen, 1, 39) == "^")
+        require(S.cell(s.screen, 2, 39) == "█")
+        styled(s.screen, 2, 39, ACCENT, RAISED)
+        require(S.cell(s.screen, 6, 39) == "░")
+        styled(s.screen, 6, 39, BORDER, RAISED)
+        styled(s.screen, 8, 5, BORDER, RAISED)
+        require(S.cell(s.screen, 8, 39) == "+")
+        styled(s.screen, 8, 39, TEXT, RAISED)
+        require(s.desktop.focus(s.view, part: "vertical"))
+        draw(s.screen, s.desktop)
+        styled(s.screen, 1, 39, BORDER, RAISED, reverse: true)
+        require(!S.reversed(s.screen, 2, 39))
+        require(s.desktop.focus(s.view, part: "horizontal"))
+        draw(s.screen, s.desktop)
+        styled(s.screen, 8, 5, BORDER, RAISED, reverse: true)
+        require(S.showsAt(s.screen, 9, 0, "H "))
+        declared(s.screen)
+        true
+    }),
+    Test("generic scrollbar focus retains non-color indicators", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: desk(screen)
+        desktop.add(Window("Bar", ScrollBar("vertical", extent: 100, page: 10)))
+        draw(screen, desktop)
+        require(S.cell(screen, 1, 0) == "^")
+        styled(screen, 1, 0, BORDER, RAISED, reverse: true)
+        require(S.cell(screen, 2, 0) == "█")
+        styled(screen, 2, 0, ACCENT, RAISED)
+        require(S.cell(screen, 3, 0) == ":")
+        styled(screen, 3, 0, BORDER, RAISED, reverse: true)
+        declared(screen)
+        true
+    }),
+    Test("refused modern box and progress glyphs retain extended policy", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        screen.widths["│"] = 2
+        screen.widths["█"] = 2
+        desktop: desk(screen, tabs: "vertical")
+        desktop.add(win("A")).add(Window("Bar",
+            ScrollBar("vertical", extent: 100, page: 10)))
+        draw(screen, desktop)
+        require(S.cell(screen, 0, 12) == "|")
+        styled(screen, 0, 12, BORDER, WORKSPACE)
+        require(!S.shows(screen, "│") && !S.shows(screen, "█"))
+        require(S.shows(screen, "="))
+        declared(screen)
+        true
+    }),
+    Test("decoration failure propagates identically and remains retryable", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        failure: Marker {}
+        screen.failures["░"] = failure
+        desktop: desk(screen)
+        desktop.add(Window("Bar",
+            ScrollBar("vertical", extent: 100, page: 10)))
+        require(Assertions.signals(Marker, () =>
+            desktop.draw(0, 0, 12, 40)) === failure)
+        require(screen.contributions == 0)
+        screen.failures = Map()
+        draw(screen, desktop)
+        require(S.shows(screen, "█"))
+        declared(screen)
+        true
+    }),
+    Test("extended painting stays inside borrowed rectangle and retains custody", () => {
+        screen: S.screen(rows: 14, columns: 50)
+        desktop: desk(screen, menuBar: fileBar(), status: Label("ready"),
+            mode: "windows")
+        desktop.add(win("A")).add(Window("Doc", EditorView(Editor(lines))))
+        require(desktop.draw(2, 5, 10, 30))
+        row: 0
+        while(row < 14) {
+            column: 0
+            while(column < 50) {
+                inside: (row >= 2) && (row < 12) &&
+                    (column >= 5) && (column < 35)
+                if(!inside) {
+                    require(S.cell(screen, row, column) == " ")
+                    styled(screen, row, column, "default", "default")
+                }
+                column = column + 1
+            }
+            row = row + 1
+        }
+        styled(screen, 2, 5, TEXT, RAISED)
+        styled(screen, 11, 34, TEXT, RAISED)
+        for(put in screen.puts) {
+            require((put.row >= 2) && (put.row < 12))
+            require((put.column >= 5) && (put.column < 35))
+        }
+        declared(screen)
+        true
+    })
+]
+tests.freeze()

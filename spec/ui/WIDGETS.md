@@ -6,11 +6,11 @@ Last updated: 2026-12-14
 
 This document is the single normative owner of the ordinary Standard Library
 MODULEs `std:ui`, `std:ui/editor` and `std:ui/terminal` (D290-C1-R1, D293-C1-R1, D295-C1-R1). `std:ui` defines nine
-minimal semantic widget prototypes. `std:ui/terminal` presents a widget
+minimal legacy widgets and the additive desktop widgets of D300-C1-R2. `std:ui/terminal` presents a widget
 composition as a keyboard-only modal dialog or a borrowed non-modal region on a terminal Screen
 (`../io/TERMINAL.md`).
 
-Neither MODULE adds a Core type, a Prelude binding, a terminal control
+None of these MODULEs adds a Core type, a Prelude binding, a terminal control
 protocol, a Screen operation or native authority. Existing contracts are not
 redefined here: object construction and invocation (`../semantics/CALLABLES.md`),
 the object model and reflection (`../semantics/OBJECT_MODEL.md`), Strings,
@@ -37,6 +37,7 @@ Terminal: import("std:ui/terminal")
 
 ```text
 Label  Button  TextBox  CheckBox  Row  Column  Dialog  Panel  ProgressBar
+MenuBar  Menu  MenuItem  Window  ScrollBar
 ```
 
 `std:ui/terminal` exports exactly:
@@ -48,6 +49,8 @@ showModal(dialog, appearance: "modern", extendedColors: false)                ->
 showOn(screen, dialog, appearance: "modern", extendedColors: false)           -> Boolean
 presentationOn(screen, content, appearance: "modern", extendedColors: false)  -> ordinary presentation object
 editorOn(screen, editor, extendedColors: false)                               -> ordinary editor presentation object
+desktopOn(screen, menuBar: null, status: null, appearance: "modern",
+          mode: "tabs", tabs: "horizontal", extendedColors: false)  -> ordinary desktop object
 colorPairs(appearance: "modern")                                              -> frozen Array
 ```
 
@@ -58,7 +61,7 @@ exactly the Booleans `true` and `false` (the default); it is validated with the
 other arguments inside the guard, before any construction, preflight or
 acquisition.
 
-`std:ui/editor` exports exactly `Editor`, whose contract is §11.
+`std:ui/editor` exports exactly `Editor` (§11) and `EditorView` (§13).
 
 No other public member exists. Importing any of these MODULEs is admitted in every
 Actor, is cached under the ordinary MODULE rules (`../semantics/MODULES.md`),
@@ -108,7 +111,7 @@ bodies do not implicitly invoke `init`. Reflection, overriding, delegation and
 aliasing remain ordinary.
 
 There is no common widget superclass, registry or privileged category.
-Widgets retain no Screen, presentation, focus, caret or viewport state.
+Widgets retain no Screen, presentation, focus, caret or presentation-local viewport state.
 
 ### 3.1 Label
 
@@ -241,9 +244,88 @@ Shallow freeze prevents mutation of a frozen ProgressBar's own value slot and
 does not freeze a Panel's content. Reflection and overriding remain ordinary;
 there is no separate hidden state or privilege.
 
+### 3.9 MenuBar, Menu and MenuItem (D300-C1-R2)
+
+```text
+MenuBar(menus)
+role() -> "menuBar"
+menus() -> frozen shallow Array snapshot
+
+Menu(label, items, mnemonic: null)
+role() -> "menu"
+label() -> nonempty text
+items() -> frozen shallow Array snapshot
+mnemonic() -> String or null
+
+MenuItem(label, action, mnemonic: null, key: null, enabled: true)
+role() -> "menuItem"
+label() -> nonempty text
+mnemonic() -> String or null
+key() -> String or null
+enabled() -> Boolean
+setEnabled(Boolean) -> receiver
+activate() -> exact normal callback result or null
+```
+
+MenuBar accepts only structural Menu children; Menu accepts structural Menu
+and MenuItem children. Children are fixed, shallow snapshots as in §3.5.
+Validate the entire menu graph before mutation: reject malformed queries,
+cycles, repeated semantic identities, duplicate non-null sibling mnemonics
+and duplicate non-null keys anywhere in the complete composition.
+Mnemonic is null or exactly one ASCII letter/digit; compare ASCII letters
+case-insensitively without locale folding. Key is null or exactly `f1` through
+`f12`, excluding reserved `f6` and `f10`.
+
+Store the exact non-null ordinary invokable action. Disabled activate answers
+null without invoking it. Enabled activate invokes it once locally, with no
+arguments or receiver rebinding, answering its exact normal result. No Future
+is awaited; abnormal exits propagate. There is no menu mutation, observer,
+attachment or registry protocol.
+
+### 3.10 Window (D300-C1-R2)
+
+```text
+Window(title, content, close: null)
+role() -> "window"
+title() -> nonempty text
+setTitle(text) -> receiver
+content() -> exact supplied object
+closable() -> Boolean
+requestClose() -> exact normal callback result or null
+```
+
+Title uses §2's nonempty single-line text domain. Content is retained exactly;
+desktop construction/membership admission validates its structure (§14.2).
+Close is null or an exact ordinary invokable retained without rebinding.
+Without it closable answers false and requestClose answers null. Otherwise
+requestClose invokes it once locally with no arguments, returning its exact
+normal result. It never implicitly removes, saves, discards or destroys a
+window. Content acquires no Screen, presentation or ownership relation.
+
+### 3.11 ScrollBar (D300-C1-R2)
+
+```text
+ScrollBar(orientation, extent: 0, page: 0, offset: 0)
+role() -> "scrollBar"
+orientation() -> "horizontal" or "vertical"
+extent() -> Integer
+page() -> Integer
+offset() -> Integer
+setRange(extent, page) -> receiver
+setOffset(offset) -> receiver
+```
+
+Orientation is immutable. Extent, page and offset are exact nonnegative
+Integers with `offset <= max(0, extent-page)`, without native-width coercion
+or Float conversion. One receiver-local immutable range record holds all
+three values. Constructor/setOffset reject invalid arguments before mutation.
+setRange validates both values then clamps the old offset to the new maximum
+and replaces the whole record in one ordinary assignment. No callback,
+notification, observer or Screen reference exists.
+
 ## 4. Presentation protocol
 
-A presentation accepts any ordinary object whose `role()` answers a
+The legacy modal and regional presentations accept any ordinary object whose `role()` answers a
 recognized role and which implements that role's queries; prototype identity
 is never consulted. Recognized roles are exactly `label`, `button`,
 `textBox`, `checkBox`, `row`, `column`, `panel`, `progressBar` and `dialog`.
@@ -549,9 +631,10 @@ semantics. Callback Futures are never implicitly awaited.
 
 ### 7.9 Extended colors (D301-C1-R1)
 
-`extendedColors: true` selects an extended initial style for each drawable of
-§7.1 and for the editor of §12, only under `"modern"`; `"plain"` stays neutral
-with either value. The extended styles may use any color of
+`extendedColors: true` selects extended initial styles for the drawables of
+§7.1, the editor of §12 and the desktop of §14.9. Where `appearance` is
+admitted, extended colors apply only under `"modern"`; `"plain"` stays neutral
+with either value. The editor of §12 has no `appearance` argument. The extended styles may use any color of
 `../io/TERMINAL.md` §6.1, may distinguish a Panel's border from its title, and
 may style the modal status message. Every extended style keeps the textual
 and structural indications of focus, checked, disabled, error and caret
@@ -563,7 +646,10 @@ colors are private and not normative.
 `colorPairs(appearance: "modern")` validates `appearance` inside the guard and
 answers a fresh frozen Array of frozen two-element Arrays: the complete set of
 `(foreground, background)` declarations used by the extended initial styles of
-that appearance, deduplicated, within the `colorPairs` limit of
+that appearance, including desktop surfaces and automatic widget styles
+composed on them (§14.9). Existing extended declarations retain their order;
+additional desktop declarations follow, deduplicated by first occurrence,
+within the `colorPairs` limit of
 `../io/TERMINAL.md` §2.2, and empty for `"plain"`. It calls no Screen
 operation, acquires nothing and requires no native authority. Applications
 compose it with their own declarations by ordinary Array construction and
@@ -587,7 +673,7 @@ replace the initial style whole.
 ### 8.1 Presentation guard
 
 One Actor-local guard is shared by all public functions and every regional
-presentation operation (§§10, 12). A call while another
+presentation operation (§§10, 12, 14). A call while another
 presentation of the same Actor is active, including during explicit callback
 suspension, signals an ordinary `Error` before any acquisition or input. The
 guard covers backend-independent preflight, acquisition, backend-dependent
@@ -652,9 +738,9 @@ objects: Actor and isolated-parallel transfer rules apply to widget graphs and
 callback captures unchanged (`../concurrency/ACTORS.md`,
 `../concurrency/PARALLEL_EXECUTION.md`).
 
-The common widget contract does not anticipate other backends; browser or GUI
-presentation, mouse input, scrolling, multiline editing and full grapheme
-editing are outside this version.
+The common widget contract does not anticipate browser or GUI backends.
+Mouse input and independent scrolling belong to §14; multiline grapheme
+editing belongs to §§11–14. Legacy modal and regional role sets are unchanged.
 
 ## 10. Borrowed regional presentation (D293-C1-R1)
 
@@ -787,7 +873,7 @@ restoration operation. Callback failures are never captured or replaced.
 
 ## 11. Ordinary editing model (D294-C1-R3)
 
-`std:ui/editor` exports only `Editor`. `Editor(text: "")` uses ordinary inherited
+`Editor(text: "")` uses ordinary inherited
 call/construct/init, with the receiver-local initialization, reflection,
 delegation and freezing rules of §3. It is not a registered widget or Core
 family. An uninitialized descendant must not read or modify an ancestor's
@@ -904,3 +990,487 @@ boundary no-op is consumed. Enter inserts the first existing logical terminator,
 or LF if absent. Tab inserts literal HT. Text inserts its exact scalar through
 replaceSelection; recompute boundaries after content changes. Presentation keeps
 no independent document/history state and no history of viewport state.
+
+## 13. EditorView (D300-C1-R2)
+
+```text
+EditorView(editor, admitInsertion: null)
+role() -> "editorView"
+editor() -> exact supplied Editor identity
+admitInsertion(text) -> Boolean
+```
+
+This ordinary directly Object-delegating semantic prototype uses §3's local
+initialization and freezing rules. Validate the structural Editor contract
+(§11), admitted text, nonnegative revision and grapheme selection endpoints
+without Screen access. It retains the exact model and optional ordinary
+invokable; it duplicates no document, selection, revision or history and holds
+no viewport or Screen. admitInsertion admits a genuine String. Without a
+callback it answers true; otherwise invoke the exact callback once with that
+String locally without receiver rebinding. Require a canonical Boolean normal
+result; a Future is not awaited. Error, non-local return and cancellation
+propagate normally. Desktop insertion adds §14.7's pre/post checks.
+
+## 14. Borrowed terminal desktop (D300-C1-R2)
+
+### 14.1 Surface, guard and custody
+
+`desktopOn(screen, menuBar:null, status:null, appearance:"modern",
+mode:"tabs", tabs:"horizontal", extendedColors:false)` validates every
+argument and fixed structure with zero Screen calls and returns a fresh
+ordinary object exposing exactly:
+
+```text
+draw(row,column,height,width) -> Boolean
+handle(event) -> Boolean
+windows() -> fresh frozen Array in membership order
+active() -> exact Window or null
+add(window) -> receiver
+remove(window) -> receiver
+activate(window) -> receiver
+setMode(mode) -> receiver
+setTabs(orientation) -> receiver
+setExtend(view, Boolean) -> receiver
+reveal(view) -> receiver
+maximize() -> receiver
+restore() -> receiver
+setOverlay(content, accept:null, cancel:null) -> receiver
+clearOverlay() -> receiver
+arrange(kind) -> Boolean
+beginMove() -> Boolean
+beginResize() -> Boolean
+focus(view, part:"content") -> Boolean
+```
+
+Mode is exactly `"tabs"` or `"windows"`; orientation exactly `"horizontal"`
+or `"vertical"`; arrangement exactly `"tileHorizontal"`, `"tileVertical"`,
+`"tileGrid"` or `"cascade"`. Initial arrangement is cascade. Appearance uses
+§6.4. After the other presentation options, `extendedColors` is validated as
+an exact Boolean (§7.9), before structural observation. No registry, universal
+Widget base, Application, dynamic layout tree,
+event pump, Task, Actor, implicit capability or theme framework is added.
+
+Construction and every operation, including queries, share §8.1's Actor-local
+guard. Private widget/layout/editor kernels are reused directly within that
+guard; no nested public presenter calls occur. Callbacks may record application
+requests for processing outside handle; reentrant public calls fail. Abnormal
+outcomes propagate unchanged and release the guard through ordinary ensure.
+No implicit callback await, retry or rollback of application effects occurs.
+
+The supplied Screen is borrowed. The caller acquires, clears, draws, presents,
+polls, dispatches one event and observes close explicitly. Desktop never calls
+openControlling, clear, present, nextEvent or close. Caller must publish the
+frame before dispatch and must not overwrite its geometry before handle.
+Existing authority, transfer and Screen overwrite contracts remain unchanged.
+
+### 14.2 Identity, membership and structure
+
+There is one membership collection, one active identity and one stacking order
+of those same windows. Activation raises without changing membership order;
+tabs/windows are projections of this collection, never separate managers.
+Add validates the candidate *entire* desktop before mutation, appends and
+activates. Unknown remove/activate signals ordinary Error. Removing active
+selects next membership item, otherwise previous, otherwise null. Removing
+inactive preserves active. Removal drops only that member's local state;
+re-add has a fresh viewport and no retained preferred rectangle.
+
+Validate structural protocols, never prototype identity. Share one IdentityMap
+across permanent MenuBar, every menu/item, passive status, all windows and
+contents, and overlay; reject cycles and every repeated widget identity. Reject
+duplicate Editor model identities even in distinct EditorViews or hidden windows.
+Fixed identities, roles, child order, container spacing/weights, Editor model
+identity and scrollbar orientation remain stable. Invalid structural queries
+signal ordinary Error with existing structural failure semantics. Candidate
+membership and overlay replacement are validated before commit.
+
+Content admits exactly the legacy regional roles plus desktop-only ScrollBar
+and EditorView leaves. No nested Window, Desktop, MenuBar or Dialog. Status is
+null or passive Label/Row/Column composition only. Legacy modal/regional readers
+continue rejecting the new roles. Structure is checked without Screen access.
+setExtend/reveal require exact registered EditorView identity; setExtend admits
+only canonical Boolean. Reveal requests caret visibility on the next draw.
+
+### 14.3 Workspace, tabs and captions
+
+Geometry is exact Integer Screen cells within §10's borrowed rectangle.
+Reserve a permanent menu row when a menu exists and a passive status row when
+it fits while leaving workspace. Tab mode shows only active content. Horizontal
+strip is above content; vertical strip is left with horizontal captions.
+Requested orientation is remembered independently of mode/arrangement.
+
+Horizontal natural item width is `min(24,max(6,fullCaptionWidth+4))`, reserving
+four cells for active indication, spacing and potential close control even
+when non-closable. If all items fit show membership order with no overflow
+controls. Otherwise reserve first/last cells for previous/next, cap each item's
+width to the remaining area and pack a contiguous interval of whole items,
+none below six cells. Below six available item cells use compact projection.
+Vertical lists are admitted only when `floor(availableWidth/3)>=10`. Until the
+first confirmed manual adjustment the list width is
+`min(30,floor(availableWidth/3))`. The desktop retains at most one confirmed
+manual list width, shared by every member and kept across activation,
+orientation and mode changes, overlays, resize, removal and addition; it is
+not persisted across desktops. With a manual width the admissible interval is
+from ten cells, separator included, to the available width minus the measured
+minimum width of the active content, with no further maximum; the effective
+width is the manual width clamped to that interval, recomputed from the current
+geometry and measurement at every draw, and never replaces the retained
+manual width. An empty interval uses the adaptive horizontal and compact
+projections of §14.4. The last column of the list is its separator: it spans
+every workspace row, including rows without items, belongs to no tab, close or
+overflow target, and leaves each item's title, active marker and close
+positions unchanged. One row per item. Reserve first/last rows only on overflow, retaining at least
+one item row. Overflow controls change the leading index by one, clamped to
+valid nonempty intervals; explicit strip scrolling may hide active without
+activating another window. On activation, orientation switch or resize retain
+leading when active is visible; otherwise move just enough: moving backward
+makes active leading, moving forward selects the greatest fitting interval
+ending at active. Membership keyboard cycling wraps independently of strip.
+
+Admit and measure each complete new menu/tab/window caption strictly through
+Screen.textWidth first. If it fits retain the original String. Otherwise use
+the longest complete grapheme prefix plus ASCII `~` that fits, measuring each
+candidate as a whole drawable String. Reserve markers, spacing and controls
+first; never infer width from scalar count or the sum of separate widths.
+Use public std:text/graphemes boundaries. Unsupported captions are not silently
+substituted; operational measurement Errors propagate. Model/name identity is
+unchanged. Legacy fixed widget text policy remains intact.
+
+### 14.4 Windows, arrangements and adaptive projection
+
+Window frames are opaque, with one-cell borders/title row, active marker,
+close control only when closable, and maximize/restore control where it fits.
+Body minimum derives from actual content. Membership order determines layout;
+stacking determines back-to-front drawing and active is raised.
+
+For `n>0`, tileHorizontal partitions workspace height H using boundaries
+`floor(k*H/n)` with full width; tileVertical partitions width analogously.
+TileGrid selects smallest positive c with `c*c>=n`, rows `ceil(n/c)`,
+partitions row heights by cumulative quotient, and partitions each row's
+full width by its actual `min(c,remaining)` count. Cascade offsets membership
+index k by k rows and columns, using common height `H-(n-1)` and width
+`W-(n-1)`. Preflight every rectangle against its true minimum.
+
+arrange requires membership and a compatible last successful outer rectangle
+under unchanged Screen geometry. Recompute current workspace/minima, even
+after a consumed menu event invalidated event eligibility. If any candidate
+fails answer false without changing requested mode/arrangement. Success enters
+windows mode, clears maximization and commits kind. Maximization shows active
+alone, follows new activation and remembers underlying arrangement; restore
+clears it. Tab mode remains tab mode.
+In requested tabs mode both maximize and restore return the receiver without
+changing retained maximization, including any preference for later windows mode.
+
+Manual move/resize uses preferred workspace-relative free rectangles. Clamp
+effective geometry to workspace and actual minima on resize while retaining
+preferred geometry for recovery. Add leaves surviving preferences unchanged;
+a new free member initializes only on its next fitting window-mode draw:
+`row=min(n-1,max(0,H-minHeight))`, `column=min(n-1,max(0,W-minWidth))`,
+height `H-row`, width `W-column`. Commit only after successful drawing.
+Removal drops only that member's state. No recascade or geometry persistence.
+Candidate free initializations remain local until all required windows fit;
+tabs, maximized, compact and warning projections never initialize a missing
+free rectangle.
+
+If vertical tabs fail, try horizontal, then active-only compact content. If
+requested window arrangement fails, try active-only tabs. Preserve requested
+preferences and membership. If active content cannot fit, draw only permitted
+menu chrome and bounded ASCII warning when possible; otherwise false without
+writes. No hidden content targets remain. Empty desktop draws neutral workspace
+and fitting permanent chrome, with no tab strip, division or window targets.
+arrange/beginMove/beginResize answer false; maximize/restore return receiver.
+
+### 14.5 Draw transaction and event ownership
+
+At draw entry invalidate event eligibility, validate the rectangle, revalidate
+the whole graph, choose effective layout, preflight all visible measurements
+and prepare hit targets before any put. Do not project hidden documents.
+Draw opaque bodies back-to-front, then permanent chrome, menu and modal overlay
+in stacking order, clipping complete grapheme footprints. No full-screen buffer
+per document or new Screen clipping operation. Commit visible geometry only on
+normal success. Failure/no-fit invalidates appropriate geometry and capture;
+abnormal exit rolls back provisional move/resize and propagates exact outcome.
+A compatible successful redraw preserves capture.
+Compare the Screen rows/columns returned by regional validation with the prior
+successful frame even when the borrowed rectangle is unchanged. A change
+cancels capture, rolls back provisional geometry and requests strip following
+before preparing the new arrangement. Explicit incompatible layout/activation
+changes likewise cancel and roll back before applying the new request; compatible
+capture survives. Changing extend policy cancels an incompatible selection
+gesture without cancelling unrelated captures.
+
+Handle uses existing common event validation and strict desktop mouse records
+of TERMINAL §7.5: exactly kind/action/button/row/column/shift/alt/ctrl,
+recognized action/button combinations, nonnegative exact coordinates and
+canonical modifiers. No inferred modifiers, synthetic hover/click or timer.
+Native f1..f12/backTab are conveniences, not essential keyboard prerequisites.
+Valid resize always cancels capture/provisional geometry and invalidates old
+event geometry, including before first draw; preferences/membership persist.
+Other valid events require compatible successful published geometry. Refresh
+structure and visible values; reject stale geometry, never calculate new
+invisible targets for the current input. Consumed input invalidates eligibility
+until a new draw without automatically cancelling compatible capture. Retain
+compatible successful layout separately for arrange/beginMove/beginResize/focus.
+
+Mouse order is overlay, open menu, capture/chrome, topmost opaque window,
+eligible contained target. Keyboard order is overlay, menu, active gesture,
+reserved shortcuts, focused target. One consumer and at most one callback per
+event. Only left press activates/raises a window or positions an editor caret;
+other control activations require matching identified left press/release on
+the same armed visible target. A newly raised window may position a caret only
+at the exact old visible target, never a newly exposed different target.
+
+One local capture retains exact target, kind, button, original pointer and
+geometry/range, thumb grab offset or selection anchor. Only matching reported
+drag changes a gesture. New press, unknown release, Escape, resize, removal,
+hidden target, incompatible geometry/range, failed draw or abnormal exit
+cancels. Late release cannot arm anything. Selection/scroll effects already
+applied remain committed. Move/resize snapshots requested arrangement and
+effective rectangles, provisionally enters free on first change, keeps other
+rectangles and uses original pointer deltas; keyboard arrows change one cell.
+Matching release/Enter commits; cancellation restores pre-gesture requested
+layout/preferences for surviving windows. beginMove/beginResize require visible
+active non-maximized window and compatible geometry, otherwise false.
+
+The vertical list separator has its own capture of the same mechanism. A left
+press on it captures the button, the press column, the workspace, the holder
+of the visible active content and the original effective width as the
+candidate; it activates, closes, focuses and changes nothing else. Each
+matching drag sets the candidate to the original width plus the column delta
+from the press, clamped to the admissible interval of §14.3, ignoring rows.
+Redraws during the capture use the candidate; the capture stays compatible
+while a vertical list with an interactive separator, the same workspace
+rectangle and the same visible active holder are drawn, and no menu, overlay
+or warning is shown, and the candidate remains admissible under the current
+measured content minimum. If the candidate would be clamped by changed bounds,
+cancel the adjustment and restore the confirmed preference before drawing.
+The separator column itself may move. A matching release
+confirms; Escape, an unknown or different release, a new press (consumed
+without reaching any target), resize, a silent Screen size change and every
+incompatibility of §14.5 cancel without changing the retained width. Wheel
+input during the capture reaches no content. Confirmation stores the candidate
+only when it differs from the original effective width; otherwise the previous
+retained width, including none, is kept. beginResize first starts a keyboard
+adjustment of a compatible drawn separator without overlay or open menu: Left
+and Right change the candidate by one cell, Home and End reach the limits, a
+step at a limit is a consumed no-op, Enter confirms and Escape cancels; every
+other key and all text is consumed without effect. Otherwise beginResize keeps
+the window contract above. Adjustments never change documents, selections,
+revisions, history, membership, stacking or window preferences.
+Visible command targets must belong to the exact currently registered holder
+that owned the successful plan. Removal/re-add and overlay replacement cannot
+reuse the old holder's target geometry, even for the same Window or EditorView.
+This requirement is separate from event eligibility and the retained outer
+rectangle used by arrange.
+
+### 14.6 Menus and generic scrollbars
+
+Permanent bar and bounded nested lists use fixed ordinary menus; no poll loop
+or Screen ownership. If the bar cannot fit, a single `Menu` entry opens the
+top-level list. Show disabled indication without relying on color. Arrows,
+Enter, Left-to-parent, Right/submenu, Escape-to-parent/close and ASCII sibling
+mnemonics reach all commands, including bounded overflow scrolling. Escape/F10
+opens the menu when no transient owns input. F6 cycles membership; other
+recognized f-keys invoke at most one matching enabled MenuItem. Outside click
+dismisses and consumes without click-through. Command activation invokes exact
+MenuItem once and ignores its normal result; abnormal exits propagate.
+Dismissal restores still-eligible prior focus.
+Pointer regions retain exact Menu/MenuItem identity; path/index are navigation
+data. Release requires the same semantic target, enabled where applicable, and
+compatible geometry;
+keyboard path transitions cannot retarget an armed click. Submenus prefer the
+selected parent row but shift upward within the outer list area when necessary.
+Keep at least one usable item row when it fits without both optional scroll
+controls; never activate an undrawable level. Open menus consume unmatched
+release/drag reports without exposing background targets.
+
+A tab close press arms the exact Window without activating or raising it.
+Matching identified left release on that visible close target invokes
+Window.requestClose once without implicit removal. Window-frame close presses
+retain window-mode raising behavior.
+
+Scrollbar maximum is `max(0,extent-page)`. Reserve arrow cells only for axis
+length >=3. For remaining track L>=1: with maximum zero thumb length L and
+start zero; otherwise `t=max(1,min(L,floor(L*page/extent)))`, travel `d=L-t`,
+start `floor(offset*d/maximum)`. For d>0 drag maps clamped thumb start s to
+`floor((s*maximum+floor(d/2))/d)`, retaining grab offset. Same exact Integer
+geometry serves drawing/hits; no division by zero or Float. Arrows step one,
+track before/after moves max(1,page), wheel three, Home/End reach endpoints,
+axis arrows/PageUp/PageDown navigate. Clamp prospective interaction offsets
+before setOffset. Full-fit, zero extent or no travel has explicit inactive
+indication and no fabricated drag; keyboard endpoints remain reachable when
+movement exists. Generic ScrollBar changes only its semantic range; applications
+inspect offset and render ordinary bounded data. No ScrollView is added.
+
+### 14.7 Editor viewport, pointer and admission
+
+Each desktop membership retains EditorView/model identities, top/left,
+desired column, last text/revision/selection, reveal request, explicit extend,
+focus part, successful projection and two ranges. Semantic EditorView holds
+none of this. Reuse §12's observation, boundary checks, navigation, deletion,
+exact newline/HT insertion, highlighting, EOF and status kernels; editorOn
+keeps its existing unconditional draw reveal and incremental projection.
+
+Normal EditorView minimum is three rows/five columns, reserving vertical right
+track, horizontal bottom track, corner, existing status and optional gutter.
+Below normal but at least two rows/four columns, hide bars while retaining
+keyboard/wheel scrolling. Below compact minimum no fit. Vertical range is
+logical line count including final empty line, page visible text rows, offset
+first visible line. Horizontal extent is maximum exact projected width plus
+one editable end cell across *currently visible* logical lines; page excludes
+gutter, offset first visible visual column. Complete widths share §12's
+grapheme measurement, four-column HT, null-only `?`, canonical highlighting
+and binary visual-column searches. No full-document horizontal maximum or
+second full line representation. Width caches require exact text/model/revision
+and Screen compatibility. Changing vertical page/offset recomputes horizontal
+range and clamps left. Hidden views keep state without projection.
+
+Initial view reveals caret. Ordinary later draw does not reveal automatically;
+only actual caret-affecting input, observed external selection/revision change
+or reveal(view) requests it. Independent scroll changes no model selection,
+text, revision or history and suppresses following until then. Resize retains
+offsets subject to clamps. Never display a false caret outside the viewport.
+Draw-derived clamps/reveal offsets are prospective until successful painting;
+failed preflight or painting does not commit them or undo explicit scrolling.
+
+Pointer uses last successful visible text geometry, excluding status/tracks/
+corner. Gutter selects logical line start; inside HT/wide grapheme select
+greatest boundary with visual start <= pointer column; beyond end select actual
+line end. CRLF remains indivisible. Left press positions or extends using
+actual event.shift or explicit extend, captures anchor; matching drag extends
+from it clamped to visible edges, with no offscreen/timer scrolling. Wheel
+moves three logical lines without model edits.
+
+Text/Tab/Enter supply exact event.text/HT/§12 newline to admitInsertion once.
+Before callback snapshot validated exact model text/revision/anchor/caret and
+eligible target identity. False consumes without insertion. After true re-read
+and validate those values and target eligibility; any change signals ordinary
+Error before replaceSelection. Callback effects are not rolled back. No
+obsolete holder or changed Screen geometry remains insertion-eligible after
+the callback. No replacement rendering occurs inside admission. No
+admission on drawing, deletion, movement or wheel; no implicit Future await.
+
+focus validates exact registered view and part `"content"`, `"vertical"` or
+`"horizontal"` before mutation. Hidden, inactive, overlay-excluded or incompatible
+geometry answers false. Success changes only local focus, invalidates event
+eligibility and cancels incompatible capture. Vertical focus arrows move a
+line, horizontal arrows a column; page keys move a page, Home/End endpoints,
+including consumed clamped no-ops. Escape or Tab returns to content without
+insertion; subsequent content Tab inserts HT. Compact status reserves visible
+ASCII V/H marker, including monochrome/minimum width. BackTab, when recognized,
+traverses visible eligible generic targets and viewport parts depth-first with
+wrap; generic non-editing controls also traverse with Tab. Applications offer
+ordinary Escape/menu requests for viewport focus and next/previous membership;
+neither mouse nor native F-keys/BackTab is required.
+
+### 14.8 Modal overlay and no-fit exclusivity
+
+setOverlay validates the entire candidate composition and optional exact
+ordinary callbacks before replacement, cancels capture/menu and focuses overlay
+content. Center it within workspace, opaque above desktop. It owns every input;
+outside mouse events, unmatched releases and uncaptured drags are consumed.
+Enter in content focus of a fitting EditorView prompt invokes accept
+once when provided. Escape from viewport focus first returns to content (§14.7);
+otherwise Escape invokes cancel once when provided, and is consumed without
+a callback when absent. Ordinary buttons keep activation semantics. Never implicitly clear
+overlay. clearOverlay cancels stale acceptance/capture and restores only
+still-eligible prior focus.
+Restore only the exact surviving prior membership, raising it through the same
+activation rule if active identity changes; removal/re-add is a fresh holder.
+
+An installed overlay remains exclusive when resized below its minimum. Preserve
+exact content and callback identities, disable every background menu/window/tab/
+editor target and draw an opaque bounded ASCII warning when possible. Hidden
+Enter never accepts, F2 never saves background, F6 never switches membership
+and mouse never activates behind it. Escape may invoke cancel only when the
+exact ASCII affordance `Esc Cancel`, measured whole, fits and was actually
+drawn. Otherwise no callback. If even warning cannot fit, false with no writes
+or interactive eligibility; overlay persists. Recovery restores the same
+overlay. Application requests bind their own exact document identity and run
+outside the guard; no rollback of application callback effects is promised.
+
+### 14.9 Desktop surfaces and color independence
+
+The desktop appearance (§6.4) also selects its surface presentation. `"plain"`
+keeps the neutral ASCII presentation of §§14.3–14.8 unchanged for either
+Boolean value. `"modern"`, the default, applies one fixed private surface
+policy selected by `extendedColors`. It is not a public style registry, theme,
+inheritance mechanism or configurable palette. The default `false` preserves
+the following basic-color styles exactly; the terminal chooses their shades.
+
+| Surface | Foreground | Background |
+|---|---|---|
+| workspace | white | black |
+| window and overlay content | default | default |
+| menu bar | white | blue |
+| menu body | white | black |
+| selected menu heading or entry | black | cyan |
+| tab strip and inactive tab | white | black |
+| active tab | white | blue |
+| inactive window frame and title band | white | black |
+| active window frame | cyan | black |
+| active window title band | white | blue |
+| editor gutter | cyan | black |
+| editor status and desktop status | white | blue |
+| scrollbar track | blue | black |
+| scrollbar thumb | white | black |
+| overlay border | cyan | black |
+| vertical tab separator | white | black |
+
+With `extendedColors: true`, the same modern desktop selects extended
+foreground/background pairs for the workspace, opaque content, raised menu
+bodies and bars, selected headings and entries, tab strip and tabs, continuous
+separator, active and inactive frames and title bands, editor gutters and
+status, desktop status, scrollbar tracks and thumbs, and overlay borders and
+content. The active logical editor line has a distinct gutter label style.
+These are fixed private presentation choices using the color domain of
+`../io/TERMINAL.md` §6.1; their concrete RGB values are not normative.
+`colorPairs()` includes all their pairs and the automatic composed widget
+pairs. No color capability is probed, no pair is allocated during drawing,
+and neither a Screen acquisition nor renegotiation is implied. The Screen's
+bounded rendition degradation (§7.9) applies without changing logical styles.
+
+Every style is complete (foreground, background and reverse `false`). A
+surface covers its whole region: the workspace, the menu bar row, the tab
+band (every row of a vertical list), every opaque window and overlay body, the
+whole title band between the frame corners (no horizontal line crosses the
+title), every menu box and the whole width of its selected entry, the desktop
+status row, the editor gutter on every text row and the editor status width.
+The vertical list separator is drawn after the items on every workspace row
+with the vertical glyph of the admitted box decoration family (§6.4), in its
+own complete style that no active tab interrupts; under `"plain"`, or when the
+modern family is refused, it is the ASCII `|` (neutral under `"plain"`). While
+the separator is being adjusted its middle row shows an ASCII `+` and, under
+`"modern"`, the separator uses reverse video; the continuous line returns when
+the adjustment ends.
+Ordinary widgets use the shared renderer. A neutral implicit style uses the
+complete enclosing surface; an implicit style with `"default"` background
+uses the surface background, while a non-default background is preserved.
+Focus precedes checked styling; disabled styling takes precedence over both.
+An extended desktop distinguishes muted disabled text and Panel border/title
+styles. An explicitly stored regional style still replaces the initial style
+whole; no style is inherited by a child. Passive status uses the complete
+status surface. No new desktop style or enablement operation is added.
+Composition order, geometry, hit regions, focus, glyph admission and event
+semantics are those of §§14.3–14.8 in both appearances and both color modes;
+no write leaves the borrowed rectangle. EditorView shares §12's canonical
+semantic roles and projection: basic foregrounds are unchanged, extended
+styles include text, blanks, tabs, active/inactive gutter labels and status.
+Selection, caret and EOF reverse decoration remain independent of color;
+wide graphemes are never split. Scrollbar track, thumb, focus and corner
+presentation use the selected complete styles.
+
+Generic ScrollBars and EditorView tracks share one presentation. Under
+`"modern"` the track uses the empty glyph and the thumb the filled glyph of the
+ProgressBar decoration family, selected with the same admission rule as §6.4
+before any write (the ASCII family when refused; an admission Error propagates
+before any put). Arrows keep their ASCII glyphs and positions; a range that
+cannot move shows no thumb; a focused axis reverses its track and arrows and
+shows its track as `:`. Thumb length and position come only from the exact
+scrollbar geometry of §14.6.
+
+No state depends on color alone. The active window and tab keep `*`, selected
+menu entries keep `>` and headings `[...]`, disabled entries `!`, window
+controls and `x` close markers stay textual, and the no-fit warning and
+`Esc Cancel` affordance remain exact ASCII. The desktop's surface composition
+does not change the independent `editorOn`, `presentationOn` or modal
+contracts of §§7–12, including their previously selected extended styles.

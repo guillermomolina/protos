@@ -1,0 +1,561 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private menu interaction and layout kernel of the desktop. It keeps a
+//! bounded local path through the open menu and submenus, owns no Screen,
+//! runs no loop and invokes no callback: activation is answered to the
+//! desktop, which invokes the exact MenuItem once. Captions are fitted by the
+//! shared Caption module; markers are ASCII, so selection and disablement are
+//! visible without color. When the whole bar cannot fit, a single "Menu"
+//! heading opens the top-level list.
+
+Arrays: import("std:collections/array")
+Domains: import("../../internal/Domains.protos")
+Caption: import("./Caption.protos")
+Rendering: import("./Rendering.protos")
+Geometry: import("./DesktopLayout.protos")
+
+COLLAPSED: "Menu"
+
+larger: (left, right) => {
+    result: left
+    if(right > left) { result = right }
+    result
+}
+
+smaller: (left, right) => {
+    result: left
+    if(right < left) { result = right }
+    result
+}
+
+/// Fresh closed menu state; `collapsed` is the last drawn bar form.
+create: () => {
+    state: { open: false; path: Array(); scrolls: Array(); collapsed: false }
+    state
+}
+
+/// Closes every level.
+close: (menu) => {
+    menu.open = false
+    menu.path = Array()
+    menu.scrolls = Array()
+    null
+}
+
+/// Opens the first menu: its list in the expanded form, the top-level list
+/// in the collapsed form. Answers whether a menu exists.
+open: (menu, bar) => {
+    opened: (bar !== null) && (bar.children.size() > 0)
+    if(opened) {
+        menu.open = true
+        menu.path = Array(0)
+        menu.scrolls = Array(0)
+        if(!menu.collapsed && (bar.children[0].children.size() > 0)) {
+            menu.path = Array(0, 0)
+            menu.scrolls = Array(0, 0)
+        }
+    }
+    opened
+}
+
+/// Opens heading `index` with its first item selected.
+openAt: (menu, bar, index) => {
+    menu.open = true
+    menu.path = Array(index)
+    menu.scrolls = Array(0)
+    if(bar.children[index].children.size() > 0) {
+        menu.path = Array(index, 0)
+        menu.scrolls = Array(0, 0)
+    }
+    null
+}
+
+/// The items of `level` along the path: level 0 is the bar's menus.
+items: (bar, path, level) => {
+    result: bar.children
+    index: 0
+    while(index < level) {
+        result = result[path[index]].children
+        index = index + 1
+    }
+    result
+}
+
+// Whether `level` is a vertical list (every level except the expanded bar).
+listed: (menu, level) => menu.collapsed || (level > 0)
+
+push: (menu, bar) => {
+    level: menu.path.size() - 1
+    node: items(bar, menu.path, level)[menu.path[level]]
+    if(node.role == "menu") {
+        if(node.children.size() > 0) {
+            menu.path = Arrays.append(menu.path, 0)
+            menu.scrolls = Arrays.append(menu.scrolls, 0)
+        }
+    }
+    null
+}
+
+pop: (menu) => {
+    count: menu.path.size()
+    if(count <= 1) {
+        close(menu)
+    } else {
+        menu.path = Arrays.slice(menu.path, 0, count - 1)
+        menu.scrolls = Arrays.slice(menu.scrolls, 0, count - 1)
+    }
+    null
+}
+
+select: (menu, level, index) => {
+    menu.path[level] = index
+    null
+}
+
+// Moves the heading of the expanded bar, keeping a list open when one was.
+heading: (menu, bar, delta) => {
+    count: bar.children.size()
+    next: (menu.path[0] + delta + count) % count
+    wasOpen: menu.path.size() > 1
+    menu.path = Array(next)
+    menu.scrolls = Array(0)
+    if(wasOpen && (bar.children[next].children.size() > 0)) {
+        menu.path = Array(next, 0)
+        menu.scrolls = Array(0, 0)
+    }
+    null
+}
+
+// The answer of an item selection: a submenu opens; an enabled item is
+// answered for activation after the menu closes; a disabled one does nothing.
+choose: (menu, bar) => {
+    level: menu.path.size() - 1
+    node: items(bar, menu.path, level)[menu.path[level]]
+    result: null
+    if(node.role == "menu") {
+        push(menu, bar)
+    } else {
+        if(Domains.boolean(node.widget.enabled())) {
+            close(menu)
+            result = node.widget
+        }
+    }
+    result
+}
+
+/// Applies a key to the open menu. Answers { consumed, item } where item is
+/// the exact MenuItem to activate, or null. Every key is consumed while the
+/// menu is open.
+key: (menu, bar, name) => {
+    item: null
+    level: menu.path.size() - 1
+    list: items(bar, menu.path, level)
+    count: list.size()
+    current: menu.path[level]
+    if(name == "escape") {
+        pop(menu)
+    }
+    if(name == "f10") { close(menu) }
+    if(!listed(menu, level)) {
+        if(name == "left") { heading(menu, bar, 0 - 1) }
+        if(name == "right") { heading(menu, bar, 1) }
+        if((name == "down") || (name == "enter")) { push(menu, bar) }
+    } else {
+        if(name == "down") { select(menu, level, (current + 1) % count) }
+        if(name == "up") { select(menu, level, (current + count - 1) % count) }
+        if(name == "home") { select(menu, level, 0) }
+        if(name == "end") { select(menu, level, count - 1) }
+        if(name == "pageUp") { select(menu, level, 0) }
+        if(name == "pageDown") { select(menu, level, count - 1) }
+        if(name == "enter") { item = choose(menu, bar) }
+        if(name == "right") {
+            if(list[current].role == "menu") {
+                push(menu, bar)
+            }
+        }
+        if(name == "left") { pop(menu) }
+    }
+    result: { consumed: true; item: item }
+    result
+}
+
+/// Applies a typed scalar: an ASCII case-insensitive sibling mnemonic
+/// selects its item, opening a submenu or answering an enabled MenuItem.
+text: (menu, bar, scalar) => {
+    item: null
+    folded: Domains.fold(scalar)
+    if(folded !== null) {
+        level: menu.path.size() - 1
+        list: items(bar, menu.path, level)
+        found: null
+        index: 0
+        while((found === null) && (index < list.size())) {
+            mnemonic: list[index].mnemonic
+            if(mnemonic !== null) {
+                if(Domains.fold(mnemonic) == folded) { found = index }
+            }
+            index = index + 1
+        }
+        if(found !== null) {
+            if(!listed(menu, level)) {
+                openAt(menu, bar, found)
+            } else {
+                select(menu, level, found)
+                item = choose(menu, bar)
+            }
+        }
+    }
+    result: { consumed: true; item: item }
+    result
+}
+
+/// The first enabled MenuItem bound to function `key`, depth-first, or null.
+shortcut: (bar, name) => {
+    found: { item: null }
+    visit: (nodes) => {
+        for(node in nodes) {
+            if(found.item === null) {
+                if(node.role == "menu") {
+                    visit(node.children)
+                } else {
+                    if((node.key !== null) && (node.key == name)) {
+                        if(Domains.boolean(node.widget.enabled())) { found.item = node.widget }
+                    }
+                }
+            }
+        }
+        null
+    }
+    if(bar !== null) { visit(bar.children) }
+    found.item
+}
+
+// The ASCII hint of a list entry: its function key and a submenu arrow.
+hint: (node) => {
+    result: ""
+    if(node.role == "menu") { result = ">" }
+    if(node.key !== null) {
+        result = "F"
+        index: 1
+        while(index < node.key.size()) {
+            result = result + node.key[index]
+            index = index + 1
+        }
+    }
+    result
+}
+
+spaces: (count) => Rendering.spaces(larger(count, 0))
+
+/// No hidden menu level may activate a command in an undersized frame.
+visible: (plan, menu) => {
+    level: menu.path.size() - 1
+    found: false
+    for(region in plan.regions) {
+        if((region.kind == "menuItem") && (region.level == level)) { found = true }
+        if((region.kind == "menuHeading") && (level == 0) && !menu.collapsed) {
+            found = true
+        }
+    }
+    found
+}
+
+// A hit region of the desktop's common region shape.
+entry: (area, kind, level, index, delta: null, ref: null) => {
+    result: {
+        area: area
+        kind: kind
+        holder: null
+        ref: ref
+        level: level
+        index: index
+        target: null
+        axis: null
+        delta: delta
+    }
+    result
+}
+
+/// Preflights the bar and every open list inside `outer` with the bar on
+/// `row`. Only Screen measurements occur. Answers { collapsed, bar, lists,
+/// regions } where bar entries are { column, text } and each list is
+/// { area, lines: [{ row, column, text, reverse }] }.
+plan: (screen, bar, menu, outer, row) => {
+    width: outer.width
+    headings: Array()
+    total: 0
+    for(node in bar.children) {
+        measured: Caption.width(screen, node.label)
+        headings = Arrays.append(headings, measured + 2)
+        total = total + measured + 2
+    }
+    collapsed: total > width
+    result: {
+        collapsed: collapsed
+        bar: Array()
+        lists: Array()
+        regions: Array()
+    }
+    if(collapsed) {
+        fitted: Caption.fit(screen, COLLAPSED, larger(width - 2, 0))
+        text: " " + fitted.text + " "
+        if(width < 2) { text = Caption.fit(screen, COLLAPSED, width).text }
+        result.bar = Arrays.append(result.bar,
+            { column: outer.column; text: text; reverse: menu.open })
+        result.regions = Arrays.append(result.regions, entry(
+            Geometry.rect(row, outer.column, 1, smaller(width, fitted.width + 2)),
+            "menuHeading", null, 0))
+    } else {
+        column: outer.column
+        index: 0
+        for(node in bar.children) {
+            selected: menu.open && (menu.path.size() > 0) && !menu.collapsed &&
+                (menu.path[0] == index)
+            text: " " + node.label + " "
+            if(selected) { text = "[" + node.label + "]" }
+            result.bar = Arrays.append(result.bar,
+                { column: column; text: text; reverse: selected })
+            result.regions = Arrays.append(result.regions, entry(
+                Geometry.rect(row, column, 1, headings[index]), "menuHeading", null, index,
+                ref: node.widget))
+            column = column + headings[index]
+            index = index + 1
+        }
+    }
+    // Open lists are planned only while the drawn form matches the path.
+    if(menu.open && (menu.collapsed == collapsed)) {
+        first: 1
+        if(collapsed) { first = 0 }
+        top: row + 1
+        left: outer.column
+        if(!collapsed) {
+            at: 0
+            while(at < menu.path[0]) {
+                left = left + headings[at]
+                at = at + 1
+            }
+        }
+        bottom: outer.row + outer.height
+        level: first
+        drawable: true
+        while(drawable && (level < menu.path.size())) {
+            previous: result.regions
+            result.regions = Array()
+            nodes: items(bar, menu.path, level)
+            hints: Arrays.map(nodes, (node) => hint(node))
+            natural: 0
+            index: 0
+            while(index < nodes.size()) {
+                natural = larger(natural, Caption.width(screen, nodes[index].label) +
+                    hints[index].size() + 3)
+                index = index + 1
+            }
+            boxWidth: smaller(width, natural + 2)
+            // The parent row is a preferred anchor, not the available height.
+            // Shift deeper lists up within the same bounded list area.
+            space: bottom - (row + 1)
+            boxHeight: smaller(space, nodes.size() + 2)
+            scrolled: (nodes.size() + 2) > space
+            rows: boxHeight - 2
+            controls: scrolled && (boxHeight >= 5)
+            if(controls) { rows = boxHeight - 4 }
+            top = smaller(larger(top, row + 1), bottom - boxHeight)
+            if((boxWidth < 6) || (rows < 1)) {
+                drawable = false
+            } else {
+                column: smaller(left, outer.column + width - boxWidth)
+                area: Geometry.rect(top, column, boxHeight, boxWidth)
+                selected: menu.path[level]
+                scroll: smaller(larger(menu.scrolls[level], selected - rows + 1), selected)
+                scroll = smaller(larger(scroll, 0), larger(0, nodes.size() - rows))
+                menu.scrolls[level] = scroll
+                inner: boxWidth - 2
+                lines: Array()
+                listRow: top + 1
+                if(controls) {
+                    up: " ^"
+                    if(scroll == 0) { up = "  " }
+                    lines = Arrays.append(lines, { row: listRow; column: column + 1
+                        text: up + spaces(inner - 2); reverse: false })
+                    result.regions = Arrays.append(result.regions, entry(
+                        Geometry.rect(listRow, column + 1, 1, inner), "menuScroll", level, 0 - 1,
+                        delta: 0 - 1))
+                    listRow = listRow + 1
+                }
+                index = scroll
+                while(index < (scroll + rows)) {
+                    node: nodes[index]
+                    enabled: true
+                    if(node.role == "menuItem") { enabled = Domains.boolean(node.widget.enabled()) }
+                    mark: " "
+                    if(index == selected) { mark = ">" }
+                    disabled: " "
+                    if(!enabled) { disabled = "!" }
+                    shownHint: hints[index]
+                    if(inner < 6) { shownHint = "" }
+                    room: inner - 2
+                    if(shownHint.size() > 0) { room = room - 1 - shownHint.size() }
+                    fitted: Caption.fit(screen, node.label, larger(room, 0))
+                    text: mark + disabled + fitted.text +
+                        spaces(inner - 2 - fitted.width - shownHint.size()) + shownHint
+                    lines = Arrays.append(lines, { row: listRow; column: column + 1
+                        text: text; reverse: index == selected })
+                    result.regions = Arrays.append(result.regions, entry(
+                        Geometry.rect(listRow, column + 1, 1, inner), "menuItem", level, index,
+                        ref: node.widget))
+                    listRow = listRow + 1
+                    index = index + 1
+                }
+                if(controls) {
+                    down: " v"
+                    if((scroll + rows) >= nodes.size()) { down = "  " }
+                    lines = Arrays.append(lines, { row: listRow; column: column + 1
+                        text: down + spaces(inner - 2); reverse: false })
+                    result.regions = Arrays.append(result.regions, entry(
+                        Geometry.rect(listRow, column + 1, 1, inner), "menuScroll", level, 1,
+                        delta: 1))
+                }
+                result.lists = Arrays.append(result.lists, { area: area; lines: lines })
+                result.regions = Arrays.append(result.regions,
+                    entry(area, "menuFrame", level, null))
+                // A submenu opens beside its selected row.
+                top = smaller(top + 1 + selected - scroll, bottom - 1)
+                if(controls) { top = top + 1 }
+                left = column + boxWidth - 1
+            }
+            // Deeper opaque lists are above their parent list and bar.
+            result.regions = Arrays.concat(result.regions, previous)
+            level = level + 1
+        }
+    }
+    result
+}
+
+/// Applies a press on a menu region: a heading opens its menu; a scroll
+/// control moves its list; an item is selected (a submenu opens). Answers
+/// whether the item should be armed for activation on release.
+press: (menu, bar, region) => {
+    arm: false
+    if(region.kind == "menuHeading") {
+        if(menu.collapsed) {
+            if(menu.open) { close(menu) } else { open(menu, bar) }
+        } else {
+            if(menu.open && (menu.path[0] == region.index)) {
+                close(menu)
+            } else {
+                openAt(menu, bar, region.index)
+            }
+        }
+    }
+    if(region.kind == "menuScroll") {
+        level: region.level
+        count: items(bar, menu.path, level).size()
+        menu.path[level] = smaller(larger(menu.path[level] + region.delta, 0), count - 1)
+    }
+    if(region.kind == "menuItem") {
+        level: region.level
+        menu.path = Arrays.slice(menu.path, 0, level + 1)
+        menu.scrolls = Arrays.slice(menu.scrolls, 0, level + 1)
+        menu.path[level] = region.index
+        node: items(bar, menu.path, level)[region.index]
+        if(node.role == "menu") {
+            push(menu, bar)
+        } else {
+            arm = (node.widget === region.ref) && Domains.boolean(node.widget.enabled())
+        }
+    }
+    arm
+}
+
+/// Draws a planned menu: the bar row, then each list box over the
+/// workspace. Puts only. `surfaces` is the desktop's resolved modern surface
+/// policy, or null for the plain decoration.
+paint: (screen, plan, outer, row, box, surfaces: null) => {
+    if(surfaces === null) {
+        paintPlain(screen, plan, outer, row, box)
+    } else {
+        paintModern(screen, plan, outer, row, box, surfaces)
+    }
+    null
+}
+
+paintPlain: (screen, plan, outer, row, box) => {
+    if(row !== null) {
+        screen.put(row, outer.column, spaces(outer.width))
+        for(entry in plan.bar) {
+            if(entry.reverse) {
+                screen.put(row, entry.column, entry.text, reverse: true)
+            } else {
+                screen.put(row, entry.column, entry.text)
+            }
+        }
+    }
+    for(list in plan.lists) {
+        area: list.area
+        horizontal: Rendering.repeatMarker(box.horizontal, area.width - 2)
+        screen.put(area.row, area.column, box.topLeft + horizontal + box.topRight)
+        y: area.row + 1
+        while(y < (area.row + area.height - 1)) {
+            screen.put(y, area.column, box.vertical + spaces(area.width - 2) + box.vertical)
+            y = y + 1
+        }
+        screen.put(area.row + area.height - 1, area.column,
+            box.bottomLeft + horizontal + box.bottomRight)
+        for(line in list.lines) {
+            if(line.reverse) {
+                screen.put(line.row, line.column, line.text, reverse: true)
+            } else {
+                screen.put(line.row, line.column, line.text)
+            }
+        }
+    }
+    null
+}
+
+// The whole bar row in the menu bar style with the open heading selected;
+// each list is one opaque menu body box whose selected entry is selected
+// across its whole width. The ASCII markers stay as planned.
+paintModern: (screen, plan, outer, row, box, surfaces) => {
+    if(row !== null) {
+        Rendering.draw(screen, row, outer.column, spaces(outer.width), style: surfaces.menuBar)
+        for(entry in plan.bar) {
+            style: surfaces.menuBar
+            if(entry.reverse) { style = surfaces.menuSelected }
+            Rendering.draw(screen, row, entry.column, entry.text, style: style)
+        }
+    }
+    body: surfaces.menuBody
+    for(list in plan.lists) {
+        area: list.area
+        horizontal: Rendering.repeatMarker(box.horizontal, area.width - 2)
+        Rendering.draw(screen, area.row, area.column, box.topLeft + horizontal + box.topRight,
+            style: body)
+        y: area.row + 1
+        while(y < (area.row + area.height - 1)) {
+            Rendering.draw(screen, y, area.column,
+                box.vertical + spaces(area.width - 2) + box.vertical, style: body)
+            y = y + 1
+        }
+        Rendering.draw(screen, area.row + area.height - 1, area.column,
+            box.bottomLeft + horizontal + box.bottomRight, style: body)
+        for(line in list.lines) {
+            style: body
+            if(line.reverse) { style = surfaces.menuSelected }
+            Rendering.draw(screen, line.row, line.column, line.text, style: style)
+        }
+    }
+    null
+}

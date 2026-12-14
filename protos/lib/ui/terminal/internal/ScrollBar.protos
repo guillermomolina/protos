@@ -1,0 +1,245 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private scrollbar geometry, drawing and interaction shared by generic
+//! ScrollBar widgets and editor viewport tracks. All arithmetic is exact
+//! Integer arithmetic over the range { extent, page, offset }; one geometry
+//! serves both drawing and hit testing. Markers are ASCII and remain visible
+//! without color: arrows, "." track, "#" thumb ("@" when focused) and "-"
+//! ("=" when focused) for an inactive range that cannot move. A prepared
+//! modern presentation, selected by the desktop before drawing, keeps the
+//! same geometry and arrows and draws the track with the selected progress
+//! family's empty glyph and the thumb with its filled glyph; an inactive
+//! range shows no thumb. Focus reverses the track and arrows and replaces
+//! the track glyph with ":", so it stays visible without color.
+
+Rendering: import("./Rendering.protos")
+
+WHEEL: 3
+
+larger: (left, right) => {
+    result: left
+    if(right > left) { result = right }
+    result
+}
+
+smaller: (left, right) => {
+    result: left
+    if(right < left) { result = right }
+    result
+}
+
+/// max(0, extent - page).
+maximum: (extent, page) => larger(0, extent - page)
+
+/// Clamps `value` to [0, limit].
+clamp: (value, limit) => smaller(larger(value, 0), limit)
+
+/// The geometry of an axis of `length` >= 1 cells. Arrow cells are reserved
+/// only when length >= 3.
+geometry: (length, extent, page, offset) => {
+    arrows: length >= 3
+    first: 0
+    track: length
+    if(arrows) {
+        first = 1
+        track = length - 2
+    }
+    limit: maximum(extent, page)
+    thumbLength: track
+    thumbStart: 0
+    travel: 0
+    if(limit > 0) {
+        thumbLength = larger(1, smaller(track, (track * page).div(extent)))
+        travel = track - thumbLength
+        thumbStart = (offset * travel).div(limit)
+    }
+    result: {
+        length: length
+        arrows: arrows
+        first: first
+        track: track
+        thumbStart: thumbStart
+        thumbLength: thumbLength
+        travel: travel
+        maximum: limit
+        active: (limit > 0) && (travel > 0)
+    }
+    result.freeze()
+}
+
+/// The offset for a dragged thumb start, rounded to the nearest offset; null
+/// when the thumb cannot travel.
+dragOffset: (shape, start) => {
+    result: null
+    if(shape.travel > 0) {
+        clamped: clamp(start, shape.travel)
+        result = ((clamped * shape.maximum) + shape.travel.div(2)).div(shape.travel)
+    }
+    result
+}
+
+/// The part at axis position `position`: "back", "forward", "before",
+/// "thumb", "after" or "track" for an inactive range.
+hit: (shape, position) => {
+    part: "track"
+    if(shape.arrows && (position == 0)) {
+        part = "back"
+    } else {
+        if(shape.arrows && (position == (shape.length - 1))) {
+            part = "forward"
+        } else {
+            if(shape.active) {
+                at: position - shape.first
+                part = "after"
+                if(at < (shape.thumbStart + shape.thumbLength)) { part = "thumb" }
+                if(at < shape.thumbStart) { part = "before" }
+            }
+        }
+    }
+    part
+}
+
+/// The clamped offset after activating `part`, or null for no movement.
+partOffset: (part, extent, page, offset) => {
+    limit: maximum(extent, page)
+    delta: 0
+    if(part == "back") { delta = 0 - 1 }
+    if(part == "forward") { delta = 1 }
+    if(part == "before") { delta = 0 - larger(1, page) }
+    if(part == "after") { delta = larger(1, page) }
+    result: null
+    if(delta != 0) { result = clamp(offset + delta, limit) }
+    result
+}
+
+/// The clamped offset for a navigation key on an axis, or null when the key
+/// does not belong to that axis.
+keyOffset: (orientation, key, extent, page, offset) => {
+    limit: maximum(extent, page)
+    result: null
+    backward: "left"
+    forward: "right"
+    if(orientation == "vertical") {
+        backward = "up"
+        forward = "down"
+    }
+    if(key == backward) { result = clamp(offset - 1, limit) }
+    if(key == forward) { result = clamp(offset + 1, limit) }
+    if(key == "pageUp") { result = clamp(offset - larger(1, page), limit) }
+    if(key == "pageDown") { result = clamp(offset + larger(1, page), limit) }
+    if(key == "home") { result = 0 }
+    if(key == "end") { result = limit }
+    result
+}
+
+/// The clamped offset for one wheel action.
+wheelOffset: (action, extent, page, offset) => {
+    limit: maximum(extent, page)
+    delta: WHEEL
+    if(action == "scrollUp") { delta = 0 - WHEEL }
+    clamp(offset + delta, limit)
+}
+
+// The ASCII cell at axis position `index`.
+cell: (shape, orientation, index, focused) => {
+    glyph: "."
+    if(shape.arrows && (index == 0)) {
+        glyph = "<"
+        if(orientation == "vertical") { glyph = "^" }
+    } else {
+        if(shape.arrows && (index == (shape.length - 1))) {
+            glyph = ">"
+            if(orientation == "vertical") { glyph = "v" }
+        } else {
+            at: index - shape.first
+            if(!shape.active) {
+                glyph = "-"
+                if(focused) { glyph = "=" }
+            } else {
+                if((at >= shape.thumbStart) && (at < (shape.thumbStart + shape.thumbLength))) {
+                    glyph = "#"
+                    if(focused) { glyph = "@" }
+                }
+            }
+        }
+    }
+    glyph
+}
+
+// The modern { glyph; style } of the cell at axis position `index`.
+modernCell: (shape, orientation, index, focused, presentation) => {
+    glyph: cell(shape, orientation, index, focused)
+    style: presentation.track
+    arrow: shape.arrows && ((index == 0) || (index == (shape.length - 1)))
+    if(!arrow) {
+        at: index - shape.first
+        if(!shape.active) {
+            glyph = presentation.family.empty
+            if(focused) { glyph = ":" }
+        } else {
+            if((at >= shape.thumbStart) && (at < (shape.thumbStart + shape.thumbLength))) {
+                glyph = presentation.family.filled
+                style = presentation.thumb
+            } else {
+                glyph = presentation.family.empty
+                if(focused) { glyph = ":" }
+            }
+        }
+    }
+    if(focused && (style === presentation.track)) { style = presentation.focusedTrack }
+    result: { glyph: glyph; style: style }
+    result
+}
+
+/// Draws the axis at (row, column). Without `presentation` every cell is
+/// ASCII; with a prepared modern presentation every cell is one admitted
+/// one-cell glyph in its complete style.
+draw: (screen, row, column, orientation, shape, focused, presentation: null) => {
+    if(presentation !== null) {
+        index: 0
+        while(index < shape.length) {
+            part: modernCell(shape, orientation, index, focused, presentation)
+            if(orientation == "vertical") {
+                Rendering.draw(screen, row + index, column, part.glyph, style: part.style)
+            } else {
+                Rendering.draw(screen, row, column + index, part.glyph, style: part.style)
+            }
+            index = index + 1
+        }
+    } else {
+        drawAscii(screen, row, column, orientation, shape, focused)
+    }
+    null
+}
+
+drawAscii: (screen, row, column, orientation, shape, focused) => {
+    if(orientation == "vertical") {
+        index: 0
+        while(index < shape.length) {
+            screen.put(row + index, column, cell(shape, orientation, index, focused))
+            index = index + 1
+        }
+    } else {
+        text: ""
+        index: 0
+        while(index < shape.length) {
+            text = text + cell(shape, orientation, index, focused)
+            index = index + 1
+        }
+        screen.put(row, column, text)
+    }
+    null
+}

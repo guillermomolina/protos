@@ -23,9 +23,9 @@ Test: import("std:test/test")
 Support: import("./Support.protos")
 
 common: Array("Label", "Button", "TextBox", "CheckBox", "Row", "Column",
-    "Dialog", "Panel", "ProgressBar")
-terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn", "editorOn",
-    "colorPairs")
+    "Dialog", "Panel", "ProgressBar", "MenuBar", "Menu", "MenuItem", "Window", "ScrollBar")
+terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn",
+    "editorOn", "desktopOn", "colorPairs")
 
 exactly: (module, names) => {
     Assertions.require(module.slotNames().size() == names.size())
@@ -37,14 +37,39 @@ exactly: (module, names) => {
 errorOf: (body) => Assertions.signals(Error, body)
 
 tests: [
-    Test("common import is cached and exports exactly the nine widgets", () => {
+    Test("desktop exposes exactly its guarded operations without calling Screen", () => {
+        UI: import("std:ui")
+        Terminal: import("std:ui/terminal")
+        S: import("./DesktopScreenSupport.protos")
+        Window: UI.Window
+        Label: UI.Label
+        desktop: Terminal.desktopOn(S.forbidden())
+        exactly(desktop, Array("draw", "handle", "windows", "active", "add", "remove",
+            "activate", "setMode", "setTabs", "setExtend", "reveal", "maximize", "restore",
+            "setOverlay", "clearOverlay", "arrange", "beginMove", "beginResize", "focus"))
+        window: Window("A", Label("body"))
+        Assertions.require(desktop.add(window) === desktop)
+        Assertions.require(desktop.windows()[0] === window)
+        Assertions.require(desktop.active() === window)
+        desktop.setMode("windows").setTabs("vertical").maximize().restore()
+        desktop.setOverlay(Label("prompt")).clearOverlay()
+        desktop.remove(window)
+        Assertions.require(desktop.active() === null)
+        extended: Terminal.desktopOn(S.forbidden(), extendedColors: true)
+        exactly(extended, desktop.slotNames())
+        Assertions.require(extended.windows().size() == 0)
+        Assertions.require(extended.active() === null)
+        Assertions.signals(SlotNotFound, () => { desktopOn })
+        Assertions.signals(SlotNotFound, () => { EditorView })
+    }),
+    Test("common import is cached and exports exactly fourteen widgets", () => {
         first: import("std:ui")
         second: import("std:ui")
         Assertions.require(first === second)
         exactly(first, common)
         Assertions.require(first.Label === second.Label)
     }),
-    Test("terminal import is cached and exports exactly seven functions", () => {
+    Test("terminal import is cached and exports exactly eight functions", () => {
         first: import("std:ui/terminal")
         second: import("std:ui/terminal")
         Assertions.require(first === second)
@@ -61,8 +86,9 @@ tests: [
         }
         for(name in Array("UI", "Screen", "Structure", "Modal", "presenting", "guarded",
                 "owned", "dialogRoot", "Layout", "Rendering", "Interaction", "Presentation",
-                "Appearance", "Domains", "EditorPresentation", "pairsOf", "Colors", "PALETTE",
-                "STYLES")) {
+                "Appearance", "Domains", "EditorPresentation", "Desktop", "pairsOf",
+                "Colors", "PALETTE", "STYLES", "BASIC", "SURFACES",
+                "EXTENDED_SURFACES", "DESKTOP_INITIAL_NAMES", "DESKTOP_DISABLED")) {
             Assertions.require(Terminal.hasSlot(name) == false)
         }
         true
@@ -98,10 +124,13 @@ tests: [
         Editor: EditorModule.Editor
         model: Editor("")
         dialog: Dialog("T", Label("x"))
+        DesktopSupport: import("./DesktopScreenSupport.protos")
         for(value in Array(null, 0, 1, "true", "false", Array(), {})) {
             for(call in Array(
                     () => Terminal.presentationOn({}, Label("x"), extendedColors: value),
                     () => Terminal.editorOn({}, model, extendedColors: value),
+                    () => Terminal.desktopOn(DesktopSupport.forbidden(),
+                        extendedColors: value),
                     () => Terminal.showOn(Support.screen(10, 40, Array()), dialog,
                         extendedColors: value),
                     () => Terminal.showModal(dialog, extendedColors: value),
@@ -134,7 +163,15 @@ tests: [
             pair: first[index]
             Assertions.require(Array.recognizes(pair) && (pair.size() == 2))
             Assertions.require((pair[0] == second[index][0]) && (pair[1] == second[index][1]))
+            Assertions.require(pair !== second[index])
+            previous: 0
+            while(previous < index) {
+                other: first[previous]
+                Assertions.require((other[0] != pair[0]) || (other[1] != pair[1]))
+                previous = previous + 1
+            }
             Assertions.signals(Error, () => { pair[0] = "red" })
+            Assertions.signals(Error, () => { pair[1] = "blue" })
             index = index + 1
         }
         original: first[0]
@@ -142,6 +179,27 @@ tests: [
             first[0] = Array("red", "blue")
         })
         Assertions.require(first[0] === original)
+        // Independently expected automatic desktop pairs. Do not prescribe
+        // the total number of declarations or duplicate the complete palette.
+        for(expected in Array(
+                Array("#e2e8f0", "#111827"),
+                Array("#94a3b8", "#111827"),
+                Array("#64748b", "#111827"),
+                Array("#82b3ff", "#111827"),
+                Array("#94a3b8", "#334155"),
+                Array("#82b3ff", "#334155"),
+                Array("#64748b", "#334155"),
+                Array("#e2e8f0", "#475569"),
+                Array("#86efac", "#1e293b"),
+                Array("#94a3b8", "#1e293b"))) {
+            found: false
+            for(pair in first) {
+                if((pair[0] == expected[0]) && (pair[1] == expected[1])) {
+                    found = true
+                }
+            }
+            Assertions.require(found)
+        }
         // The plan is a valid colorPairs argument: acquisition proceeds to the
         // foreign native admission, never to an ordinary argument Error.
         error: errorOf(() => Screen.openControlling(colorPairs: first))
@@ -223,7 +281,7 @@ tests: [
         Terminal: import("std:ui/terminal")
         Screen: import("std:terminal/screen")
         exactly(Graphemes, Array("boundaries"))
-        exactly(Editor, Array("Editor"))
+        exactly(Editor, Array("Editor", "EditorView"))
         exactly(Terminal, terminal)
         exactly(Screen, Array("ScreenError", "openControlling"))
         for(name in Array("_terminalFutureFacility", "_terminalUnicodeFacility")) {

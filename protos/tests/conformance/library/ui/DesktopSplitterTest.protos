@@ -1,0 +1,616 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The vertical tab separator of the desktop through the public desktopOn
+//! API and the real draw/handle/redraw protocol: its default width, pointer
+//! press, drag and release, keyboard adjustment through beginResize, the
+//! admissible limits, cancellation and the desktop-wide confirmed preference.
+//! Widths are read from the final logical image: the separator is the last
+//! column of the vertical tab list.
+Arrays: import("std:collections/array")
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+S: import("./DesktopScreenSupport.protos")
+Window: UI.Window
+Label: UI.Label
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+Editor: Models.Editor
+EditorView: Models.EditorView
+require: (value) => Assertions.require(value)
+Marker: Error {}
+noop: () => null
+SEPARATOR: "│"
+lines: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\nr\ns\nt\nu\nv\nw\nx\ny\nz\n"
+
+// A vertical-tab desktop over a fresh double with windows "A" and "B" whose
+// contents are Labels of `text` (B is active), unless `windows` is given.
+setup: (rows: 24, columns: 80, text: "body", windows: null, appearance: "modern",
+        bar: null, mode: "tabs") => {
+    screen: S.screen(rows: rows, columns: columns)
+    desktop: Terminal.desktopOn(screen, menuBar: bar, appearance: appearance, mode: mode,
+        tabs: "vertical")
+    if(windows === null) { windows = Array(Window("A", Label(text)), Window("B", Label(text))) }
+    for(window in windows) { desktop.add(window) }
+    { screen: screen; desktop: desktop; windows: windows; row: 0; column: 0
+        height: rows; width: columns }
+}
+draw: (s) => require(s.desktop.draw(s.row, s.column, s.height, s.width))
+step: (s, event) => {
+    draw(s)
+    s.desktop.handle(event)
+}
+
+// The list width shown on `row` (the last one by default): the separator
+// column plus one, or null when no separator is drawn there.
+widthAt: (s, row: null) => {
+    if(row === null) { row = s.row + s.height - 1 }
+    found: null
+    column: 0
+    while((found === null) && (column < s.screen.columns)) {
+        if(S.cell(s.screen, row, column) == SEPARATOR) { found = column + 1 - s.column }
+        column = column + 1
+    }
+    found
+}
+width: (s) => {
+    draw(s)
+    widthAt(s)
+}
+
+// A complete pointer gesture on row 5: press at the separator of list width
+// `from`, one drag to the separator column of list width `to`, and release.
+resize: (s, from, to) => {
+    require(step(s, S.press(5, from - 1)))
+    require(step(s, S.drag(5, to - 1)))
+    require(step(s, S.release(5, to - 1)))
+    null
+}
+
+// Two editor windows "A" and "B"; B is active.
+editors: () => {
+    first: Editor("first\ntext")
+    second: Editor("second\ntext")
+    s: setup(windows: Array(Window("A", EditorView(first)), Window("B", EditorView(second))))
+    s.first: first
+    s.second: second
+    s
+}
+
+unchanged: (editor, text) => {
+    require(editor.text() == text)
+    require(editor.revision() == 0)
+    require(editor.selection().anchor == 0)
+    require(editor.selection().caret == 0)
+    require(editor.undo() === false)
+    require(editor.redo() === false)
+}
+
+tests: [
+    Test("initial width is exactly min(30, floor(workspace / 3))", () => {
+        for(entry in Array(Array(80, 26), Array(40, 13), Array(30, 10), Array(120, 30))) {
+            s: setup(columns: entry[0])
+            require(width(s) == entry[1])
+        }
+        narrow: setup(columns: 29)
+        require(width(narrow) === null)
+        require(S.showsAt(narrow.screen, 0, 0, " A   |*B   |"))
+        true
+    }),
+    Test("press marks the separator and without drag keeps the preference", () => {
+        s: setup()
+        b: s.windows[1]
+        require(step(s, S.press(5, 25)))
+        draw(s)
+        require(S.cell(s.screen, 11, 25) == "+")
+        require(S.hasStyle(s.screen, 11, 25, "white", "black", reverse: true))
+        require(S.cell(s.screen, 0, 25) == SEPARATOR)
+        require(widthAt(s) == 26)
+        require(s.desktop.active() === b)
+        require(step(s, S.release(5, 25)))
+        require(width(s) == 26)
+        require(S.cell(s.screen, 11, 25) == SEPARATOR)
+        require(S.hasStyle(s.screen, 11, 25, "white", "black"))
+        // No manual preference was stored: a wider workspace uses the formula.
+        s.desktop.handle(S.resize(s.screen, 24, 120))
+        s.width = 120
+        require(width(s) == 30)
+        true
+    }),
+    Test("drag moves the separator right and left", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        require(width(s) == 36)
+        require(S.showsAt(s.screen, 0, 36, "body"))
+        require(s.desktop.handle(S.drag(7, 20)))
+        require(width(s) == 21)
+        require(S.showsAt(s.screen, 0, 21, "body"))
+        require(s.desktop.handle(S.release(7, 20)))
+        require(width(s) == 21)
+        true
+    }),
+    Test("matching release confirms across later redraws", () => {
+        s: setup()
+        resize(s, 26, 41)
+        require(width(s) == 41)
+        require(width(s) == 41)
+        require(step(s, S.press(5, 40)))
+        require(step(s, S.release(5, 40)))
+        require(width(s) == 41)
+        true
+    }),
+    Test("every drag is measured from the press column", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        for(column in Array(26, 27, 28, 30)) {
+            require(step(s, S.drag(5, column)))
+            require(width(s) == (column + 1))
+        }
+        require(step(s, S.release(5, 30)))
+        require(width(s) == 31)
+        true
+    }),
+    Test("drag below the minimum keeps ten cells", () => {
+        s: setup()
+        resize(s, 26, 2)
+        require(width(s) == 10)
+        require(S.showsAt(s.screen, 0, 10, "body"))
+        true
+    }),
+    Test("drag above the admissible maximum keeps the content minimum", () => {
+        s: setup()
+        resize(s, 26, 80)
+        // 80 columns minus the four of "body".
+        require(width(s) == 76)
+        require(S.showsAt(s.screen, 0, 76, "body"))
+        true
+    }),
+    Test("a measured widget minimum limits the maximum", () => {
+        wide: "0123456789012345678901234567890123456789012345678x"
+        s: setup(text: wide)
+        require(width(s) == 26)
+        resize(s, 26, 80)
+        require(width(s) == 30)
+        require(S.showsAt(s.screen, 0, 30, wide))
+        true
+    }),
+    Test("a manual preference may exceed thirty columns", () => {
+        s: setup()
+        resize(s, 26, 46)
+        require(width(s) == 46)
+        s.desktop.handle(S.resize(s.screen, 24, 120))
+        s.width = 120
+        require(width(s) == 46)
+        true
+    }),
+    Test("the preference belongs to the desktop across activation", () => {
+        s: setup()
+        resize(s, 26, 36)
+        s.desktop.activate(s.windows[0])
+        require(width(s) == 36)
+        require(S.showsAt(s.screen, 0, 0, "*A"))
+        require(step(s, S.press(1, 2)))
+        require(step(s, S.release(1, 2)))
+        require(s.desktop.active() === s.windows[1])
+        require(width(s) == 36)
+        true
+    }),
+    Test("the preference survives orientation changes", () => {
+        s: setup()
+        resize(s, 26, 36)
+        s.desktop.setTabs("horizontal")
+        require(width(s) === null)
+        s.desktop.setTabs("vertical")
+        require(width(s) == 36)
+        true
+    }),
+    Test("the preference survives windows mode and overlays", () => {
+        s: setup()
+        resize(s, 26, 36)
+        s.desktop.setMode("windows")
+        draw(s)
+        s.desktop.setMode("tabs")
+        require(width(s) == 36)
+        s.desktop.setOverlay(Label("modal"), cancel: noop)
+        draw(s)
+        s.desktop.clearOverlay()
+        require(width(s) == 36)
+        true
+    }),
+    Test("a narrower terminal limits the width temporarily", () => {
+        s: setup()
+        resize(s, 26, 46)
+        s.desktop.handle(S.resize(s.screen, 24, 40))
+        s.width = 40
+        // 40 columns minus the four of "body".
+        require(width(s) == 36)
+        s.desktop.handle(S.resize(s.screen, 24, 80))
+        s.width = 80
+        require(width(s) == 46)
+        true
+    }),
+    Test("adaptive horizontal tabs recover the vertical preference", () => {
+        s: setup()
+        resize(s, 26, 36)
+        s.desktop.handle(S.resize(s.screen, 24, 29))
+        s.width = 29
+        require(width(s) === null)
+        require(S.showsAt(s.screen, 0, 0, " A   |*B   |"))
+        s.desktop.handle(S.resize(s.screen, 24, 80))
+        s.width = 80
+        require(width(s) == 36)
+        true
+    }),
+    Test("Escape during a drag restores the confirmed width", () => {
+        s: setup()
+        resize(s, 26, 36)
+        require(step(s, S.press(5, 35)))
+        require(step(s, S.drag(5, 50)))
+        require(width(s) == 51)
+        require(s.desktop.handle(S.key("escape")))
+        require(width(s) == 36)
+        require(s.desktop.handle(S.release(5, 50)) === false)
+        require(width(s) == 36)
+        true
+    }),
+    Test("a different or unidentified release cancels", () => {
+        for(button in Array("right", null)) {
+            s: setup()
+            require(step(s, S.press(5, 25)))
+            require(step(s, S.drag(5, 35)))
+            require(step(s, S.release(5, 35, button: button)))
+            require(width(s) == 26)
+            require(step(s, S.drag(5, 40)) === false)
+            require(width(s) == 26)
+        }
+        true
+    }),
+    Test("a drag of another button leaves the candidate", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 30)))
+        require(step(s, S.drag(5, 50, button: "right")) === false)
+        require(width(s) == 31)
+        require(step(s, S.release(5, 30)))
+        require(width(s) == 31)
+        true
+    }),
+    Test("a new press cancels without activating its target", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        require(step(s, S.press(0, 2)))
+        require(width(s) == 26)
+        require(s.desktop.handle(S.release(0, 2)) === false)
+        require(s.desktop.active() === s.windows[1])
+        true
+    }),
+    Test("wheel input during an adjustment reaches no content", () => {
+        s: setup(windows: Array(Window("A", EditorView(Editor(lines)))))
+        draw(s)
+        top: S.line(s.screen, 0)
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.wheelDown(3, 40)))
+        require(step(s, S.release(5, 25)))
+        draw(s)
+        // Without the adjustment the same wheel event scrolls three lines.
+        require(S.line(s.screen, 0) == top)
+        require(step(s, S.wheelDown(3, 40)))
+        draw(s)
+        require(S.line(s.screen, 0) != top)
+        true
+    }),
+    Test("a Screen resize during a drag cancels", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 45)))
+        require(s.desktop.handle(S.resize(s.screen, 24, 90)) === false)
+        s.width = 90
+        require(width(s) == 30)
+        require(step(s, S.release(5, 45)) === false)
+        require(width(s) == 30)
+        true
+    }),
+    Test("a silent Screen size change cancels", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 45)))
+        draw(s)
+        s.screen.columns = 70
+        require(s.desktop.handle(S.release(5, 45)) === false)
+        s.width = 70
+        require(width(s) == 23)
+        true
+    }),
+    Test("a moved borrowed region cancels", () => {
+        s: setup(rows: 25)
+        s.height = 24
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        require(width(s) == 36)
+        s.row = 1
+        require(width(s) == 26)
+        require(s.desktop.handle(S.release(6, 35)) === false)
+        require(width(s) == 26)
+        true
+    }),
+    Test("a painting Error cancels without publishing the candidate", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        failure: Marker {}
+        s.screen.putFailures[SEPARATOR] = failure
+        require(Assertions.signals(Marker, () => s.desktop.draw(0, 0, 24, 80)) === failure)
+        s.screen.putFailures = Map()
+        require(width(s) == 26)
+        require(s.desktop.handle(S.release(5, 35)) === false)
+        require(width(s) == 26)
+        true
+    }),
+    Test("an overlay or an open menu prevents starting", () => {
+        s: setup()
+        s.desktop.setOverlay(Label("modal"), cancel: noop)
+        draw(s)
+        require(s.desktop.beginResize() === false)
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        s.desktop.clearOverlay()
+        require(width(s) == 26)
+        bar: MenuBar(Array(Menu("File", Array(MenuItem("Open", noop)))))
+        m: setup(bar: bar)
+        require(step(m, S.key("f10")))
+        draw(m)
+        require(m.desktop.beginResize() === false)
+        require(step(m, S.press(5, 25)))
+        require(step(m, S.drag(5, 35)) === false)
+        require(width(m) == 26)
+        true
+    }),
+    Test("installing an overlay cancels an adjustment", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        s.desktop.setOverlay(Label("modal"), cancel: noop)
+        draw(s)
+        s.desktop.clearOverlay()
+        require(width(s) == 26)
+        require(step(s, S.release(5, 35)) === false)
+        require(width(s) == 26)
+        true
+    }),
+    Test("removing or adding a document cancels an adjustment", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        s.desktop.remove(s.windows[1])
+        require(width(s) == 26)
+        require(s.desktop.handle(S.release(5, 35)) === false)
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        s.desktop.add(Window("C", Label("body")))
+        require(width(s) == 26)
+        require(s.desktop.handle(S.release(5, 35)) === false)
+        resize(s, 26, 36)
+        s.desktop.remove(s.desktop.active())
+        s.desktop.add(Window("D", Label("body")))
+        require(width(s) == 36)
+        true
+    }),
+    Test("the separator neither activates nor closes tabs", () => {
+        closes: S.counter()
+        s: setup(windows: Array(Window("A", Label("body"), close: closes.action),
+            Window("B", Label("body"), close: closes.action)))
+        require(step(s, S.press(0, 25)))
+        require(step(s, S.release(0, 25)))
+        require(s.desktop.active() === s.windows[1])
+        require(closes.calls == 0)
+        // The close control keeps its column before the separator.
+        draw(s)
+        require(S.cell(s.screen, 0, 24) == "x")
+        require(step(s, S.press(0, 24)))
+        require(step(s, S.release(0, 24)))
+        require(closes.calls == 1)
+        true
+    }),
+    Test("overflow controls exclude the separator column", () => {
+        names: Array("C", "D", "E", "F", "G", "H", "I", "J")
+        s: setup(rows: 6, windows: Arrays.map(names, (name) => Window(name, Label("x"))))
+        draw(s)
+        // Eight items over six rows: "^" and "v" around items G..J.
+        require(S.showsAt(s.screen, 1, 0, " G"))
+        require(step(s, S.press(0, 25)))
+        require(step(s, S.release(0, 25)))
+        draw(s)
+        require(S.showsAt(s.screen, 1, 0, " G"))
+        require(step(s, S.press(0, 3)))
+        require(step(s, S.release(0, 3)))
+        draw(s)
+        require(S.showsAt(s.screen, 1, 0, " F"))
+        true
+    }),
+    Test("keyboard adjustment with Left Right Home End and Enter", () => {
+        s: setup()
+        draw(s)
+        require(s.desktop.beginResize())
+        draw(s)
+        require(S.cell(s.screen, 11, 25) == "+")
+        require(s.desktop.handle(S.key("left")))
+        require(width(s) == 25)
+        require(s.desktop.handle(S.key("right")))
+        require(width(s) == 26)
+        require(s.desktop.handle(S.key("right")))
+        require(width(s) == 27)
+        require(s.desktop.handle(S.key("home")))
+        require(width(s) == 10)
+        require(s.desktop.handle(S.key("left")))
+        require(width(s) == 10)
+        require(s.desktop.handle(S.key("end")))
+        require(width(s) == 76)
+        require(s.desktop.handle(S.key("right")))
+        require(width(s) == 76)
+        require(s.desktop.handle(S.key("enter")))
+        require(width(s) == 76)
+        require(!S.shows(s.screen, "+"))
+        require(s.desktop.handle(S.key("left")) === false)
+        require(width(s) == 76)
+        true
+    }),
+    Test("changed content minimum cancels an inadmissible candidate", () => {
+        label: Label("body")
+        s: setup(windows: Array(Window("A", Label("body")), Window("B", label)))
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        require(width(s) == 36)
+        label.setText("0123456789012345678901234567890123456789012345678x")
+        require(width(s) == 26)
+        require(s.desktop.handle(S.release(5, 35)) === false)
+        require(width(s) == 26)
+        true
+    }),
+    Test("a deferred menu command can start keyboard sidebar adjustment", () => {
+        requested: false
+        bar: MenuBar(Array(Menu("View", Array(
+            MenuItem("Resize sidebar", () => { requested = true; null })))))
+        s: setup(bar: bar)
+        require(step(s, S.key("escape")))
+        require(step(s, S.key("enter")))
+        require(requested)
+        require(s.desktop.beginResize())
+        require(step(s, S.key("right")))
+        require(width(s) == 27)
+        require(step(s, S.key("enter")))
+        require(width(s) == 27)
+        true
+    }),
+    Test("keyboard Escape restores the confirmed preference", () => {
+        s: setup()
+        draw(s)
+        require(s.desktop.beginResize())
+        for(index in Array(1, 2, 3, 4)) { require(step(s, S.key("right"))) }
+        require(step(s, S.key("enter")))
+        require(width(s) == 30)
+        require(s.desktop.beginResize())
+        require(step(s, S.key("left")))
+        require(width(s) == 29)
+        require(s.desktop.handle(S.key("escape")))
+        require(width(s) == 30)
+        true
+    }),
+    Test("text Tab and shortcuts never reach the document while adjusting", () => {
+        s: editors()
+        draw(s)
+        require(s.desktop.beginResize())
+        for(event in Array(S.text("x"), S.key("tab"), S.key("backTab"), S.key("f6"),
+                S.key("f10"), S.key("delete"), S.key("down"))) {
+            require(step(s, event))
+        }
+        require(s.desktop.active() === s.windows[1])
+        unchanged(s.second, "second\ntext")
+        unchanged(s.first, "first\ntext")
+        require(step(s, S.key("enter")))
+        require(width(s) == 26)
+        // Normal interaction with the focused content resumes.
+        require(s.desktop.handle(S.text("y")))
+        require(s.second.text() == "ysecond\ntext")
+        true
+    }),
+    Test("a mouse adjustment consumes keys without confirming", () => {
+        s: setup()
+        require(step(s, S.press(5, 25)))
+        require(step(s, S.drag(5, 35)))
+        for(name in Array("enter", "left", "home")) { require(step(s, S.key(name))) }
+        require(width(s) == 36)
+        require(step(s, S.key("escape")))
+        require(width(s) == 26)
+        true
+    }),
+    Test("beginResize without a compatible separator keeps its contract", () => {
+        s: setup()
+        require(s.desktop.beginResize() === false)
+        draw(s)
+        s.desktop.setTabs("horizontal")
+        require(s.desktop.beginResize() === false)
+        draw(s)
+        require(s.desktop.beginResize() === false)
+        s.desktop.setTabs("vertical")
+        require(s.desktop.beginResize() === false)
+        true
+    }),
+    Test("beginResize over a visible window keeps resizing it", () => {
+        s: setup(appearance: "plain", mode: "windows")
+        draw(s)
+        require(S.cell(s.screen, 1, 79) == "+")
+        require(s.desktop.beginResize())
+        require(step(s, S.key("left")))
+        require(step(s, S.key("enter")))
+        draw(s)
+        require(S.cell(s.screen, 1, 78) == "+")
+        true
+    }),
+    Test("adjustments change no document text revision selection or history", () => {
+        s: editors()
+        resize(s, 26, 40)
+        draw(s)
+        require(s.desktop.beginResize())
+        require(step(s, S.key("home")))
+        require(step(s, S.key("enter")))
+        require(width(s) == 10)
+        unchanged(s.first, "first\ntext")
+        unchanged(s.second, "second\ntext")
+        require(s.desktop.windows().size() == 2)
+        require(s.desktop.active() === s.windows[1])
+        true
+    }),
+    Test("adjustments perform no implicit Screen operation", () => {
+        s: setup()
+        resize(s, 26, 40)
+        draw(s)
+        require(s.desktop.beginResize())
+        require(step(s, S.key("left")))
+        require(step(s, S.key("escape")))
+        S.untouched(s.screen)
+        true
+    }),
+    Test("adjustments never write outside the borrowed region", () => {
+        s: setup(rows: 30, columns: 100)
+        s.row = 2
+        s.column = 5
+        s.height = 24
+        s.width = 80
+        require(step(s, S.press(7, 30)))
+        require(step(s, S.drag(7, 40)))
+        draw(s)
+        require(widthAt(s) == 36)
+        require(step(s, S.release(7, 40)))
+        require(width(s) == 36)
+        row: 0
+        while(row < 30) {
+            column: 0
+            while(column < 100) {
+                inside: (row >= 2) && (row < 26) && (column >= 5) && (column < 85)
+                if(!inside) { require(S.cell(s.screen, row, column) == " ") }
+                column = column + 1
+            }
+            row = row + 1
+        }
+        true
+    })
+]
+tests.freeze()

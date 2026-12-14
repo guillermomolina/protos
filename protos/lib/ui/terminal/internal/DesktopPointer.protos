@@ -1,0 +1,349 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private hit dispatch and identified pointer gestures over published desktop geometry.
+Domains: import("../../internal/Domains.protos")
+Rendering: import("./Rendering.protos")
+ScrollBar: import("./ScrollBar.protos")
+Editors: import("./EditorPresentation.protos")
+Menu: import("./DesktopMenu.protos")
+
+State: import("./DesktopState.protos")
+larger: State.larger
+clamp: State.clamp
+isOne: State.isOne
+raise: State.raise
+viewport: State.viewport
+rollback: State.rollback
+cancelCapture: State.cancelCapture
+gesture: State.gesture
+same: State.same
+regionAt: State.regionAt
+setFocus: State.setFocus
+activateItem: State.activateItem
+captureSplitter: State.captureSplitter
+adjustSplitter: State.adjustSplitter
+confirmSplitter: State.confirmSplitter
+
+// Performs the activation of a matching press/release target.
+activateRegion: (d, target) => {
+    kind: target.kind
+    if(kind == "tab") { raise(d, target.ref) }
+    if(kind == "tabScroll") {
+        d.leading = clamp(d.leading + target.index, 0, larger(d.members.size() - 1, 0))
+        d.follow = false
+    }
+    if((kind == "tabClose") || (kind == "windowClose")) { target.ref.requestClose() }
+    if(kind == "maximize") {
+        d.maximized = !d.maximized
+        raise(d, target.ref)
+    }
+    if(kind == "control") {
+        node: target.target
+        if(node.kind == "button") {
+            if(Rendering.buttonEnabled(target.holder.interaction, node.widget)) {
+                node.widget.activate()
+            }
+        }
+        if(node.kind == "checkBox") { node.widget.toggle() }
+    }
+    if(kind == "menuItem") {
+        item: target.ref
+        Menu.close(d.menu)
+        if(Domains.boolean(item.enabled())) { activateItem(item) }
+    }
+    null
+}
+
+// The axis geometry of a scroll target at the last drawn frame:
+// { orientation, shape, position, range, apply(offset) }.
+scrollTarget: (d, target, row, column) => {
+    leaf: d.frame.plans[target.ref]
+    result: null
+    if(target.kind == "scrollBar") {
+        node: leaf.node
+        widget: target.ref
+        position: row - node.rect.row
+        if(node.orientation == "horizontal") { position = column - node.rect.column }
+        result = { orientation: node.orientation; shape: leaf.shape; position: position
+            range: leaf.range; apply: (offset) => { widget.setOffset(offset); null } }
+    } else {
+        prepared: leaf.plan
+        v: leaf.viewport
+        vertical: target.axis == "vertical"
+        range: prepared.horizontal
+        position: column - prepared.column
+        length: prepared.columns
+        if(vertical) {
+            range = prepared.vertical
+            position = row - prepared.row
+            length = prepared.rows
+        }
+        result = { orientation: target.axis
+            shape: ScrollBar.geometry(length, range.extent, range.page, range.offset)
+            position: position; range: range
+            apply: (offset) => { Editors.scrollTo(v, vertical, offset); null } }
+    }
+    result
+}
+
+// A left press on a scroll target: arrows and track move; the thumb starts
+// a drag retaining its grab offset.
+pressScroll: (d, target, event) => {
+    scroll: scrollTarget(d, target, event.row, event.column)
+    part: ScrollBar.hit(scroll.shape, scroll.position)
+    if(part == "thumb") {
+        d.capture = {
+            kind: "thumb"; button: event.button; widget: target.ref; target: target
+            axis: target.axis; range: scroll.range; row: event.row; column: event.column
+            length: scroll.shape.length
+            grab: scroll.position - scroll.shape.first - scroll.shape.thumbStart }
+    } else {
+        range: scroll.range
+        offset: ScrollBar.partOffset(part, range.extent, range.page, range.offset)
+        if(offset !== null) {
+            action: scroll.apply
+            action(offset)
+        }
+    }
+    true
+}
+
+// A left press inside an editor viewport positions the caret, extending
+// with the actual Shift modifier or the explicit extend state, and captures
+// the anchor for a reported drag.
+pressEditor: (d, target, event) => {
+    holder: target.holder
+    v: viewport(holder, target.target)
+    setFocus(holder, target.target)
+    v.part = "content"
+    position: Editors.pointer(v, d.screen, event.row, event.column)
+    if(position !== null) {
+        selection: Editors.observe(v)
+        anchor: position
+        if(event.shift || v.extend) { anchor = selection.anchor }
+        v.editor.select(anchor, position)
+        v.desired = null
+        d.capture = { kind: "select"; button: event.button; widget: target.ref; viewport: v
+            anchor: anchor; frame: v.frame; revision: v.data.revision }
+    }
+    true
+}
+
+pressRegion: (d, target, event) => {
+    kind: target.kind
+    consumed: true
+    window: target.ref
+    if(isOne(kind, Array("windowClose", "maximize", "grip", "title", "frame"))) { raise(d, window) }
+    holder: target.holder
+    if((holder !== null) && (holder !== d.overlay) && (kind != "tabClose") && (kind != "tab")) {
+        if(holder.window !== d.active) { raise(d, holder.window) }
+    }
+    if(isOne(kind, Array("tab", "tabScroll", "tabClose", "windowClose", "maximize"))) {
+        d.capture = { kind: "arm"; button: event.button; region: target }
+    }
+    if((kind == "title") || (kind == "grip")) {
+        gestureKind: "move"
+        if(kind == "grip") { gestureKind = "resize" }
+        d.capture = { kind: gestureKind; button: event.button; window: window; holder: holder
+            original: d.frame.effective[window]; row: event.row; column: event.column
+            workspace: d.frame.workspace
+            dRow: 0; dColumn: 0; keyboard: false }
+    }
+    if(kind == "control") {
+        setFocus(holder, target.target)
+        if(target.target.kind != "textBox") {
+            d.capture = { kind: "arm"; button: event.button; region: target }
+        }
+    }
+    if((kind == "scrollBar") || (kind == "editorTrack")) {
+        setFocus(holder, target.target)
+        if(kind == "editorTrack") { viewport(holder, target.target).part = target.axis }
+        pressScroll(d, target, event)
+    }
+    if(kind == "editorText") { pressEditor(d, target, event) }
+    // Only captures the separator: no tab, focus, caret or width changes.
+    if(kind == "tabSplitter") {
+        captureSplitter(d, d.frame.strip.splitter, event.button, event.column)
+    }
+    consumed
+}
+
+// Wheel input moves the viewport or range under the pointer by three steps
+// without changing selection, revision or history.
+wheel: (d, target, event) => {
+    consumed: false
+    if(target !== null) {
+        kind: target.kind
+        if((kind == "editorText") || (kind == "editorTrack") || (kind == "scrollBar")) {
+            axis: null
+            if(kind == "editorText") {
+                leaf: d.frame.plans[target.ref]
+                range: leaf.plan.vertical
+                Editors.scrollTo(leaf.viewport, true,
+                    ScrollBar.wheelOffset(event.action, range.extent, range.page, range.offset))
+            } else {
+                axis = scrollTarget(d, target, event.row, event.column)
+                range: axis.range
+                action: axis.apply
+                action(ScrollBar.wheelOffset(event.action, range.extent, range.page, range.offset))
+            }
+            consumed = true
+        }
+        if(kind == "menuItem") {
+            delta: 1
+            if(event.action == "scrollUp") { delta = 0 - 1 }
+            Menu.press(d.menu, d.frame.menuBar,
+                { kind: "menuScroll"; level: target.level; delta: delta })
+            consumed = true
+        }
+    }
+    consumed
+}
+
+// Applies a reported drag of the identified captured button.
+drag: (d, capture, event) => {
+    kind: capture.kind
+    if((kind == "move") || (kind == "resize")) {
+        gesture(d, capture, event.row - capture.row, event.column - capture.column)
+    }
+    if(kind == "select") {
+        v: capture.viewport
+        position: Editors.pointer(v, d.screen, event.row, event.column, clampToView: true)
+        if(position !== null) {
+            Editors.observe(v)
+            v.editor.select(capture.anchor, position)
+        }
+    }
+    if(kind == "thumb") {
+        target: capture.target
+        axis: scrollTarget(d, target, event.row, event.column)
+        offset: ScrollBar.dragOffset(axis.shape, axis.position - axis.shape.first - capture.grab)
+        if(offset !== null) {
+            action: axis.apply
+            action(offset)
+        }
+    }
+    if(kind == "tabSplitter") {
+        // Measured from the press column, so redraws never accumulate error;
+        // the row is ignored.
+        adjustSplitter(d, capture, capture.original + event.column - capture.column)
+    }
+    true
+}
+
+mouse: (d, event) => {
+    frame: d.frame
+    action: event.action
+    consumed: false
+    target: regionAt(frame, event.row, event.column)
+    capture: d.capture
+    handled: false
+    if(capture !== null) {
+        if((action == "drag") && (event.button == capture.button)) {
+            consumed = drag(d, capture, event)
+            handled = true
+        }
+        if(action == "release") {
+            d.capture = null
+            if((event.button !== null) && (event.button == capture.button)) {
+                if(capture.kind == "arm") {
+                    if((target !== null) && same(target, capture.region)) {
+                        activateRegion(d, target)
+                    }
+                }
+                if(capture.kind == "tabSplitter") { confirmSplitter(d, capture) }
+                // A matching release commits a provisional move or resize.
+                d.provisional = null
+            } else {
+                // An unidentified or different release cancels the gesture.
+                rollback(d)
+            }
+            consumed = true
+            handled = true
+        }
+        if(action == "press") {
+            cancelCapture(d)
+            // A press ending a separator adjustment is not a click.
+            if(capture.kind == "tabSplitter") {
+                consumed = true
+                handled = true
+            }
+        }
+        if(((action == "scrollUp") || (action == "scrollDown")) &&
+                (capture.kind == "tabSplitter")) {
+            // Wheel input never reaches content during an adjustment.
+            consumed = true
+            handled = true
+        }
+    }
+    if(!handled) {
+        if((action == "release") || (action == "drag")) {
+            // A late release or an uncaptured drag never arms or activates.
+            consumed = (d.overlay !== null) || d.menu.open
+        } else {
+            if(d.overlay !== null) {
+                if((target !== null) && (target.holder === d.overlay)) {
+                    consumed = pointer(d, target, event)
+                } else {
+                    // Outside the overlay, input is consumed without effect.
+                    consumed = true
+                }
+            } else {
+                if(d.menu.open) {
+                    if((target !== null) && isOne(target.kind,
+                            Array("menuHeading", "menuItem", "menuScroll"))) {
+                        pointer(d, target, event)
+                    } else {
+                        // Opaque menu borders consume without exposing parents.
+                        // Only an outside press dismisses; wheel is not a click.
+                        inside: (target !== null) && (target.kind == "menuFrame")
+                        if(!inside && (action == "press")) { Menu.close(d.menu) }
+                    }
+                    consumed = true
+                } else {
+                    consumed = pointer(d, target, event)
+                }
+            }
+        }
+    }
+    consumed
+}
+
+pointer: (d, target, event) => {
+    consumed: false
+    action: event.action
+    if((action == "scrollUp") || (action == "scrollDown")) {
+        consumed = wheel(d, target, event)
+    } else {
+        // Only the left button activates or positions.
+        if((target !== null) && (event.button == "left")) {
+            kind: target.kind
+            if(isOne(kind, Array("menuHeading", "menuItem", "menuScroll"))) {
+                if(Menu.press(d.menu, d.frame.menuBar, target)) {
+                    d.capture = { kind: "arm"; button: event.button; region: target }
+                }
+                consumed = true
+            } else {
+                if((kind != "overlayFrame") && (kind != "overlayOutside")) {
+                    consumed = pressRegion(d, target, event)
+                } else {
+                    consumed = true
+                }
+            }
+        }
+    }
+    consumed
+}

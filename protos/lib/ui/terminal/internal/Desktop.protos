@@ -1,0 +1,396 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! One borrowed desktop controller and exact public operations. All private kernels
+//! share this one state and the guard supplied by std:ui/terminal. No Screen custody.
+Arrays: import("std:collections/array")
+Domains: import("../../internal/Domains.protos")
+Structure: import("./Structure.protos")
+Interaction: import("./Interaction.protos")
+Appearance: import("./Appearance.protos")
+ScrollBar: import("./ScrollBar.protos")
+Editors: import("./EditorPresentation.protos")
+Geometry: import("./DesktopLayout.protos")
+Menu: import("./DesktopMenu.protos")
+
+State: import("./DesktopState.protos")
+fail: State.fail
+larger: State.larger
+smaller: State.smaller
+clamp: State.clamp
+owner: State.owner
+windowList: State.windowList
+overlayContent: State.overlayContent
+readAll: State.readAll
+requireAll: State.requireAll
+current: State.current
+memberIndex: State.memberIndex
+memberOf: State.memberOf
+raise: State.raise
+viewport: State.viewport
+findView: State.findView
+holderCompatible: State.holderCompatible
+cancelCapture: State.cancelCapture
+invalidateTargets: State.invalidateTargets
+layoutChange: State.layoutChange
+splitterOf: State.splitterOf
+captureSplitter: State.captureSplitter
+
+Composition: import("./DesktopComposition.protos")
+drawDesktop: Composition.drawDesktop
+minimumOf: Composition.minimumOf
+Input: import("./DesktopInput.protos")
+handleEvent: Input.handleEvent
+compatibleFrame: Input.compatibleFrame
+
+/// Validates every argument and the fixed structure without any Screen call
+/// and answers the desktop object. `guarded` is the shared Actor-local guard.
+create: (screen, menuBar, status, appearance, mode, tabs, guarded,
+        extendedColors: false) => {
+    Domains.appearance(appearance)
+    Domains.desktopMode(mode)
+    Domains.orientation(tabs)
+    Domains.boolean(extendedColors)
+    fixed: Structure.desktopContext()
+    menuView: null
+    if(menuBar !== null) { menuView = Structure.readMenuBar(menuBar, fixed) }
+    statusView: null
+    if(status !== null) { statusView = Structure.readPart(status, fixed, passive: true) }
+    painter: { plans: IdentityMap(); screen: screen }
+    painter.drawLeaf: (node) => {
+        leaf: painter.plans[node.widget]
+        rect: node.rect
+        if(leaf.kind == "editor") {
+            Editors.paint(screen, leaf.viewport, leaf.plan, rect.row, rect.column,
+                presentation: leaf.presentation)
+        } else {
+            ScrollBar.draw(screen, rect.row, rect.column, node.orientation, leaf.shape, leaf.focused,
+                presentation: leaf.presentation)
+        }
+        null
+    }
+    d: {
+        screen: screen
+        menuBar: menuBar
+        status: status
+        menuView: menuView
+        statusView: statusView
+        decoration: Appearance.create(appearance, extendedColors: extendedColors)
+        painter: painter
+        statusState: Interaction.create(regional: true)
+        members: Array()
+        active: null
+        stacking: Array()
+        mode: mode
+        tabs: tabs
+        arrangement: "cascade"
+        maximized: false
+        overlay: null
+        menu: Menu.create()
+        leading: 0
+        follow: true
+        frame: null
+        eligible: false
+        capture: null
+        provisional: null
+        // The confirmed manual width of the vertical tab list, shared by
+        // every document of this desktop; null keeps the default width.
+        preferredTabWidth: null
+    }
+    desktop: null
+    desktop = {
+        /// Draws the desktop inside the borrowed rectangle; false on no-fit.
+        draw: (row, column, height, width) => guarded(() => drawDesktop(d, row, column, height, width))
+        /// Handles one event after a compatible successful draw.
+        handle: (event) => guarded(() => handleEvent(d, event))
+        /// A fresh frozen Array of the registered windows in membership order.
+        windows: () => guarded(() => {
+            snapshot: Array(...windowList(d))
+            snapshot.freeze()
+        })
+        /// The exact active Window, or null.
+        active: () => guarded(() => d.active)
+        /// Validates the candidate desktop, appends and activates `window`.
+        add: (window) => guarded(() => {
+            list: Arrays.append(windowList(d), window)
+            views: readAll(d, list, overlayContent(d))
+            requireAll(d, views, d.members.size())
+            if(d.overlay !== null) { Structure.require(d.overlay.established, views.overlay) }
+            member: owner(d, views.windows[d.members.size()])
+            layoutChange(d)
+            d.members = Arrays.append(d.members, member)
+            raise(d, window)
+            d.eligible = false
+            desktop
+        })
+        /// Removes exact `window`; the next, otherwise previous, member
+        /// becomes active when the active one is removed.
+        remove: (window) => guarded(() => {
+            index: memberIndex(d, window)
+            if(index === null) { fail() }
+            if(d.overlay !== null) {
+                if(d.overlay.prior === d.members[index]) { d.overlay.prior = null }
+            }
+            capture: d.capture
+            if(capture !== null) { cancelCapture(d) }
+            invalidateTargets(d)
+            wasActive: d.active === window
+            rest: Array()
+            for(member in d.members) {
+                if(member.window !== window) { rest = Arrays.append(rest, member) }
+            }
+            stack: Array()
+            for(other in d.stacking) {
+                if(other !== window) { stack = Arrays.append(stack, other) }
+            }
+            d.members = rest
+            d.stacking = stack
+            if(wasActive) {
+                d.active = null
+                if(rest.size() > 0) {
+                    next: smaller(index, rest.size() - 1)
+                    raise(d, rest[next].window)
+                }
+            }
+            d.leading = clamp(d.leading, 0, larger(rest.size() - 1, 0))
+            d.follow = true
+            d.eligible = false
+            desktop
+        })
+        /// Activates and raises exact registered `window`.
+        activate: (window) => guarded(() => {
+            memberOf(d, window)
+            if(d.active !== window) {
+                layoutChange(d)
+            }
+            raise(d, window)
+            d.eligible = false
+            desktop
+        })
+        /// Selects "tabs" or "windows".
+        setMode: (value) => guarded(() => {
+            admitted: Domains.desktopMode(value)
+            if(d.mode != admitted) {
+                layoutChange(d)
+                d.mode = admitted
+            }
+            d.eligible = false
+            desktop
+        })
+        /// Selects "horizontal" or "vertical" tabs.
+        setTabs: (orientation) => guarded(() => {
+            admitted: Domains.orientation(orientation)
+            if(d.tabs != admitted) {
+                // Orientation also affects an adaptive tab projection.
+                if((d.mode == "tabs") || ((d.frame !== null) && (d.frame.strip !== null))) {
+                    layoutChange(d)
+                }
+                d.tabs = admitted
+            }
+            d.follow = true
+            d.eligible = false
+            desktop
+        })
+        /// Sets the explicit extend state of a registered EditorView.
+        setExtend: (view, value) => guarded(() => {
+            admitted: Domains.boolean(value)
+            found: findView(d, view)
+            v: viewport(found.holder, found.target)
+            if(v.extend != admitted) {
+                capture: d.capture
+                if(capture !== null) {
+                    if((capture.kind == "select") && (capture.viewport === v)) { cancelCapture(d) }
+                }
+                v.extend = admitted
+            }
+            desktop
+        })
+        /// Requests that the next draw reveals the caret of a registered view.
+        reveal: (view) => guarded(() => {
+            found: findView(d, view)
+            viewport(found.holder, found.target).reveal = true
+            d.eligible = false
+            desktop
+        })
+        /// Shows the active window alone; requested arrangement is kept.
+        maximize: () => guarded(() => {
+            if((d.mode == "windows") && (d.members.size() > 0) && !d.maximized) {
+                layoutChange(d)
+                d.maximized = true
+                d.eligible = false
+            }
+            desktop
+        })
+        /// Clears maximization.
+        restore: () => guarded(() => {
+            if((d.mode == "windows") && (d.members.size() > 0) && d.maximized) {
+                layoutChange(d)
+                d.maximized = false
+                d.eligible = false
+            }
+            desktop
+        })
+        /// Installs the one modal overlay after validating the candidate.
+        setOverlay: (content, accept: null, cancel: null) => guarded(() => {
+            Domains.optionalInvokable(accept)
+            Domains.optionalInvokable(cancel)
+            views: readAll(d, windowList(d), content)
+            requireAll(d, views, d.members.size())
+            prior: null
+            if(d.active !== null) { prior = memberOf(d, d.active) }
+            if(d.overlay !== null) { prior = d.overlay.prior }
+            holder: owner(d, views.overlay)
+            holder.accept = accept
+            holder.cancel = cancel
+            holder.prior = prior
+            cancelCapture(d)
+            invalidateTargets(d)
+            Menu.close(d.menu)
+            d.overlay = holder
+            d.eligible = false
+            desktop
+        })
+        /// Removes the overlay, restoring only a still-registered prior window.
+        clearOverlay: () => guarded(() => {
+            if(d.overlay !== null) {
+                prior: d.overlay.prior
+                cancelCapture(d)
+                d.overlay = null
+                invalidateTargets(d)
+                if(prior !== null) {
+                    index: memberIndex(d, prior.window)
+                    if(index !== null) {
+                        if((d.members[index] === prior) && (d.active !== prior.window)) {
+                            raise(d, prior.window)
+                        }
+                    }
+                }
+                d.eligible = false
+            }
+            desktop
+        })
+        /// Arranges every window when the candidate fits the last workspace.
+        arrange: (kind) => guarded(() => {
+            Domains.arrangement(kind)
+            arranged: false
+            if((d.members.size() > 0) && compatibleFrame(d) &&
+                    (d.frame.outer !== null)) {
+                workspace: Geometry.rows(d.frame.outer, d.menuBar !== null, d.status !== null).workspace
+                if(workspace !== null) {
+                    current(d)
+                    rectangles: Geometry.tiles(kind, workspace, d.members.size())
+                    fits: true
+                    index: 0
+                    while(index < d.members.size()) {
+                        minimum: minimumOf(d, d.members[index])
+                        if(!Geometry.admits(rectangles[index], minimum)) { fits = false }
+                        index = index + 1
+                    }
+                    if(fits) {
+                        layoutChange(d)
+                        d.mode = "windows"
+                        d.maximized = false
+                        d.arrangement = kind
+                        d.eligible = false
+                        arranged = true
+                    }
+                }
+            }
+            arranged
+        })
+        /// Starts keyboard movement of the active visible window.
+        beginMove: () => guarded(() => begin(d, "move"))
+        /// Starts keyboard adjustment of the visible vertical tab separator,
+        /// otherwise keyboard resizing of the active visible window.
+        beginResize: () => guarded(() => {
+            started: beginSplitter(d)
+            if(!started) { started = begin(d, "resize") }
+            started
+        })
+        /// Moves keyboard focus to a part of a registered visible EditorView.
+        focus: (view, part: "content") => guarded(() => {
+            Domains.focusPart(part)
+            found: findView(d, view)
+            holder: found.holder
+            focused: false
+            if(compatibleFrame(d)) {
+                visible: d.frame.plans.containsKey(view)
+                if(visible) { visible = d.frame.plans[view].holder === holder }
+                excluded: (d.overlay !== null) && (holder !== d.overlay)
+                inactive: (d.overlay === null) && (holder.window !== d.active)
+                if(visible && !excluded && !inactive && holderCompatible(d, holder)) {
+                    capture: d.capture
+                    if(capture !== null) {
+                        incompatible: false
+                        if(capture.kind == "select") {
+                            incompatible = (capture.viewport !== viewport(holder, found.target)) ||
+                                (part != "content")
+                        }
+                        if(capture.kind == "thumb") {
+                            incompatible = (capture.widget !== view) || (capture.axis != part)
+                        }
+                        if(capture.kind == "arm") { incompatible = true }
+                        if(incompatible) { cancelCapture(d) }
+                    }
+                    holder.interaction.focus = found.index
+                    viewport(holder, found.target).part = part
+                    d.eligible = false
+                    focused = true
+                }
+            }
+            focused
+        })
+    }
+    desktop
+}
+
+// Keyboard adjustment of the separator of the last compatible drawn frame
+// whose visible active content is still compatible.
+beginSplitter: (d) => {
+    started: false
+    if(compatibleFrame(d)) {
+        current(d)
+        splitter: splitterOf(d)
+        if(splitter !== null) {
+            if(holderCompatible(d, d.frame.contents[0])) {
+                captureSplitter(d, splitter, null, null)
+                d.eligible = false
+                started = true
+            }
+        }
+    }
+    started
+}
+
+// Keyboard move/resize of the active visible non-maximized window.
+begin: (d, kind) => {
+    started: false
+    if((d.active !== null) && compatibleFrame(d)) {
+        current(d)
+        frame: d.frame
+        holder: memberOf(d, d.active)
+        if(frame.movable && frame.effective.containsKey(d.active) && (frame.active === d.active) &&
+                holderCompatible(d, holder) && (d.overlay === null)) {
+            cancelCapture(d)
+            d.capture = { kind: kind; button: null; window: d.active; holder: holder
+                original: frame.effective[d.active]; row: 0; column: 0
+                workspace: frame.workspace
+                dRow: 0; dColumn: 0; keyboard: true }
+            d.eligible = false
+            started = true
+        }
+    }
+    started
+}

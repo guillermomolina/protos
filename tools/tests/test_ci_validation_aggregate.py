@@ -923,8 +923,8 @@ class AggregateTests(unittest.TestCase):
 
             self.assertEqual("PASS", result["status"])
             self.assertEqual(9, result["partitionCount"])
-            self.assertEqual(136 + len(gate.interop.foreign_runner.I211_KEYS) + len(gate.interop.foreign_runner.I214_KEYS), result["plannedCaseCount"])
-            self.assertEqual(135 + len(gate.interop.foreign_runner.I211_KEYS) + len(gate.interop.foreign_runner.I214_KEYS), result["passedCaseCount"])
+            self.assertEqual(136 + len(gate.interop.foreign_runner.I211_KEYS) + len(gate.interop.foreign_runner.I214_KEYS) + 1 + len(gate.interop.foreign_runner.I213_COLOR_KEYS), result["plannedCaseCount"])
+            self.assertEqual(135 + len(gate.interop.foreign_runner.I211_KEYS) + len(gate.interop.foreign_runner.I214_KEYS) + 1 + len(gate.interop.foreign_runner.I213_COLOR_KEYS), result["passedCaseCount"])
             self.assertEqual(1, result["unsupportedCaseCount"])
 
             self.assertEqual(
@@ -938,7 +938,7 @@ class AggregateTests(unittest.TestCase):
             )
 
             text = gate.summary(accepted, self.dependencies)
-            self.assertIn(f"Foreign-provider: {136 + len(gate.interop.foreign_runner.I211_KEYS) + len(gate.interop.foreign_runner.I214_KEYS)} planned", text)
+            self.assertIn(f"Foreign-provider: {136 + len(gate.interop.foreign_runner.I211_KEYS) + len(gate.interop.foreign_runner.I214_KEYS) + 1 + len(gate.interop.foreign_runner.I213_COLOR_KEYS)} planned", text)
 
     def test_foreign_missing_and_extra_partitions_are_rejected(self):
         scoped = self.scoped_fixture(["toml"])
@@ -1113,7 +1113,7 @@ class AggregateTests(unittest.TestCase):
 
         result = self.accept()["foreignProvider"]
 
-        self.assertEqual(136 + len(gate.interop.foreign_runner.I211_KEYS) + len(gate.interop.foreign_runner.I214_KEYS), result["passedCaseCount"])
+        self.assertEqual(136 + len(gate.interop.foreign_runner.I211_KEYS) + len(gate.interop.foreign_runner.I214_KEYS) + 1 + len(gate.interop.foreign_runner.I213_COLOR_KEYS), result["passedCaseCount"])
         self.assertEqual(0, result["unsupportedCaseCount"])
 
     def test_foreign_failed_lane_never_accepts_previous_evidence(self):

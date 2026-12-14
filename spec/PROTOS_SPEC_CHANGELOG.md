@@ -35,6 +35,16 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.530] - 2026-12-14
+
+### D300-C1-R2 — Reusable borrowed terminal desktop
+
+- Extend `spec/ui/WIDGETS.md` with additive semantic menus, windows, exact scrollbar ranges and EditorView admission, and the exact desktopOn operations, identity, geometry, event/capture, independent scrolling, keyboard focus and modal no-fit safety contracts. Preserve legacy role sets and public presentation behavior; Screen input remains owned by TERMINAL.
+- Make the selected transactional geometry, exact holder/menu identity, tab close, submenu reachability, silent resize cancellation and overlay content-focus acceptance/restoration rules explicit.
+- Add `spec/ui/WIDGETS.md` §14.9: the fixed private modern desktop surface policy over the existing Screen colors, whole-region surfaces, the shared modern scrollbar presentation and color-independent markers; plain, editorOn and modal presentations are unchanged.
+- Pending owner ratification: specify in §§14.3, 14.5 and 14.9 the continuous vertical tab separator, the desktop-wide confirmed manual list width with its admissible limits and adaptive fallback, its pointer and keyboard capture with contextual `beginResize()`, and its separator style and adjustment marker. The default width formula and its thirty-column admission threshold are unchanged.
+- Reconcile D300 desktop surfaces with D301-C1-R1 in `spec/ui/WIDGETS.md` §§1, 7.9, 14.1 and 14.9: add the optional exact Boolean, complete automatic pair declarations, private extended surfaces and shared semantic editor rendering, preserving the existing basic default, plain presentation, geometry, custody and non-color state markers.
+
 ## [0.1.529] - 2026-12-14
 
 ### D301-C1-R1 — Bounded extended terminal Screen colors

@@ -53,12 +53,17 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
             self.assertEqual(
-                7 + len(self.harness_scenarios())
+                8 + len(self.harness_scenarios())
                 + len(validate_native.terminal_screen_pty.STANDALONE_TERMINAL)
-                + len(validate_native.terminal_screen_pty.COLOR_PROFILES),
+                + len(validate_native.terminal_screen_pty.COLOR_PROFILES)
+                + len(validate_native.terminal_screen_pty.DESKTOP_COLOR_PROFILES),
                 len(plan))
             self.assertTrue(
                 set(provider_tests.I214_KEYS).issubset(dict(plan)))
+            self.assertTrue(
+                set(provider_tests.I213_COLOR_KEYS).issubset(dict(plan)))
+            self.assertIn("I213_DESKTOP_PTY", dict(plan))
+            self.assertEqual(len(plan), len(dict(plan)))
             dict(plan)["LIB034_SCREEN_IGNORED_WINCH"]()
             self.assertTrue(screen.call_args.kwargs["ignore_winch"])
             dict(plan)["LIB034_SCREEN_HOST_HANDLER"]()
@@ -431,6 +436,8 @@ class TerminalUiProviderPlanTest(unittest.TestCase):
         unsupported = [call.args[0] for call in runner.record.call_args_list
                        if call.args[1] == provider_tests.UNSUPPORTED]
         self.assertIn("I201_UI_PTY", unsupported)
+        self.assertIn("I213_DESKTOP_PTY", unsupported)
+        self.assertTrue(set(provider_tests.I213_COLOR_KEYS).issubset(unsupported))
 
 
 class TestToolTuiPlanTest(unittest.TestCase):
@@ -1294,6 +1301,8 @@ class StandaloneInterruptionHarnessTest(unittest.TestCase):
                 mock.patch.object(self.harness, "run_without_terminal", return_value=result), \
                 mock.patch.object(self.harness, "run_screen", return_value=result), \
                 mock.patch.object(self.harness, "run_screen_colors", return_value=result), \
+                mock.patch.object(self.harness, "run_desktop", return_value=result), \
+                mock.patch.object(self.harness, "run_desktop_colors", return_value=result), \
                 mock.patch.object(self.harness, "run_unsupported", return_value=result), \
                 mock.patch.object(self.harness, "run_ui", return_value=result), \
                 mock.patch.object(self.harness, "run_standalone", return_value=result) as run, \
@@ -1442,6 +1451,220 @@ class StandaloneInterruptionHarnessTest(unittest.TestCase):
         result.stages.append("closed")
         self.assertTrue(any("standalone stages" in item for item in
                             self.harness.standalone_problems(session, result, None, "no-tty", True)))
+
+
+
+class DesktopExtendedColorHarnessTest(unittest.TestCase):
+    harness = validate_native.terminal_screen_pty
+
+    def test_existing_desktop_stages_are_preserved(self) -> None:
+        self.assertEqual(52, len(self.harness.DESKTOP_SCRIPT))
+        self.assertIn(
+            ("size", self.harness.INITIAL_SIZE),
+            self.harness.DESKTOP_SCRIPT["desktop-modern-splitter-size"],
+        )
+
+    def test_exact_profile_renditions(self) -> None:
+        rendition = self.harness.desktop_color_rendition
+
+        self.assertEqual(
+            (254, 236, False),
+            rendition("xterm-256color", "e2e8f0", "1e293b"),
+        )
+        self.assertEqual(
+            (66, 234, True),
+            rendition("xterm-256color", "64748b", "111827", True),
+        )
+        self.assertEqual(
+            (111, 238, False),
+            rendition("xterm-256color", "82b3ff", "334155"),
+        )
+        self.assertEqual(
+            ((130, 179, 255), (51, 65, 85), False),
+            rendition("xterm-direct", "82b3ff", "334155"),
+        )
+        self.assertEqual(
+            (7, -1, False),
+            rendition("xterm-limited", "e2e8f0", "1e293b"),
+        )
+        self.assertEqual(
+            (6, -1, True),
+            rendition("xterm-limited", "64748b", "111827", True),
+        )
+        self.assertEqual(
+            (-1, -1, True),
+            rendition("vt100", "64748b", "111827", True),
+        )
+
+        # A tie between adjacent grayscale entries keeps the lower index.
+        self.assertEqual(232, self.harness._desktop_indexed("0d0d0d"))
+
+    def test_profiles_share_exact_stage_accounting(self) -> None:
+        names = (
+            "horizontal", "menu", "windows",
+            "vertical", "adjusting", "overlay",
+        )
+        expected = tuple(
+            stage
+            for name in names
+            for stage in (
+                "desktop-colors-before-" + name,
+                "desktop-colors-after-" + name,
+            )
+        ) + ("desktop-colors-closed",)
+
+        self.assertEqual(
+            set(self.harness.DESKTOP_COLOR_PROFILES),
+            {"xterm-256color", "xterm-direct", "xterm-limited", "vt100"},
+        )
+
+        program = (
+            Path(__file__).resolve().parents[3]
+            / "protos/tests/foreign-provider/terminal/terminal-desktop-colors.protos"
+        ).read_text(encoding="utf-8")
+
+        for term in self.harness.DESKTOP_COLOR_PROFILES:
+            script = self.harness.desktop_color_script(term)
+            self.assertEqual(expected, tuple(script))
+            for name in names:
+                self.assertEqual(
+                    (("begin-frame",), ("send", b"g")),
+                    script["desktop-colors-before-" + name],
+                )
+                self.assertIn('frame("' + name + '",', program)
+            self.assertEqual(
+                (("restored",),),
+                script["desktop-colors-closed"],
+            )
+
+        self.assertIn(
+            'print("' + self.harness.DESKTOP_COLOR_PASS_MARKER + '")',
+            program,
+        )
+
+    def test_previous_frame_cannot_satisfy_color_witness(self) -> None:
+        term = "xterm-direct"
+        script = self.harness.desktop_color_script(term)
+        session = self.harness._UiSession(
+            self.harness.Result(), 10, script=script,
+            marker=self.harness.DESKTOP_COLOR_PASS_MARKER,
+        )
+
+        previous = (
+            b"\x1b[38:2::226:232:240m"
+            b"\x1b[48:2::51:65:85m"
+            b"DCLR-A1"
+        )
+        session.result.screen = previous
+
+        with mock.patch.object(session, "pump"), \
+                mock.patch.object(session, "send"), \
+                mock.patch.object(session, "settle"):
+            session.stage("desktop-colors-before-horizontal")
+
+        self.assertEqual(len(previous), session.offset)
+
+        session.mark = session.offset
+        session.deadline = 0
+
+        expected = ((226, 232, 240), (51, 65, 85), False)
+
+        with self.assertRaises(self.harness.UiStepFailure):
+            session.styled(b"DCLR-A1", expected)
+
+        session.result.screen += (
+            b"\x1b[38;2;226;232;240m"
+            b"\x1b[48;2;51;65;85m"
+            b"DCLR-A1"
+        )
+        session.styled(b"DCLR-A1", expected)
+
+    def test_controlled_profile_is_routed_to_existing_ui_runner(self) -> None:
+        result = self.harness.Result()
+        environment = {"PATH": "/usr/bin"}
+
+        with mock.patch.object(
+                self.harness, "prepare_color_terminfo",
+                return_value=None) as prepare, \
+                mock.patch.object(
+                    self.harness, "run_ui",
+                    return_value=result) as ui:
+            observed = self.harness.run_desktop_colors(
+                ["protos"], Path("desktop.protos"), Path("."),
+                environment, "xterm-direct",
+            )
+
+        self.assertIs(result, observed)
+        prepare.assert_called_once()
+        ui.assert_called_once()
+        self.assertEqual(
+            self.harness.COLOR_FIXTURE_TERMS["xterm-direct"],
+            ui.call_args.kwargs["term"],
+        )
+        self.assertEqual(
+            self.harness.DESKTOP_COLOR_PASS_MARKER,
+            ui.call_args.kwargs["marker"],
+        )
+        database = Path(ui.call_args.args[3]["TERMINFO"])
+        self.assertEqual("target", database.parent.name)
+        self.assertFalse(database.exists())
+        self.assertNotIn("TERMINFO", environment)
+
+    def test_missing_terminfo_compiler_never_runs_desktop(self) -> None:
+        with mock.patch.object(
+                self.harness, "prepare_color_terminfo",
+                return_value="missing tic"), \
+                mock.patch.object(self.harness, "run_ui") as ui:
+            result = self.harness.run_desktop_colors(
+                ["protos"], Path("desktop.protos"), Path("."),
+                {}, "xterm-direct",
+            )
+        self.assertFalse(result.ok)
+        self.assertIn("missing tic", result.problems)
+        ui.assert_not_called()
+
+    def test_every_profile_has_its_own_foreign_route(self) -> None:
+        provider_tests = test_external_foreign_providers
+        runner = mock.MagicMock()
+        runner.tool.return_value = "java"
+        runner.environment.return_value = {}
+        result = self.harness.Result()
+        result.returncode = 0
+        plan = []
+
+        with mock.patch.object(
+                self.harness, "system_ncursesw",
+                return_value="libncursesw.so.6"), \
+                mock.patch.object(
+                    self.harness, "run_desktop_colors",
+                    return_value=result) as run, \
+                mock.patch.object(provider_tests, "report"):
+            provider_tests.plan_lib032(
+                runner, Path("/installed"), Path("/provider.jar"), plan)
+            routes = dict(plan)
+            for key in provider_tests.I213_COLOR_KEYS:
+                routes[key]()
+
+        self.assertEqual(
+            list(self.harness.DESKTOP_COLOR_PROFILES),
+            [call.args[4] for call in run.call_args_list],
+        )
+        for call in run.call_args_list:
+            self.assertEqual(
+                provider_tests.CASES / "terminal/terminal-desktop-colors.protos",
+                call.args[1],
+            )
+            self.assertIn("--foreign-provider-path", call.args[0])
+
+        native = provider_tests.native_keys()
+        self.assertIn("I213_DESKTOP_PTY", native)
+        self.assertTrue(set(provider_tests.I214_KEYS).issubset(native))
+
+        for key in provider_tests.I213_COLOR_KEYS:
+            self.assertIn(key, provider_tests.RESULT_KEYS)
+            self.assertIn(key, native)
+            self.assertIn(key, provider_tests.FOREIGN_PARTITIONS["screen"])
+            runner.record.assert_any_call(key, provider_tests.PASS, None)
 
 
 if __name__ == "__main__":

@@ -331,7 +331,8 @@ current `main` (newer than the 0.4.252 distribution).
   When drag reporting is refused it reports the `ScreenError` on standard
   error and stops; the library never substitutes `"buttons"` or `"none"`, so
   request one of them yourself if dragging is optional for your program.
-  Every example exits with Escape and restores the terminal.
+  The Screen/input examples exit with Escape and restore the terminal.
+  The desktop example below opens its menu with Escape and exits with File/Quit.
 - The `clipboard/` examples run manually against a Wayland compositor that
   exposes `ext_data_control_manager_v1`; the compositor socket and the seat
   are explicit arguments, and only the `libc` grant is needed
@@ -355,3 +356,30 @@ current `main` (newer than the 0.4.252 distribution).
   project, not standalone programs. Run them from `modules/public-module-pricing/` with
   `protos test --project .` as described in its
   [README](modules/public-module-pricing/README.md#testing-the-package).
+
+
+## Reusable desktop and ordinary scroll ranges
+
+[terminal/desktop.protos](terminal/desktop.protos) demonstrates independent Editor
+models, menus, both tab orientations, windows, tiling/cascade, maximize/restore,
+move/resize, scrollbars, keyboard viewport focus, overlays and explicit close
+requests. Menu callbacks record requests; the application processes them after
+`desktop.handle` releases the shared guard. Escape opens the menu; File/Quit
+exits, while closing the last window leaves File/New available. With vertical
+tabs, drag the sidebar divider with the left button or choose View/Resize
+sidebar, then use Left/Right to resize, Home/End to reach the limits, Enter to
+confirm and Escape to cancel; Help/About repeats these controls.
+
+[ui/log-viewer.protos](ui/log-viewer.protos) uses a generic ScrollBar with ordinary
+bounded log data and labels, without Editor or EditorView. Arrow/page/Home/End
+and wheel/thumb drag change its offset; File/First and File/Last are application
+requests. Both examples own one explicit clear/draw/present/poll loop and observe
+Screen.close in ensure. Both examples prepare `Terminal.colorPairs()` when
+opening the Screen and opt in to `extendedColors: true` on `desktopOn`.
+Their layout, keyboard/pointer controls and custody do not depend on colors;
+the Screen handles rendition limits. The basic modern desktop remains the
+default for applications that omit the option. Run with the ncursesw/libc grants documented above;
+portable JVM also requires its FFM provider. Add `--keyboard-only` after either
+program path to select none/basic explicitly. Default drag/desktop admission
+fails if unsupported, never automatically downgrades. They have no file/editing
+publication policy or dependency on protos-tools. See the [UI guide](../../docs/guide/library/ui.md).

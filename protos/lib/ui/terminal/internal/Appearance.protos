@@ -23,9 +23,8 @@
 //!
 //! Extended colors are a separate explicit selection: they take effect only
 //! under "modern" with extendedColors true. The palette below is private
-//! visual policy; every automatic extended style is listed in STYLES, and
-//! colorPairs() derives the acquisition plan from that same list, so the
-//! plan and the rendered styles cannot diverge.
+//! visual policy. The acquisition plan derives from the standalone
+//! styles, desktop surfaces and shared initial-style composition.
 
 Domains: import("../../internal/Domains.protos")
 
@@ -42,6 +41,7 @@ PALETTE: {
     surface: "#1e293b"; raised: "#334155"; active: "#475569"; text: "#e2e8f0"
     muted: "#94a3b8"; accent: "#82b3ff"; success: "#86efac"; warning: "#fde68a"
     error: "#fca5a5"; literal: "#c4b5fd"
+    workspace: "#111827"; secondaryBorder: "#64748b"
 }.freeze()
 
 style: (foreground, background, reverse) => {
@@ -82,15 +82,195 @@ STYLE_NAMES: Array("accent", "checked", "focused", "border", "status", "success"
     "warning", "error", "editorText", "editorMuted", "editorAccent", "editorSuccess",
     "editorWarning", "editorLiteral", "editorError", "editorStatus").freeze()
 
-/// A fresh frozen Array of fresh frozen Array(foreground, background) pairs:
-/// every automatic extended style, deduplicated by first appearance.
+SURFACES: {
+    workspace: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    content: { foreground: "default"; background: "default"; reverse: false }.freeze()
+    menuBar: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    menuBody: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    menuSelected: { foreground: "black"; background: "cyan"; reverse: false }.freeze()
+    tabStrip: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    tabInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    tabActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    // The whole vertical tab separator, independent of the active tab.
+    tabSeparator: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    frameInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    frameActive: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    titleInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    titleActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    editorGutter: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    editorStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    desktopStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    scrollTrack: { foreground: "blue"; background: "black"; reverse: false }.freeze()
+    scrollThumb: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    overlayBorder: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    overlayContent: { foreground: "default"; background: "default"; reverse: false }.freeze()
+}.freeze()
+
+EXTENDED_SURFACES: {
+    workspace: style(PALETTE.text, PALETTE.workspace, false)
+    content: style(PALETTE.text, PALETTE.surface, false)
+    menuBar: style(PALETTE.text, PALETTE.raised, false)
+    menuBody: style(PALETTE.text, PALETTE.raised, false)
+    menuSelected: style(PALETTE.text, PALETTE.active, false)
+    tabStrip: style(PALETTE.muted, PALETTE.workspace, false)
+    tabInactive: style(PALETTE.muted, PALETTE.workspace, false)
+    tabActive: style(PALETTE.text, PALETTE.active, false)
+    tabSeparator: style(PALETTE.secondaryBorder, PALETTE.workspace, false)
+    frameInactive: style(PALETTE.secondaryBorder, PALETTE.workspace, false)
+    frameActive: style(PALETTE.accent, PALETTE.workspace, false)
+    titleInactive: style(PALETTE.muted, PALETTE.raised, false)
+    titleActive: style(PALETTE.text, PALETTE.active, false)
+    editorGutter: style(PALETTE.muted, PALETTE.raised, false)
+    editorGutterActive: style(PALETTE.accent, PALETTE.raised, false)
+    editorStatus: style(PALETTE.text, PALETTE.raised, false)
+    desktopStatus: style(PALETTE.text, PALETTE.raised, false)
+    scrollTrack: style(PALETTE.secondaryBorder, PALETTE.raised, false)
+    scrollThumb: style(PALETTE.accent, PALETTE.raised, false)
+    overlayBorder: style(PALETTE.accent, PALETTE.raised, false)
+    overlayContent: style(PALETTE.text, PALETTE.surface, false)
+}.freeze()
+
+SURFACE_NAMES: Array(
+    "workspace", "content", "menuBar",
+    "menuBody", "menuSelected", "tabStrip",
+    "tabInactive", "tabActive", "tabSeparator",
+    "frameInactive", "frameActive", "titleInactive",
+    "titleActive", "editorGutter", "editorGutterActive",
+    "editorStatus", "desktopStatus", "scrollTrack",
+    "scrollThumb", "overlayBorder", "overlayContent"
+).freeze()
+
+
+// A desktop-only disabled widget retains its textual disabled marker.
+DESKTOP_DISABLED: style(PALETTE.muted, "default", false)
+
+// Reverse video is independent of the selected color pair.
+reverseStyle: (base) => {
+    style(base.foreground, base.background, true)
+}
+
+// Compose an automatic initial style over its enclosing surface.
+// Explicit widget styles never pass through this operation.
+onSurface: (implicit, surface) => {
+    result: surface
+    if(implicit !== null) {
+        result = implicit
+        if(implicit.background == "default") {
+            result = style(
+                implicit.foreground, surface.background, implicit.reverse)
+        }
+    }
+    result
+}
+
+// The automatic initial roles reachable in ordinary desktop content.
+DESKTOP_INITIAL_NAMES: Array(
+    "accent", "checked", "focused", "border", "disabled"
+).freeze()
+
+// Shared by extended desktop painting and acquisition-plan construction.
+desktopInitial: (name, surface) => {
+    implicit: null
+    if(name !== null) {
+        if(name == "disabled") {
+            implicit = DESKTOP_DISABLED
+        } else {
+            implicit = STYLES.slotValue(name)
+        }
+    }
+    onSurface(implicit, surface)
+}
+
+// The selected private surface policy; null under plain.
+surfaces: (state) => {
+    result: null
+    if(state.modern) {
+        result = SURFACES
+        if(state.extended) { result = EXTENDED_SURFACES }
+    }
+    result
+}
+
+// The selected scrollbar presentation, prepared before drawing.
+scroll: (state, screen) => {
+    result: null
+    if(state.modern) {
+        selected: surfaces(state)
+        prepared: {
+            family: progress(state, screen)
+            track: selected.scrollTrack
+            focusedTrack: reverseStyle(selected.scrollTrack)
+            thumb: selected.scrollThumb
+        }
+        result = prepared.freeze()
+    }
+    result
+}
+
+// The selected desktop editor presentation.
+editor: (state, screen, tracks) => {
+    result: null
+    if(state.modern) {
+        selected: surfaces(state)
+        activeGutter: selected.editorGutter
+        semantic: null
+        if(state.extended) {
+            activeGutter = selected.editorGutterActive
+            semantic = STYLES
+        }
+        bars: null
+        if(tracks) { bars = scroll(state, screen) }
+        prepared: {
+            content: selected.content
+            gutter: selected.editorGutter
+            activeGutter: activeGutter
+            status: selected.editorStatus
+            corner: selected.editorStatus
+            scroll: bars
+            semantic: semantic
+        }
+        result = prepared.freeze()
+    }
+    result
+}
+
+// The extended standalone editor retains its original surface and
+// gutter rendition. Preparing this policy requires no Screen operation.
+standaloneEditor: () => {
+    {
+        content: STYLES.editorText
+        gutter: STYLES.editorMuted
+        activeGutter: STYLES.editorAccent
+        status: STYLES.editorStatus
+        corner: STYLES.editorStatus
+        scroll: null
+        semantic: STYLES
+    }.freeze()
+}
+
+/// Fresh frozen automatic color-pair declarations, in deterministic
+/// first-occurrence order. Reverse does not require another pair.
 colorPairs: () => {
-    answer: Array()
+    entries: Array()
     for(name in STYLE_NAMES) {
-        entry: STYLES.slotValue(name)
+        entries = Array(...entries, STYLES.slotValue(name))
+    }
+    for(name in SURFACE_NAMES) {
+        entries = Array(...entries, EXTENDED_SURFACES.slotValue(name))
+    }
+    for(surface in Array(
+            EXTENDED_SURFACES.content, EXTENDED_SURFACES.overlayContent)) {
+        entries = Array(...entries, desktopInitial(null, surface))
+        for(name in DESKTOP_INITIAL_NAMES) {
+            entries = Array(...entries, desktopInitial(name, surface))
+        }
+    }
+    answer: Array()
+    for(entry in entries) {
         known: false
         for(pair in answer) {
-            if((pair[0] == entry.foreground) && (pair[1] == entry.background)) { known = true }
+            if((pair[0] == entry.foreground) &&
+                    (pair[1] == entry.background)) { known = true }
         }
         if(!known) {
             answer = Array(...answer,

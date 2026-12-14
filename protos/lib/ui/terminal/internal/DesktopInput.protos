@@ -1,0 +1,539 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private desktop event validation, keyboard focus and single-consumer dispatch.
+Arrays: import("std:collections/array")
+Domains: import("../../internal/Domains.protos")
+Structure: import("./Structure.protos")
+Interaction: import("./Interaction.protos")
+Presentation: import("./Presentation.protos")
+ScrollBar: import("./ScrollBar.protos")
+Editors: import("./EditorPresentation.protos")
+Menu: import("./DesktopMenu.protos")
+
+State: import("./DesktopState.protos")
+fail: State.fail
+larger: State.larger
+isOne: State.isOne
+current: State.current
+memberIndex: State.memberIndex
+activeMember: State.activeMember
+raise: State.raise
+viewport: State.viewport
+cancelCapture: State.cancelCapture
+gesture: State.gesture
+holderCompatible: State.holderCompatible
+activateItem: State.activateItem
+adjustSplitter: State.adjustSplitter
+confirmSplitter: State.confirmSplitter
+
+Composition: import("./DesktopComposition.protos")
+interactive: Composition.interactive
+Pointer: import("./DesktopPointer.protos")
+mouse: Pointer.mouse
+
+MOUSE_SLOTS: Array("kind", "action", "button", "row", "column", "shift", "alt", "ctrl").freeze()
+BUTTONS: Array("left", "middle", "right").freeze()
+FUNCTION_KEYS: Array("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12").freeze()
+
+// Strict validation of the exact Screen mouse record before any interaction.
+mouseEvent: (event) => {
+    (event.slotNames().size() == MOUSE_SLOTS.size()).ifFalse(() => fail())
+    for(name in MOUSE_SLOTS) { event.hasSlot(name).ifFalse(() => fail()) }
+    action: event.action
+    String.recognizes(action).ifFalse(() => fail())
+    button: event.button
+    if((action == "press") || (action == "drag")) {
+        String.recognizes(button).ifFalse(() => fail())
+        isOne(button, BUTTONS).ifFalse(() => fail())
+    } else {
+        if(action == "release") {
+            if(button !== null) {
+                String.recognizes(button).ifFalse(() => fail())
+                isOne(button, BUTTONS).ifFalse(() => fail())
+            }
+        } else {
+            ((action == "scrollUp") || (action == "scrollDown")).ifFalse(() => fail())
+            (button === null).ifFalse(() => fail())
+        }
+    }
+    Domains.nonnegativeInteger(event.row)
+    Domains.nonnegativeInteger(event.column)
+    Domains.boolean(event.shift)
+    Domains.boolean(event.alt)
+    Domains.boolean(event.ctrl)
+    "mouse"
+}
+
+/// Validates a recognized event record and answers its kind.
+eventKind: (event) => {
+    kind: event.kind
+    String.recognizes(kind).ifFalse(() => fail())
+    if(kind == "mouse") {
+        mouseEvent(event)
+    } else {
+        Presentation.eventKind(event)
+        if(kind == "text") { Editors.admitText(event) }
+    }
+    kind
+}
+
+// Whether the last frame is still compatible with the Screen geometry.
+compatibleFrame: (d) => {
+    frame: d.frame
+    result: false
+    if(frame !== null) {
+        result = Presentation.compatible(d.screen, frame.outer)
+        if(!result) {
+            d.frame = null
+            d.eligible = false
+            cancelCapture(d)
+            d.follow = true
+        }
+    }
+    result
+}
+
+// The interactive holder: the overlay while installed, otherwise the
+// active membership when its content is visible in the last frame.
+focusHolder: (d) => {
+    result: d.overlay
+    if(result === null) {
+        member: activeMember(d)
+        if(member !== null) {
+            visible: false
+            for(frame in d.frame.frames) {
+                if(frame.member === member) { visible = true }
+            }
+            for(content in d.frame.contents) {
+                if(content === member) { visible = true }
+            }
+            if(visible) { result = member }
+        }
+    }
+    result
+}
+
+// The focused EditorView viewport of `holder`, when drawn in the last frame.
+focusedViewport: (d, holder) => {
+    result: null
+    if(holder !== null) {
+        target: Interaction.focused(holder.interaction, holder.view)
+        if(target !== null) {
+            if((target.kind == "editorView") && d.frame.plans.containsKey(target.widget)) {
+                if((d.frame.plans[target.widget].holder === holder) && holderCompatible(d, holder)) {
+                    result = viewport(holder, target)
+                }
+            }
+        }
+    }
+    result
+}
+
+// Depth-first traversal of eligible targets and viewport parts, with wrap.
+traverse: (d, holder, delta) => {
+    entries: Array()
+    index: 0
+    for(target in holder.view.targets) {
+        if(Interaction.eligible(holder.interaction, target)) {
+            if(target.kind == "editorView") {
+                for(part in Array("content", "vertical", "horizontal")) {
+                    entries = Arrays.append(entries, { index: index; part: part })
+                }
+            } else {
+                entries = Arrays.append(entries, { index: index; part: null })
+            }
+        }
+        index = index + 1
+    }
+    consumed: entries.size() > 0
+    if(consumed) {
+        focus: holder.interaction.focus
+        position: 0
+        at: 0
+        for(entry in entries) {
+            if(entry.index == focus) {
+                if(entry.part === null) { position = at }
+                if(entry.part !== null) {
+                    if(viewport(holder, holder.view.targets[focus]).part == entry.part) {
+                        position = at
+                    }
+                }
+            }
+            at = at + 1
+        }
+        next: entries[(position + delta + entries.size()) % entries.size()]
+        holder.interaction.focus = next.index
+        if(next.part !== null) {
+            viewport(holder, holder.view.targets[next.index]).part = next.part
+        }
+    }
+    consumed
+}
+
+// Keyboard input to the focused target of `holder`.
+targetKey: (d, holder, event) => {
+    key: event.key
+    consumed: false
+    if(holder !== null) {
+        target: Interaction.focused(holder.interaction, holder.view)
+        if(target !== null) {
+            if(target.kind == "editorView") {
+                v: focusedViewport(d, holder)
+                if(v !== null) {
+                    if((key == "enter") && (v.part == "content") &&
+                            (holder === d.overlay) && (d.frame.overlay !== null) &&
+                            (holder.accept !== null)) {
+                        accept: holder.accept
+                        accept()
+                        consumed = true
+                    } else {
+                        if(v.part == "content") {
+                            if(Editors.navigate(v, d.screen, key, v.extend, larger(1, v.frame.rows))) {
+                                v.reveal = true
+                                consumed = true
+                            }
+                            inserted: Editors.insertion(v, key)
+                            if(inserted !== null) {
+                                Editors.admitted(v, inserted, () => insertionEligible(d, holder, v))
+                                consumed = true
+                            }
+                        } else {
+                            if(key == "tab") {
+                                v.part = "content"
+                                consumed = true
+                            } else {
+                                consumed = Editors.scrollKey(v, key)
+                            }
+                        }
+                    }
+                }
+            } else {
+                if(target.kind == "scrollBar") {
+                    if(key == "tab") {
+                        Interaction.move(holder.interaction, holder.view, 1)
+                        consumed = true
+                    } else {
+                        node: target.node
+                        range: node.range
+                        offset: ScrollBar.keyOffset(node.orientation, key, range.extent, range.page,
+                            range.offset)
+                        if(offset !== null) {
+                            target.widget.setOffset(offset)
+                            consumed = true
+                        }
+                    }
+                } else {
+                    consumed = Interaction.handleRegion(holder.interaction, holder.view,
+                        { fits: true }, event)
+                }
+            }
+        }
+    }
+    consumed
+}
+
+keyboard: (d, event) => {
+    key: event.key
+    consumed: false
+    capture: d.capture
+    if(key == "escape") { cancelCapture(d) }
+    bar: null
+    if(d.frame.menu !== null) { bar = d.frame.menuBar }
+    if(d.overlay !== null) {
+        // The overlay owns every key while installed.
+        consumed = true
+        if(d.frame.overlay === null) {
+            // R2: only the exact visible cancellation affordance admits Escape.
+            if((key == "escape") && (d.frame.warning !== null)) {
+                if(d.frame.warning.cancel) {
+                    cancel: d.overlay.cancel
+                    cancel()
+                }
+            }
+        } else {
+            if(key == "escape") {
+                v: focusedViewport(d, d.overlay)
+                if((v !== null) && (v.part != "content")) {
+                    v.part = "content"
+                } else {
+                    if(d.overlay.cancel !== null) {
+                        cancel: d.overlay.cancel
+                        cancel()
+                    }
+                }
+            } else {
+                if(key == "backTab") {
+                    traverse(d, d.overlay, 0 - 1)
+                } else {
+                    targetKey(d, d.overlay, event)
+                }
+            }
+        }
+    } else {
+        if(d.menu.open && (bar !== null)) {
+            path: Array(...d.menu.path)
+            if(Menu.visible(d.frame.menu, d.menu)) {
+                outcome: Menu.key(d.menu, bar, key)
+                if(!Structure.sameWeights(path, d.menu.path)) { cancelCapture(d) }
+                activateItem(outcome.item)
+            } else {
+                if(key == "escape") { Menu.pop(d.menu) }
+                if(key == "left") { Menu.pop(d.menu) }
+                if(key == "f10") { Menu.close(d.menu) }
+            }
+            consumed = true
+        } else {
+            if((capture !== null) && (key == "escape")) {
+                cancelCapture(d)
+                consumed = true
+            } else {
+                if((capture !== null) && (capture.kind == "tabSplitter")) {
+                    // Every key is consumed; only a keyboard adjustment moves
+                    // or confirms. Escape was handled above.
+                    consumed = true
+                    if(capture.keyboard) { splitterKey(d, capture, key) }
+                } else {
+                    if((capture !== null) &&
+                            ((capture.kind == "move") || (capture.kind == "resize"))) {
+                        consumed = true
+                        dRow: capture.dRow
+                        dColumn: capture.dColumn
+                        if(key == "up") { gesture(d, capture, dRow - 1, dColumn) }
+                        if(key == "down") { gesture(d, capture, dRow + 1, dColumn) }
+                        if(key == "left") { gesture(d, capture, dRow, dColumn - 1) }
+                        if(key == "right") { gesture(d, capture, dRow, dColumn + 1) }
+                        if(key == "enter") {
+                            d.capture = null
+                            d.provisional = null
+                        }
+                    } else {
+                        consumed = reserved(d, event, bar)
+                    }
+                }
+            }
+        }
+    }
+    consumed
+}
+
+// One key of a keyboard separator adjustment over the current candidate;
+// a step at a limit is a consumed no-op.
+splitterKey: (d, capture, key) => {
+    splitter: d.frame.strip.splitter
+    if(key == "left") { adjustSplitter(d, capture, capture.candidate - 1) }
+    if(key == "right") { adjustSplitter(d, capture, capture.candidate + 1) }
+    if(key == "home") { adjustSplitter(d, capture, splitter.minimum) }
+    if(key == "end") { adjustSplitter(d, capture, splitter.maximum) }
+    if(key == "enter") { confirmSplitter(d, capture) }
+    null
+}
+
+// Reserved desktop shortcuts, then the active focused target.
+reserved: (d, event, bar) => {
+    key: event.key
+    holder: focusHolder(d)
+    v: focusedViewport(d, holder)
+    consumed: false
+    handled: false
+    if((v !== null) && (key == "escape")) {
+        if(v.part != "content") {
+            v.part = "content"
+            consumed = true
+            handled = true
+        }
+    }
+    if(!handled && ((key == "escape") || (key == "f10"))) {
+        if(bar !== null) { consumed = Menu.open(d.menu, bar) }
+        handled = true
+    }
+    if(!handled && (key == "f6")) {
+        count: d.members.size()
+        if(count > 0) {
+            next: 0
+            if(d.active !== null) { next = (memberIndex(d, d.active) + 1) % count }
+            raise(d, d.members[next].window)
+            consumed = true
+        }
+        handled = true
+    }
+    if(!handled && isOne(key, FUNCTION_KEYS)) {
+        item: Menu.shortcut(bar, key)
+        if(item !== null) {
+            activateItem(item)
+            consumed = true
+        }
+        handled = true
+    }
+    if(!handled && (key == "backTab")) {
+        if(holder !== null) { consumed = traverse(d, holder, 0 - 1) }
+        handled = true
+    }
+    if(!handled) { consumed = targetKey(d, holder, event) }
+    consumed
+}
+
+textInput: (d, event) => {
+    consumed: false
+    bar: null
+    if(d.frame.menu !== null) { bar = d.frame.menuBar }
+    if(d.overlay !== null) {
+        consumed = true
+        if(d.frame.overlay !== null) { textTarget(d, d.overlay, event) }
+    } else {
+        if(d.menu.open && (bar !== null)) {
+            path: Array(...d.menu.path)
+            if(Menu.visible(d.frame.menu, d.menu)) {
+                outcome: Menu.text(d.menu, bar, event.text)
+                if(!Structure.sameWeights(path, d.menu.path)) { cancelCapture(d) }
+                activateItem(outcome.item)
+            }
+            consumed = true
+        } else {
+            capture: d.capture
+            if((capture !== null) && ((capture.kind == "move") || (capture.kind == "resize") ||
+                    (capture.kind == "tabSplitter"))) {
+                consumed = true
+            } else {
+                consumed = textTarget(d, focusHolder(d), event)
+            }
+        }
+    }
+    consumed
+}
+
+textTarget: (d, holder, event) => {
+    consumed: false
+    if(holder !== null) {
+        target: Interaction.focused(holder.interaction, holder.view)
+        if(target !== null) {
+            if(target.kind == "editorView") {
+                v: focusedViewport(d, holder)
+                if(v !== null) {
+                    if(v.part == "content") {
+                        Editors.admitted(v, event.text, () => insertionEligible(d, holder, v))
+                        consumed = true
+                    }
+                }
+            } else {
+                if(target.kind != "scrollBar") {
+                    consumed = Interaction.handleRegion(holder.interaction, holder.view,
+                        { fits: true }, event)
+                }
+            }
+        }
+    }
+    consumed
+}
+
+/// Handles one caller-supplied event; answers whether it was consumed.
+dispatchEvent: (d, event) => {
+    consumed: false
+    if(event !== null) {
+        kind: eventKind(event)
+        if(kind == "resize") {
+            cancelCapture(d)
+            d.frame = null
+            d.eligible = false
+            d.follow = true
+        } else {
+            if(compatibleFrame(d) && d.eligible) {
+                finished: false
+                (() => {
+                    views: current(d)
+                    if(published(d, views)) {
+                        if(kind == "mouse") {
+                            (event.row < d.frame.outer.rows).ifFalse(() => fail())
+                            (event.column < d.frame.outer.columns).ifFalse(() => fail())
+                        }
+                        if(d.frame.menu !== null) { d.frame.menuBar = views.menu.body }
+                        if(kind == "mouse") { consumed = mouse(d, event) }
+                        if(kind == "key") { consumed = keyboard(d, event) }
+                        if(kind == "text") { consumed = textInput(d, event) }
+                    } else {
+                        d.eligible = false
+                        cancelCapture(d)
+                    }
+                    finished = true
+                }).ensure(() => {
+                    if(!finished) {
+                        d.eligible = false
+                        cancelCapture(d)
+                    }
+                })
+                if(consumed) { d.eligible = false }
+            }
+        }
+    }
+    consumed
+}
+
+// Current queries must still describe the successfully drawn visible image.
+// A changed hidden document is allowed; its fixed structural identity was
+// already checked by current(). Visible editor observations are exact values.
+published: (d, views) => {
+    frame: d.frame
+    old: frame.views
+    valid: true
+    if(old.menu !== null) {
+        if(!Structure.compatible(old.menu.body, views.menu.body)) { valid = false }
+    }
+    if(old.status !== null) {
+        if(!Structure.compatible(old.status.body, views.status.body)) { valid = false }
+    }
+    index: 0
+    while(index < d.members.size()) {
+        before: old.windows[index]
+        now: views.windows[index]
+        if((before.title != now.title) || (before.closable != now.closable)) { valid = false }
+        visible: false
+        for(entry in frame.frames) { if(entry.member === d.members[index]) { visible = true } }
+        for(member in frame.contents) { if(member === d.members[index]) { visible = true } }
+        if(visible && !Structure.compatible(before.body, now.body)) { valid = false }
+        index = index + 1
+    }
+    if(frame.overlay !== null) {
+        if(!Structure.compatible(old.overlay.body, views.overlay.body)) { valid = false }
+    }
+    valid
+}
+
+insertionEligible: (d, holder, v) => {
+    valid: false
+    if(compatibleFrame(d)) {
+        current(d)
+        valid = holderCompatible(d, holder) && interactive(d, holder) &&
+            (focusedViewport(d, holder) === v)
+    }
+    valid
+}
+
+// Even argument validation and Screen.size may exit abnormally. Keep their
+// cleanup inside the same transaction as dispatch, without replacing errors.
+handleEvent: (d, event) => {
+    finished: false
+    result: false
+    (() => {
+        result = dispatchEvent(d, event)
+        finished = true
+    }).ensure(() => {
+        if(!finished) {
+            d.frame = null
+            d.eligible = false
+            cancelCapture(d)
+        }
+    })
+    result
+}

@@ -13,54 +13,338 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Borrowed regional editor. The caller owns focus, polling and publication.
+//! Borrowed regional editor kernels. One implementation of model observation,
+//! boundary validation, caret navigation, selection, deletion, insertion,
+//! desired-column tracking, projection, highlighted drawing, EOF marker and
+//! status serves both the borrowed editorOn adapter (create) and the desktop's
+//! EditorView viewports (view, prepare, paint, commit). The caller owns focus,
+//! polling and publication.
 Domains: import("../../internal/Domains.protos")
 Document: import("../../editor/internal/Document.protos")
 Layout: import("./Layout.protos")
 Presentation: import("./Presentation.protos")
 Projection: import("./EditorProjection.protos")
 Appearance: import("./Appearance.protos")
+ScrollBar: import("./ScrollBar.protos")
 JSON: import("std:json/json")
 decimal: (value) => JSON.encode(JSON.number(value, 0))
 
 minimum: (a, b) => { result: a; if(b < a) { result = b }; result }
 maximum: (a, b) => { result: a; if(b > a) { result = b }; result }
 
-/// extendedColors selects the extended editor styles of Appearance.STYLES; the
-/// traversal, geometry and reverse selection/caret are identical either way.
+/// A fresh viewport record over `editor`: projection data, desired visual
+/// column and the top/left offsets.
+record: (editor) => {
+    result: { editor: editor; data: null; desired: null; top: 0; left: 0 }
+    result
+}
+
+/// Re-reads the model, replacing the projection for a changed text or
+/// revision, and answers its validated current selection.
+observe: (r, validated: null) => {
+    editor: r.editor
+    text: editor.text()
+    revision: Domains.nonnegativeInteger(editor.revision())
+    data: r.data
+    if((data === null) || (data.revision != revision) || (data.text != text)) {
+        // A desktop snapshot supplies canonical boundaries only when its
+        // exact model observation matches; legacy reads use Document.indexOf.
+        bounds: null
+        if(validated !== null) {
+            if((validated.editor === editor) && (validated.modelText == text) &&
+                    (validated.modelRevision == revision)) { bounds = validated.modelBounds }
+        }
+        if(bounds === null) {
+            Document.admit(text)
+            bounds = Document.indexOf(text)
+        }
+        r.data = Projection.create(text, bounds, revision)
+        r.desired = null
+    }
+    selection: editor.selection()
+    Document.endpoint(r.data.bounds, selection.anchor)
+    Document.endpoint(r.data.bounds, selection.caret)
+    selection
+}
+
+/// The line-number gutter for `lines` logical lines in `width` columns.
+gutterFor: (lines, width) => {
+    gutter: 0
+    digits: decimal(lines).size()
+    if(width >= (digits + 6)) { gutter = digits + 1 }
+    gutter
+}
+
+/// Moves the top line so the caret line is among `useful` rows.
+followTop: (r, caretLine, useful) => {
+    if(caretLine < r.top) { r.top = caretLine }
+    if(caretLine >= (r.top + useful)) { r.top = caretLine - useful + 1 }
+    null
+}
+
+/// Clamps the top line to the last full page.
+clampTop: (r, lines, useful) => {
+    r.top = minimum(r.top, maximum(0, lines - useful))
+    null
+}
+
+/// Moves the left column so the entire caret occupant, including a wide
+/// cell, is among `available` columns.
+followLeft: (r, screen, selection, caretLine, caretColumn, available) => {
+    data: r.data
+    needed: 1
+    caretBoundary: Document.lower(data.bounds, selection.caret)
+    caretLogical: Projection.line(data, caretLine).logical
+    caretIndex: caretBoundary - caretLogical.first
+    projectedCaret: Projection.extend(data, screen, caretLine, boundary:
+        minimum(caretLogical.last, caretBoundary + 1))
+    if(caretIndex < projectedCaret.pieces.size()) {
+        needed = minimum(available, projectedCaret.pieces.get(caretIndex).width)
+    }
+    if(caretColumn < r.left) { r.left = caretColumn }
+    if((caretColumn + needed) > (r.left + available)) {
+        r.left = caretColumn + needed - available
+    }
+    null
+}
+
+/// Complete preflight of the visible lines [top, last) up to column `right`.
+preflight: (r, screen, top, last, right) => {
+    number: top
+    while(number < last) {
+        Projection.extend(r.data, screen, number, column: right)
+        number = number + 1
+    }
+    null
+}
+
+/// Paints the prepared visible lines [top, last) at (row, column),
+/// including gutter labels, selection, caret and EOF. The prepared surface
+/// selects basic or extended rendition without changing projection or
+/// clipping. Without a surface every write retains its historical form.
+paintLines: (screen, r, row, column, top, last, gutter, available,
+        selection, focused, caretLine, preparedLeft: null, surface: null) => {
+    semantic: null
+    if(surface !== null) { semantic = surface.semantic }
+
+    // One text write. A null role denotes a tab or an editable end cell.
+    // Reverse is independent of the selected semantic color.
+    write: (y, x, text, role, reverse) => {
+        if(semantic !== null) {
+            name: "editorText"
+            if(role !== null) {
+                name = Projection.extendedStyle(role)
+            }
+            selected: semantic.slotValue(name)
+            screen.put(y, x, text, foreground: selected.foreground,
+                background: selected.background, reverse: reverse)
+        } else {
+            foreground: null
+            if(role !== null) {
+                foreground = Projection.basicColor(role)
+            }
+            if(surface === null) {
+                if(foreground === null) {
+                    screen.put(y, x, text, reverse: reverse)
+                } else {
+                    screen.put(y, x, text, foreground: foreground,
+                        reverse: reverse)
+                }
+            } else {
+                color: foreground
+                if(color === null) { color = surface.content.foreground }
+                screen.put(y, x, text, foreground: color,
+                    background: surface.content.background, reverse: reverse)
+            }
+        }
+        null
+    }
+    data: r.data
+    left: r.left
+    if(preparedLeft !== null) { left = preparedLeft }
+    start: minimum(selection.anchor, selection.caret)
+    end: maximum(selection.anchor, selection.caret)
+    number: top
+    while(number < last) {
+        y: row + number - top
+        if(gutter > 0) {
+            label: decimal(number + 1)
+            x: 0
+            while(x < label.size()) {
+                if(surface === null) {
+                    screen.put(y, column + gutter - label.size() - 1 + x,
+                        label[x], foreground: "cyan")
+                } else {
+                    style: surface.gutter
+                    if(number == caretLine) { style = surface.activeGutter }
+                    screen.put(y, column + gutter - label.size() - 1 + x, label[x],
+                        foreground: style.foreground, background: style.background,
+                        reverse: style.reverse)
+                }
+                x = x + 1
+            }
+        }
+        projected: Projection.line(data, number)
+        visible: Projection.visibleInterval(projected, left, left + available)
+        pieceIndex: visible.start
+        while(pieceIndex < visible.end) {
+            piece: projected.pieces.get(pieceIndex)
+            reverse: (piece.start < end) && (piece.end > start)
+            if(focused && (selection.caret == piece.start)) { reverse = true }
+            x: piece.visual - left
+            if(piece.tab) {
+                first: maximum(0, x)
+                stop: minimum(available, x + piece.width)
+                while(first < stop) {
+                    write(y, column + gutter + first, " ", null, reverse)
+                    first = first + 1
+                }
+            } else {
+                if((x >= 0) && ((x + piece.width) <= available)) {
+                    write(y, column + gutter + x, piece.text, piece.role, reverse)
+                }
+            }
+            pieceIndex = pieceIndex + 1
+        }
+        logical: projected.logical
+        endColumn: projected.width - left
+        // The separator occupies no model column but may be selected.
+        selectedEnd: (logical.end >= start) && (logical.end < end)
+        caretEnd: focused && (selection.caret == logical.end)
+        if(projected.complete && (selectedEnd || caretEnd) &&
+                (endColumn >= 0) && (endColumn < available)) {
+            write(y, column + gutter + endColumn, " ", null, true)
+        }
+        number = number + 1
+    }
+    null
+}
+
+/// The ASCII status text of the caret position.
+statusText: (r, caretLine, caretColumn) => {
+    status: "Ln " + decimal(caretLine + 1) + " Col " + decimal(caretColumn + 1)
+    if(r.data.plain) { status = "plain " + status }
+    status
+}
+
+/// Paints the status in its complete selected style, or retains the
+/// historical reverse status text without a style. Individual contributions
+/// preserve the standalone editor's cell-by-cell rendering contract.
+paintStatus: (screen, row, column, width, status,
+        style: null, cellwise: false) => {
+    if((style !== null) && !cellwise) {
+        blank: ""
+        while(blank.size() < width) { blank = blank + " " }
+        screen.put(row, column, blank, foreground: style.foreground,
+            background: style.background, reverse: style.reverse)
+    }
+    x: 0
+    while((x < width) && ((x < status.size()) ||
+            ((style !== null) && cellwise))) {
+        cell: " "
+        if(x < status.size()) { cell = status[x] }
+        if(style === null) {
+            screen.put(row, column + x, cell, reverse: true)
+        } else {
+            screen.put(row, column + x, cell, foreground: style.foreground,
+                background: style.background, reverse: style.reverse)
+        }
+        x = x + 1
+    }
+    null
+}
+
+/// Applies one navigation or deletion key to the model through its ordinary
+/// operations; `page` is the vertical page distance. Answers whether the key
+/// was consumed.
+navigate: (r, screen, key, extend, page) => {
+    editor: r.editor
+    selection: observe(r)
+    data: r.data
+    caret: selection.caret
+    anchor: selection.anchor
+    index: Document.lower(data.bounds, caret)
+    line: Projection.lineAt(data, caret)
+    target: caret
+    move: false
+    vertical: false
+    consumed: false
+    if((key == "left") || (key == "right")) {
+        if(!extend && (anchor != caret)) {
+            target = minimum(anchor, caret)
+            if(key == "right") { target = maximum(anchor, caret) }
+        } else {
+            if(key == "left") { index = maximum(0, index - 1) }
+            if(key == "right") { index = minimum(Document.count(data.bounds) - 1, index + 1) }
+            target = Document.at(data.bounds, index)
+        }
+        move = true
+    }
+    if(key == "home") { target = Projection.line(data, line).logical.start; move = true }
+    if(key == "end") { target = Projection.line(data, line).logical.end; move = true }
+    if((key == "up") || (key == "down") || (key == "pageUp") || (key == "pageDown")) {
+        if(r.desired === null) { r.desired = Projection.column(data, screen, line, caret) }
+        step: 1
+        if((key == "pageUp") || (key == "pageDown")) { step = page }
+        if((key == "up") || (key == "pageUp")) { step = 0 - step }
+        destination: minimum(Projection.lineCount(data) - 1, maximum(0, line + step))
+        target = Projection.offset(data, screen, destination, r.desired)
+        move = true
+        vertical = true
+    }
+    if(move) {
+        if(!extend) { anchor = target }
+        editor.select(anchor, target)
+        if(!vertical) { r.desired = null }
+        consumed = true
+    }
+    if((key == "backspace") || (key == "delete")) {
+        if(anchor == caret) {
+            other: index
+            if(key == "backspace") { other = maximum(0, index - 1) }
+            if(key == "delete") { other = minimum(Document.count(data.bounds) - 1, index + 1) }
+            editor.select(caret, Document.at(data.bounds, other))
+        }
+        editor.replaceSelection("")
+        r.desired = null
+        consumed = true
+    }
+    consumed
+}
+
+/// The exact String Enter or Tab inserts, or null for any other key. Enter
+/// inserts the document's first logical terminator, or LF when none exists.
+insertion: (r, key) => {
+    inserted: null
+    if(key == "tab") { inserted = "\t" }
+    if(key == "enter") {
+        observe(r)
+        inserted = "\n"
+        if(Projection.lineCount(r.data) > 1) {
+            inserted = Projection.line(r.data, 0).logical.terminator
+        }
+    }
+    inserted
+}
+
+/// Validates a Screen text event: exactly one non-control scalar.
+admitText: (event) => {
+    octets: Encoding.UTF8.encode(event.text)
+    if((octets[0] < 32) || (octets[0] == 127)) { Error().signal() }
+    if((octets[0] == 194) && (octets[1] <= 159)) { Error().signal() }
+    null
+}
+
+/// The borrowed editor adapter of editorOn.
 create: (screen, editor, guarded, extendedColors: false) => {
     // Structural model preflight, without any Screen calls.
     Document.admit(editor.text())
     Domains.nonnegativeInteger(editor.revision())
     editor.selection()
+    r: record(editor)
     rectangle: null
-    top: 0
-    left: 0
-    desired: null
-    data: null
-    styles: null
-    if(extendedColors) { styles = Appearance.STYLES }
-    // One extended put in the editor style `name`.
-    paint: (y, x, text, name, reverse) => {
-        style: styles.slotValue(name)
-        screen.put(y, x, text, foreground: style.foreground, background: style.background,
-            reverse: reverse)
-    }
-
-    refresh: () => {
-        text: editor.text()
-        revision: editor.revision()
-        if((data === null) || (data.revision != revision) || (data.text != text)) {
-            // The last index a standard Editor published is reused only for an
-            // exactly equal String; otherwise the text is fully traversed.
-            data = Projection.create(text, Document.indexOf(text), revision)
-            desired = null
-        }
-        selection: editor.selection()
-        Document.endpoint(data.bounds, selection.anchor)
-        Document.endpoint(data.bounds, selection.caret)
-        selection
-    }
+    surface: null
+    if(extendedColors) { surface = Appearance.standaloneEditor() }
 
     {
         /// Fills only this rectangle; no-fit disables interaction without drawing.
@@ -70,139 +354,40 @@ create: (screen, editor, guarded, extendedColors: false) => {
             area: Layout.region(screen, row, column, height, width)
             fits: (height >= 2) && (width >= 4)
             if(fits) {
-                selection: refresh()
+                selection: observe(r)
+                data: r.data
                 caretLine: Projection.lineAt(data, selection.caret)
                 caretColumn: Projection.column(data, screen, caretLine, selection.caret)
                 useful: height - 1
-                gutter: 0
                 lines: Projection.lineCount(data)
-                digits: decimal(lines).size()
-                if(width >= (digits + 6)) { gutter = digits + 1 }
+                gutter: gutterFor(lines, width)
                 available: width - gutter
-                if(caretLine < top) { top = caretLine }
-                if(caretLine >= (top + useful)) { top = caretLine - useful + 1 }
-                top = minimum(top, maximum(0, lines - useful))
-                // Reserve the entire caret occupant, including a wide cell.
-                needed: 1
-                caretBoundary: Document.lower(data.bounds, selection.caret)
-                caretLogical: Projection.line(data, caretLine).logical
-                caretIndex: caretBoundary - caretLogical.first
-                projectedCaret: Projection.extend(data, screen, caretLine, boundary:
-                    minimum(caretLogical.last, caretBoundary + 1))
-                if(caretIndex < projectedCaret.pieces.size()) {
-                    needed = minimum(available, projectedCaret.pieces.get(caretIndex).width)
-                }
-                if(caretColumn < left) { left = caretColumn }
-                if((caretColumn + needed) > (left + available)) {
-                    left = caretColumn + needed - available
-                }
+                followTop(r, caretLine, useful)
+                clampTop(r, lines, useful)
+                followLeft(r, screen, selection, caretLine, caretColumn, available)
                 // Complete preflight of all visible lines precedes contributions.
-                last: minimum(lines, top + useful)
-                number: top
-                while(number < last) {
-                    Projection.extend(data, screen, number, column: left + available)
-                    number = number + 1
-                }
-                start: minimum(selection.anchor, selection.caret)
-                end: maximum(selection.anchor, selection.caret)
+                last: minimum(lines, r.top + useful)
+                preflight(r, screen, r.top, last, r.left + available)
                 y: 0
                 while(y < height) {
                     x: 0
                     while(x < width) {
-                        if(styles === null) {
+                        if(surface === null) {
                             screen.put(row + y, column + x, " ")
                         } else {
-                            paint(row + y, column + x, " ", "editorText", false)
+                            styled(screen, row + y, column + x, " ", surface.content)
                         }
                         x = x + 1
                     }
                     y = y + 1
                 }
-                number = top
-                while(number < last) {
-                    y = row + number - top
-                    if(gutter > 0) {
-                        label: decimal(number + 1)
-                        x: 0
-                        while(x < label.size()) {
-                            if(styles === null) {
-                                screen.put(y, column + gutter - label.size() - 1 + x,
-                                    label[x], foreground: "cyan")
-                            } else {
-                                name: "editorMuted"
-                                if(number == caretLine) { name = "editorAccent" }
-                                paint(y, column + gutter - label.size() - 1 + x, label[x], name,
-                                    false)
-                            }
-                            x = x + 1
-                        }
-                    }
-                    projected: Projection.line(data, number)
-                    visible: Projection.visibleInterval(projected, left, left + available)
-                    pieceIndex: visible.start
-                    while(pieceIndex < visible.end) {
-                        piece: projected.pieces.get(pieceIndex)
-                        reverse: (piece.start < end) && (piece.end > start)
-                        if(focused && (selection.caret == piece.start)) { reverse = true }
-                        x: piece.visual - left
-                        if(piece.tab) {
-                            first: maximum(0, x)
-                            stop: minimum(available, x + piece.width)
-                            while(first < stop) {
-                                if(styles === null) {
-                                    screen.put(y, column + gutter + first, " ", reverse: reverse)
-                                } else {
-                                    paint(y, column + gutter + first, " ", "editorText", reverse)
-                                }
-                                first = first + 1
-                            }
-                        } else {
-                            if((x >= 0) && ((x + piece.width) <= available)) {
-                                if(styles === null) {
-                                    screen.put(y, column + gutter + x, piece.text,
-                                        foreground: Projection.basicColor(piece.role),
-                                        reverse: reverse)
-                                } else {
-                                    paint(y, column + gutter + x, piece.text,
-                                        Projection.extendedStyle(piece.role), reverse)
-                                }
-                            }
-                        }
-                        pieceIndex = pieceIndex + 1
-                    }
-                    logical: projected.logical
-                    endColumn: projected.width - left
-                    // The separator occupies no model column but may be selected.
-                    selectedEnd: (logical.end >= start) && (logical.end < end)
-                    caretEnd: focused && (selection.caret == logical.end)
-                    if(projected.complete && (selectedEnd || caretEnd) &&
-                            (endColumn >= 0) && (endColumn < available)) {
-                        if(styles === null) {
-                            screen.put(y, column + gutter + endColumn, " ", reverse: true)
-                        } else {
-                            paint(y, column + gutter + endColumn, " ", "editorText", true)
-                        }
-                    }
-                    number = number + 1
-                }
-                status: "Ln " + decimal(caretLine + 1) + " Col " +
-                    decimal(caretColumn + 1)
-                if(data.plain) { status = "plain " + status }
-                x: 0
-                if(styles === null) {
-                    while((x < status.size()) && (x < width)) {
-                        screen.put(row + height - 1, column + x, status[x], reverse: true)
-                        x = x + 1
-                    }
-                } else {
-                    // A continuous band across the whole rectangle width.
-                    while(x < width) {
-                        cell: " "
-                        if(x < status.size()) { cell = status[x] }
-                        paint(row + height - 1, column + x, cell, "editorStatus", false)
-                        x = x + 1
-                    }
-                }
+                paintLines(screen, r, row, column, r.top, last, gutter, available,
+                    selection, focused, caretLine, surface: surface)
+                statusStyle: null
+                if(surface !== null) { statusStyle = surface.status }
+                paintStatus(screen, row + height - 1, column, width,
+                    statusText(r, caretLine, caretColumn), style: statusStyle,
+                    cellwise: surface !== null)
                 rectangle = area
             }
             fits
@@ -213,12 +398,8 @@ create: (screen, editor, guarded, extendedColors: false) => {
             kind: null
             if(event !== null) {
                 kind = Presentation.eventKind(event)
-                if(kind == "text") {
-                    // Screen text events contain one non-control scalar.
-                    octets: Encoding.UTF8.encode(event.text)
-                    if((octets[0] < 32) || (octets[0] == 127)) { Error().signal() }
-                    if((octets[0] == 194) && (octets[1] <= 159)) { Error().signal() }
-                }
+                // Screen text events contain one non-control scalar.
+                if(kind == "text") { admitText(event) }
             }
             consumed: false
             if(kind == "resize") {
@@ -228,73 +409,19 @@ create: (screen, editor, guarded, extendedColors: false) => {
                     if(!Presentation.compatible(screen, rectangle)) { rectangle = null }
                 }
                 if(rectangle !== null) {
-                    selection: refresh()
-                    caret: selection.caret
-                    anchor: selection.anchor
-                    index: Document.lower(data.bounds, caret)
-                    line: Projection.lineAt(data, caret)
-                    target: caret
-                    move: false
-                    vertical: false
+                    observe(r)
                     if(kind == "text") {
                         editor.replaceSelection(event.text)
                         consumed = true
-                        desired = null
+                        r.desired = null
                     }
                     if(kind == "key") {
                         key: event.key
-                        if((key == "left") || (key == "right")) {
-                            if(!extend && (anchor != caret)) {
-                                target = minimum(anchor, caret)
-                                if(key == "right") { target = maximum(anchor, caret) }
-                            } else {
-                                if(key == "left") { index = maximum(0, index - 1) }
-                                if(key == "right") { index = minimum(Document.count(data.bounds) - 1, index + 1) }
-                                target = Document.at(data.bounds, index)
-                            }
-                            move = true
-                        }
-                        if(key == "home") { target = Projection.line(data, line).logical.start; move = true }
-                        if(key == "end") { target = Projection.line(data, line).logical.end; move = true }
-                        if((key == "up") || (key == "down") || (key == "pageUp") || (key == "pageDown")) {
-                            if(desired === null) { desired = Projection.column(data, screen, line, caret) }
-                            step: 1
-                            if((key == "pageUp") || (key == "pageDown")) { step = rectangle.height - 1 }
-                            if((key == "up") || (key == "pageUp")) { step = 0 - step }
-                            destination: minimum(Projection.lineCount(data) - 1, maximum(0, line + step))
-                            target = Projection.offset(data, screen, destination, desired)
-                            move = true
-                            vertical = true
-                        }
-                        if(move) {
-                            if(!extend) { anchor = target }
-                            editor.select(anchor, target)
-                            if(!vertical) { desired = null }
-                            consumed = true
-                        }
-                        if((key == "backspace") || (key == "delete")) {
-                            if(anchor == caret) {
-                                other: index
-                                if(key == "backspace") { other = maximum(0, index - 1) }
-                                if(key == "delete") { other = minimum(Document.count(data.bounds) - 1, index + 1) }
-                                editor.select(caret, Document.at(data.bounds, other))
-                            }
-                            editor.replaceSelection("")
-                            desired = null
-                            consumed = true
-                        }
-                        if((key == "enter") || (key == "tab")) {
-                            inserted: "\t"
-                            if(key == "enter") {
-                                inserted = "\n"
-                                // The first logical line's terminator is the
-                                // document's first terminator, when any exists.
-                                if(Projection.lineCount(data) > 1) {
-                                    inserted = Projection.line(data, 0).logical.terminator
-                                }
-                            }
+                        consumed = navigate(r, screen, key, extend, rectangle.height - 1)
+                        inserted: insertion(r, key)
+                        if(inserted !== null) {
                             editor.replaceSelection(inserted)
-                            desired = null
+                            r.desired = null
                             consumed = true
                         }
                     }
@@ -303,4 +430,296 @@ create: (screen, editor, guarded, extendedColors: false) => {
             consumed
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// Desktop EditorView viewports. Presentation-local state belongs to one
+// desktop membership; hidden views keep their offsets without projection.
+
+/// A fresh desktop viewport over the exact EditorView `view`. The initial
+/// draw reveals the caret.
+view: (editorView, editor) => {
+    result: record(editor)
+    result.view: editorView
+    result.reveal: true
+    result.extend: false
+    result.part: "content"
+    result.observed: null
+    // The last successfully drawn geometry and ranges, or null.
+    result.frame: null
+    result
+}
+
+// Whether the model differs from the last observation.
+changed: (v, selection) => {
+    seen: v.observed
+    (seen === null) || (seen.revision != v.data.revision) || (seen.text != v.data.text) ||
+        (seen.anchor != selection.anchor) || (seen.caret != selection.caret)
+}
+
+/// Prepares a desktop viewport of height x width: observation, reveal,
+/// clamps, the visible horizontal extent and complete preflight. Only Screen
+/// measurements occur. Answers null below the compact two-row, four-column
+/// minimum. The normal layout (at least three rows and five columns)
+/// reserves a right vertical track, a bottom horizontal track and a corner.
+prepare: (screen, v, height, width, focused, validated: null, geometry: null) => {
+    plan: null
+    if((height >= 2) && (width >= 4)) {
+        normal: (height >= 3) && (width >= 5)
+        selection: observe(v, validated: validated)
+        reveal: v.reveal || changed(v, selection)
+        data: v.data
+        Projection.screenCompatible(data, screen, geometry)
+        // Only this small candidate carries draw-derived clamps and reveal.
+        // Explicit scroll operations have already committed v.top/v.left.
+        candidate: { data: data; top: v.top; left: v.left }
+        lines: Projection.lineCount(data)
+        rows: height - 1
+        columns: width
+        if(normal) {
+            rows = height - 2
+            columns = width - 1
+        }
+        gutter: gutterFor(lines, columns)
+        available: columns - gutter
+        caretLine: Projection.lineAt(data, selection.caret)
+        caretColumn: Projection.caretColumn(data, screen, caretLine, selection.caret)
+        if(reveal) { followTop(candidate, caretLine, rows) }
+        clampTop(candidate, lines, rows)
+        if(reveal) { followLeft(candidate, screen, selection, caretLine, caretColumn, available) }
+        last: minimum(lines, candidate.top + rows)
+        // The horizontal extent covers only the visible lines, plus one
+        // editable end cell; no full-document maximum is computed.
+        widest: 0
+        number: candidate.top
+        while(number < last) {
+            widest = maximum(widest, Projection.completeWidth(data, screen, number))
+            number = number + 1
+        }
+        extent: widest + 1
+        candidate.left = minimum(candidate.left, maximum(0, extent - available))
+        preflight(candidate, screen, candidate.top, last, candidate.left + available)
+        marker: "  "
+        if(v.part == "vertical") { marker = "V " }
+        if(v.part == "horizontal") { marker = "H " }
+        plan = {
+            height: height
+            width: width
+            normal: normal
+            rows: rows
+            columns: columns
+            gutter: gutter
+            available: available
+            top: candidate.top
+            last: last
+            left: candidate.left
+            selection: selection
+            focused: focused
+            caretLine: caretLine
+            status: marker + statusText(v, caretLine, caretColumn)
+            vertical: { extent: lines; page: rows; offset: candidate.top }.freeze()
+            horizontal: { extent: extent; page: available; offset: candidate.left }.freeze()
+            row: null
+            column: null
+        }
+    }
+    plan
+}
+
+// One complete styled write.
+styled: (screen, row, column, text, style) => {
+    screen.put(row, column, text, foreground: style.foreground,
+        background: style.background, reverse: style.reverse)
+    null
+}
+
+/// Paints a prepared viewport at (row, column). Puts only; no measurement.
+/// `presentation` is the desktop's prepared modern presentation, or null
+/// for the legacy ASCII presentation.
+paint: (screen, v, plan, row, column, presentation: null) => {
+    plan.row = row
+    plan.column = column
+    blank: ""
+    x: 0
+    while(x < plan.width) {
+        blank = blank + " "
+        x = x + 1
+    }
+    gutterBlank: ""
+    while(gutterBlank.size() < plan.gutter) { gutterBlank = gutterBlank + " " }
+    y: 0
+    while(y < plan.height) {
+        if(presentation === null) {
+            screen.put(row + y, column, blank)
+        } else {
+            styled(screen, row + y, column, blank, presentation.content)
+            // The whole gutter, also on rows without visible lines.
+            if((y < plan.rows) && (plan.gutter > 0)) {
+                styled(screen, row + y, column, gutterBlank, presentation.gutter)
+            }
+        }
+        y = y + 1
+    }
+    paintLines(screen, v, row, column, plan.top, plan.last, plan.gutter, plan.available,
+        plan.selection, plan.focused && (v.part == "content"), plan.caretLine,
+        preparedLeft: plan.left, surface: presentation)
+    if(plan.normal) {
+        vertical: plan.vertical
+        horizontal: plan.horizontal
+        bars: null
+        if(presentation !== null) { bars = presentation.scroll }
+        ScrollBar.draw(screen, row, column + plan.columns, "vertical",
+            ScrollBar.geometry(plan.rows, vertical.extent, vertical.page, vertical.offset),
+            plan.focused && (v.part == "vertical"), presentation: bars)
+        ScrollBar.draw(screen, row + plan.rows, column, "horizontal",
+            ScrollBar.geometry(plan.columns, horizontal.extent, horizontal.page, horizontal.offset),
+            plan.focused && (v.part == "horizontal"), presentation: bars)
+        if(presentation === null) {
+            screen.put(row + plan.rows, column + plan.columns, "+")
+        } else {
+            styled(screen, row + plan.rows, column + plan.columns, "+", presentation.corner)
+        }
+    }
+    status: null
+    if(presentation !== null) { status = presentation.status }
+    paintStatus(screen, row + plan.height - 1, column, plan.width, plan.status, style: status)
+    null
+}
+
+/// Records a successfully drawn plan as the viewport's interactive geometry.
+commit: (v, plan) => {
+    v.top = plan.top
+    v.left = plan.left
+    v.frame = plan
+    v.reveal = false
+    selection: plan.selection
+    v.observed = {
+        text: v.data.text
+        revision: v.data.revision
+        anchor: selection.anchor
+        caret: selection.caret
+    }.freeze()
+    null
+}
+
+/// Sets the vertical offset, clamped to the last drawn vertical range, and
+/// requests no reveal. Selection, revision and history are unchanged.
+scrollTo: (v, vertical, offset) => {
+    frame: v.frame
+    if(frame !== null) {
+        if(vertical) {
+            range: frame.vertical
+            v.top = ScrollBar.clamp(offset, ScrollBar.maximum(range.extent, range.page))
+        } else {
+            range: frame.horizontal
+            v.left = ScrollBar.clamp(offset, ScrollBar.maximum(range.extent, range.page))
+        }
+    }
+    null
+}
+
+/// Applies an axis navigation key to a focused viewport track. Answers
+/// whether it was consumed; clamped no-ops are consumed.
+scrollKey: (v, key) => {
+    frame: v.frame
+    consumed: false
+    if(frame !== null) {
+        vertical: v.part == "vertical"
+        range: frame.horizontal
+        orientation: "horizontal"
+        if(vertical) {
+            range = frame.vertical
+            orientation = "vertical"
+        }
+        offset: ScrollBar.keyOffset(orientation, key, range.extent, range.page, range.offset)
+        if(offset !== null) {
+            scrollTo(v, vertical, offset)
+            consumed = true
+        }
+    }
+    consumed
+}
+
+/// The model boundary under a pointer at (row, column) of the last drawn
+/// text viewport, clamped to its edges; null outside a compatible frame. The
+/// gutter selects the logical line start; beyond the line end selects the
+/// actual end; inside a tab or wide grapheme selects the greatest boundary
+/// whose visual start does not exceed the pointer column.
+pointer: (v, screen, row, column, clampToView: false) => {
+    frame: v.frame
+    result: null
+    if((frame !== null) && (v.data !== null)) {
+        y: row - frame.row
+        x: column - frame.column
+        inside: (y >= 0) && (y < frame.rows) && (x >= 0) && (x < frame.columns)
+        if(clampToView) {
+            y = ScrollBar.clamp(y, frame.rows - 1)
+            x = ScrollBar.clamp(x, frame.columns - 1)
+            inside = true
+        }
+        if(inside) {
+            number: minimum(frame.top + y, Projection.lineCount(v.data) - 1)
+            if(x < frame.gutter) {
+                result = Projection.line(v.data, number).logical.start
+            } else {
+                result = Projection.offset(v.data, screen, number, frame.left + x - frame.gutter)
+            }
+        }
+    }
+    result
+}
+
+/// Whether (row, column) is inside the last drawn text viewport, including
+/// the gutter and excluding status, tracks and corner.
+inText: (v, row, column) => {
+    frame: v.frame
+    (frame !== null) && (row >= frame.row) && (row < (frame.row + frame.rows)) &&
+        (column >= frame.column) && (column < (frame.column + frame.columns))
+}
+
+/// Answers the track ("vertical" or "horizontal") at (row, column), or null.
+trackAt: (v, row, column) => {
+    frame: v.frame
+    result: null
+    if(frame !== null) {
+        if(frame.normal) {
+            if((column == (frame.column + frame.columns)) && (row >= frame.row) &&
+                    (row < (frame.row + frame.rows))) {
+                result = "vertical"
+            }
+            if((row == (frame.row + frame.rows)) && (column >= frame.column) &&
+                    (column < (frame.column + frame.columns))) {
+                result = "horizontal"
+            }
+        }
+    }
+    result
+}
+
+/// Inserts `text` after one admission by the EditorView. The model text,
+/// revision, selection and target eligibility are snapshotted before the
+/// callback and verified after a true answer; any change signals an ordinary
+/// Error before insertion. A false answer consumes without inserting.
+admitted: (v, text, eligible) => {
+    editor: v.editor
+    observe(v)
+    beforeText: editor.text()
+    beforeRevision: editor.revision()
+    before: editor.selection()
+    anchor: before.anchor
+    caret: before.caret
+    accepted: Domains.boolean(v.view.admitInsertion(text))
+    if(accepted) {
+        afterText: editor.text()
+        after: editor.selection()
+        same: (afterText == beforeText) && (editor.revision() == beforeRevision) &&
+            (after.anchor == anchor) && (after.caret == caret)
+        same.ifFalse(() => Error().signal())
+        eligible().ifFalse(() => Error().signal())
+        observe(v)
+        editor.replaceSelection(text)
+        v.desired = null
+        v.reveal = true
+    }
+    true
 }

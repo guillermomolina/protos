@@ -495,3 +495,30 @@ synthesized. Mouse, timeout, resize, close
 and restoration contracts are unchanged; there is no raw mode or modifier
 inference. The [editor example](../../../protos/examples/terminal/editor.protos)
 keeps its own loop and borrows Screen to `editorOn`.
+
+
+## Reusable desktop on a borrowed Screen
+
+`std:ui/terminal.desktopOn` uses the existing Screen operations and explicitly
+selected input profile. It adds no terminal backend, raw output, acquisition,
+polling, publication or close operation. See the [desktop guide](ui.md#borrowed-terminal-desktop),
+[desktop example](../../../protos/examples/terminal/desktop.protos) and
+[non-editor log viewer](../../../protos/examples/ui/log-viewer.protos).
+Both examples declare `colorPairs: Terminal.colorPairs()` at acquisition and
+select `extendedColors: true` on the desktop. That plan includes the automatic
+extended desktop surfaces and composed widget styles as well as the existing
+extended widget/editor styles. The desktop borrows without probing color
+capability, allocating pairs or changing the Screen's admitted profile.
+Omitting the opt-in keeps the historical basic modern desktop; `"plain"`
+remains neutral and all non-color indicators remain usable. The Screen handles
+indexed, direct, limited-pair and monochrome rendition as described above.
+Both examples select `mouse:"drag",keys:"desktop"`; `--keyboard-only` after
+the program path explicitly selects none/basic instead. Acquisition never
+silently downgrades. Native F-keys and BackTab may be kept by the emulator;
+Escape/arrows/Enter menus provide ordinary keyboard access. Caller clears,
+draws once, presents and handles one event, then processes application requests
+outside the shared guard and closes in ensure. Resize invalidates input until
+redraw; overlays keep exclusive input even while their warning cannot expose
+acceptance or cancellation controls. Existing modal/regional/editor APIs and
+Screen custody are unchanged. Supported input still depends on the admitted
+terminal/terminfo profile; PTY results are not KDE/Konsole verification.

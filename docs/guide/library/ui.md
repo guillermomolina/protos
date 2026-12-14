@@ -3,7 +3,7 @@
 Use `std:ui` to describe a small form or dialog out of semantic widgets
 (labels, buttons, text boxes, check boxes, rows and columns), and
 `std:ui/terminal` to show it as a keyboard-only modal dialog or a borrowed
-non-modal region in the terminal.
+non-modal region or desktop in the terminal.
 
 The normative authority is [WIDGETS.md](../../../spec/ui/WIDGETS.md). This
 guide explains that contract; neither module adds a Core type or a Prelude
@@ -263,9 +263,10 @@ of the same Actor are not guaranteed to make progress during that time.
 
 ## Scope
 
-This version is deliberately small: one terminal backend, keyboard only, no
-scrolling, no multi-line text, no tables or trees, and no full Unicode
-editing. Browser and other graphical backends are not part of it.
+The legacy modal and regional presentations remain keyboard-only with fixed
+role sets. The editor and desktop sections below add grapheme editing and
+independent scrolling. Tables, trees and browser/graphical backends are outside
+these contracts.
 
 ## Borrowed non-modal regions
 
@@ -341,7 +342,7 @@ Errors, cancellation and non-local returns propagate unchanged.
 
 ## Ordinary Editor model
 
-`std:ui/editor` exports only `Editor`. It is independent of Screen and is not
+`std:ui/editor` exports `Editor` and `EditorView`. The Editor model is independent of Screen and is not
 a registered widget. `Editor(text: "")` preserves exact text, including controls,
 BOM and mixed line terminators. Its methods are `text`, `revision`, `selection`,
 `select(anchor,caret)`, `replaceSelection(text)`, `undo` and `redo`.
@@ -394,3 +395,229 @@ infers no modifiers and introduces no application shortcuts.
 See the [minimal editor example](../../../protos/examples/terminal/editor.protos)
 and lessons [08](../../../protos/tutorials/19-terminal-and-ui/08-editor-model.protos)
 and [09](../../../protos/tutorials/19-terminal-and-ui/09-editor-presentation.protos).
+
+
+## Borrowed terminal desktop
+
+`Terminal.desktopOn(screen, menuBar:null, status:null, appearance:"modern",
+mode:"tabs", tabs:"horizontal", extendedColors:false)` adds a borrowed
+desktop. Existing `showModal`, `showOn`, `presentationOn` and `editorOn`
+retain their roles and optional extended-color arguments.
+Importing or constructing a desktop performs no Screen call. Semantic objects
+are ordinary receiver-local objects; uninitialized descendants cannot access
+inherited instance state and frozen receivers cannot mutate their local state.
+
+| Constructor | Protocol |
+|---|---|
+| `MenuBar(menus)` | `role()` = `"menuBar"`, `menus()` |
+| `Menu(label,items,mnemonic:null)` | `role()` = `"menu"`, `label()`, `items()`, `mnemonic()` |
+| `MenuItem(label,action,mnemonic:null,key:null,enabled:true)` | `role()` = `"menuItem"`, `label()`, `mnemonic()`, `key()`, `enabled()`, `setEnabled(Boolean)`, `activate()` |
+| `Window(title,content,close:null)` | `role()` = `"window"`, `title()`, `setTitle(text)`, `content()`, `closable()`, `requestClose()` |
+| `ScrollBar(orientation,extent:0,page:0,offset:0)` | `role()` = `"scrollBar"`, `orientation()`, `extent()`, `page()`, `offset()`, `setRange(extent,page)`, `setOffset(offset)` |
+| `EditorView(editor,admitInsertion:null)` from `std:ui/editor` | `role()` = `"editorView"`, `editor()`, `admitInsertion(text)` |
+
+Labels and titles use nonempty single-line text. Menus retain shallow frozen
+child snapshots: MenuBar contains Menu children, Menu contains Menu/MenuItem.
+Mnemonics are null or one ASCII letter/digit, compared case-insensitively among
+siblings. Keys are null or `f1` through `f12` except reserved `f6`/`f10`;
+keys are unique across the full menu. Cycles, repeated widget identities and
+malformed structural queries are rejected. Desktop also rejects repeated Editor
+model identity, including distinct wrappers in hidden windows. Status permits
+only Label/Row/Column. Window/overlay content permits regional roles plus
+ScrollBar/EditorView leaves, never nested Window, Desktop, MenuBar or Dialog.
+
+MenuItem and Window retain their exact callbacks. Activation/close invokes
+once locally with no arguments or receiver rebinding and returns its exact
+normal result. Disabled MenuItem answers null without invoking; Window without
+close answers null and has no close target. Requesting close never removes,
+saves or discards anything. The presentation ignores normal action results,
+including Futures. EditorView admission invokes once with the exact proposed
+String and requires a Boolean: false consumes without insertion, true inserts
+only if model text/revision/selection and eligible target remain unchanged.
+Callback effects remain committed, and errors/non-local returns/cancellation
+propagate. There is no implicit Future wait.
+
+Desktop operations:
+
+| Operations | Answer |
+|---|---|
+| `draw(row,column,height,width)`, `handle(event)` | Boolean |
+| `windows()` | Fresh frozen membership Array |
+| `active()` | Exact Window identity or null |
+| `add(window)`, `remove(window)`, `activate(window)` | Desktop receiver |
+| `setMode("tabs" or "windows")`, `setTabs("horizontal" or "vertical")` | Receiver |
+| `setExtend(view,Boolean)`, `reveal(view)` | Receiver |
+| `maximize()`, `restore()` | Receiver |
+| `setOverlay(content,accept:null,cancel:null)`, `clearOverlay()` | Receiver |
+| `arrange("tileHorizontal" or "tileVertical" or "tileGrid" or "cascade")` | Boolean |
+| `beginMove()`, `beginResize()` | Boolean |
+| `focus(view,part:"content")`, with content/vertical/horizontal | Boolean |
+
+One membership order and active identity serve tabs and windows. Add appends
+and activates, activation raises without reordering, and active removal selects
+next/previous/null. Unknown removal/activation is an Error. Re-add creates fresh
+viewport state. Empty desktop keeps permanent menu/status and New/Quit can
+remain application commands. Tabs have bounded whole-item overflow controls;
+explicit strip scrolling may hide active without switching it. Vertical tabs
+fall back to horizontal then active-only compact content as space shrinks.
+The last column of a vertical list is a continuous separator (`│`, or `|` in
+plain or when the modern box glyphs are refused) that belongs to no tab. Its
+default width is `min(30, floor(workspace / 3))`. Dragging it with the left
+button, or `beginResize()` when it is visible (Left/Right one cell, Home/End
+limits, Enter confirms, Escape cancels), sets one desktop-wide width of at
+least ten cells and at most the workspace minus the active content's minimum;
+a smaller terminal limits it temporarily without forgetting it. Otherwise
+`beginResize()` resizes the active window as before.
+Requested preferences survive. Tiled/cascaded window mode falls back temporarily
+to active-only tabs when all windows cannot fit. Window frames are opaque.
+In windows mode maximize follows active without forgetting arrangement; maximize
+and restore in tabs leave retained maximization unchanged. Free movement/resize
+clamps effective geometry while retaining preferred geometry for recovery.
+Enter commits keyboard movement, Escape restores the prior arrangement.
+
+Captions are admitted whole and fitted only for desktop chrome with complete
+grapheme prefixes plus `~`. Unsupported captions still fail. Legacy fixed text
+remains intact. There is no native window or universal ScrollView.
+
+An EditorView shares its exact Editor model/history. Its viewport retains
+independent scroll offsets. The horizontal range covers the exact maximum
+projected width plus one editable end cell of currently visible logical lines,
+**not the whole document**. A long line outside the viewport is not measured
+for a global extent. Wheel/track/viewport keys never alter selection, text,
+revision or history. Ordinary redraw preserves scroll; caret input, external
+selection/revision changes or `reveal(view)` reveal the caret. Normal content
+needs three rows/five columns; compact two-row/four-column content hides tracks
+but keeps keyboard/wheel scrolling and a visible V/H status focus marker.
+
+Escape opens menus; arrows/Enter and sibling mnemonics reach commands without
+F-keys, BackTab or mouse. An application can offer View/Scroll Vertically and
+View/Scroll Horizontally that request `focus(view,part:)` outside the guard.
+Viewport arrows/page/Home/End scroll, including clamped no-ops; Escape or Tab
+returns to editing without insertion. The next Tab in content inserts literal
+HT. F6 cycles membership, F10 opens menus and recognized menu F-keys are optional
+shortcuts. BackTab traverses visible eligible controls/viewport parts when
+recognized. Mouse uses actual press/release/drag reports and Shift, without
+inference; matching left click activates controls, wheel moves three, selection
+drag clamps to the text viewport. Resize/error/removal cancels capture, and a
+late release cannot activate a new target.
+Closing an inactive tab requests that exact Window's close callback without
+activating it or removing it. Submenus shift upward when their preferred parent
+row leaves too little room; small lists remain accessible with ordinary keys.
+Removal/re-add and overlay replacement require a new successful draw before
+their content can receive programmatic focus or move/resize geometry.
+
+An overlay remains exclusive after resize even when it cannot fit. Its opaque
+warning enables no hidden Enter acceptance, F2 action, F6 switching or background
+click. Escape invokes cancel only while the actually drawn `Esc Cancel` affordance
+fits in a warning-only frame. In a fitting overlay, ordinary Escape invokes
+cancel, after returning viewport focus to content when needed; Enter accepts an
+EditorView prompt only in content focus. Otherwise warning Escape has no
+callback effect; further shrink may answer false with
+no writes. The same overlay returns when space recovers. No implicit dismissal.
+
+The default `appearance: "modern"` draws the desktop as a modern editor-like
+surface from one fixed private policy: a black workspace, a blue menu bar whose
+open heading and selected entry use black on cyan across the whole entry, opaque
+menu boxes, a tab band where the active tab is blue, opaque window bodies with a
+solid title band (blue for the active window, its frame cyan), a blue desktop
+status row, a black editor gutter and a blue editor status row. Scrollbars,
+generic and EditorView alike, draw the track with `░` and the thumb with `█`
+when the terminal can show those glyphs as one cell each, and `-`/`=` otherwise;
+a range that cannot scroll shows no thumb. Geometry and behavior are identical
+in both appearances, and `appearance: "plain"` keeps the neutral ASCII desktop.
+
+That is the basic presentation (`extendedColors: false`, the default).
+For the extended modern presentation, declare the complete pair plan at Screen
+acquisition and opt in on the borrowed desktop:
+
+```protos
+screen: Screen.openControlling(mouse: "drag", keys: "desktop",
+    colorPairs: Terminal.colorPairs())
+desktop: Terminal.desktopOn(screen, menuBar: bar, status: status,
+    extendedColors: true)
+```
+
+The extended policy uses a dark workspace, opaque content and raised bands,
+distinct active/inactive frames, titles and tabs, a continuous sidebar divider,
+shared editor semantic colors, active-line gutter labels, status, scrollbars
+and overlay surfaces. Widget initial styles compose on their enclosing surface;
+the desktop does not introduce a public theme or palette API. The complete plan
+is fresh, frozen, deduplicated and bounded to 256 declarations, including
+automatic desktop pairs. A borrowed desktop never probes color capability or
+reopens the Screen. If a pair cannot be established, the Screen applies its
+[bounded degradation](terminal.md#declaring-color-pairs-before-acquisition).
+`appearance: "plain"` ignores the extended-color choice. Exact terminal shades
+and direct RGB availability depend on the admitted profile and pairs.
+
+Nothing depends on color alone: the active tab and window keep `*`, menus keep
+`[...]`, `>` and `!`, the divider retains its adjustment marker and reverse,
+a focused scrollbar shows `:` in its track and reverse video, and warnings
+stay ASCII. Applications define no colors and need no renderer of their own
+to get this presentation.
+
+All desktop operations share the existing Actor-local presentation guard.
+Reentry, including another presenter during explicit callback suspension, signals
+Error. Callbacks record application requests; execute desktop mutations only
+**after handle returns**. Consumed input invalidates event eligibility until
+redraw, while compatible geometry remains available for menu-requested arrange,
+move/resize and focus. Caller owns clear/draw/present/poll and ensure-close.
+
+Run the [complete desktop example](../../../protos/examples/terminal/desktop.protos)
+with explicit library grants, adding `--keyboard-only` after its path to select
+mouse none/basic keys. Otherwise it requests drag/desktop and refuses unsupported
+profiles without automatic downgrade. Both runnable desktop examples declare
+`Terminal.colorPairs()` and select `extendedColors: true`. They demonstrate independent models,
+close requests, both tab orientations, windows, arrangements, maximize/restore,
+move/resize, keyboard scroll focus and a modal overlay. Lessons
+[10](../../../protos/tutorials/19-terminal-and-ui/10-terminal-desktop.protos) and
+[11](../../../protos/tutorials/19-terminal-and-ui/11-scrollable-content.protos)
+reuse these runnable public examples.
+
+## A generic scrollbar without an Editor
+
+This complete small program owns the Screen; the ordinary scrollbar's offset
+selects a row of bounded data. No document model, observer or private module is
+needed. Run with the same ncursesw/libc grants. Left/right/Home/End or wheel
+change the range; Escape opens File/Quit.
+
+```protos
+UI: import("std:ui")
+Terminal: import("std:ui/terminal")
+Screen: import("std:terminal/screen")
+Label: UI.Label
+Column: UI.Column
+Window: UI.Window
+ScrollBar: UI.ScrollBar
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+rows: Array("First", "Second", "Third").freeze()
+range: ScrollBar("horizontal", extent: rows.size(), page: 1)
+label: Label(rows[0])
+quit: false
+bar: MenuBar(Array(Menu("File", Array(MenuItem("Quit", () => { quit = true })))))
+screen: Screen.openControlling(mouse: "drag", keys: "desktop",
+    colorPairs: Terminal.colorPairs())
+(() => {
+    desktop: Terminal.desktopOn(screen, menuBar: bar, extendedColors: true)
+    desktop.add(Window("Rows", Column(Array(label, range))))
+    while(!quit) {
+        label.setText(rows[range.offset()])
+        size: screen.size()
+        screen.clear()
+        desktop.draw(0, 0, size.rows, size.columns)
+        screen.present()
+        event: screen.nextEvent(100)
+        if(event !== null) { desktop.handle(event) }
+    }
+}).ensure(() => screen.close().value())
+```
+
+The [log viewer](../../../protos/examples/ui/log-viewer.protos) extends this to
+six visible labels from a frozen 100-record list with a vertical scrollbar and
+explicit first/last menu requests. Neither example owns file or save policy.
+The [benchmark fixture](../../../protos/benchmarks/ui/Desktop.protos) reports
+counts and optional monotonic timings; no performance result is asserted here.
+It includes distinct large hidden documents, hidden-model edits/activation and
+independent scrolling away from a long-line caret. Screen measurement counts
+demonstrate projection scope, not the absence of structural validation work.

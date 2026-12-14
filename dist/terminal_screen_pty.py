@@ -938,8 +938,11 @@ class _Session:
 UI_PASS_MARKER = "TERMINAL-UI-PASS"
 # Decoded foreground indexes of the modern initial styles.
 DEFAULT_COLOR = -1
+BLACK = 0
 GREEN = 2
+BLUE = 4
 CYAN = 6
+WHITE = 7
 UI_SMALL = (3, 20)
 # The insufficient-size warning as clipped at UI_SMALL; no repeated characters.
 UI_WARNING = b"! Terminal t"
@@ -1013,6 +1016,134 @@ UI_SCRIPT = {
     "appearance-closed": _restored_step(),
 }
 UI_STAGES = tuple(UI_SCRIPT)
+
+# The same stage/session infrastructure drives the actual reusable desktop.
+# Pointer coordinates are SGR one-based cells, never synthetic guest records.
+DESKTOP_SCRIPT = {
+    "desktop-horizontal": (("wait", b"DESK-horizontal-7Q"), ("drag-profile",), ("send", b"\x1b[17~")),
+    "desktop-vertical": (("wait", b"DESK-vertical-7Q"), ("send", b"\x1b[<0;2;3M")),
+    "desktop-tab-release": (("wait", b"DESK-tab-release-7Q"), ("send", b"\x1b[<0;2;3m")),
+    "desktop-tiles": (("wait", b"DESK-tiles-7Q"), ("send", ESCAPE)),
+    "desktop-menu": (("wait", b"Run"), ("wait", b"DESK-menu-7Q"), ("send", ENTER)),
+    "desktop-cascade": (("wait", b"DESK-cascade-7Q"), ("send", b"\x1bOQ")),
+    "desktop-wheel": (("wait", b"DESK-wheel-7Q"), ("send", b"\x1b[<65;10;6M")),
+    "desktop-thumb": (("visible", b"Line 4"), ("wait", b"DESK-thumb-7Q"), ("send", b"\x1b[<0;80;5M")),
+    "desktop-drag": (("wait", b"DESK-drag-7Q"), ("drag-profile",), ("send", b"\x1b[<32;80;11M")),
+    "desktop-drag-release": (("wait", b"DESK-drag-release-7Q"), ("send", b"\x1b[<0;80;11m")),
+    "desktop-focus": (("wait", b"DESK-focus-7Q"), ("send", b"\x1bOF")),
+    "desktop-tab": (("wait", b"DESK-tab-7Q"), ("send", b"\t")),
+    "desktop-overlay": (("wait", b"DESK-overlay-7Q"), ("size", (2, 12))),
+    "desktop-hidden-enter": (("wait", UI_WARNING), ("send", ENTER)),
+    "desktop-hidden-f2": (("wait", UI_WARNING), ("send", b"\x1bOQ")),
+    "desktop-hidden-f6": (("wait", UI_WARNING), ("send", b"\x1b[17~")),
+    "desktop-hidden-mouse": (("wait", UI_WARNING), ("send", b"\x1b[<0;1;1M")),
+    "desktop-visible-cancel": (("wait", b"Esc Cancel"), ("send", ESCAPE)),
+    "desktop-shrink": (("wait", UI_WARNING), ("size", (1, 4))),
+    "desktop-no-cancel": (("wait-printable", b"! Te"), ("send", ESCAPE)),
+    "desktop-tiny": (("wait-printable", b"! Te"), ("size", (1, 2))),
+    "desktop-restore": (("size", INITIAL_SIZE),),
+    "desktop-restored": (("wait", b"DESK-restored-7Q"), ("send", ENTER)),
+    "desktop-capture": (("wait", b"DESK-capture-7Q"), ("send", b"\x1b[<0;6;3M")),
+    "desktop-capture-resize": (("wait", b"DESK-capture-resize-7Q"), ("size", (20, 70))),
+    "desktop-late": (("wait", b"DESK-late-7Q"), ("send", b"\x1b[<0;68;3m")),
+    "desktop-normal-close": (("wait", b"DESK-normal-close-7Q"), ("send", b"g")),
+    "desktop-normal-closed": _restored_step(),
+    # The default modern presentation of a fresh desktop. Each stage only
+    # accepts renditions emitted after the preceding stage's marker, by the
+    # forced full redraw that publishes the stage's own status marker.
+    "desktop-modern": (("wait", b"DESK-modern-7Q"),
+                       ("styled", b"DESK-modern-7Q", (WHITE, BLUE, False)),
+                       ("styled", b"File", (WHITE, BLUE, False)),
+                       ("styled", b"*Modern", (WHITE, BLUE, False)),
+                       ("styled", b"Alpha", (WHITE, BLACK, False)),
+                       ("styled", b"^", (BLUE, BLACK, False)),
+                       ("send", b"\x1b[17~")),
+    "desktop-modern-windows": (("wait", b"DESK-modern-windows-7Q"),
+                               ("styled", b"*Alpha", (WHITE, BLUE, False)),
+                               ("styled", b"Modern", (WHITE, BLACK, False)),
+                               ("send", b"\x1b[17~")),
+    "desktop-modern-overlay": (("wait", b"DESK-modern-overlay-7Q"),
+                               ("styled", b"Esc Cancel", (CYAN, BLACK, False)),
+                               ("styled", b"DESK-modal-7Q", (DEFAULT_COLOR, DEFAULT_COLOR, False)),
+                               ("send", ESCAPE)),
+    # The vertical tab separator of the same modern session at 24x80: the
+    # workspace is rows 1..22 and the default list is min(30, 80 // 3) = 26
+    # columns, so the separator is column 25 (SGR 26). Members are Alpha
+    # (row 1, SGR 2) and the active Modern editor (row 2, SGR 3). Widths are
+    # witnessed by the fixture through what a click at a fixed column hits.
+    "desktop-modern-splitter-size": (
+        ("wait", b"DESK-modern-splitter-size-7Q"),
+        ("size", INITIAL_SIZE)),
+    "desktop-modern-splitter": (("wait", b"DESK-modern-splitter-7Q"),
+                                ("styled", "│".encode("utf-8"), (WHITE, BLACK, False)),
+                                ("absent-styled", b"+", (WHITE, BLACK, True)),
+                                ("send", b"\x1b[<0;26;12M")),
+    # The pressed separator is marked by "+" before any movement.
+    "desktop-modern-splitter-press": (("wait", b"DESK-modern-splitter-press-7Q"),
+                                      ("styled", b"+", (WHITE, BLACK, True)),
+                                      ("send", b"\x1b[<32;36;12M")),
+    "desktop-modern-splitter-drag": (("wait", b"DESK-modern-splitter-drag-7Q"),
+                                     ("styled", b"+", (WHITE, BLACK, True)),
+                                     ("send", b"\x1b[<0;36;12m")),
+    # Confirmed 36 columns: column 30 of Alpha's row is now its tab.
+    "desktop-modern-splitter-wide": (("wait", b"DESK-modern-splitter-wide-7Q"),
+                                     ("styled", "│".encode("utf-8"), (WHITE, BLACK, False)),
+                                     ("absent-styled", b"+", (WHITE, BLACK, True)),
+                                     ("send", b"\x1b[<0;31;2M")),
+    "desktop-modern-splitter-tab": (("wait", b"DESK-modern-splitter-tab-7Q"),
+                                    ("send", b"\x1b[<0;31;2m")),
+    "desktop-modern-splitter-shrink": (("wait", b"DESK-modern-splitter-shrink-7Q"),
+                                       ("size", (24, 32))),
+    # At 32 columns the preference is temporarily limited by Alpha's content.
+    "desktop-modern-splitter-narrow": (("wait", b"DESK-modern-splitter-narrow-7Q"),
+                                       ("styled", "│".encode("utf-8"), (WHITE, BLACK, False)),
+                                       ("size", INITIAL_SIZE)),
+    # Restored 80 columns recover the confirmed 36: column 30 of Modern's
+    # row is its tab again.
+    "desktop-modern-splitter-restored": (("wait", b"DESK-modern-splitter-restored-7Q"),
+                                         ("send", b"\x1b[<0;31;3M")),
+    "desktop-modern-splitter-reactivate": (("wait", b"DESK-modern-splitter-reactivate-7Q"),
+                                           ("send", b"\x1b[<0;31;3m")),
+    # Keyboard adjustment started by beginResize: Left, Home, Enter.
+    "desktop-modern-splitter-keys": (("wait", b"DESK-modern-splitter-keys-7Q"),
+                                     ("styled", b"+", (WHITE, BLACK, True)),
+                                     ("send", b"\x1bOD")),
+    "desktop-modern-splitter-home": (("wait", b"DESK-modern-splitter-home-7Q"),
+                                     ("send", b"\x1bOH")),
+    "desktop-modern-splitter-confirm": (("wait", b"DESK-modern-splitter-confirm-7Q"),
+                                        ("send", ENTER)),
+    # Confirmed 10 columns: column 11 of Alpha's row is editor content.
+    "desktop-modern-splitter-narrowed": (("wait", b"DESK-modern-splitter-narrowed-7Q"),
+                                         ("absent-styled", b"+", (WHITE, BLACK, True)),
+                                         ("send", b"\x1b[<0;12;2M")),
+    "desktop-modern-splitter-content": (("wait", b"DESK-modern-splitter-content-7Q"),
+                                        ("send", b"\x1b[<0;12;2m")),
+    # A second keyboard adjustment moves to 11 and Escape cancels it.
+    "desktop-modern-splitter-adjust": (("wait", b"DESK-modern-splitter-adjust-7Q"),
+                                       ("styled", b"+", (WHITE, BLACK, True)),
+                                       ("send", b"\x1bOC")),
+    "desktop-modern-splitter-escape": (("wait", b"DESK-modern-splitter-escape-7Q"),
+                                       ("styled", b"+", (WHITE, BLACK, True)),
+                                       ("send", ESCAPE)),
+    # The confirmed 10 columns remain: column 10 is editor content (wheel is
+    # consumed there), whereas the cancelled 11 would make it the separator.
+    "desktop-modern-splitter-cancelled": (("wait", b"DESK-modern-splitter-cancelled-7Q"),
+                                          ("styled", "│".encode("utf-8"), (WHITE, BLACK, False)),
+                                          ("absent-styled", b"+", (WHITE, BLACK, True)),
+                                          ("send", b"\x1b[<65;11;2M")),
+    "desktop-modern-closed": _restored_step(),
+    "desktop-error": (("wait", b"DESK-error-7Q"), ("drag-profile",), ("send", ENTER)),
+    "desktop-error-closed": _restored_step(),
+}
+
+
+def run_desktop(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
+                timeout: float = 240) -> Result:
+    """Reuse the existing PTY runner for desktop input, modal safety and cleanup."""
+    return run_ui(launcher, program, cwd, env, timeout, script=DESKTOP_SCRIPT,
+                  marker="TERMINAL-DESKTOP-PASS")
+
+
 # Generated decoration glyphs of the modern families, as UTF-8.
 UI_BOX_GLYPHS = tuple(glyph.encode("utf-8") for glyph in "┌┐└┘─│")
 UI_BAR_GLYPHS = tuple(glyph.encode("utf-8") for glyph in "█░")
@@ -1066,13 +1197,15 @@ class UiStepFailure(Exception):
 class _UiSession(_Session):
     """Observation-gated keyboard driver of the std:ui acceptance program."""
 
-    def __init__(self, result: Result, timeout: float) -> None:
-        super().__init__(result, timeout, marker=UI_PASS_MARKER)
+    def __init__(self, result: Result, timeout: float, *, script: dict | None = None,
+                 marker: str = UI_PASS_MARKER) -> None:
+        super().__init__(result, timeout, marker=marker)
+        self.script = UI_SCRIPT if script is None else script
         self.offset = 0
         # Raw output offset from which decoded-cell checks of a stage start.
         self.mark = 0
 
-    def decoded_since(self) -> tuple[bytes, list[tuple[int, int, bool]]]:
+    def decoded_since(self) -> tuple[bytes, list[tuple[Color, Color, bool]]]:
         """Printable stream text and its SGR renditions emitted since the mark.
 
         This is emission evidence only: cursor motion and overwrites are not
@@ -1084,7 +1217,7 @@ class _UiSession(_Session):
                       if offset >= self.mark), len(text))
         return text[start:], styles[start:]
 
-    def styled(self, marker: bytes, rendition: tuple[int, int, bool]) -> None:
+    def styled(self, marker: bytes, rendition: tuple[Color, Color, bool] | None) -> None:
         """Block until marker is emitted with exactly (foreground, background, reverse).
 
         The marker may be split across output operations: controls between
@@ -1094,7 +1227,7 @@ class _UiSession(_Session):
             text, styles = self.decoded_since()
             found = text.find(marker)
             while found >= 0:
-                if all(style == rendition for style in styles[found:found + len(marker)]):
+                if rendition is None or all(style == rendition for style in styles[found:found + len(marker)]):
                     return
                 found = text.find(marker, found + 1)
             if self.expired() or self.exited():
@@ -1102,13 +1235,23 @@ class _UiSession(_Session):
                 raise UiStepFailure(marker)
             self.pump(0.1)
 
-    def wait_for(self, marker: bytes) -> None:
-        """Block until marker appears past the offset, then move the offset past it."""
+    def wait_for(self, marker: bytes, *, printable: bool = False) -> None:
+        """Observe a fresh marker, optionally across terminal control sequences."""
         while True:
-            found = self.result.screen.find(marker, self.offset)
-            if found >= 0:
-                self.offset = found + len(marker)
-                return
+            if printable:
+                text, _, offsets = rendition_bytes(self.result.screen)
+                start = next(
+                    (index for index, offset in enumerate(offsets)
+                     if offset >= self.offset), len(text))
+                found = text.find(marker, start)
+                if found >= 0:
+                    self.offset = offsets[found + len(marker) - 1] + 1
+                    return
+            else:
+                found = self.result.screen.find(marker, self.offset)
+                if found >= 0:
+                    self.offset = found + len(marker)
+                    return
             if self.expired() or self.exited():
                 self.problem(f"marker {marker!r} never appeared")
                 raise UiStepFailure(marker)
@@ -1149,7 +1292,7 @@ class _UiSession(_Session):
             self.pump(0)
             self.editor_start = len(self.result.screen)
         self.mark = self.offset
-        steps = UI_SCRIPT.get(name)
+        steps = self.script.get(name)
         if steps is None:
             self.problem("unexpected stage " + name)
             raise UiStepFailure(name)
@@ -1159,6 +1302,8 @@ class _UiSession(_Session):
                 self.wait_for(step[1])
                 if name == "editor-draw":
                     self.editor_projection()
+            elif kind == "wait-printable":
+                self.wait_for(step[1], printable=True)
             elif kind == "send":
                 self.send(step[1])
                 self.settle(UI_ESCAPE_SETTLE if step[1] == ESCAPE else 0.05)
@@ -1169,36 +1314,73 @@ class _UiSession(_Session):
                 set_size(self.master, *step[1])
             elif kind == "settle":
                 self.settle(step[1])
+            elif kind == "begin-frame":
+                self.pump(0)
+                self.offset = len(self.result.screen)
+                self.mark = self.offset
             elif kind == "mark":
                 # Only cells published after this point satisfy later checks.
                 self.pump(0)
                 self.mark = len(self.result.screen)
             elif kind == "styled":
                 self.styled(step[1], step[2])
+            elif kind == "visible":
+                self.styled(step[1], None)
             elif kind == "absent":
                 text, _ = self.decoded_since()
                 if step[1] in text:
                     self.problem(f"{step[1]!r} was published by {name}")
+            elif kind == "absent-styled":
+                text, styles = self.decoded_since()
+                marker, rendition = step[1], step[2]
+                found = text.find(marker)
+                while found >= 0:
+                    if all(style == rendition for style in
+                           styles[found:found + len(marker)]):
+                        self.problem(
+                            f"{marker!r} with rendition {rendition} "
+                            f"was published by {name}")
+                        break
+                    found = text.find(marker, found + 1)
             elif kind == "family":
                 text, _ = self.decoded_since()
                 for problem in decoration_problems(text):
                     self.problem(problem)
+            elif kind == "drag-profile":
+                self.pump(0)
+                if mouse_modes(self.result.screen) != (1002, True):
+                    self.problem(f"drag profile not effective after desktop redraw at {name}")
+                if forbidden_modes(self.result.screen):
+                    self.problem(f"unselected mouse modes at {name}")
             elif kind == "restored":
                 after = attributes(self.slave)
                 if not restored(self.before, after):
                     self.problem(f"terminal attributes not restored at {name}: {self.before} -> {after}")
+                if name.startswith("desktop-"):
+                    self.pump(0)
+                    if mouse_modes(self.result.screen) != (None, False):
+                        self.problem(f"desktop mouse reporting still enabled at {name}")
+                    entered = self.result.screen.rfind(ALTERNATE_SCREEN_ENTER)
+                    left = self.result.screen.rfind(ALTERNATE_SCREEN_EXIT)
+                    if entered < 0 or left <= entered:
+                        self.problem(f"desktop alternate screen not restored at {name}")
                 self.acknowledge(b"restored\n")
             else:
                 raise ValueError("unknown UI step " + kind)
 
 
 def run_ui(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
-           timeout: float = 240) -> Result:
+           timeout: float = 240, *, script: dict | None = None,
+           marker: str = UI_PASS_MARKER, term: str | None = None) -> Result:
     """Run the real std:ui acceptance program under an isolated controlling pseudoterminal."""
     result = Result()
-    session = _UiSession(result, timeout)
+    session = _UiSession(result, timeout, script=script, marker=marker)
     try:
-        session.start([*launcher, *grant_options(), str(program)], cwd, env)
+        command = [*launcher, *grant_options(), str(program)]
+        if term is None:
+            session.start(command, cwd, env)
+        else:
+            session.start(command, cwd, env, term)
         session.run()
     except UiStepFailure:
         pass
@@ -1210,10 +1392,11 @@ def run_ui(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
         result.problems.append("terminal control output reached standard output")
     if result.returncode != 0:
         result.problems.append(f"exit {result.returncode}")
-    if UI_PASS_MARKER not in result.stdout.decode("utf-8", "replace").splitlines():
-        result.problems.append("missing " + UI_PASS_MARKER)
-    if tuple(result.stages) != UI_STAGES:
-        result.problems.append(f"stages {result.stages} != {list(UI_STAGES)}")
+    if marker not in result.stdout.decode("utf-8", "replace").splitlines():
+        result.problems.append("missing " + marker)
+    expected = UI_STAGES if script is None else tuple(script)
+    if tuple(result.stages) != expected:
+        result.problems.append(f"stages {result.stages} != {list(expected)}")
     return result
 
 
@@ -1511,6 +1694,233 @@ def run_screen_colors(launcher: list[str], program: Path, cwd: Path,
     if tuple(result.stages) != COLOR_STAGES:
         result.problems.append(f"stages {result.stages} != {list(COLOR_STAGES)}")
     return result
+
+
+# Extended desktop acceptance uses the same controlled terminfo entries,
+# the same UI driver and the same printable rendition decoder.
+DESKTOP_COLOR_PASS_MARKER = "TERMINAL-DESKTOP-COLORS-PASS"
+DESKTOP_COLOR_PROFILES = (
+    "xterm-256color", "xterm-direct", "xterm-limited", "vt100",
+)
+
+# Independent expectations for the visible presentation contract.
+# Values describe the expected RGB, not the implementation's private table.
+_DC_TEXT = "e2e8f0"
+_DC_SURFACE = "1e293b"
+_DC_WORKSPACE = "111827"
+_DC_RAISED = "334155"
+_DC_ACTIVE = "475569"
+_DC_MUTED = "94a3b8"
+_DC_ACCENT = "82b3ff"
+_DC_BORDER = "64748b"
+_DC_LITERAL = "c4b5fd"
+
+# In the controlled eight-color limited profile, every foreground below
+# approximates to white or cyan. Their complete combinations with the
+# expected black/cyan backgrounds are late basic pairs, beyond the
+# restricted capacity, so the established foreground/default pair wins.
+_DC_LIMITED_FOREGROUNDS = {
+    _DC_TEXT: 7,
+    _DC_MUTED: 7,
+    _DC_ACCENT: 7,
+    _DC_BORDER: 6,
+    _DC_LITERAL: 7,
+}
+
+
+def _desktop_indexed(rgb: str) -> int:
+    """Independent nominal 256-color oracle, excluding indexes 0..15."""
+    components = tuple(bytes.fromhex(rgb))
+    levels = (0, 95, 135, 175, 215, 255)
+    candidates = []
+
+    for red in range(6):
+        for green in range(6):
+            for blue in range(6):
+                index = 16 + 36 * red + 6 * green + blue
+                candidates.append(
+                    (index, (levels[red], levels[green], levels[blue]))
+                )
+
+    for index in range(232, 256):
+        level = 8 + 10 * (index - 232)
+        candidates.append((index, (level, level, level)))
+
+    return min(
+        candidates,
+        key=lambda candidate: (
+            sum(
+                (left - right) ** 2
+                for left, right in zip(components, candidate[1])
+            ),
+            candidate[0],
+        ),
+    )[0]
+
+
+def desktop_color_rendition(
+    term: str, foreground: str, background: str, reverse: bool = False,
+) -> tuple[Color, Color, bool]:
+    """The exact expected observed rendition for one desktop witness."""
+    if term == "xterm-256color":
+        return (
+            _desktop_indexed(foreground),
+            _desktop_indexed(background),
+            reverse,
+        )
+    if term == "xterm-direct":
+        return (
+            tuple(bytes.fromhex(foreground)),
+            tuple(bytes.fromhex(background)),
+            reverse,
+        )
+    if term == "xterm-limited":
+        return (_DC_LIMITED_FOREGROUNDS[foreground], -1, reverse)
+    if term == "vt100":
+        return (-1, -1, reverse)
+    raise ValueError("unknown desktop color profile " + term)
+
+
+# Each frame has its own status witness, visible role witnesses, and the
+# single event that permits the program to continue.
+DESKTOP_COLOR_FRAMES = {
+    "horizontal": (
+        b"DCLR-A1",
+        (
+            (b"File", _DC_TEXT, _DC_RAISED, False),
+            (b"Alpha", _DC_MUTED, _DC_WORKSPACE, False),
+            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
+            (b"ColorNote", _DC_MUTED, _DC_SURFACE, False),
+            (b"42", _DC_LITERAL, _DC_SURFACE, False),
+            (b"Ln 1", _DC_TEXT, _DC_RAISED, False),
+            (b"^", _DC_BORDER, _DC_RAISED, False),
+            ("█".encode("utf-8"), _DC_ACCENT, _DC_RAISED, False),
+        ),
+        b"\x1b[21~",
+    ),
+    "menu": (
+        b"DCLR-B2",
+        (
+            (b"[File]", _DC_TEXT, _DC_ACTIVE, False),
+            (b"Run", _DC_TEXT, _DC_ACTIVE, False),
+            ("┌".encode("utf-8"), _DC_TEXT, _DC_RAISED, False),
+        ),
+        # F10 closes every menu level; Escape only pops one level.
+        b"\x1b[21~",
+    ),
+    "windows": (
+        b"DCLR-C3",
+        (
+            (b"Alpha", _DC_MUTED, _DC_RAISED, False),
+            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
+            (b"ClrBody", _DC_TEXT, _DC_SURFACE, False),
+            ("┌".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, False),
+            ("┌".encode("utf-8"), _DC_ACCENT, _DC_WORKSPACE, False),
+        ),
+        b"g",
+    ),
+    "vertical": (
+        b"DCLR-D4",
+        (
+            (b"Alpha", _DC_MUTED, _DC_WORKSPACE, False),
+            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
+            ("│".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, False),
+        ),
+        b"\x1b[<0;26;12M",
+    ),
+    "adjusting": (
+        b"DCLR-E5",
+        (
+            (b"+", _DC_BORDER, _DC_WORKSPACE, True),
+            ("│".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, True),
+        ),
+        b"\x1b[<0;26;12m",
+    ),
+    "overlay": (
+        b"DCLR-F6",
+        (
+            (b"ClrOverlay", _DC_TEXT, _DC_SURFACE, False),
+            ("┌".encode("utf-8"), _DC_ACCENT, _DC_RAISED, False),
+            (b"Esc Cancel", _DC_ACCENT, _DC_RAISED, False),
+        ),
+        ESCAPE,
+    ),
+}
+
+
+def desktop_color_script(term: str) -> dict:
+    if term not in DESKTOP_COLOR_PROFILES:
+        raise ValueError("unknown desktop color profile " + term)
+
+    script = {}
+
+    for name, (marker, witnesses, event) in DESKTOP_COLOR_FRAMES.items():
+        script["desktop-colors-before-" + name] = (
+            ("begin-frame",),
+            ("send", b"g"),
+        )
+        steps = [
+            ("wait-printable", marker),
+            (
+                "styled", marker,
+                desktop_color_rendition(term, _DC_TEXT, _DC_RAISED),
+            ),
+        ]
+        for value, foreground, background, reverse in witnesses:
+            steps.append(
+                (
+                    "styled", value,
+                    desktop_color_rendition(
+                        term, foreground, background, reverse),
+                )
+            )
+        if name in ("windows", "vertical"):
+            steps.append(("absent", b"[File]"))
+        if name == "vertical":
+            steps.append(
+                (
+                    "absent-styled", b"+",
+                    desktop_color_rendition(
+                        term, _DC_BORDER, _DC_WORKSPACE, True),
+                )
+            )
+        if name in ("vertical", "adjusting"):
+            steps.append(("drag-profile",))
+
+        steps.append(("send", event))
+        script["desktop-colors-after-" + name] = tuple(steps)
+
+    script["desktop-colors-closed"] = _restored_step()
+    return script
+
+
+def run_desktop_colors(
+    launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
+    term: str, timeout: float = 120,
+) -> Result:
+    """Run one focused desktop scenario using the private terminfo fixture."""
+    script = desktop_color_script(term)
+    scratch = Path(__file__).resolve().parent.parent / "target"
+    scratch.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(
+            prefix="terminal-desktop-colors-", dir=scratch) as temporary:
+        database = Path(temporary)
+        child_env = dict(env)
+        problem = prepare_color_terminfo(database, child_env)
+        if problem is not None:
+            result = Result()
+            result.problems.append(problem)
+            return result
+
+        child_env["TERMINFO"] = str(database)
+
+        return run_ui(
+            launcher, program, cwd, child_env, timeout,
+            script=script,
+            marker=DESKTOP_COLOR_PASS_MARKER,
+            term=COLOR_FIXTURE_TERMS[term],
+        )
 
 
 # Interactive Test Tool (protos test --tui) acceptance over the dedicated
@@ -2298,8 +2708,8 @@ def main() -> int:
     parser.add_argument("launcher", nargs="+",
                         help="launcher command and its options, before the grants")
     arguments = parser.parse_args()
-    result = run_screen(arguments.launcher, arguments.program.resolve(), Path.cwd(),
-                        dict(os.environ))
+    run = run_desktop if arguments.program.name == "terminal-desktop.protos" else run_screen
+    result = run(arguments.launcher, arguments.program.resolve(), Path.cwd(), dict(os.environ))
     sys.stdout.write(result.diagnostics())
     return 0 if result.ok else 1
 

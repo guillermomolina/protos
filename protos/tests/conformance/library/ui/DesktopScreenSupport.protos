@@ -1,0 +1,346 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Test-only Screen-shaped double for the desktop suites. It is never a
+//! production backend. It records every put with its complete style, keeps a
+//! logical cell image with the Screen's complete wide-glyph overwrite rule
+//! (placing over either cell of a two-cell glyph clears its whole footprint),
+//! clips at the right edge without placing a partial glyph, answers
+//! whole-String widths from per-scalar fixtures (zero-width marks join the
+//! preceding cell), counts measurements and Screen operations, and supports
+//! configured measurement and drawing failures and a measurement hook.
+//! Counter mode keeps bounded logs for long-line tests. The logical image
+//! also keeps the final complete style of every cell: a placed grapheme's
+//! continuation cells share its leader's style, explicit spaces carry their
+//! style, and cleared or removed footprints return to the blank style.
+Arrays: import("std:collections/array")
+Assertions: import("std:test/assertions")
+Graphemes: import("std:text/graphemes")
+
+/// Signaled by the double for an out-of-contract use.
+DoubleFailure: Error {}
+
+key: (name) => { { kind: "key"; key: name }.freeze() }
+text: (value) => { { kind: "text"; text: value }.freeze() }
+
+/// An exact eight-slot Screen mouse record.
+mouse: (action, row, column, button: "left", shift: false, alt: false, ctrl: false) => {
+    {
+        kind: "mouse"
+        action: action
+        row: row
+        column: column
+        button: button
+        shift: shift
+        alt: alt
+        ctrl: ctrl
+    }.freeze()
+}
+press: (row, column, button: "left", shift: false) => mouse("press", row, column,
+    button: button, shift: shift)
+release: (row, column, button: "left") => mouse("release", row, column, button: button)
+drag: (row, column, button: "left") => mouse("drag", row, column, button: button)
+wheelUp: (row, column) => mouse("scrollUp", row, column, button: null)
+wheelDown: (row, column) => mouse("scrollDown", row, column, button: null)
+
+// The cell width of one scalar under the fixtures.
+scalarWidth: (fake, scalar) => {
+    result: 1
+    if(fake.wide.containsKey(scalar)) { result = 2 }
+    if(fake.zero.containsKey(scalar)) { result = 0 }
+    result
+}
+
+/// The style of a never-written or cleared cell.
+BLANK: { foreground: "default"; background: "default"; reverse: false }.freeze()
+
+blankStyles: (columns) => {
+    cells: Array()
+    index: 0
+    while(index < columns) {
+        cells = Arrays.append(cells, BLANK)
+        index = index + 1
+    }
+    cells
+}
+
+blankRow: (columns) => {
+    cells: Array()
+    index: 0
+    while(index < columns) {
+        cells = Arrays.append(cells, " ")
+        index = index + 1
+    }
+    cells
+}
+
+/// A fresh double of `rows` x `columns`.
+screen: (rows: 24, columns: 80, counters: false) => {
+    fake: {
+        rows: rows; columns: columns; puts: Array(); measured: Array()
+        clears: 0; presents: 0; polls: 0; closes: 0
+        measurements: 0; contributions: 0; sizeCalls: 0
+        wide: Map(); zero: Map(); widths: Map(); unsupported: Map(); failures: Map(); putFailures: Map()
+        cells: Array(); reverse: Array(); styles: Array()
+        onMeasure: null
+        counterMode: counters
+    }
+    fake.wide["界"] = true
+    fake.wide["文"] = true
+    fake.wide["Ａ"] = true
+    fake.zero["\u{301}"] = true
+    fake.unsupported["\u{1F468}\u{200D}\u{1F469}"] = true
+    fake.unsupported["\u{FEFF}"] = true
+    blank: () => {
+        cells: Array()
+        styles: Array()
+        complete: Array()
+        row: 0
+        while(row < fake.rows) {
+            cells = Arrays.append(cells, blankRow(fake.columns))
+            styles = Arrays.append(styles, blankRow(fake.columns))
+            complete = Arrays.append(complete, blankStyles(fake.columns))
+            row = row + 1
+        }
+        fake.cells = cells
+        fake.reverse = styles
+        fake.styles = complete
+        null
+    }
+    blank()
+    fake.blank: blank
+    fake.size: () => {
+        fake.sizeCalls = fake.sizeCalls + 1
+        { rows: fake.rows; columns: fake.columns }.freeze()
+    }
+    fake.textWidth: (value, allowUnsupported: false) => {
+        String.recognizes(value).ifFalse(() => Error().signal())
+        fake.measurements = fake.measurements + 1
+        if(fake.counterMode && (fake.measured.size() == 64)) {
+            fake.measured = Arrays.slice(fake.measured, 1, 64)
+        }
+        fake.measured = Arrays.append(fake.measured,
+            { text: value; allowUnsupported: allowUnsupported }.freeze())
+        if(fake.onMeasure !== null) {
+            hook: fake.onMeasure
+            hook(value)
+        }
+        if(fake.failures.containsKey(value)) { fake.failures[value].signal() }
+        result: 0
+        for(scalar in value) {
+            if(scalar == "\t") { Error().signal() }
+            result = result + scalarWidth(fake, scalar)
+        }
+        // Whole-String fixtures can deliberately differ from separate widths.
+        if(fake.widths.containsKey(value)) { result = fake.widths[value] }
+        if(fake.unsupported.containsKey(value)) {
+            if(!allowUnsupported) { Error().signal() }
+            result = null
+        }
+        result
+    }
+    fake.put: (row, column, value, foreground: "default", background: "default",
+            reverse: false) => {
+        Assertions.require((row >= 0) && (row < fake.rows))
+        Assertions.require((column >= 0) && (column < fake.columns))
+        Assertions.require((reverse === true) || (reverse === false))
+        if(fake.putFailures.containsKey(value)) { fake.putFailures[value].signal() }
+        for(scalar in value) {
+            Assertions.require((scalar != "\t") && (scalar != "\n") && (scalar != "\r"))
+        }
+        fake.contributions = fake.contributions + 1
+        if(fake.counterMode && (fake.puts.size() == 1024)) {
+            fake.puts = Arrays.slice(fake.puts, 1, 1024)
+        }
+        fake.puts = Arrays.append(fake.puts, {
+            row: row; column: column; text: value
+            foreground: foreground; background: background; reverse: reverse
+        }.freeze())
+        line: fake.cells[row]
+        styles: fake.reverse[row]
+        finals: fake.styles[row]
+        written: { foreground: foreground; background: background; reverse: reverse }.freeze()
+        at: column
+        clipped: false
+        scalars: Array()
+        for(scalar in value) { scalars = Arrays.append(scalars, scalar) }
+        bounds: Graphemes.boundaries(value)
+        index: 0
+        while(!clipped && (index < (bounds.size() - 1))) {
+            glyph: "".concat(...Arrays.slice(scalars, bounds[index], bounds[index + 1]))
+            width: 0
+            for(scalar in glyph) { width = width + scalarWidth(fake, scalar) }
+            if(fake.widths.containsKey(glyph)) { width = fake.widths[glyph] }
+            // A whole grapheme is either placed or clipped; every occupied
+            // cell after its leader records a continuation, including joined
+            // clusters and combining sequences.
+            if((at + width) > fake.columns) {
+                clipped = true
+            } else {
+                cell: at
+                while(cell < (at + width)) {
+                    leader: cell
+                    while((leader > 0) && (line[leader] == "")) { leader = leader - 1 }
+                    if(line[leader] != " ") {
+                        stop: leader + 1
+                        while((stop < fake.columns) && (line[stop] == "")) { stop = stop + 1 }
+                        old: leader
+                        while(old < stop) {
+                            line[old] = " "
+                            styles[old] = " "
+                            finals[old] = BLANK
+                            old = old + 1
+                        }
+                    }
+                    cell = cell + 1
+                }
+                if(width > 0) {
+                    line[at] = glyph
+                    styles[at] = " "
+                    if(reverse) { styles[at] = "r" }
+                    finals[at] = written
+                    cell = at + 1
+                    while(cell < (at + width)) {
+                        line[cell] = ""
+                        styles[cell] = ""
+                        finals[cell] = written
+                        cell = cell + 1
+                    }
+                    at = at + width
+                }
+            }
+            index = index + 1
+        }
+        fake
+    }
+    fake.clear: () => {
+        fake.clears = fake.clears + 1
+        blank()
+        fake
+    }
+    fake.present: (forceRedraw: false) => { fake.presents = fake.presents + 1; fake }
+    fake.nextEvent: (timeout) => { fake.polls = fake.polls + 1; null }
+    fake.close: () => {
+        fake.closes = fake.closes + 1
+        failure: DoubleFailure {}
+        failure.signal()
+    }
+    fake
+}
+
+/// Adopts new logical geometry as a delivered resize does and answers the
+/// matching resize event.
+resize: (fake, rows, columns) => {
+    fake.rows = rows
+    fake.columns = columns
+    action: fake.blank
+    action()
+    { kind: "resize"; rows: rows; columns: columns }.freeze()
+}
+
+/// Row `row` of the logical image as a String.
+line: (fake, row) => "".concat(...fake.cells[row])
+
+/// The leading cell text at (row, column).
+cell: (fake, row, column) => fake.cells[row][column]
+
+/// Whether the cell at (row, column) was last written in reverse video.
+reversed: (fake, row, column) => fake.reverse[row][column] == "r"
+
+/// The final complete style { foreground; background; reverse } of the cell
+/// at (row, column); a continuation cell answers its leader's style.
+styleAt: (fake, row, column) => fake.styles[row][column]
+
+/// Whether the cell at (row, column) finally has exactly this style.
+hasStyle: (fake, row, column, foreground, background, reverse: false) => {
+    style: styleAt(fake, row, column)
+    (style.foreground == foreground) && (style.background == background) &&
+        (style.reverse == reverse)
+}
+
+/// Whether `part` occurs at scalar position `start` of `whole`.
+at: (whole, start, part) => {
+    matching: (start + part.size()) <= whole.size()
+    index: 0
+    while(matching && (index < part.size())) {
+        matching = whole[start + index] == part[index]
+        index = index + 1
+    }
+    matching
+}
+
+/// Whether `whole` contains `part`.
+contains: (whole, part) => {
+    found: false
+    start: 0
+    while(!found && ((start + part.size()) <= whole.size())) {
+        found = at(whole, start, part)
+        start = start + 1
+    }
+    found
+}
+
+/// Whether any row of the logical image contains `part`.
+shows: (fake, part) => {
+    found: false
+    row: 0
+    while(row < fake.rows) {
+        if(contains(line(fake, row), part)) { found = true }
+        row = row + 1
+    }
+    found
+}
+
+/// Whether row `row` starts with `part` at column `column`. Every image cell
+/// before `column` must be a one-cell leading cell for exact positions.
+showsAt: (fake, row, column, part) => at(line(fake, row), column, part)
+
+/// Requires that no acquisition, publication, clearing, polling or close
+/// occurred.
+untouched: (fake) => {
+    Assertions.require((fake.clears == 0) && (fake.presents == 0) &&
+        (fake.polls == 0) && (fake.closes == 0))
+}
+
+/// A Screen-shaped object whose every operation fails, for construction
+/// and structural checks that must perform no Screen call.
+forbidden: () => {
+    fail: () => {
+        failure: DoubleFailure {}
+        failure.signal()
+    }
+    {
+        size: () => fail()
+        textWidth: (value, allowUnsupported: false) => fail()
+        put: (row, column, value, foreground: "default", background: "default",
+            reverse: false) => fail()
+        clear: () => fail()
+        present: (forceRedraw: false) => fail()
+        nextEvent: (timeout) => fail()
+        close: () => fail()
+    }
+}
+
+/// A counting callback record: `calls`, `arguments` and an invokable
+/// `action` answering `result`.
+counter: (result: null) => {
+    record: { calls: 0; arguments: Array(); result: result; action: null }
+    record.action = (...values) => {
+        record.calls = record.calls + 1
+        record.arguments = Arrays.append(record.arguments, values)
+        record.result
+    }
+    record
+}

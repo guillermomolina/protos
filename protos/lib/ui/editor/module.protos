@@ -13,10 +13,12 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Ordinary receiver-local exact text editing, scalar grapheme selection and
-//! bounded inverse history. Imports are inert and require no host authority.
+//! Ordinary receiver-local exact text editing, scalar grapheme selection,
+//! bounded inverse history and semantic editor views. Imports are inert and
+//! require no host authority.
 Document: import("./internal/Document.protos")
 Arrays: import("std:collections/array")
+Domains: import("../internal/Domains.protos")
 
 local: (receiver) => {
     receiver.hasSlot("editorState").ifFalse(() => Error().signal())
@@ -145,4 +147,47 @@ this.Editor: {
     undo: () => travel(this, false)
     /// Reapplies one exact change, or answers false for empty redo.
     redo: () => travel(this, true)
+}
+
+viewLocal: (receiver, name) => {
+    receiver.hasSlot(name).ifFalse(() => Error().signal())
+    receiver.slotValue(name)
+}
+
+/// EditorView(editor, admitInsertion: null): a semantic view of the exact
+/// supplied Editor-shaped model with an optional insertion admission
+/// callback. It holds no text, selection, history, viewport or Screen state.
+this.EditorView: {
+    init: (editor, admitInsertion: null) => {
+        if(editor === null) { Error().signal() }
+        // The structural Editor contract, validated without any Screen.
+        text: Document.admit(editor.text())
+        Domains.nonnegativeInteger(editor.revision())
+        selection: editor.selection()
+        bounds: Document.indexOf(text)
+        Document.endpoint(bounds, selection.anchor)
+        Document.endpoint(bounds, selection.caret)
+        Domains.invokable(editor.select)
+        Domains.invokable(editor.replaceSelection)
+        Domains.invokable(editor.undo)
+        Domains.invokable(editor.redo)
+        Domains.optionalInvokable(admitInsertion)
+        this.editorViewModel: editor
+        this.editorViewAdmission: admitInsertion
+    }
+    /// Answers "editorView".
+    role: () => "editorView"
+    /// Answers the exact Editor model.
+    editor: () => viewLocal(this, "editorViewModel")
+    /// Answers true without a callback; otherwise invokes it once with the
+    /// exact String, without receiver rebinding, and answers its canonical
+    /// Boolean result. Any other normal result signals an ordinary Error;
+    /// nothing is awaited.
+    admitInsertion: (text) => {
+        callback: viewLocal(this, "editorViewAdmission")
+        String.recognizes(text).ifFalse(() => Error().signal())
+        result: true
+        if(callback !== null) { result = Domains.boolean(callback(text)) }
+        result
+    }
 }

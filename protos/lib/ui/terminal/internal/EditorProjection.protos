@@ -19,8 +19,6 @@ Builder: import("../../../source/internal/ArrayBuilder.protos")
 Highlight: import("std:source/highlight")
 Lexer: import("std:source/lexer")
 
-// The single semantic role table: each role answers its basic color and the
-// name of its extended editor style in Appearance.STYLES.
 colors: {
     plain: Array("default", "editorText"); comment: Array("cyan", "editorMuted")
     string: Array("green", "editorSuccess"); escape: Array("yellow", "editorWarning")
@@ -49,9 +47,38 @@ create: (text, bounds, revision) => {
         bounds: bounds
         revision: revision
         projected: Map()
+        screen: null
+        geometry: null
+        caret: null
         runs: runs
         plain: plain
     }
+}
+
+// Desktop measurements are reusable only on the same Screen geometry. The
+// legacy adapter keeps its existing incremental contract and does not call it.
+screenCompatible: (data, screen, geometry) => {
+    old: data.geometry
+    same: (data.screen === screen) && (old !== null) && (geometry !== null)
+    if(same) { same = (old.rows == geometry.rows) && (old.columns == geometry.columns) }
+    if(!same) {
+        data.projected = Map()
+        data.caret = null
+        data.screen = screen
+        data.geometry = geometry
+    }
+    null
+}
+
+// Exact derived status information, also reusable for an offscreen caret.
+// Publish only after successful measurement so errors remain retryable.
+caretColumn: (data, screen, number, offset) => {
+    cached: data.caret
+    if((cached === null) || (cached.offset != offset)) {
+        value: column(data, screen, number, offset)
+        data.caret = { offset: offset; column: value }.freeze()
+    }
+    data.caret.column
 }
 
 roleAt: (data, offset) => {
@@ -87,9 +114,34 @@ line: (data, number) => {
             pieces: Builder.create()
             columns: columns
             complete: logical.first == logical.last
+            // Width-only completion of the unprojected suffix, when requested.
+            full: null
         }
     }
     data.projected[number]
+}
+
+// The one shared measurement of the complete grapheme of boundary rank
+// `index` starting at visual column `visual`: { start, end, width, text, tab }.
+// HT advances to the next multiple of four; only a normal classifier refusal
+// becomes the visual substitute "?". Provider, lifecycle and locale Errors
+// keep their identity.
+cluster: (data, screen, index, visual) => {
+    start: Document.at(data.bounds, index)
+    end: Document.at(data.bounds, index + 1)
+    source: Document.slice(data.bounds, start, end)
+    rendered: source
+    tab: source == "\t"
+    width: 0
+    if(tab) {
+        width = 4 - (visual % 4)
+        rendered = " "
+    } else {
+        width = screen.textWidth(source, allowUnsupported: true)
+        if(width === null) { width = 1; rendered = "?" }
+    }
+    result: { start: start; end: end; width: width; text: rendered; tab: tab }
+    result
 }
 
 // Extend only as far as a requested boundary index or visual column. Measuring
@@ -102,28 +154,16 @@ extend: (data, screen, number, boundary: null, column: null) => {
             (((boundary !== null) && (projected.next < boundary)) ||
              ((column !== null) && (projected.width < column)))) {
         index: projected.next
-        start: Document.at(data.bounds, index)
-        end: Document.at(data.bounds, index + 1)
-        source: Document.slice(data.bounds, start, end)
-        rendered: source
-        tab: source == "\t"
-        width: 0
-        if(tab) {
-            width = 4 - (projected.width % 4)
-            rendered = " "
-        } else {
-            width = screen.textWidth(source, allowUnsupported: true)
-            // Only a normal classifier refusal becomes a visual substitute.
-            // Provider, lifecycle and locale Errors keep their identity.
-            if(width === null) { width = 1; rendered = "?" }
-        }
+        measured: cluster(data, screen, index, projected.width)
+        start: measured.start
+        width: measured.width
         piece: {
             start: start
-            end: end
+            end: measured.end
             visual: projected.width
             width: width
-            text: rendered
-            tab: tab
+            text: measured.text
+            tab: measured.tab
             role: roleAt(data, start)
         }.freeze()
         nextWidth: projected.width + width
@@ -182,4 +222,27 @@ offset: (data, screen, number, desired) => {
     projected: extend(data, screen, number, column: desired + 1)
     index: upperColumn(projected.columns, desired) - 1
     Document.at(data.bounds, projected.logical.first + index)
+}
+
+/// The exact complete visual width of a logical line, without its separator.
+/// The unprojected suffix is measured width-only with the shared cluster
+/// measurement and cached for this revision-local projection; no second piece
+/// representation is built.
+completeWidth: (data, screen, number) => {
+    projected: line(data, number)
+    result: projected.width
+    if(!projected.complete) {
+        if(projected.full === null) {
+            visual: projected.width
+            index: projected.next
+            last: projected.logical.last
+            while(index < last) {
+                visual = visual + cluster(data, screen, index, visual).width
+                index = index + 1
+            }
+            projected.full = visual
+        }
+        result = projected.full
+    }
+    result
 }

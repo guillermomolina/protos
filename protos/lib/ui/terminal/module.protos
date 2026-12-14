@@ -13,8 +13,8 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Keyboard-only modal and borrowed regional presentation of `std:ui`
-//! widgets on a terminal Screen.
+//! Keyboard-only modal, borrowed regional and borrowed desktop
+//! presentation of `std:ui` widgets on a terminal Screen.
 //! Importing this module acquires no terminal, loads no native library and
 //! grants no authority. showModal, confirm and message own the Screen they
 //! acquire with Screen.openControlling() (RootActor and the host-authorized
@@ -41,6 +41,7 @@ Modal: import("./internal/Modal.protos")
 Presentation: import("./internal/Presentation.protos")
 EditorPresentation: import("./internal/EditorPresentation.protos")
 Appearance: import("./internal/Appearance.protos")
+Desktop: import("./internal/Desktop.protos")
 
 // Actor-local presentation guard shared by every public function.
 presenting: false
@@ -139,6 +140,17 @@ this.presentationOn: (screen, content, appearance: "modern",
 this.editorOn: (screen, editor, extendedColors: false) => guarded(() => {
     Domains.boolean(extendedColors)
     EditorPresentation.create(screen, editor, guarded, extendedColors: extendedColors)
+})
+
+/// Borrows Screen for a desktop of Window memberships with an optional
+/// permanent MenuBar and passive status (Label, Row and Column only).
+/// Construction validates every argument and the fixed structure without
+/// any Screen operation. All operations share the Actor-local guard.
+/// The caller retains acquisition, polling, clearing, publication and close.
+this.desktopOn: (screen, menuBar: null, status: null, appearance: "modern",
+        mode: "tabs", tabs: "horizontal", extendedColors: false) => guarded(() => {
+    Desktop.create(screen, menuBar, status, appearance, mode, tabs, guarded,
+        extendedColors: extendedColors)
 })
 
 /// Answers the fresh frozen Array of frozen Array(foreground, background)

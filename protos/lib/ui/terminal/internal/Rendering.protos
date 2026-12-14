@@ -161,9 +161,23 @@ field: (node, edit, focused, cells) => {
     content + spaces(cells - content.size()) + "]"
 }
 
-// The initial style of a drawable node: focus precedes checked styling and a
-// disabled Button stays neutral.
-implicitStyle: (node, view, state, appearance) => {
+// Resolve an automatic style before applying any explicit widget style.
+surfaceInitial: (appearance, name, surface) => {
+    result: null
+    if((surface !== null) && appearance.extended) {
+        result = Appearance.desktopInitial(name, surface)
+    } else {
+        if(name !== null) { result = initial(appearance, name) }
+        if(surface !== null) {
+            result = Appearance.onSurface(result, surface)
+        }
+    }
+    result
+}
+
+// Focus precedes checked styling. Disabled Buttons stay neutral except
+// under the extended desktop policy.
+implicitStyle: (node, view, state, appearance, surface) => {
     role: node.role
     widget: node.widget
     implicit: null
@@ -173,14 +187,19 @@ implicitStyle: (node, view, state, appearance) => {
         if(isFocused(view, state, widget)) { implicit = "focused" }
     }
     if(role == "button") {
-        if(!buttonEnabled(state, widget)) { implicit = null }
+        if(!buttonEnabled(state, widget)) {
+            implicit = null
+            if((surface !== null) && appearance.extended) {
+                implicit = "disabled"
+            }
+        }
     }
-    result: null
-    if(implicit !== null) { result = initial(appearance, implicit) }
-    result
+    surfaceInitial(appearance, implicit, surface)
 }
 
-drawNode: (screen, node, view, state, appearance) => {
+// The enclosing desktop surface adjusts only automatic styles and
+// passes unchanged to children.
+drawNode: (screen, node, view, state, appearance, surface: null) => {
     rect: node.rect
     role: node.role
     widget: node.widget
@@ -188,9 +207,13 @@ drawNode: (screen, node, view, state, appearance) => {
     // A panel frame uses the border style; its title keeps the node style.
     frame: null
     if((role != "row") && (role != "column")) {
-        style = styleOf(state, widget, implicitStyle(node, view, state, appearance))
+        style = styleOf(state, widget,
+            implicitStyle(node, view, state, appearance, surface))
         frame = style
-        if(role == "panel") { frame = styleOf(state, widget, initial(appearance, "border")) }
+        if(role == "panel") {
+            frame = styleOf(state, widget,
+                surfaceInitial(appearance, "border", surface))
+        }
     }
     paint: (row, column, text) => draw(screen, row, column, text, style: style)
     paintFrame: (row, column, text) => draw(screen, row, column, text, style: frame)
@@ -226,14 +249,21 @@ drawNode: (screen, node, view, state, appearance) => {
         }
         paintFrame(bottom, rect.column,
             box.bottomLeft + repeatMarker(box.horizontal, rect.width - 2) + box.bottomRight)
-        drawNode(screen, node.children[0], view, state, appearance)
+        drawNode(screen, node.children[0], view, state, appearance, surface: surface)
     }
     if(role == "progressBar") {
         paint(rect.row, rect.column,
             progressText(node, rect.width, Appearance.progress(appearance, screen)))
     }
     if((role == "row") || (role == "column")) {
-        for(child in node.children) { drawNode(screen, child, view, state, appearance) }
+        for(child in node.children) {
+            drawNode(screen, child, view, state, appearance, surface: surface)
+        }
+    }
+    // Desktop-only leaves use the prepared private presentation kernels.
+    if((role == "scrollBar") || (role == "editorView")) {
+        hook: state.desktop
+        hook.drawLeaf(node)
     }
     null
 }

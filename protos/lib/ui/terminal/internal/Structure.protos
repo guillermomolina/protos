@@ -22,6 +22,8 @@
 
 Arrays: import("std:collections/array")
 Domains: import("../../internal/Domains.protos")
+Menus: import("../../internal/Menus.protos")
+Document: import("../../editor/internal/Document.protos")
 
 fail: () => {
     Error().signal()
@@ -43,10 +45,18 @@ addTarget: (accumulated, kind, widget, node) => {
 }
 
 // Reads one body node depth-first, appending its composition entry and, for
-// interactive roles, its focus target in child order to `accumulated`.
-readNode: (widget, seen, accumulated) => {
+// interactive roles, its focus target in child order to `accumulated`. A null
+// `readingContext` is the unchanged legacy readingContext; only an explicitly selected
+// desktop readingContext recognizes ScrollBar and EditorView leaves, and a passive
+// desktop readingContext admits only Label, Row and Column.
+readNode: (widget, seen, accumulated, readingContext: null) => {
     visit(widget, seen)
     role: Domains.text(widget.role())
+    if(readingContext !== null) {
+        if(readingContext.passive) {
+            ((role == "label") || (role == "row") || (role == "column")).ifFalse(() => fail())
+        }
+    }
     node: {
         widget: widget
         role: role
@@ -66,6 +76,10 @@ readNode: (widget, seen, accumulated) => {
         count: 0
         spacing: null
         weights: null
+    }
+    if(readingContext !== null) {
+        entry.editor: null
+        entry.orientation: null
     }
     accumulated.entries = Arrays.append(accumulated.entries, entry)
     known: false
@@ -96,7 +110,7 @@ readNode: (widget, seen, accumulated) => {
         known = true
         node.title = Domains.nonemptyText(widget.title())
         entry.count = 1
-        node.children = Array(readNode(widget.content(), seen, accumulated))
+        node.children = Array(readNode(widget.content(), seen, accumulated, readingContext: readingContext))
     }
     if(role == "progressBar") {
         known = true
@@ -111,7 +125,54 @@ readNode: (widget, seen, accumulated) => {
         entry.count = children.size()
         entry.spacing = node.spacing
         entry.weights = node.weights
-        node.children = Arrays.map(children, (child) => readNode(child, seen, accumulated))
+        node.children = Arrays.map(children,
+            (child) => readNode(child, seen, accumulated, readingContext: readingContext))
+    }
+    if(readingContext !== null) {
+        if(role == "scrollBar") {
+            known = true
+            node.orientation: Domains.orientation(widget.orientation())
+            entry.orientation = node.orientation
+            node.range: Domains.range(widget.extent(), widget.page(), widget.offset())
+            addTarget(accumulated, "scrollBar", widget, node)
+        }
+        if(role == "editorView") {
+            known = true
+            model: widget.editor()
+            if(model === null) { fail() }
+            // One Editor model is presented by at most one view of the desktop.
+            if(readingContext.models.containsKey(model)) { fail() }
+            readingContext.models[model] = true
+            text: model.text()
+            String.recognizes(text).ifFalse(() => fail())
+            revision: Domains.nonnegativeInteger(model.revision())
+            selection: model.selection()
+            bounds: null
+            if(readingContext.previous.containsKey(widget)) {
+                previous: readingContext.previous[widget]
+                if((previous.editor === model) && (previous.modelText == text) &&
+                        (previous.modelRevision == revision)) { bounds = previous.modelBounds }
+            }
+            if(bounds === null) {
+                Document.admit(text)
+                bounds = Document.indexOf(text)
+            }
+            Document.endpoint(bounds, selection.anchor)
+            Document.endpoint(bounds, selection.caret)
+            Domains.invokable(model.select)
+            Domains.invokable(model.replaceSelection)
+            Domains.invokable(model.undo)
+            Domains.invokable(model.redo)
+            Domains.invokable(widget.admitInsertion)
+            node.editor: model
+            node.modelText: text
+            node.modelRevision: revision
+            node.modelBounds: bounds
+            node.modelAnchor: selection.anchor
+            node.modelCaret: selection.caret
+            entry.editor = model
+            addTarget(accumulated, "editorView", widget, node)
+        }
     }
     // Unknown roles and a nested dialog are rejected.
     known.ifFalse(() => fail())
@@ -205,10 +266,82 @@ require: (established, current) => {
         (left.count == right.count).ifFalse(() => fail())
         (left.spacing == right.spacing).ifFalse(() => fail())
         sameWeights(left.weights, right.weights).ifFalse(() => fail())
+        // Desktop entries additionally fix model identity and orientation.
+        if(left.hasSlot("editor")) {
+            (left.editor === right.editor).ifFalse(() => fail())
+            (left.orientation == right.orientation).ifFalse(() => fail())
+        }
         index = index + 1
     }
     current
 }
 
+/// Compares queried values that determine the published desktop image. This
+/// does not allocate new hit targets or measure invisible replacement geometry.
+compatible: (old, fresh) => {
+    result: (old.widget === fresh.widget) && (old.role == fresh.role)
+    for(name in Array("text", "label", "checked", "title", "value", "maximum",
+            "mnemonic", "key", "enabled", "orientation", "modelText", "modelRevision",
+            "modelAnchor", "modelCaret")) {
+        if(old.hasSlot(name)) {
+            if(old.slotValue(name) != fresh.slotValue(name)) { result = false }
+        }
+    }
+    if(old.hasSlot("range")) {
+        for(name in Array("extent", "page", "offset")) {
+            if(old.range.slotValue(name) != fresh.range.slotValue(name)) { result = false }
+        }
+    }
+    if(old.children !== null) {
+        if(old.children.size() != fresh.children.size()) { result = false } else {
+            index: 0
+            while(index < old.children.size()) {
+                if(!compatible(old.children[index], fresh.children[index])) { result = false }
+                index = index + 1
+            }
+        }
+    }
+    result
+}
+
 /// Re-reads `root` and verifies it against the established view.
 refresh: (root, established) => require(established, read(root))
+
+/// A fresh desktop reading readingContext: one identity set and one Editor model set
+/// shared by every part read through it.
+desktopContext: () => {
+    readingContext: { seen: IdentityMap(); models: IdentityMap(); previous: IdentityMap() }
+    readingContext
+}
+
+/// Reads desktop content with the shared readingContext; `passive` admits only
+/// Label, Row and Column. Answers { body, entries, targets }.
+readPart: (body, readingContext, passive: false) => {
+    accumulated: { entries: Array(); targets: Array() }
+    scope: { desktop: true; passive: passive; models: readingContext.models; previous: readingContext.previous }
+    node: readNode(body, readingContext.seen, accumulated, readingContext: scope)
+    view: { body: node; entries: accumulated.entries; targets: accumulated.targets }
+    view
+}
+
+/// Reads a registered window and its content with the shared readingContext.
+readWindow: (window, readingContext) => {
+    visit(window, readingContext.seen)
+    (Domains.text(window.role()) == "window").ifFalse(() => fail())
+    title: Domains.nonemptyText(window.title())
+    closable: Domains.boolean(window.closable())
+    view: readPart(window.content(), readingContext)
+    view.window: window
+    view.title: title
+    view.closable: closable
+    view
+}
+
+/// Reads a menu bar with the shared identity set. Answers { body, entries,
+/// targets } whose body is the menu tree.
+readMenuBar: (bar, readingContext) => {
+    state: Menus.readingContext()
+    node: Menus.readBar(bar, readingContext.seen, state)
+    view: { body: node; entries: state.entries; targets: Array() }
+    view
+}

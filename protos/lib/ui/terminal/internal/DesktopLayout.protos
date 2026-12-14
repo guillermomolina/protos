@@ -1,0 +1,315 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private desktop geometry: the permanent menu and status rows, the
+//! workspace, horizontal and vertical tab strips with overflow, tiled,
+//! cascaded and free window rectangles and the centered overlay. All values
+//! are exact Integers in absolute Screen coordinates of the borrowed outer
+//! rectangle; free preferences are stored workspace-relative. Partitions use
+//! the shared cumulative-quotient shares of Layout. Nothing here draws.
+
+Arrays: import("std:collections/array")
+Layout: import("./Layout.protos")
+
+larger: (left, right) => {
+    result: left
+    if(right > left) { result = right }
+    result
+}
+
+smaller: (left, right) => {
+    result: left
+    if(right < left) { result = right }
+    result
+}
+
+/// A fresh rectangle record.
+rect: (row, column, height, width) => {
+    result: { row: row; column: column; height: height; width: width }
+    result.freeze()
+}
+
+/// Whether (row, column) lies inside `area`.
+contains: (area, row, column) => {
+    (row >= area.row) && (row < (area.row + area.height)) &&
+        (column >= area.column) && (column < (area.column + area.width))
+}
+
+/// The rows of the outer rectangle: { menuRow, statusRow, workspace }. The
+/// menu row is the first row when a menu bar exists; the status row is the
+/// last row when a status exists and at least one workspace row remains.
+rows: (outer, menu, status) => {
+    top: outer.row
+    height: outer.height
+    menuRow: null
+    if(menu) {
+        menuRow = top
+        top = top + 1
+        height = height - 1
+    }
+    statusRow: null
+    if(status && (height >= 2)) {
+        statusRow = top + height - 1
+        height = height - 1
+    }
+    workspace: null
+    if(height >= 1) { workspace = rect(top, outer.column, height, outer.width) }
+    result: { menuRow: menuRow; statusRow: statusRow; workspace: workspace }
+    result
+}
+
+// Starts and sizes of `count` consecutive parts of `total`: boundary k is
+// floor(k * total / count).
+partition: (total, count) => {
+    ones: Array()
+    index: 0
+    while(index < count) {
+        ones = Arrays.append(ones, 1)
+        index = index + 1
+    }
+    sizes: Layout.shares(total, ones, count)
+    start: { value: 0 }
+    Arrays.map(sizes, (size) => {
+        part: { start: start.value; size: size }
+        start.value = start.value + size
+        part
+    })
+}
+
+/// The rectangles of `count` windows of an arrangement kind in `workspace`,
+/// in membership order.
+tiles: (kind, workspace, count) => {
+    result: Array()
+    height: workspace.height
+    width: workspace.width
+    if(kind == "tileHorizontal") {
+        for(part in partition(height, count)) {
+            result = Arrays.append(result,
+                rect(workspace.row + part.start, workspace.column, part.size, width))
+        }
+    }
+    if(kind == "tileVertical") {
+        for(part in partition(width, count)) {
+            result = Arrays.append(result,
+                rect(workspace.row, workspace.column + part.start, height, part.size))
+        }
+    }
+    if(kind == "tileGrid") {
+        columns: 1
+        while((columns * columns) < count) { columns = columns + 1 }
+        lines: (count + columns - 1).div(columns)
+        remaining: count
+        for(band in partition(height, lines)) {
+            here: smaller(columns, remaining)
+            for(part in partition(width, here)) {
+                result = Arrays.append(result, rect(workspace.row + band.start,
+                    workspace.column + part.start, band.size, part.size))
+            }
+            remaining = remaining - here
+        }
+    }
+    if(kind == "cascade") {
+        common: count - 1
+        index: 0
+        while(index < count) {
+            result = Arrays.append(result, rect(workspace.row + index,
+                workspace.column + index, height - common, width - common))
+            index = index + 1
+        }
+    }
+    result
+}
+
+/// Whether `area` is positive and admits the minimum { height, width }.
+admits: (area, minimum) => {
+    (area.height >= 1) && (area.width >= 1) &&
+        (area.height >= minimum.height) && (area.width >= minimum.width)
+}
+
+/// The effective rectangle of a workspace-relative preferred rectangle,
+/// clamped to the workspace and the minimum; null when the minimum cannot fit.
+clampFree: (preferred, workspace, minimum) => {
+    result: null
+    if((minimum.height <= workspace.height) && (minimum.width <= workspace.width)) {
+        height: larger(minimum.height, smaller(preferred.height, workspace.height))
+        width: larger(minimum.width, smaller(preferred.width, workspace.width))
+        row: smaller(larger(preferred.row, 0), workspace.height - height)
+        column: smaller(larger(preferred.column, 0), workspace.width - width)
+        result = rect(workspace.row + row, workspace.column + column, height, width)
+    }
+    result
+}
+
+/// The initial workspace-relative free rectangle of a window without a
+/// preference among `count` members.
+initialFree: (workspace, minimum, count) => {
+    row: smaller(count - 1, larger(0, workspace.height - minimum.height))
+    column: smaller(count - 1, larger(0, workspace.width - minimum.width))
+    rect(row, column, workspace.height - row, workspace.width - column)
+}
+
+/// The workspace-relative form of an absolute rectangle.
+relative: (area, workspace) => rect(area.row - workspace.row, area.column - workspace.column,
+    area.height, area.width)
+
+/// Natural horizontal tab item width for a measured caption width: four cells
+/// are reserved for the active mark, spacing and a possible close control.
+tabWidth: (captionWidth) => smaller(24, larger(6, captionWidth + 4))
+
+// The leading index keeping `active` visible: kept when active is visible,
+// otherwise moved just enough. `fits(first, last)` decides whether the
+// contiguous interval [first, last] fits. With `keep`, explicit strip
+// scrolling is retained even when it hides the active item.
+follow: (leading, active, count, fits, keep) => {
+    lead: smaller(larger(leading, 0), count - 1)
+    target: active
+    if(keep) { target = lead }
+    last: lead
+    while(((last + 1) < count) && fits(lead, last + 1)) { last = last + 1 }
+    if(target < lead) { lead = target }
+    if(target > last) {
+        // Greatest fitting interval ending at the target.
+        lead = target
+        while((lead > 0) && fits(lead - 1, target)) { lead = lead - 1 }
+    }
+    lead
+}
+
+// The end (exclusive) of the greatest fitting interval from `lead`.
+reach: (lead, count, fits) => {
+    last: lead
+    while(((last + 1) < count) && fits(lead, last + 1)) { last = last + 1 }
+    last + 1
+}
+
+/// A horizontal strip of `widths` (natural item widths in membership order)
+/// over `width` cells, or null when an item of six cells cannot fit. `keep`
+/// retains an explicitly scrolled leading index. Answers
+/// { overflow, leading, items: [{ index, column, width }] } with columns
+/// relative to the strip start.
+horizontalStrip: (widths, width, leading, active, keep: false) => {
+    count: widths.size()
+    total: 0
+    for(item in widths) { total = total + item }
+    result: null
+    if(total <= width) {
+        items: Array()
+        column: 0
+        index: 0
+        while(index < count) {
+            items = Arrays.append(items, { index: index; column: column; width: widths[index] })
+            column = column + widths[index]
+            index = index + 1
+        }
+        result = { overflow: false; leading: 0; items: items }
+    } else {
+        area: width - 2
+        if(area >= 6) {
+            capped: Arrays.map(widths, (item) => smaller(item, area))
+            fits: (first, last) => {
+                sum: 0
+                at: first
+                while(at <= last) {
+                    sum = sum + capped[at]
+                    at = at + 1
+                }
+                sum <= area
+            }
+            lead: follow(leading, active, count, fits, keep)
+            end: reach(lead, count, fits)
+            items: Array()
+            column: 1
+            index: lead
+            while(index < end) {
+                items = Arrays.append(items, { index: index; column: column; width: capped[index] })
+                column = column + capped[index]
+                index = index + 1
+            }
+            result = { overflow: true; leading: lead; items: items }
+        }
+    }
+    result
+}
+
+/// The smallest vertical list width a manual preference may select,
+/// including its separator column.
+LIST_MINIMUM: 10
+
+/// The admissible manual vertical list widths of a `width`-cell workspace
+/// whose active content needs `contentWidth` cells: { minimum, maximum }, or
+/// null when the vertical list is not admitted or no width fits.
+listBounds: (width, contentWidth) => {
+    result: null
+    // The original thirty-column admission threshold is kept for every list.
+    if(width.div(3) >= LIST_MINIMUM) {
+        maximum: width - contentWidth
+        if(maximum >= LIST_MINIMUM) { result = { minimum: LIST_MINIMUM; maximum: maximum } }
+    }
+    result
+}
+
+/// The vertical list width for `width` cells, or null below ten cells.
+/// Without a `preferred` manual width the width is min(30, floor(width / 3)).
+/// A manual preference is limited to listBounds(width, contentWidth) without
+/// any further maximum; null when that interval is empty.
+listWidth: (width, preferred: null, contentWidth: 0) => {
+    result: null
+    if(preferred === null) {
+        result = smaller(30, width.div(3))
+        if(result < LIST_MINIMUM) { result = null }
+    } else {
+        bounds: listBounds(width, contentWidth)
+        if(bounds !== null) {
+            result = smaller(larger(preferred, bounds.minimum), bounds.maximum)
+        }
+    }
+    result
+}
+
+/// A vertical strip of `count` one-row items over `height` rows, or null
+/// when no item row fits. Answers { overflow, leading, items: [{ index, row }] }
+/// with rows relative to the strip start.
+verticalStrip: (count, height, leading, active, keep: false) => {
+    result: null
+    if(count <= height) {
+        items: Array()
+        index: 0
+        while(index < count) {
+            items = Arrays.append(items, { index: index; row: index })
+            index = index + 1
+        }
+        result = { overflow: false; leading: 0; items: items }
+    } else {
+        visible: height - 2
+        if(visible >= 1) {
+            fits: (first, last) => (last - first + 1) <= visible
+            lead: follow(leading, active, count, fits, keep)
+            end: reach(lead, count, fits)
+            items: Array()
+            index: lead
+            while(index < end) {
+                items = Arrays.append(items, { index: index; row: 1 + index - lead })
+                index = index + 1
+            }
+            result = { overflow: true; leading: lead; items: items }
+        }
+    }
+    result
+}
+
+/// The centered overlay box of `height` x `width` inside `workspace`.
+centered: (workspace, height, width) => rect(
+    workspace.row + (workspace.height - height).div(2),
+    workspace.column + (workspace.width - width).div(2), height, width)

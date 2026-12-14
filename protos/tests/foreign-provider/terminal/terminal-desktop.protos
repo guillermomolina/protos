@@ -1,0 +1,249 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Actual production desktop acceptance, driven by the existing PTY harness.
+// Every injected event is gated by a physical marker or delivered resize.
+// No synthetic Screen backend or desktop-private import is used.
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+Screen: import("std:terminal/screen")
+JSON: import("std:json/json")
+Window: UI.Window
+Label: UI.Label
+Button: UI.Button
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+Editor: Models.Editor
+EditorView: Models.EditorView
+CheckFailure: Error {}
+CallbackFailure: Error {}
+check: (value) => value.ifFalse(() => CheckFailure().signal())
+stage: (name) => { print("STAGE " + name); null }
+ack: TextReader(process.stdin(), process.stdinEncoding())
+restored: (name) => {
+    stage(name)
+    check(ack.readLine().value() == "restored")
+}
+commands: 0
+closes: 0
+accepts: 0
+cancels: 0
+bar: MenuBar(Array(Menu("File", Array(
+    MenuItem("Run", () => { commands = commands + 1 }, key: "f2", mnemonic: "r")))))
+status: Label("ready")
+source: ""
+index: 1
+while(index <= 80) {
+    source = source + "Line " + JSON.encode(JSON.number(index, 0)) + "\n"
+    index = index + 1
+}
+firstModel: Editor(source)
+secondModel: Editor(source)
+firstView: EditorView(firstModel)
+secondView: EditorView(secondModel)
+first: Window("First", firstView, close: () => { closes = closes + 1 })
+second: Window("Second", secondView, close: () => { closes = closes + 1 })
+screen: Screen.openControlling(mouse: "drag", keys: "desktop")
+(() => {
+    desktop: Terminal.desktopOn(screen, menuBar: bar, status: status, appearance: "plain")
+    desktop.add(first).add(second)
+    eventAt: (name, fit: true) => {
+        stage("desktop-" + name)
+        status.setText("DESK-" + name + "-7Q")
+        size: screen.size()
+        screen.clear()
+        drawn: desktop.draw(0, 0, size.rows, size.columns)
+        check(drawn == fit)
+        screen.present(forceRedraw: true)
+        event: null
+        attempts: 0
+        while((event === null) && (attempts < 200)) {
+            event = screen.nextEvent(100)
+            attempts = attempts + 1
+        }
+        check(event !== null)
+        event
+    }
+    check(desktop.handle(eventAt("horizontal")))
+    check(desktop.active() === first)
+    desktop.setTabs("vertical")
+    check(desktop.handle(eventAt("vertical")))
+    check(desktop.active() === first)
+    check(desktop.handle(eventAt("tab-release")))
+    check(desktop.active() === second)
+    desktop.setMode("windows")
+    size: screen.size()
+    check(desktop.draw(0, 0, size.rows, size.columns))
+    check(desktop.arrange("tileGrid"))
+    check(desktop.handle(eventAt("tiles")))
+    check(desktop.handle(eventAt("menu")))
+    check(commands == 1)
+    check(desktop.arrange("cascade"))
+    check(desktop.handle(eventAt("cascade")))
+    check(commands == 2)
+    desktop.setMode("tabs").setTabs("horizontal")
+    check(desktop.handle(eventAt("wheel")))
+    check(secondModel.selection().caret == 0)
+    check(desktop.handle(eventAt("thumb")))
+    check(desktop.handle(eventAt("drag")))
+    check(secondModel.selection().caret == 0)
+    check(desktop.handle(eventAt("drag-release")))
+    check(desktop.focus(secondView, part: "vertical"))
+    check(desktop.handle(eventAt("focus")))
+    check((secondModel.selection().caret == 0) && (secondModel.revision() == 0))
+    check(desktop.focus(secondView))
+    check(desktop.handle(eventAt("tab")))
+    check(secondModel.text() == ("\t" + source))
+    promptModel: Editor("Prompt")
+    prompt: EditorView(promptModel)
+    desktop.setOverlay(prompt, accept: () => { accepts = accepts + 1 },
+        cancel: () => { cancels = cancels + 1 })
+    check(desktop.handle(eventAt("overlay")) === false)
+    for(name in Array("hidden-enter", "hidden-f2", "hidden-f6", "hidden-mouse")) {
+        check(desktop.handle(eventAt(name)))
+    }
+    check((accepts == 0) && (commands == 2) && (desktop.active() === second))
+    check(desktop.handle(eventAt("visible-cancel")))
+    check(cancels == 1)
+    check(desktop.handle(eventAt("shrink")) === false)
+    check(desktop.handle(eventAt("no-cancel")))
+    check(cancels == 1)
+    check(desktop.handle(eventAt("tiny")) === false)
+    check(desktop.handle(eventAt("restore", fit: false)) === false)
+    check(desktop.handle(eventAt("restored")))
+    check((accepts == 1) && (prompt.editor() === promptModel))
+    desktop.clearOverlay().setMode("windows")
+    size = screen.size()
+    check(desktop.draw(0, 0, size.rows, size.columns))
+    check(desktop.arrange("cascade"))
+    check(desktop.handle(eventAt("capture")))
+    check(desktop.handle(eventAt("capture-resize")) === false)
+    check(desktop.handle(eventAt("late")) === false)
+    check(closes == 0)
+    eventAt("normal-close")
+}).ensure(() => screen.close().value())
+restored("desktop-normal-closed")
+
+// A fresh real Screen draws the same production desktop under its default
+// modern appearance; the harness checks the published renditions.
+modernCancels: 0
+screen = Screen.openControlling(mouse: "drag", keys: "desktop")
+(() => {
+    modernStatus: Label("ready")
+    desktop: Terminal.desktopOn(screen, menuBar: bar, status: modernStatus)
+    alpha: Window("Alpha", Label("alpha"))
+    modernModel: Editor(source)
+    modern: Window("Modern", EditorView(modernModel))
+    desktop.add(alpha).add(modern)
+    eventAt: (name) => {
+        stage("desktop-" + name)
+        modernStatus.setText("DESK-" + name + "-7Q")
+        size: screen.size()
+        screen.clear()
+        check(desktop.draw(0, 0, size.rows, size.columns))
+        screen.present(forceRedraw: true)
+        event: null
+        attempts: 0
+        while((event === null) && (attempts < 200)) {
+            event = screen.nextEvent(100)
+            attempts = attempts + 1
+        }
+        check(event !== null)
+        event
+    }
+    check(desktop.handle(eventAt("modern")))
+    check(desktop.active() === alpha)
+    desktop.setMode("windows")
+    check(desktop.arrange("tileVertical"))
+    check(desktop.handle(eventAt("modern-windows")))
+    desktop.setOverlay(Label("DESK-modal-7Q"), cancel: () => { modernCancels = modernCancels + 1 })
+    check(desktop.handle(eventAt("modern-overlay")))
+    check(modernCancels == 1)
+    // The vertical tab separator: a real press, drag and release, a narrower
+    // terminal and back, then keyboard adjustment, confirmation and Escape.
+    // The harness witnesses each width by what a click at a fixed column hits.
+    desktop.clearOverlay().setMode("tabs").setTabs("vertical")
+    check(desktop.active() === modern)
+
+    // Restore the geometry inherited from the earlier resize scenario.
+    resized: eventAt("modern-splitter-size")
+    check(resized.kind == "resize")
+    check(desktop.handle(resized) === false)
+    restoredSize: screen.size()
+    check((restoredSize.rows == 24) && (restoredSize.columns == 80))
+
+    check(desktop.handle(eventAt("modern-splitter")))
+    check(desktop.active() === modern)
+    check(desktop.handle(eventAt("modern-splitter-press")))
+    check(desktop.handle(eventAt("modern-splitter-drag")))
+    check(desktop.handle(eventAt("modern-splitter-wide")))
+    check(desktop.handle(eventAt("modern-splitter-tab")))
+    check(desktop.active() === alpha)
+    check(desktop.handle(eventAt("modern-splitter-shrink")) === false)
+    check(desktop.handle(eventAt("modern-splitter-narrow")) === false)
+    check(desktop.handle(eventAt("modern-splitter-restored")))
+    check(desktop.handle(eventAt("modern-splitter-reactivate")))
+    check(desktop.active() === modern)
+    redraw: () => {
+        size: screen.size()
+        check(desktop.draw(0, 0, size.rows, size.columns))
+    }
+    redraw()
+    check(desktop.beginResize())
+    check(desktop.handle(eventAt("modern-splitter-keys")))
+    check(desktop.handle(eventAt("modern-splitter-home")))
+    check(desktop.handle(eventAt("modern-splitter-confirm")))
+    check(desktop.handle(eventAt("modern-splitter-narrowed")))
+    check(desktop.handle(eventAt("modern-splitter-content")))
+    check(desktop.active() === modern)
+    redraw()
+    check(desktop.beginResize())
+    check(desktop.handle(eventAt("modern-splitter-adjust")))
+    check(desktop.handle(eventAt("modern-splitter-escape")))
+    check(desktop.handle(eventAt("modern-splitter-cancelled")))
+    check((modernModel.text() == source) && (modernModel.revision() == 0))
+}).ensure(() => screen.close().value())
+restored("desktop-modern-closed")
+
+// A fresh real Screen plus callback Error exercises ensure-unwind retirement.
+failure: CallbackFailure {}
+caught: null
+CallbackFailure.handle(() => {
+    screen: Screen.openControlling(mouse: "drag", keys: "desktop")
+    (() => {
+        desktop: Terminal.desktopOn(screen, status: Label("DESK-error-7Q"), appearance: "plain")
+        desktop.add(Window("Failure", Button("Fail", () => failure.signal())))
+        stage("desktop-error")
+        size: screen.size()
+        screen.clear()
+        check(desktop.draw(0, 0, size.rows, size.columns))
+        screen.present(forceRedraw: true)
+        event: null
+        attempts: 0
+        while((event === null) && (attempts < 200)) {
+            event = screen.nextEvent(100)
+            attempts = attempts + 1
+        }
+        check(event !== null)
+        desktop.handle(event)
+        CheckFailure().signal()
+    }).ensure(() => screen.close().value())
+}, (error) => { caught = error; null })
+check(caught === failure)
+restored("desktop-error-closed")
+print("TERMINAL-DESKTOP-PASS")
+true

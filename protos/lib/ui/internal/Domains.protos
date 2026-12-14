@@ -183,3 +183,96 @@ style: (foreground, background, reverse) => {
     boolean(reverse)
     { foreground: foreground; background: background; reverse: reverse }
 }
+
+/// Answers `value` when it is exactly "horizontal" or "vertical".
+orientation: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
+    ((value == "horizontal") || (value == "vertical")).ifFalse(() => fail())
+    value
+}
+
+/// Answers `value` when it is exactly "tabs" or "windows".
+desktopMode: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
+    ((value == "tabs") || (value == "windows")).ifFalse(() => fail())
+    value
+}
+
+/// Answers `value` when it is exactly one of the arrangement kinds.
+arrangement: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
+    ((value == "tileHorizontal") || (value == "tileVertical") ||
+        (value == "tileGrid") || (value == "cascade")).ifFalse(() => fail())
+    value
+}
+
+/// Answers `value` when it is exactly "content", "vertical" or "horizontal".
+focusPart: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
+    ((value == "content") || (value == "vertical") ||
+        (value == "horizontal")).ifFalse(() => fail())
+    value
+}
+
+// The octet of a one-scalar ASCII letter or digit String, otherwise null.
+alphanumeric: (value) => {
+    result: null
+    if(String.recognizes(value)) {
+        if(value.size() == 1) {
+            octets: Encoding.UTF8.encode(value)
+            if(octets.size() == 1) {
+                octet: octets[0]
+                if(((octet >= 48) && (octet <= 57)) || ((octet >= 65) && (octet <= 90)) ||
+                        ((octet >= 97) && (octet <= 122))) {
+                    result = octet
+                }
+            }
+        }
+    }
+    result
+}
+
+/// The ASCII case-folded octet of an admitted mnemonic, or null for a value
+/// that is not one ASCII letter or digit. No locale-sensitive folding.
+fold: (value) => {
+    octet: alphanumeric(value)
+    if(octet !== null) {
+        if((octet >= 65) && (octet <= 90)) { octet = octet + 32 }
+    }
+    octet
+}
+
+/// Answers null, or `value` when it is exactly one ASCII letter or digit.
+mnemonic: (value) => {
+    if(value !== null) {
+        (alphanumeric(value) !== null).ifFalse(() => fail())
+    }
+    value
+}
+
+/// Answers null, or `value` when it is exactly one of "f1".."f12" other than
+/// the reserved desktop keys "f6" and "f10".
+menuKey: (value) => {
+    if(value !== null) {
+        String.recognizes(value).ifFalse(() => fail())
+        admitted: false
+        for(name in Array("f1", "f2", "f3", "f4", "f5", "f7", "f8", "f9", "f11", "f12")) {
+            if(value == name) { admitted = true }
+        }
+        admitted.ifFalse(() => fail())
+    }
+    value
+}
+
+/// Answers a fresh frozen exact scrollbar range after validating that extent,
+/// page and offset are nonnegative exact Integers and that offset does not
+/// exceed max(0, extent - page). No coercion or Float conversion occurs.
+range: (extent, page, offset) => {
+    nonnegativeInteger(extent)
+    nonnegativeInteger(page)
+    nonnegativeInteger(offset)
+    limit: extent - page
+    if(limit < 0) { limit = 0 }
+    (offset <= limit).ifFalse(() => fail())
+    { extent: extent; page: page; offset: offset }.freeze()
+}

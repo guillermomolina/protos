@@ -104,10 +104,11 @@ pieces: Array("a", "\u{301}", "\u{200D}", "\u{1F468}", "\u{1F1FA}", "\u{1F1F8}",
     "\u{915}", "\u{94D}", "\u{600}", "\u{1100}", "\u{1161}", "\u{754C}", "\t", " ")
 
 tests: [
-    Test("module is cached and exports only the ordinary Editor prototype", () => {
+    Test("module is cached and retains the exact ordinary Editor protocol", () => {
         require(Module === import("std:ui/editor"))
-        require(Module.slotNames().size() == 1)
+        require(Module.slotNames().size() == 2)
         require(Module.hasSlot("Editor"))
+        require(Module.hasSlot("EditorView"))
         require(Editor.parent() === Object)
         require(Editor.slotNames().size() == 8)
         for(name in Array("init", "text", "revision", "selection", "select", "replaceSelection", "undo", "redo")) {
