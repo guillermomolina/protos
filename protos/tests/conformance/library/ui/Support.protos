@@ -274,6 +274,74 @@ legacy: (fake) => {
     wrapper
 }
 
+/// Signaled by the basic-color structural Screen for a color outside D284.
+ColorRejection: Error {}
+
+/// The nine colors of the basic D284 Screen domain.
+BASIC_COLORS: Array("default", "black", "red", "green", "yellow", "blue", "magenta", "cyan",
+    "white").freeze()
+
+isBasicColor: (value) => {
+    found: false
+    for(name in BASIC_COLORS) {
+        if(String.recognizes(value) && (value == name)) { found = true }
+    }
+    found
+}
+
+/// A structural Screen over the scripted `fake` admitting exactly the basic
+/// D284 colors: any other color signals a fresh ColorRejection, recorded in
+/// `rejections`, before the put reaches `fake`. Every other operation is
+/// forwarded unchanged.
+basicColors: (fake) => {
+    wrapper: {
+        inner: fake
+        rejections: Array()
+        size: () => fake.size()
+        textWidth: (value, allowUnsupported: null) => {
+            result: null
+            if(allowUnsupported === null) {
+                result = fake.textWidth(value)
+            } else {
+                result = fake.textWidth(value, allowUnsupported: allowUnsupported)
+            }
+            result
+        }
+        clear: () => { fake.clear(); wrapper }
+        put: (row, column, value, foreground: "default", background: "default",
+                reverse: false) => {
+            if(!isBasicColor(foreground) || !isBasicColor(background)) {
+                rejection: ColorRejection {}
+                wrapper.rejections = Arrays.append(wrapper.rejections, rejection)
+                rejection.signal()
+            }
+            fake.put(row, column, value, foreground: foreground, background: background,
+                reverse: reverse)
+            wrapper
+        }
+        present: () => { fake.present(); wrapper }
+        nextEvent: (timeoutMs) => fake.nextEvent(timeoutMs)
+        close: () => fake.close()
+    }
+    wrapper
+}
+
+/// Whether every styled put recorded by `fake` uses a pair of `plan`, or the
+/// default/default pair, which needs no declaration.
+declared: (fake, plan) => {
+    answer: true
+    for(record in fake.puts) {
+        if((record.foreground != "default") || (record.background != "default")) {
+            found: false
+            for(pair in plan) {
+                if((pair[0] == record.foreground) && (pair[1] == record.background)) { found = true }
+            }
+            if(!found) { answer = false }
+        }
+    }
+    answer
+}
+
 /// The rows of the last presented image.
 frame: (fake) => {
     (fake.frames.size() > 0).ifFalse(() => scriptFail())

@@ -204,6 +204,9 @@ I211_NONTERMINAL_KEYS = tuple("I211_STANDALONE_" + name.upper().replace("-", "_"
                               for name in terminal_screen_pty.STANDALONE_NONTERMINAL)
 I211_TERMINAL_KEYS = tuple(key for key in I211_KEYS if key not in I211_NONTERMINAL_KEYS)
 
+I214_KEYS = tuple("I214_SCREEN_COLORS_" + term.upper().replace("-", "_")
+                  for term in terminal_screen_pty.COLOR_PROFILES)
+
 RESULT_KEYS = (
     "PROTOS_CLASSFILE_BASELINE",
     "EXTERNAL_JAR_COMPILE",
@@ -256,6 +259,7 @@ RESULT_KEYS = (
     "LIB032_SCREEN_NO_TTY",
     "LIB032_SCREEN_PTY",
     "LIB032_SCREEN_MOUSE_UNSUPPORTED",
+    *I214_KEYS,
     "LIB034_SCREEN_IGNORED_WINCH",
     "LIB034_SCREEN_HOST_HANDLER",
     "I201_UI_PTY",
@@ -866,7 +870,7 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     if terminal_screen_pty.system_ncursesw() is None:
         for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY", "LIB032_SCREEN_MOUSE_UNSUPPORTED",
                     "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER",
-                    "I201_UI_PTY", *I202_KEYS, *I211_TERMINAL_KEYS):
+                    "I201_UI_PTY", *I202_KEYS, *I211_TERMINAL_KEYS, *I214_KEYS):
             runner.record(key, UNSUPPORTED,
                           f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
         return
@@ -894,6 +898,12 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
                   lambda: terminal_screen_pty.run_unsupported(
                       launcher, CASES / "terminal/terminal-screen-unsupported.protos",
                       CASES / "terminal", runner.environment()))))
+    # Extended colors: the same public program under every terminfo profile.
+    for term, key in zip(terminal_screen_pty.COLOR_PROFILES, I214_KEYS):
+        plan.append((key, lambda term=term, key=key: screen_case(key,
+                      lambda: terminal_screen_pty.run_screen_colors(
+                          launcher, CASES / "terminal/terminal-screen-colors.protos",
+                          CASES / "terminal", runner.environment(), term))))
     # The shared real-PTY program also covers borrowed Editor redraw/projection,
     # editing input, resize and restoration; both distribution planes reuse it.
     plan.append(("I201_UI_PTY", lambda: screen_case("I201_UI_PTY",
@@ -1314,6 +1324,7 @@ FOREIGN_PARTITIONS = {
         "LIB032_SCREEN_NO_TTY",
         "LIB032_SCREEN_PTY",
         "LIB032_SCREEN_MOUSE_UNSUPPORTED",
+        *I214_KEYS,
         "I201_UI_PTY",
         *I211_TERMINAL_KEYS,
         "LIB034_SCREEN_IGNORED_WINCH",

@@ -19,7 +19,8 @@
 //! strings are drawn whole inside their allocated rectangles; Screen.put owns
 //! clipping at the physical right edge. One renderer serves both appearances:
 //! "plain" draws neutral ASCII decoration with the three-argument put, and
-//! "modern" adds the selected decoration families and initial styles. An
+//! "modern" adds the selected decoration families and initial styles, from
+//! the basic or, when explicitly enabled, the extended table of Appearance. An
 //! explicitly stored regional style always replaces the initial style whole.
 
 Arrays: import("std:collections/array")
@@ -81,16 +82,12 @@ progressText: (node, width, family) => {
         "] " + percentageText(percentage)
 }
 
-// Initial modern styles. null is the neutral style drawn with the
-// three-argument put.
-ACCENT: { foreground: "cyan"; background: "default"; reverse: false }.freeze()
-CHECKED: { foreground: "green"; background: "default"; reverse: false }.freeze()
-FOCUSED: { foreground: "default"; background: "default"; reverse: true }.freeze()
-
-// `style` under the modern appearance, neutral under plain.
-initial: (appearance, style) => {
+// The initial style `name` of the appearance's table; null, the neutral
+// style drawn with the three-argument put, under plain.
+initial: (appearance, name) => {
     result: null
-    if(appearance.modern) { result = style }
+    table: Appearance.styles(appearance)
+    if(table !== null) { result = table.slotValue(name) }
     result
 }
 
@@ -170,15 +167,17 @@ implicitStyle: (node, view, state, appearance) => {
     role: node.role
     widget: node.widget
     implicit: null
-    if((role == "panel") || (role == "progressBar")) { implicit = ACCENT }
-    if((role == "checkBox") && node.checked) { implicit = CHECKED }
+    if((role == "panel") || (role == "progressBar")) { implicit = "accent" }
+    if((role == "checkBox") && node.checked) { implicit = "checked" }
     if((role == "button") || (role == "checkBox") || (role == "textBox")) {
-        if(isFocused(view, state, widget)) { implicit = FOCUSED }
+        if(isFocused(view, state, widget)) { implicit = "focused" }
     }
     if(role == "button") {
         if(!buttonEnabled(state, widget)) { implicit = null }
     }
-    initial(appearance, implicit)
+    result: null
+    if(implicit !== null) { result = initial(appearance, implicit) }
+    result
 }
 
 drawNode: (screen, node, view, state, appearance) => {
@@ -186,10 +185,15 @@ drawNode: (screen, node, view, state, appearance) => {
     role: node.role
     widget: node.widget
     style: null
+    // A panel frame uses the border style; its title keeps the node style.
+    frame: null
     if((role != "row") && (role != "column")) {
         style = styleOf(state, widget, implicitStyle(node, view, state, appearance))
+        frame = style
+        if(role == "panel") { frame = styleOf(state, widget, initial(appearance, "border")) }
     }
     paint: (row, column, text) => draw(screen, row, column, text, style: style)
+    paintFrame: (row, column, text) => draw(screen, row, column, text, style: frame)
     if(role == "label") { paint(rect.row, rect.column, node.text) }
     if(role == "button") {
         paint(rect.row, rect.column,
@@ -209,18 +213,18 @@ drawNode: (screen, node, view, state, appearance) => {
     }
     if(role == "panel") {
         box: Appearance.box(appearance, screen)
-        paint(rect.row, rect.column, box.topLeft + " ")
+        paintFrame(rect.row, rect.column, box.topLeft + " ")
         paint(rect.row, rect.column + 2, node.title)
-        paint(rect.row, rect.column + 2 + node.titleWidth,
+        paintFrame(rect.row, rect.column + 2 + node.titleWidth,
             " " + repeatMarker(box.horizontal, rect.width - node.titleWidth - 4) + box.topRight)
         row: rect.row + 1
         bottom: rect.row + rect.height - 1
         while(row < bottom) {
-            paint(row, rect.column, box.vertical)
-            paint(row, rect.column + rect.width - 1, box.vertical)
+            paintFrame(row, rect.column, box.vertical)
+            paintFrame(row, rect.column + rect.width - 1, box.vertical)
             row = row + 1
         }
-        paint(bottom, rect.column,
+        paintFrame(bottom, rect.column,
             box.bottomLeft + repeatMarker(box.horizontal, rect.width - 2) + box.bottomRight)
         drawNode(screen, node.children[0], view, state, appearance)
     }
@@ -259,12 +263,12 @@ compose: (screen, view, layout, state, appearance) => {
     }
     screen.clear()
     if(layout.fits) {
-        draw(screen, 0, 0, view.title, style: initial(appearance, ACCENT))
+        draw(screen, 0, 0, view.title, style: initial(appearance, "accent"))
         drawNode(screen, view.body, view, state, appearance)
         footer: (column, caption, kind) => {
             focused: isFooterFocused(view, state, kind)
             style: null
-            if(focused) { style = initial(appearance, FOCUSED) }
+            if(focused) { style = initial(appearance, "focused") }
             draw(screen, layout.footerRow, column,
                 Layout.buttonText(caption, focused, appearance), style: style)
         }
@@ -275,7 +279,9 @@ compose: (screen, view, layout, state, appearance) => {
             footer(layout.cancelColumn, view.cancelLabel, "cancel")
         }
         // Screen.put clips the status at the physical right edge.
-        if(status !== null) { draw(screen, layout.statusRow, 0, status) }
+        if(status !== null) {
+            draw(screen, layout.statusRow, 0, status, style: initial(appearance, "status"))
+        }
     } else {
         draw(screen, 0, 0, WARNING)
     }

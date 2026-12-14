@@ -63,8 +63,11 @@ protos --foreign-provider-path /path/to/official-ffm.jar test --tui --project . 
   native libraries and Timing are not inherited by the Cases; a Case gets
   Timing only through its own `--allow-timing` grant.
 
-PASS requests green, FAIL red and INFRA yellow; color is supplementary, and
-monochrome terminals remain usable. Details show the logical source path on
+PASS, FAIL and INFRA use green, red and yellow tones; color is supplementary,
+and monochrome terminals remain usable. The Tool opens its Screen with the
+extended color plan of the modern widgets plus its own classification colors,
+so 256-color and direct-color terminals show the extended palette while 8- and
+16-color terminals approximate it; no `TERM` setting is involved. Details show the logical source path on
 its own row and a diagnostic only when one exists. Captured bytes remain
 escaped, with cyan stdout and red stderr headings; captured content uses the
 default foreground. For example:

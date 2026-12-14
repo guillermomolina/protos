@@ -35,6 +35,32 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.529] - 2026-12-14
+
+### D301-C1-R1 — Bounded extended terminal Screen colors
+
+- `spec/io/TERMINAL.md`: `Screen.put` foreground and background admit the nine
+  basic colors, `color0`..`color255` (canonical decimal, `color0`..`color7`
+  privately aliasing the basic colors) and lowercase `#rrggbb` RGB; ordinary
+  String equality is unchanged and RGB stays distinct from palette indexes.
+- `spec/io/TERMINAL.md`: `Screen.openControlling` gains
+  `colorPairs: null`, a genuine Array of at most 256 two-color declarations,
+  validated after `mouse` and `keys` and before exclusivity, authorization and
+  acquisition, then canonicalized, deduplicated by first appearance and copied.
+- `spec/io/TERMINAL.md`: acquisition keeps the 80 D284 basic initializations,
+  then prepares declared foregrounds over default and declared pairs with
+  physical reuse, no retries or recycling, at most 512 additional attempts and
+  593 identities; nominal palette quantization, reserved direct-RGB index
+  prefixes, conservative basic fallback for unknown profiles, and the bounded
+  rendition precedence for undeclared combinations. Optional pair rejection is
+  a representation limit, never an Error; no new Screen operation is added.
+- `spec/ui/WIDGETS.md`: every `std:ui/terminal` presenter gains
+  `extendedColors: false`; the new `colorPairs(appearance: "modern")` export
+  answers the frozen declarations of the extended initial styles; owned
+  presenters acquire with that plan only for modern extended presentation;
+  borrowed presenters never renegotiate the caller's Screen; the extended
+  editor keeps projection, viewport and reverse decorations unchanged.
+
 ## [0.1.528] - 2026-12-14
 
 ### D300-C1-R2 — Terminal Screen drag input and desktop keys

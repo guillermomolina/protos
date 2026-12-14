@@ -124,7 +124,7 @@ final class ProtosTestToolInteractivePresentationTest {
 
     @Test
     void interactiveScreenLifetime() throws Exception {
-        verify("InteractiveScreenTest.protos", 56L, true);
+        verify("InteractiveScreenTest.protos", 59L, true);
     }
 
     @Test

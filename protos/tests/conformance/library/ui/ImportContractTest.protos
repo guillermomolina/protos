@@ -24,7 +24,8 @@ Support: import("./Support.protos")
 
 common: Array("Label", "Button", "TextBox", "CheckBox", "Row", "Column",
     "Dialog", "Panel", "ProgressBar")
-terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn", "editorOn")
+terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn", "editorOn",
+    "colorPairs")
 
 exactly: (module, names) => {
     Assertions.require(module.slotNames().size() == names.size())
@@ -43,7 +44,7 @@ tests: [
         exactly(first, common)
         Assertions.require(first.Label === second.Label)
     }),
-    Test("terminal import is cached and exports exactly six functions", () => {
+    Test("terminal import is cached and exports exactly seven functions", () => {
         first: import("std:ui/terminal")
         second: import("std:ui/terminal")
         Assertions.require(first === second)
@@ -60,7 +61,8 @@ tests: [
         }
         for(name in Array("UI", "Screen", "Structure", "Modal", "presenting", "guarded",
                 "owned", "dialogRoot", "Layout", "Rendering", "Interaction", "Presentation",
-                "Appearance", "Domains", "EditorPresentation")) {
+                "Appearance", "Domains", "EditorPresentation", "pairsOf", "Colors", "PALETTE",
+                "STYLES")) {
             Assertions.require(Terminal.hasSlot(name) == false)
         }
         true
@@ -79,6 +81,76 @@ tests: [
         editor: Terminal.editorOn({}, model)
         exactly(editor, Array("draw", "handle"))
         Assertions.signals(Error, () => Terminal.editorOn({}, model, appearance: "plain"))
+        extended: Terminal.editorOn({}, model, extendedColors: true)
+        exactly(extended, Array("draw", "handle"))
+        Assertions.signals(Error, () => Terminal.editorOn({}, model, extendedColors: true,
+            appearance: "modern"))
+        exactly(Terminal.presentationOn({}, Label("x"), extendedColors: true),
+            Array("draw", "measure", "handle", "setEnabled", "setStyle"))
+        null
+    }),
+    Test("extendedColors admits exactly a Boolean inside the guard", () => {
+        Terminal: import("std:ui/terminal")
+        UI: import("std:ui")
+        EditorModule: import("std:ui/editor")
+        Label: UI.Label
+        Dialog: UI.Dialog
+        Editor: EditorModule.Editor
+        model: Editor("")
+        dialog: Dialog("T", Label("x"))
+        for(value in Array(null, 0, 1, "true", "false", Array(), {})) {
+            for(call in Array(
+                    () => Terminal.presentationOn({}, Label("x"), extendedColors: value),
+                    () => Terminal.editorOn({}, model, extendedColors: value),
+                    () => Terminal.showOn(Support.screen(10, 40, Array()), dialog,
+                        extendedColors: value),
+                    () => Terminal.showModal(dialog, extendedColors: value),
+                    () => Terminal.confirm("Sure?", extendedColors: value),
+                    () => Terminal.message("Done", extendedColors: value))) {
+                Assertions.require(errorOf(call).parent() === Error)
+            }
+        }
+        // The guard was released after every rejection.
+        fake: Support.screen(10, 40, Array(Support.key("escape")))
+        Assertions.require(Terminal.showOn(fake, dialog, extendedColors: true) == false)
+        Assertions.require(fake.closes == 0)
+        null
+    }),
+    Test("colorPairs answers frozen plans without Screen or native authority", () => {
+        Terminal: import("std:ui/terminal")
+        Screen: import("std:terminal/screen")
+        empty: Terminal.colorPairs(appearance: "plain")
+        Assertions.require(empty.size() == 0)
+        Assertions.require(
+            empty !== Terminal.colorPairs(appearance: "plain"))
+        first: Terminal.colorPairs()
+        second: Terminal.colorPairs(appearance: "modern")
+        Assertions.require(first !== second)
+        Assertions.require(first.size() > 0)
+        Assertions.require(first.size() <= 256)
+        Assertions.require(first.size() == second.size())
+        index: 0
+        while(index < first.size()) {
+            pair: first[index]
+            Assertions.require(Array.recognizes(pair) && (pair.size() == 2))
+            Assertions.require((pair[0] == second[index][0]) && (pair[1] == second[index][1]))
+            Assertions.signals(Error, () => { pair[0] = "red" })
+            index = index + 1
+        }
+        original: first[0]
+        Assertions.signals(Error, () => {
+            first[0] = Array("red", "blue")
+        })
+        Assertions.require(first[0] === original)
+        // The plan is a valid colorPairs argument: acquisition proceeds to the
+        // foreign native admission, never to an ordinary argument Error.
+        error: errorOf(() => Screen.openControlling(colorPairs: first))
+        Assertions.require(error.parent() !== Screen.ScreenError)
+        for(value in Array("", "Modern", "PLAIN", null, true, 1, {})) {
+            Assertions.require(errorOf(() => Terminal.colorPairs(appearance: value)).parent() === Error)
+        }
+        // No native authority was granted.
+        Assertions.signals(Error, () => import("ffi:ncursesw"))
         null
     }),
     Test("the common module has no Screen or presentation dependency in its surface", () => {

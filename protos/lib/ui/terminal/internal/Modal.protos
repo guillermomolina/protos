@@ -41,14 +41,14 @@ recompose: (screen, root, established, state, appearance) => {
 }
 
 /// Runs one presentation of the preflighted `root`, whose established view is
-/// `established`, with the admitted `appearance`. A dialog answers true after successful validated
+/// `established`, with the admitted `appearance` and Boolean `extendedColors`. A dialog answers true after successful validated
 /// acceptance and false after Cancel or Escape; the acknowledgement-only
 /// message presentation answers null. Errors and non-local returns of
 /// callbacks propagate unchanged.
-run: (screen, root, established, appearance) => {
+run: (screen, root, established, appearance, extendedColors: false) => {
     state: Interaction.create()
     // One decoration selection state for the whole invocation.
-    decoration: Appearance.create(appearance)
+    decoration: Appearance.create(appearance, extendedColors: extendedColors)
     recompose(screen, root, established, state, decoration)
     finished: false
     result: null

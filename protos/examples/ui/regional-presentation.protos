@@ -20,6 +20,8 @@
 // same ProgressBar. Below that fallback's minimum width nothing is drawn.
 // measure() writes nothing; only a successful draw followed by the single
 // present makes a presentation the one that receives events.
+// The modern panel uses extended colors; the Screen declares their pairs,
+// composed with this example's own explicit progress style.
 Screen: import("std:terminal/screen")
 UI: import("std:ui")
 Terminal: import("std:ui/terminal")
@@ -39,11 +41,12 @@ advance: Button("Advance", () => {
 })
 leave: Button("Close", () => { finished = true })
 content: Panel("Borrowed progress", Column(Array(status, progress, Row(Array(advance, leave)))))
-screen: Screen.openControlling()
+screen: Screen.openControlling(colorPairs: Array(...Terminal.colorPairs(),
+    Array("color114", "default")))
 (() => {
-    presentation: Terminal.presentationOn(screen, content)
+    presentation: Terminal.presentationOn(screen, content, extendedColors: true)
     fallback: Terminal.presentationOn(screen, progress, appearance: "plain")
-    presentation.setStyle(progress, foreground: "green")
+    presentation.setStyle(progress, foreground: "color114")
     // The presentation actually shown by the last published frame, or null.
     published: null
     fits: (candidate, size) => {

@@ -26,29 +26,13 @@
 //! restoration or retirement uncertain.
 Unicode: import("./Unicode.protos")
 Cells: import("./Cells.protos")
-
-/// Shared exact color vocabulary; indexes are logical colors, not native pairs.
-COLORS: Array("default", "black", "red", "green", "yellow", "blue", "magenta",
-    "cyan", "white")
+Colors: import("./Colors.protos")
 
 /// Longest single native input wait between physical geometry observations.
 POLL_SLICE: 50
 
 /// Unrecognized input consumed by one zero-budget call before it answers null.
 DRAIN_LIMIT: 64
-
-/// The logical color index of an admitted String, or null.
-colorIndex: (value) => {
-    answer: null
-    if(String.recognizes(value)) {
-        index: 0
-        while(index < COLORS.size()) {
-            if(COLORS[index] == value) { answer = index }
-            index = index + 1
-        }
-    }
-    answer
-}
 
 /// An exact Integer in low..high, or an ordinary Error.
 requireInteger: (value, low, high) => {
@@ -133,8 +117,12 @@ localeKind: (operation) => {
 /// Acquires the controlling terminal transactionally and answers a Screen.
 /// With a mouse adapter, pointer selects "buttons" (elementary reporting) or
 /// "drag" (elementary reporting plus identified button-motion reports).
+/// colorPairs is a frozen plan already validated by Colors.plan, or null for
+/// the empty plan.
 open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic",
-        pointer: "buttons") => {
+        pointer: "buttons", colorPairs: null) => {
+    plan: colorPairs
+    if(plan === null) { plan = Colors.plan(null) }
     failure: (operation, kind) => ScreenError {
         operation: operation
         kind: kind
@@ -245,54 +233,145 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
         if(!widths.containsKey(scalar)) { widths[scalar] = abi.width(scalar) }
         widths[scalar]
     }
-    // Null denotes monochrome. Otherwise the fixed table records the actual
-    // native status of each pair for this Screen's lifetime. Additional pair
-    // rejection degrades rendition only; invocation Errors keep their identity.
+    // Null denotes monochrome. Otherwise a frozen record of the pairs this
+    // Screen established during acquisition: basic is the fixed basic table of
+    // the actual status of pairs 0..80; pairs maps canonical foreground to a
+    // frozen Map of canonical background to the pair of each established
+    // declared combination; foregrounds maps an extended canonical foreground
+    // to its established foreground/default pair. Optional pair rejection
+    // degrades rendition only; invocation Errors keep their identity.
     setupColors: () => {
         answer: null
         if(abi.hasColors()) {
             unsupported: () => failure("openControlling", "unsupported").signal()
             if(abi.startColor() != abi.OK) { unsupported() }
             if(abi.useDefaultColors() != abi.OK) { unsupported() }
-            answer = Unicode.filled(81, false)
-            answer[0] = true
+            count: Colors.BASIC.size()
+            basic: Unicode.filled(81, false)
+            basic[0] = true
+            // Native foreground -> Map(native background -> pair or false):
+            // every physical combination established or rejected so far.
+            physical: null
+            if(plan.size() > 0) { physical = Map() }
+            record: (foreground, background, pair, established) => {
+                if(physical !== null) {
+                    if(!physical.containsKey(foreground)) { physical[foreground] = Map() }
+                    result: false
+                    if(established) { result = pair }
+                    physical[foreground][background] = result
+                }
+                established
+            }
+            record(-1, -1, 0, true)
             pair: 1
-            while(pair < COLORS.size()) {
-                if(abi.initPair(pair, pair - 1, -1) != abi.OK) { unsupported() }
-                answer[pair] = true
+            while(pair < count) {
+                established: abi.initPair(pair, pair - 1, -1) == abi.OK
+                record(pair - 1, -1, pair, established)
+                if(!established) { unsupported() }
+                basic[pair] = true
                 pair = pair + 1
             }
             background: 1
-            while(background < COLORS.size()) {
+            while(background < count) {
                 pair = 8 + background
-                answer[pair] = abi.initPair(pair, -1, background - 1) == abi.OK
+                basic[pair] = record(-1, background - 1, pair,
+                    abi.initPair(pair, -1, background - 1) == abi.OK)
                 background = background + 1
             }
             foreground: 1
-            while(foreground < COLORS.size()) {
+            while(foreground < count) {
                 background = 1
-                while(background < COLORS.size()) {
+                while(background < count) {
                     pair = 17 + (foreground - 1) * 8 + (background - 1)
-                    answer[pair] = abi.initPair(pair, foreground - 1, background - 1) == abi.OK
+                    basic[pair] = record(foreground - 1, background - 1, pair,
+                        abi.initPair(pair, foreground - 1, background - 1) == abi.OK)
                     background = background + 1
                 }
                 foreground = foreground + 1
             }
-            answer = answer.freeze()
+            declared: Map()
+            foregrounds: Map()
+            if(plan.size() > 0) {
+                extended: abi.newExtendedColors()
+                profile: Colors.profile(extended.facts())
+                next: 81
+                // The pair of a physical combination: an established one is
+                // reused, a rejected one is never retried, and a new attempt
+                // consumes the next identifier only when one remains.
+                prepare: (foregroundColor, backgroundColor) => {
+                    f: Colors.native(foregroundColor, profile)
+                    b: Colors.native(backgroundColor, profile)
+                    result: null
+                    known: physical.containsKey(f) && physical[f].containsKey(b)
+                    if(known) {
+                        if(physical[f][b] !== false) { result = physical[f][b] }
+                    } else {
+                        // Native default-color pairs can extend the reported
+                        // capacity. Only the actual status admits a pair.
+                        if(next <= Colors.MAX_PAIR) {
+                            attempted: next
+                            next = next + 1
+                            if(record(f, b, attempted,
+                                    extended.initPair(attempted, f, b) == abi.OK)) {
+                                result = attempted
+                            }
+                        }
+                    }
+                    result
+                }
+                // 1. Additional foregrounds over default, by first appearance.
+                for(declaration in plan) {
+                    color: declaration[0]
+                    if((Colors.basicIndex(color) === null) && !foregrounds.containsKey(color)) {
+                        foregrounds[color] = prepare(color, "default")
+                    }
+                }
+                // 2. Complete declared pairs, by first appearance.
+                for(declaration in plan) {
+                    if(!declared.containsKey(declaration[0])) { declared[declaration[0]] = Map() }
+                    declared[declaration[0]][declaration[1]] = prepare(declaration[0], declaration[1])
+                }
+            }
+            frozenDeclared: Map()
+            for(declaration in plan) {
+                color: declaration[0]
+                if(!frozenDeclared.containsKey(color)) { frozenDeclared[color] = declared[color].freeze() }
+            }
+            answer = {
+                basic: basic.freeze()
+                pairs: frozenDeclared.freeze()
+                foregrounds: foregrounds.freeze()
+            }.freeze()
         }
         answer
     }
-    // Stable foreground-only fallback; drawing never allocates native pairs.
+    // Resolves a logical style to a pair prepared during acquisition only:
+    // the established basic pair, then the established declared pair, then the
+    // prepared foreground over default, then the basic approximation of the
+    // foreground over default. Drawing never allocates or caches pairs.
     renditionPair: (foreground, background) => {
         answer: 0
         if(pairs !== null) {
-            f: colorIndex(foreground)
-            b: colorIndex(background)
-            answer = f
-            if(b > 0) {
-                requested: 8 + b
-                if(f > 0) { requested = 17 + (f - 1) * 8 + (b - 1) }
-                if(pairs[requested]) { answer = requested }
+            f: Colors.basicIndex(foreground)
+            b: Colors.basicIndex(background)
+            if((f !== null) && (b !== null)) {
+                answer = f
+                if(b > 0) {
+                    requested: 8 + b
+                    if(f > 0) { requested = 17 + (f - 1) * 8 + (b - 1) }
+                    if(pairs.basic[requested]) { answer = requested }
+                }
+            } else {
+                found: null
+                if(pairs.pairs.containsKey(foreground)) {
+                    backgrounds: pairs.pairs[foreground]
+                    if(backgrounds.containsKey(background)) { found = backgrounds[background] }
+                }
+                if((found === null) && pairs.foregrounds.containsKey(foreground)) {
+                    found = pairs.foregrounds[foreground]
+                }
+                if(found === null) { found = Colors.basicApproximation(foreground) }
+                answer = found
             }
         }
         answer
@@ -751,12 +830,11 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                 requireInteger(row, 0, image.rows - 1)
                 requireInteger(column, 0, image.columns - 1)
                 String.recognizes(text).ifFalse(() => Error().signal())
-                f: colorIndex(foreground)
-                b: colorIndex(background)
-                if((f === null) || (b === null)) { Error().signal() }
+                f: Colors.require(foreground)
+                b: Colors.require(background)
                 if((reverse !== true) && (reverse !== false)) { Error().signal() }
                 clusters: withLocale("put", () => unicode.clusters(text, width))
-                Cells.place(image, row, column, clusters, COLORS[f], COLORS[b], reverse)
+                Cells.place(image, row, column, clusters, f, b, reverse)
                 screen
             }
             /// Publishes the pending logical image to the terminal. forceRedraw

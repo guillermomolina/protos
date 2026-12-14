@@ -2,7 +2,7 @@
 
 Language version: 0.1
 Status: Draft
-Last updated: 2026-12-08
+Last updated: 2026-12-14
 
 This document is the single normative owner of the ordinary Standard Library
 MODULE `std:terminal/screen` (D260-B1 with its approved PLAT078-A1 RootActor
@@ -28,7 +28,7 @@ Screen: import("std:terminal/screen")
 The MODULE exports exactly:
 
 ```protos
-Screen.openControlling(mouse: "none", keys: "basic")
+Screen.openControlling(mouse: "none", keys: "basic", colorPairs: null)
 Screen.ScreenError
 ```
 
@@ -59,7 +59,7 @@ Actor.
 
 ### 2.2 Explicit controlling-terminal acquisition
 
-`openControlling(mouse: "none", keys: "basic")` explicitly acquires the operating-system controlling
+`openControlling(mouse: "none", keys: "basic", colorPairs: null)` explicitly acquires the operating-system controlling
 terminal of the native operating-system process. Neither the Protos Process
 standard input nor its standard output establishes controlling-terminal
 availability, and neither is used as a substitute for it. There is no ANSI,
@@ -91,9 +91,25 @@ key names listed in §7.2; desktop includes every editing key and extends them
 only with the native function keys and BackTab listed in §7.2. Mouse,
 exclusivity, availability and lifecycle remain unchanged.
 
-The `mouse` and `keys` arguments are independent: every admitted combination
-is admitted, and both are validated before any native resource is acquired or
-native authorization is entered.
+The optional named argument `colorPairs` (D301-C1-R1) admits exactly `null`
+(the default) or a genuine Array of between 0 and 256 declarations inclusive.
+Each declaration is a genuine Array of exactly two elements, a foreground and
+a background, each a color admitted by §6. The 256 limit applies to the
+original number of declarations, before deduplication. Any other value, any
+invalid declaration (wherever it occurs) and any inadmissible color signal an
+ordinary Error before native resources are acquired. Both colors are
+canonicalized (§6.1); declarations are deduplicated by canonical pair keeping
+the first appearance. The Screen retains a private frozen copy and no
+dependency on the caller's Arrays: later mutation of those Arrays has no
+effect. `null` and an empty Array preserve the acquisition of a Screen without
+a plan: no additional query or native operation is performed. The plan only
+prepares representation (§6.3); it never restricts which admitted colors
+`put` accepts.
+
+The `mouse`, `keys` and `colorPairs` arguments are independent: every
+admitted combination is admitted. They are validated in that order, and all
+three completely, before exclusivity (`"busy"`), native authorization or any
+native resource acquisition.
 
 ### 2.3 Host authority
 
@@ -172,12 +188,13 @@ Admission validates the complete argument domain before any logical mutation:
 - `row` is an exact Integer with `0 <= row < rows`;
 - `column` is an exact Integer with `0 <= column < columns`;
 - `text` is a String admitted by §5 in its entirety;
-- `foreground` and `background` are independently Strings admitted by §6;
+- `foreground` and `background` are independently colors admitted by §6;
 - `reverse` is exactly Boolean `true` or `false`.
 
 Any violation signals an ordinary `Error` and leaves the pending image
 unchanged. Admission includes all style arguments even for empty text or a
-suffix that will be clipped. No coercion or normalization is performed.
+suffix that will be clipped. No coercion is performed; the only normalization
+is the canonical color identity of §6.1, which is internal to the Screen.
 Existing closed-Screen and broken-Screen error precedence is unchanged.
 The fourth positional argument remains the foreground.
 
@@ -325,8 +342,10 @@ promised.
 
 ## 6. Per-grapheme styling
 
+### 6.1 Color domain
+
 The optional `foreground` and `background` arguments each independently admit
-exactly one of the Strings:
+exactly the Strings of the following domain (D301-C1-R1):
 
 ```text
 default
@@ -338,7 +357,34 @@ blue
 magenta
 cyan
 white
+color0 ... color255
+#rrggbb
 ```
+
+`colorN` admits exactly `color` followed by the canonical decimal spelling of
+an Integer from 0 to 255: no leading zero (except `color0`), sign, space or
+uppercase letter. `#rrggbb` admits exactly `#` followed by six lowercase ASCII
+hexadecimal digits; uppercase digits, the three-digit abbreviation, alpha and
+surrounding spaces are rejected. Numbers, Booleans, `null` and objects that
+merely resemble Strings are rejected. Admission inspects only Strings of
+bounded length.
+
+Within the Screen's private representation `color0` to `color7` are aliases of
+`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan` and `white`
+respectively; ordinary String equality is unchanged. An explicit RGB color
+remains distinct from any palette color, including one with the same nominal
+components.
+
+`colorN` is a palette index whose actual appearance is configured by the
+terminal. For approximation only, Screens use the following nominal palette:
+indexes 0 to 15 are `000000 800000 008000 808000 000080 800080 008080 c0c0c0
+808080 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff`; index `16 + 36r +
+6g + b` (r, g, b in 0..5) has components `(0, 95, 135, 175, 215, 255)[r]`
+(and likewise for g and b); index `232 + k` has the gray level `8 + 10k`. The
+distance between two colors is the sum of the squared component differences;
+ties select the lower index.
+
+### 6.2 Styles
 
 The defaults are independent: `foreground: "default"` denotes the terminal's
 default foreground, and `background: "default"` its default background.
@@ -360,25 +406,74 @@ cells. Clear and resize discard contents and styles; subsequent default writes
 inherit nothing. Presentation preserves the complete pending image and its
 styles, and no drawing or input operation implicitly presents it (§4.3).
 
-On monochrome terminals both colors may render as their respective terminal
-defaults; reverse is requested independently of color availability. On color
+On monochrome terminals every color renders as the respective terminal
+default; reverse is requested independently of color availability. On color
 terminals, starting color support, enabling terminal defaults and establishing
 the existing eight explicit foregrounds over the default background remain
 mandatory: an unsuccessful native status in this mandatory setup signals
 `ScreenError` with kind `"unsupported"` during acquisition.
 
-Additional foreground/background combinations may be unavailable. Availability
-is established during acquisition and remains stable for that Screen. When an
-additional combination cannot be represented, presentation uses the requested
-foreground over the default background, or both terminal defaults when the
-requested foreground is default, and still independently requests reverse.
-This bounded rendition degradation never changes the stored logical style and
-does not fail acquisition. Availability and rendition never depend on drawing
-order. Foreign authorization, binding, invocation and other existing Error
-categories are preserved rather than downgraded to limited-color behavior.
+### 6.3 Physical pair preparation
 
-There are no extended palettes, RGB values, other attributes or styled-text
-arguments. D190/D191 `Style` and `StyledText` semantics are unaffected.
+All physical color pairs are prepared during acquisition, never during `put`,
+`present`, `clear`, resize or forced redraw, and are never redefined, recycled
+or reused for another combination after a failed attempt.
+
+1. Pair 0 is default over default. The existing 80 basic initializations are
+   unchanged in order and outcome: pairs 1 to 8 are the basic foregrounds over
+   default (mandatory), 9 to 16 default over each basic background and 17 to
+   80 the 64 basic combinations (optional).
+2. With a nonempty plan, the Screen then prepares each additional (non-basic)
+   declared foreground over default, by first appearance, and then each
+   declared pair, by first appearance.
+
+A combination whose native values equal an already established pair reuses
+that pair; one equal to a rejected attempt, including a rejected basic pair,
+is not attempted again. A new identifier is consumed only by a new attempt.
+The backend's reported pair count is not proof of pair availability or refusal:
+for each new bounded attempt, its actual initialization status determines
+whether the pair is established. This includes the backend's handling of
+pairs with a terminal-default component.
+At most 256 additional foreground attempts and 256 declared-pair attempts
+are made: at most 592 initialization attempts and 593 physical pair
+identities including pair 0. These bounds describe resources managed by the
+Screen, not every internal allocation of the backend.
+
+Native representation follows a conservatively established terminal profile.
+Under a recognized conventional 256-color profile an RGB color uses the nearest
+index from 16 to 255; under 16- or 8-color profiles the nearest of the indexes
+0 to 15 or 0 to 7. Under a recognized direct 24-bit profile with a reserved
+index prefix R (8, 16 or 256), indexes below R keep their indexed identity;
+other indexes use their nominal RGB; an RGB color is packed as
+`r * 65536 + g * 256 + b`, and when that value is below R it is replaced by
+the nearest representable RGB (candidates R when R < 256, and `256 + b`; ties
+select the smaller packed value). A packed RGB value is never reinterpreted as
+a palette index. Unknown, ambiguous and non-conventional profiles (including
+88 colors) use only the basic representation. A terminal's color count alone
+never establishes RGB support.
+
+### 6.4 Rendition
+
+Basic combinations keep the D284 rendition exactly: the established basic
+pair, otherwise the requested foreground over the default background, or both
+terminal defaults when the requested foreground is default. Other
+combinations use, in order: the established declared pair; the prepared
+foreground over default; the nearest of the eight basic foregrounds (by the
+nominal palette) over default; pair 0. Reverse is always requested
+independently. An undeclared extended combination remains a valid logical
+style.
+
+This bounded rendition degradation is deliberate public behavior: it never
+changes the stored logical style, never fails acquisition, never depends on
+drawing order and never grows any per-Screen table while drawing. The normal
+rejection of an optional pair by the backend is a representation limit, not
+an Error. Foreign authorization, binding, invocation, render, locale,
+restoration and release failures keep their existing categories and identity
+and are never downgraded to limited-color behavior.
+
+There are no other attributes, palette configuration operations or styled-text
+arguments, and no new Screen operation. D190/D191 `Style` and `StyledText`
+semantics are unaffected.
 
 ## 7. Input events
 

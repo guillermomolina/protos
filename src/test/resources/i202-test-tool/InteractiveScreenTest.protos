@@ -1019,5 +1019,91 @@ tests: [
         require(fixture.visibleControls === fixture.dashboard.controls)
         require(fixture.controlsGeometry !== null)
         require(fake.state.unforced == 0)
+    }),
+    Test("extended dashboards use only declared pairs and keep text and geometry", () => {
+        plan: extendedPlan()
+        require(plan.size() <= 256)
+        for(classification in Array("pass", "fail", "tool-error")) {
+            foreground: InteractiveScreen.statusForeground(classification, true)
+            require(Arrays.any(plan, (pair) => (pair[0] == foreground) && (pair[1] == "default")))
+        }
+        model: createModel(3)
+        for(kind in Array("pass", "fail", "tool-error")) { recordNext(model, kind) }
+        for(columns in Array(1, 3, 7, 12, 25, 60)) {
+            basicFake: fakeScreen(12, columns)
+            basic: InteractiveScreen.over(basicFake)
+            basic.model = model
+            InteractiveScreen.renderLive(basic)
+            fake: fakeScreen(12, columns, plan: plan)
+            extended: InteractiveScreen.over(fake, extendedColors: true)
+            extended.model = model
+            InteractiveScreen.renderLive(extended)
+            require((fake.state.clears == 1) && (fake.state.presents == 1))
+            require(fake.state.rowsWritten.size() == basicFake.state.rowsWritten.size())
+            row: 0
+            while(row < fake.state.rowsWritten.size()) {
+                require(rowText(fake, row) == rowText(basicFake, row))
+                row = row + 1
+            }
+            if(columns == 60) {
+                requireRendition(fake, "PASS 1", "#86efac")
+                requireRendition(fake, "FAIL 1", "#fca5a5")
+                requireRendition(fake, "INFRA 1", "#fde68a")
+                requireRendition(basicFake, "PASS 1", "green")
+            }
+        }
+    }),
+    Test("extended controls, confirmation and hit regions match the basic dashboard", () => {
+        for(size in Array(Array(16, 100), Array(8, 50), Array(4, 30))) {
+            basic: controlledAt(size[0], size[1])
+            extended: controlledAt(size[0], size[1], extended: true)
+            for(fixture in Array(basic, extended)) {
+                InteractiveScreen.requestStop(fixture)
+                InteractiveScreen.renderLive(fixture)
+            }
+            require((basic.confirmationGeometry === null) == (extended.confirmationGeometry === null))
+            require((basic.controlsGeometry === null) == (extended.controlsGeometry === null))
+            require((basic.visibleControls === null) == (extended.visibleControls === null))
+            row: 0
+            while(row < size[0]) {
+                require(rowText(basic.screen, row) == rowText(extended.screen, row))
+                row = row + 1
+            }
+            requireDisjointWrites(extended.screen)
+            if(extended.confirmationGeometry !== null) {
+                InteractiveScreen.routeLive(basic, text("y"))
+                InteractiveScreen.routeLive(extended, text("y"))
+                require(basic.model.control.gate == extended.model.control.gate)
+            }
+        }
+    }),
+    Test("extended inspection keeps text, selection and classification", () => {
+        identities: failureIdentities()
+        basic: inspection(failingResults(), identities)
+        extended: inspection(failingResults(), identities)
+        extended.extendedColors = true
+        InteractiveScreen.renderInspection(basic)
+        extendedFake: fakeScreen(8, 120, plan: extendedPlan())
+        extended.screen = extendedFake
+        InteractiveScreen.renderInspection(extended)
+        row: 0
+        while(row < 8) {
+            require(rowText(basic.screen, row) == rowText(extendedFake, row))
+            row = row + 1
+        }
+        for(put in extendedFake.state.puts) {
+            if(put[2] == "FAIL") { require(put[3] == "#fca5a5") }
+            if(put[2] == "INFRA") { require(put[3] == "#fde68a") }
+        }
+        require(basic.model.selected == extended.model.selected)
+        InteractiveProgress.navigate(extended.model, "enter", 120)
+        InteractiveProgress.navigate(basic.model, "enter", 120)
+        InteractiveScreen.renderInspection(basic)
+        InteractiveScreen.renderInspection(extended)
+        row = 0
+        while(row < 8) {
+            require(rowText(basic.screen, row) == rowText(extendedFake, row))
+            row = row + 1
+        }
     })
 ]

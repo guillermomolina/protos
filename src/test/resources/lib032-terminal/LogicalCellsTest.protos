@@ -684,5 +684,46 @@ tests: [
         require((event.kind == "text") && (event.text == "Q"))
         require(Support.same(presented(screen, double), Array(Array("O", 3, false), Array("K", 3, false))))
         require(Support.same(moves(double), Array(Array(1, 1), Array(1, 2))))
+        }),
+    Test("extended styles follow logical cells, clipping, clear, resize and redraw", () => {
+        double: Support.abi()
+        screen: Support.open(double, colorPairs: Array(Array("color252", "color235")))[0]
+        // color252 over default is 81; the declared pair is 82; undeclared
+        // colors approximate their foreground over default.
+        screen.put(0, 0, "e\u{301}\u{4E2D} ", "color252", "color235", true)
+        screen.put(1, 2, "ab\u{4E2D}", "#112233")
+        screen.put(2, 0, "\u{4E2D}", "color252", "color235")
+        screen.put(2, 1, "Z", "color33", "#334155")
+        require(Support.same(presented(screen, double), Array(
+            Array("e\u{301}", 82, true), Array("\u{4E2D}", 82, true), Array(" ", 82, true),
+            Array("a", 1, false), Array("b", 1, false), Array("Z", 7, false))))
+        // Aliases and canonical names select the same logical style.
+        screen.clear()
+        screen.put(0, 0, "A", "color1", "color4")
+        screen.put(0, 1, "B", "red", "blue")
+        screen.put(0, 2, "C", "color252")
+        require(Support.same(presented(screen, double), Array(
+            Array("A", 29, false), Array("B", 29, false), Array("C", 81, false))))
+        // Complete validation precedes any placement, even when nothing fits.
+        for(text in Array("", "X", "\u{4E2D}")) {
+            for(value in Array("#FFFFFF", "color256", "color01", "#fff", null)) {
+                Assertions.signals(Error, () => screen.put(0, 3, text, value))
+                Assertions.signals(Error, () => screen.put(0, 3, text, background: value))
+            }
+            Assertions.signals(Error, () => screen.put(0, 3, text, "color255", reverse: 1))
+            require(screen.put(0, 3, text, "color255", "#000000") === screen)
+        }
+        Assertions.signals(Error, () => screen.put(0, 0, "X\tY", "color255"))
+        screen.clear()
+        require(Support.same(presented(screen, double), Array()))
+        screen.put(0, 0, "R", "color252", "color235")
+        double.state.rows = 4
+        double.state.columns = 5
+        require(screen.nextEvent(0).kind == "resize")
+        require(Support.same(presented(screen, double), Array()))
+        screen.put(3, 4, "S", "color252", "color235", true)
+        require(Support.same(forced(screen, double, (target) => target.present(forceRedraw: true)),
+            Array(Array("S", 82, true))))
+        require(Support.entries(double, "extendedPair").size() == 0)
     })
 ]

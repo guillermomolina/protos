@@ -14,15 +14,17 @@
 // the specific language governing rights and limitations under the License.
 
 // Minimal in-memory regional editor. Escape exits; no persistence or clipboard.
+// The Screen declares Terminal.colorPairs(), so the extended editor styles
+// are prepared during acquisition; terminals with fewer colors approximate.
 // Run with the ordinary ncursesw/libc library grants in a real terminal.
 Screen: import("std:terminal/screen")
 Terminal: import("std:ui/terminal")
 Model: import("std:ui/editor")
 Editor: Model.Editor
 editor: Editor("// Exact document text\nmessage: \"Hello 界\"\n")
-screen: Screen.openControlling(keys: "editing")
+screen: Screen.openControlling(keys: "editing", colorPairs: Terminal.colorPairs())
 (() => {
-    view: Terminal.editorOn(screen, editor)
+    view: Terminal.editorOn(screen, editor, extendedColors: true)
     done: false
     while(!done) {
         size: screen.size()
