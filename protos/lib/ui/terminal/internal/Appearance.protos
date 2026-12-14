@@ -19,9 +19,12 @@
 //! validated content needs it, by probing every glyph of the family in order
 //! with Screen.textWidth(glyph, allowUnsupported: true). A family is kept only
 //! after a normally completed selection; application text is never probed or
-//! substituted here. The modern desktop additionally reads one fixed private
-//! surface policy and prepares its scrollbar and editor presentations here,
-//! before drawing; plain answers null for each of them.
+//! substituted here.
+//!
+//! Extended colors are a separate explicit selection: they take effect only
+//! under "modern" with extendedColors true. The palette below is private
+//! visual policy. The acquisition plan derives from the standalone
+//! styles, desktop surfaces and shared initial-style composition.
 
 Domains: import("../../internal/Domains.protos")
 
@@ -33,11 +36,268 @@ PLAIN_BOX: Array("+", "+", "+", "+", "-", "|").freeze()
 MODERN_PROGRESS: Array("█", "░").freeze()
 PLAIN_PROGRESS: Array("=", "-").freeze()
 
+/// Private extended palette.
+PALETTE: {
+    surface: "#1e293b"; raised: "#334155"; active: "#475569"; text: "#e2e8f0"
+    muted: "#94a3b8"; accent: "#82b3ff"; success: "#86efac"; warning: "#fde68a"
+    error: "#fca5a5"; literal: "#c4b5fd"
+    workspace: "#111827"; secondaryBorder: "#64748b"
+}.freeze()
+
+style: (foreground, background, reverse) => {
+    { foreground: foreground; background: background; reverse: reverse }.freeze()
+}
+
+/// Initial basic modern styles; null is the neutral three-argument put.
+BASIC: {
+    accent: style("cyan", "default", false)
+    checked: style("green", "default", false)
+    focused: style("default", "default", true)
+    border: style("cyan", "default", false)
+    status: null
+}.freeze()
+
+/// Initial extended modern styles. Editor and dashboard roles have their
+/// consumers in EditorPresentation and the Test Tool's interactive screen.
+STYLES: {
+    accent: style(PALETTE.accent, "default", false)
+    checked: style(PALETTE.success, "default", false)
+    focused: style(PALETTE.text, PALETTE.active, false)
+    border: style(PALETTE.muted, "default", false)
+    status: style(PALETTE.error, "default", false)
+    success: style(PALETTE.success, "default", false)
+    warning: style(PALETTE.warning, "default", false)
+    error: style(PALETTE.error, "default", false)
+    editorText: style(PALETTE.text, PALETTE.surface, false)
+    editorMuted: style(PALETTE.muted, PALETTE.surface, false)
+    editorAccent: style(PALETTE.accent, PALETTE.surface, false)
+    editorSuccess: style(PALETTE.success, PALETTE.surface, false)
+    editorWarning: style(PALETTE.warning, PALETTE.surface, false)
+    editorLiteral: style(PALETTE.literal, PALETTE.surface, false)
+    editorError: style(PALETTE.error, PALETTE.surface, false)
+    editorStatus: style(PALETTE.text, PALETTE.raised, false)
+}.freeze()
+
+STYLE_NAMES: Array("accent", "checked", "focused", "border", "status", "success",
+    "warning", "error", "editorText", "editorMuted", "editorAccent", "editorSuccess",
+    "editorWarning", "editorLiteral", "editorError", "editorStatus").freeze()
+
+SURFACES: {
+    workspace: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    content: { foreground: "default"; background: "default"; reverse: false }.freeze()
+    menuBar: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    menuBody: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    menuSelected: { foreground: "black"; background: "cyan"; reverse: false }.freeze()
+    tabStrip: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    tabInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    tabActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    // The whole vertical tab separator, independent of the active tab.
+    tabSeparator: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    frameInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    frameActive: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    titleInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    titleActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    editorGutter: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    editorStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    desktopStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    scrollTrack: { foreground: "blue"; background: "black"; reverse: false }.freeze()
+    scrollThumb: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    overlayBorder: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    overlayContent: { foreground: "default"; background: "default"; reverse: false }.freeze()
+}.freeze()
+
+EXTENDED_SURFACES: {
+    workspace: style(PALETTE.text, PALETTE.workspace, false)
+    content: style(PALETTE.text, PALETTE.surface, false)
+    menuBar: style(PALETTE.text, PALETTE.raised, false)
+    menuBody: style(PALETTE.text, PALETTE.raised, false)
+    menuSelected: style(PALETTE.text, PALETTE.active, false)
+    tabStrip: style(PALETTE.muted, PALETTE.workspace, false)
+    tabInactive: style(PALETTE.muted, PALETTE.workspace, false)
+    tabActive: style(PALETTE.text, PALETTE.active, false)
+    tabSeparator: style(PALETTE.secondaryBorder, PALETTE.workspace, false)
+    frameInactive: style(PALETTE.secondaryBorder, PALETTE.workspace, false)
+    frameActive: style(PALETTE.accent, PALETTE.workspace, false)
+    titleInactive: style(PALETTE.muted, PALETTE.raised, false)
+    titleActive: style(PALETTE.text, PALETTE.active, false)
+    editorGutter: style(PALETTE.muted, PALETTE.raised, false)
+    editorGutterActive: style(PALETTE.accent, PALETTE.raised, false)
+    editorStatus: style(PALETTE.text, PALETTE.raised, false)
+    desktopStatus: style(PALETTE.text, PALETTE.raised, false)
+    scrollTrack: style(PALETTE.secondaryBorder, PALETTE.raised, false)
+    scrollThumb: style(PALETTE.accent, PALETTE.raised, false)
+    overlayBorder: style(PALETTE.accent, PALETTE.raised, false)
+    overlayContent: style(PALETTE.text, PALETTE.surface, false)
+}.freeze()
+
+SURFACE_NAMES: Array(
+    "workspace", "content", "menuBar",
+    "menuBody", "menuSelected", "tabStrip",
+    "tabInactive", "tabActive", "tabSeparator",
+    "frameInactive", "frameActive", "titleInactive",
+    "titleActive", "editorGutter", "editorGutterActive",
+    "editorStatus", "desktopStatus", "scrollTrack",
+    "scrollThumb", "overlayBorder", "overlayContent"
+).freeze()
+
+
+// A desktop-only disabled widget retains its textual disabled marker.
+DESKTOP_DISABLED: style(PALETTE.muted, "default", false)
+
+// Reverse video is independent of the selected color pair.
+reverseStyle: (base) => {
+    style(base.foreground, base.background, true)
+}
+
+// Compose an automatic initial style over its enclosing surface.
+// Explicit widget styles never pass through this operation.
+onSurface: (implicit, surface) => {
+    result: surface
+    if(implicit !== null) {
+        result = implicit
+        if(implicit.background == "default") {
+            result = style(
+                implicit.foreground, surface.background, implicit.reverse)
+        }
+    }
+    result
+}
+
+// The automatic initial roles reachable in ordinary desktop content.
+DESKTOP_INITIAL_NAMES: Array(
+    "accent", "checked", "focused", "border", "disabled"
+).freeze()
+
+// Shared by extended desktop painting and acquisition-plan construction.
+desktopInitial: (name, surface) => {
+    implicit: null
+    if(name !== null) {
+        if(name == "disabled") {
+            implicit = DESKTOP_DISABLED
+        } else {
+            implicit = STYLES.slotValue(name)
+        }
+    }
+    onSurface(implicit, surface)
+}
+
+// The selected private surface policy; null under plain.
+surfaces: (state) => {
+    result: null
+    if(state.modern) {
+        result = SURFACES
+        if(state.extended) { result = EXTENDED_SURFACES }
+    }
+    result
+}
+
+// The selected scrollbar presentation, prepared before drawing.
+scroll: (state, screen) => {
+    result: null
+    if(state.modern) {
+        selected: surfaces(state)
+        prepared: {
+            family: progress(state, screen)
+            track: selected.scrollTrack
+            focusedTrack: reverseStyle(selected.scrollTrack)
+            thumb: selected.scrollThumb
+        }
+        result = prepared.freeze()
+    }
+    result
+}
+
+// The selected desktop editor presentation.
+editor: (state, screen, tracks) => {
+    result: null
+    if(state.modern) {
+        selected: surfaces(state)
+        activeGutter: selected.editorGutter
+        semantic: null
+        if(state.extended) {
+            activeGutter = selected.editorGutterActive
+            semantic = STYLES
+        }
+        bars: null
+        if(tracks) { bars = scroll(state, screen) }
+        prepared: {
+            content: selected.content
+            gutter: selected.editorGutter
+            activeGutter: activeGutter
+            status: selected.editorStatus
+            corner: selected.editorStatus
+            scroll: bars
+            semantic: semantic
+        }
+        result = prepared.freeze()
+    }
+    result
+}
+
+// The extended standalone editor retains its original surface and
+// gutter rendition. Preparing this policy requires no Screen operation.
+standaloneEditor: () => {
+    {
+        content: STYLES.editorText
+        gutter: STYLES.editorMuted
+        activeGutter: STYLES.editorAccent
+        status: STYLES.editorStatus
+        corner: STYLES.editorStatus
+        scroll: null
+        semantic: STYLES
+    }.freeze()
+}
+
+/// Fresh frozen automatic color-pair declarations, in deterministic
+/// first-occurrence order. Reverse does not require another pair.
+colorPairs: () => {
+    entries: Array()
+    for(name in STYLE_NAMES) {
+        entries = Array(...entries, STYLES.slotValue(name))
+    }
+    for(name in SURFACE_NAMES) {
+        entries = Array(...entries, EXTENDED_SURFACES.slotValue(name))
+    }
+    for(surface in Array(
+            EXTENDED_SURFACES.content, EXTENDED_SURFACES.overlayContent)) {
+        entries = Array(...entries, desktopInitial(null, surface))
+        for(name in DESKTOP_INITIAL_NAMES) {
+            entries = Array(...entries, desktopInitial(name, surface))
+        }
+    }
+    answer: Array()
+    for(entry in entries) {
+        known: false
+        for(pair in answer) {
+            if((pair[0] == entry.foreground) &&
+                    (pair[1] == entry.background)) { known = true }
+        }
+        if(!known) {
+            answer = Array(...answer,
+                Array(entry.foreground, entry.background).freeze())
+        }
+    }
+    answer.freeze()
+}
+
+/// The initial style table of a presentation state: STYLES when extended,
+/// BASIC under modern, and null (neutral) under plain.
+styles: (state) => {
+    answer: null
+    if(state.modern) {
+        answer = BASIC
+        if(state.extended) { answer = STYLES }
+    }
+    answer
+}
+
 /// Fresh selection state for one modal or regional presentation of the
-/// admitted `appearance`. Construction calls no Screen operation.
-create: (appearance) => {
+/// admitted `appearance` and Boolean `extendedColors`. Construction calls no
+/// Screen operation; plain stays neutral even when extendedColors is true.
+create: (appearance, extendedColors: false) => {
     state: {
         modern: appearance == "modern"
+        extended: (appearance == "modern") && extendedColors
         box: null
         progress: null
     }
@@ -99,85 +359,4 @@ progress: (state, screen) => {
         state.progress = family.freeze()
     }
     state.progress
-}
-
-// The fixed private surface policy of the modern desktop. Every style is a
-// complete frozen { foreground; background; reverse } over the colors the
-// Screen admits; concrete colors are chosen by the terminal emulator. Every
-// distinction also has a textual marker, so nothing depends on color alone.
-SURFACES: {
-    workspace: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    content: { foreground: "default"; background: "default"; reverse: false }.freeze()
-    menuBar: { foreground: "white"; background: "blue"; reverse: false }.freeze()
-    menuBody: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    menuSelected: { foreground: "black"; background: "cyan"; reverse: false }.freeze()
-    tabStrip: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    tabInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    tabActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
-    // The whole vertical tab separator, independent of the active tab.
-    tabSeparator: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    frameInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    frameActive: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
-    titleInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    titleActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
-    editorGutter: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
-    editorStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
-    desktopStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
-    scrollTrack: { foreground: "blue"; background: "black"; reverse: false }.freeze()
-    scrollThumb: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    overlayBorder: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
-    overlayContent: { foreground: "default"; background: "default"; reverse: false }.freeze()
-}.freeze()
-
-// A focused scrollbar track: the track style in reverse video.
-FOCUSED_TRACK: { foreground: "blue"; background: "black"; reverse: true }.freeze()
-
-/// The vertical tab separator while it is being adjusted: the separator
-/// style in reverse video. The adjustment is also marked by an ASCII "+".
-ADJUSTING_SEPARATOR: { foreground: "white"; background: "black"; reverse: true }.freeze()
-
-/// The desktop surface styles under the modern appearance; null under plain.
-/// No Screen operation occurs.
-surfaces: (state) => {
-    result: null
-    if(state.modern) { result = SURFACES }
-    result
-}
-
-/// The prepared scrollbar presentation under the modern appearance:
-/// { family; track; focusedTrack; thumb }, where family is the selected
-/// progress family (ASCII when the modern family is refused). Null under
-/// plain. Selection happens here, before any drawing.
-scroll: (state, screen) => {
-    result: null
-    if(state.modern) {
-        prepared: {
-            family: progress(state, screen)
-            track: SURFACES.scrollTrack
-            focusedTrack: FOCUSED_TRACK
-            thumb: SURFACES.scrollThumb
-        }
-        result = prepared.freeze()
-    }
-    result
-}
-
-/// The prepared presentation of one desktop editor viewport under the
-/// modern appearance: { content; gutter; status; corner; scroll }, where
-/// scroll is selected only when `tracks` are drawn. Null under plain.
-editor: (state, screen, tracks) => {
-    result: null
-    if(state.modern) {
-        bars: null
-        if(tracks) { bars = scroll(state, screen) }
-        prepared: {
-            content: SURFACES.content
-            gutter: SURFACES.editorGutter
-            status: SURFACES.editorStatus
-            corner: SURFACES.editorStatus
-            scroll: bars
-        }
-        result = prepared.freeze()
-    }
-    result
 }

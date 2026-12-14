@@ -1360,6 +1360,352 @@ class ProtosLexicalSelectionNodeTest {
         }
     }
 
+    @Test
+    void uncachedGenericReadsCapturedBindingWithoutPublishingCompactInvocation() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosObjectValue captured = new ProtosObjectValue(root);
+        Object value = new ProtosStringValue("captured");
+        captured.createLocalSlot("name", value);
+        ProtosActivation caller = deferredSelectionActivation(List.of(captured), root);
+        ProtosLexicalEnvironment environment = caller.lexicalEnvironmentForClosureCapture();
+        ProtosClosureValue closure = new ProtosClosureValue(
+                null, environment, root, null, null,
+                caller.prelude().orElseThrow(), null);
+        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                closure, caller, null, new Object[0]);
+
+        assertCompactRead(ProtosLexicalSelectionNodeGen.getUncached(), arguments, "name", value);
+        assertSame(closure, arguments[0]);
+        assertTrue(environment.isDeferredForRuntime());
+        assertNull(caller.materializedContextOrNullForRuntime());
+    }
+
+    @Test
+    void genericCompactCapturedLookupObservesNearerCreationReplacementNullRemovalAndRecreation() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosObjectValue nearer = new ProtosObjectValue(root);
+        ProtosObjectValue outer = new ProtosObjectValue(root);
+        Object outside = new ProtosStringValue("outside");
+        Object inside = new ProtosStringValue("inside");
+        Object replacement = new ProtosStringValue("replacement");
+        outer.createLocalSlot("name", outside);
+        ProtosActivation caller = deferredSelectionActivation(List.of(nearer, outer), root);
+        ProtosClosureValue closure = new ProtosClosureValue(
+                null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
+                caller.prelude().orElseThrow(), null);
+        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                closure, caller, null, new Object[0]);
+        var selection = ProtosLexicalSelectionNodeGen.getUncached();
+
+        for (int repeat = 0; repeat < 4; repeat++) {
+            assertCompactRead(selection, arguments, "name", outside);
+            nearer.createLocalSlot("name", inside);
+            assertCompactRead(selection, arguments, "name", inside);
+            nearer.assignLocalSlot("name", replacement);
+            assertCompactRead(selection, arguments, "name", replacement);
+            nearer.assignLocalSlot("name", ProtosNullValue.INSTANCE);
+            assertCompactRead(selection, arguments, "name", ProtosNullValue.INSTANCE);
+            nearer.removeLocalSlot("name");
+            assertCompactRead(selection, arguments, "name", outside);
+            nearer.createLocalSlot("name", replacement);
+            assertCompactRead(selection, arguments, "name", replacement);
+            nearer.removeLocalSlot("name");
+            assertCompactRead(selection, arguments, "name", outside);
+        }
+        assertSame(closure, arguments[0]);
+    }
+
+    @Test
+    void genericCompactReceiverLookupDelegatesAndBindsFreshMethods() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosObjectValue parent = new ProtosObjectValue(root);
+        ProtosObjectValue receiver = new ProtosObjectValue(parent);
+        ProtosObjectValue captured = new ProtosObjectValue(root);
+        Object value = new ProtosStringValue("delegated");
+        parent.createLocalSlot("name", value);
+        ProtosClosureValue method = ProtosClosureValue.externalClosure(
+                (ignoredActivation, ignoredSupplied) -> ProtosNullValue.INSTANCE);
+        parent.createLocalSlot("method", method);
+        ProtosActivation caller = deferredSelectionActivation(List.of(captured), receiver);
+        ProtosClosureValue closure = new ProtosClosureValue(
+                null, caller.capturedLexicalEnvironmentForRuntime(), receiver, null, null,
+                caller.prelude().orElseThrow(), null);
+        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                closure, caller, null, new Object[0]);
+        var selection = ProtosLexicalSelectionNodeGen.getUncached();
+        var layout = ProtosBytecodeRootNode.EMPTY_LEXICAL_FRAME_LAYOUT;
+
+        assertCompactRead(selection, arguments, "name", value);
+        ProtosClosureValue previous = method;
+        for (int repeat = 0; repeat < 4; repeat++) {
+            var bound = assertInstanceOf(ProtosClosureValue.class,
+                    selection.execute(arguments, "method", false, layout));
+            assertNotSame(method, bound);
+            assertNotSame(previous, bound);
+            assertSame(receiver, bound.capturedReceiver());
+            assertSame(parent, bound.methodHome().orElseThrow());
+            assertSame(closure, arguments[0]);
+            previous = bound;
+        }
+        captured.createLocalSlot("method", method);
+        assertCompactRead(selection, arguments, "method", method);
+        captured.removeLocalSlot("method");
+        parent.assignLocalSlot("name", ProtosNullValue.INSTANCE);
+        assertCompactRead(selection, arguments, "name", ProtosNullValue.INSTANCE);
+    }
+
+    @Test
+    void genericCompactLookupUsesDirectAndMethodInvocationReceivers() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosObjectValue capturedReceiver = new ProtosObjectValue(root);
+        ProtosObjectValue actualReceiver = new ProtosObjectValue(root);
+        Object directValue = new ProtosStringValue("direct");
+        Object methodValue = new ProtosStringValue("method");
+        capturedReceiver.createLocalSlot("name", directValue);
+        actualReceiver.createLocalSlot("name", methodValue);
+        ProtosActivation caller = deferredSelectionActivation(List.of(), actualReceiver);
+        ProtosClosureValue closure = new ProtosClosureValue(
+                null, caller.capturedLexicalEnvironmentForRuntime(), capturedReceiver, null, null,
+                caller.prelude().orElseThrow(), null);
+        Object[] direct = ProtosFrameArguments.compactDirectClosureCall(
+                closure, caller, null, new Object[0]);
+        Object[] method = ProtosFrameArguments.compactImmediateMethodCall(
+                closure, actualReceiver, root, caller, new Object[0]);
+        var selection = ProtosLexicalSelectionNodeGen.getUncached();
+
+        for (int repeat = 0; repeat < 4; repeat++) {
+            assertCompactRead(selection, direct, "name", directValue);
+            assertCompactRead(selection, method, "name", methodValue);
+        }
+        assertSame(closure, direct[0]);
+        assertSame(closure, method[0]);
+    }
+
+    @Test
+    void genericCompactLookupKeepsIndependentEnvironmentsLiveBeyondCacheLimit() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        var scopes = new java.util.ArrayList<ProtosObjectValue>();
+        var values = new java.util.ArrayList<Object>();
+        var headers = new java.util.ArrayList<Object[]>();
+        for (int index = 0; index < 5; index++) {
+            ProtosObjectValue scope = new ProtosObjectValue(root);
+            Object value = new ProtosStringValue("environment " + index);
+            scope.createLocalSlot("name", value);
+            ProtosActivation caller = deferredSelectionActivation(List.of(scope), root);
+            ProtosClosureValue closure = new ProtosClosureValue(
+                    null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
+                    caller.prelude().orElseThrow(), null);
+            scopes.add(scope);
+            values.add(value);
+            headers.add(ProtosFrameArguments.compactDirectClosureCall(
+                    closure, caller, null, new Object[0]));
+            if (index > 0) {
+                assertNotSame(closure.capturedLexicalEnvironmentForRuntime(),
+                        ((ProtosClosureValue) headers.get(index - 1)[0])
+                                .capturedLexicalEnvironmentForRuntime());
+            }
+        }
+        var cached = ProtosLexicalSelectionNodeGen.create();
+        var uncached = ProtosLexicalSelectionNodeGen.getUncached();
+        for (int repeat = 0; repeat < 4; repeat++) {
+            for (int index = 0; index < headers.size(); index++) {
+                assertCompactRead(cached, headers.get(index), "name", values.get(index));
+            }
+            for (int index = 0; index < headers.size(); index++) {
+                scopes.get(index).assignLocalSlot("name", ProtosNullValue.INSTANCE);
+                for (int other = 0; other < headers.size(); other++) {
+                    Object expected = other <= index ? ProtosNullValue.INSTANCE : values.get(other);
+                    assertCompactRead(cached, headers.get(other), "name", expected);
+                    assertCompactRead(uncached, headers.get(other), "name", expected);
+                }
+            }
+            for (int index = 0; index < headers.size(); index++) {
+                scopes.get(index).assignLocalSlot("name", values.get(index));
+                assertCompactRead(cached, headers.get(index), "name", values.get(index));
+                assertCompactRead(uncached, headers.get(index), "name", values.get(index));
+            }
+        }
+    }
+
+    @Test
+    void genericCompactLookupRequiresPhysicalLayoutAbsenceProof() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosObjectValue captured = new ProtosObjectValue(root);
+        captured.createLocalSlot("name", ProtosNullValue.INSTANCE);
+        ProtosActivation caller = deferredSelectionActivation(List.of(captured), root);
+        ProtosClosureValue closure = new ProtosClosureValue(
+                null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
+                caller.prelude().orElseThrow(), null);
+        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                closure, caller, null, new Object[0]);
+        var selection = ProtosLexicalSelectionNodeGen.getUncached();
+
+        assertNull(selection.execute(arguments, "name", false));
+        assertSame(closure, arguments[0]);
+        for (boolean cell : new boolean[] {false, true}) {
+            var layout = new ProtosBytecodeRootNode.LexicalFrameLayout(
+                    new String[] {new String("name")}, new boolean[] {cell});
+            assertNull(selection.execute(arguments, "name", false, layout));
+            assertSame(closure, arguments[0]);
+        }
+        assertCompactRead(selection, arguments, "name", ProtosNullValue.INSTANCE);
+    }
+
+    @Test
+    void genericCompactLookupWithoutOwnPreludeRequestsExactActivation() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosObjectValue captured = new ProtosObjectValue(root);
+        captured.createLocalSlot("name", ProtosNullValue.INSTANCE);
+        ProtosActivation caller = deferredSelectionActivation(List.of(captured), root);
+        ProtosClosureValue closure = new ProtosClosureValue(null, List.of(captured), root);
+        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                closure, caller, null, new Object[0]);
+
+        assertNull(closure.preludeOrNullForRuntime());
+        assertNull(ProtosLexicalSelectionNodeGen.getUncached().execute(
+                arguments, "name", false, ProtosBytecodeRootNode.EMPTY_LEXICAL_FRAME_LAYOUT));
+        assertSame(closure, arguments[0]);
+        ProtosActivation published = ProtosFrameArguments.activation(arguments);
+        assertSame(ProtosNullValue.INSTANCE, read(published, "name"));
+    }
+
+    @Test
+    void genericCompactMissRequestsExactActivationAndPublishedMissSignalsSlotNotFound() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosActivation caller = deferredSelectionActivation(List.of(), root);
+        ProtosClosureValue closure = new ProtosClosureValue(
+                null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
+                caller.prelude().orElseThrow(), null);
+        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                closure, caller, null, new Object[0]);
+        var selection = ProtosLexicalSelectionNodeGen.getUncached();
+
+        assertNull(selection.execute(arguments, "missingGenericBinding", false,
+                ProtosBytecodeRootNode.EMPTY_LEXICAL_FRAME_LAYOUT));
+        assertSame(closure, arguments[0]);
+        ProtosActivation published = ProtosFrameArguments.activation(arguments);
+        var first = assertThrows(ProtosSignalException.class,
+                () -> selection.execute(arguments, "missingGenericBinding", false));
+        var second = assertThrows(ProtosSignalException.class,
+                () -> selection.execute(published, "missingGenericBinding", false));
+        assertSame(ProtosTestPrelude.slotNotFoundPrototype(), first.error().parent().orElseThrow());
+        assertSame(ProtosTestPrelude.slotNotFoundPrototype(), second.error().parent().orElseThrow());
+        assertNotSame(first.error(), second.error());
+        assertSame(published, ProtosFrameArguments.publishedActivation(arguments));
+    }
+
+    @Test
+    void genericCompactReadsObservePublicationAndCurrentDynamicShadowing() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        for (boolean capturedBinding : new boolean[] {false, true}) {
+            ProtosObjectValue receiver = new ProtosObjectValue(root);
+            ProtosObjectValue captured = new ProtosObjectValue(root);
+            Object receiverValue = new ProtosStringValue("receiver");
+            Object capturedValue = new ProtosStringValue("captured");
+            receiver.createLocalSlot("name", receiverValue);
+            if (capturedBinding) {
+                captured.createLocalSlot("name", capturedValue);
+            }
+            Object expected = capturedBinding ? capturedValue : receiverValue;
+            ProtosActivation caller = deferredSelectionActivation(List.of(captured), receiver);
+            ProtosClosureValue closure = new ProtosClosureValue(
+                    null, caller.capturedLexicalEnvironmentForRuntime(), receiver, null, null,
+                    caller.prelude().orElseThrow(), null);
+            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                    closure, caller, null, new Object[0]);
+            var selection = ProtosLexicalSelectionNodeGen.getUncached();
+            for (int repeat = 0; repeat < 4; repeat++) {
+                assertCompactRead(selection, arguments, "name", expected);
+            }
+            ProtosActivation published = ProtosFrameArguments.activation(arguments);
+            assertSame(expected, selection.execute(arguments, "name", false));
+            published.context().createLocalSlot("name", ProtosNullValue.INSTANCE);
+            assertSame(ProtosNullValue.INSTANCE, selection.execute(arguments, "name", false));
+            Object current = new ProtosStringValue("current");
+            published.context().assignLocalSlot("name", current);
+            assertSame(current, selection.execute(arguments, "name", false));
+            published.context().removeLocalSlot("name");
+            assertSame(expected, selection.execute(arguments, "name", false));
+            assertSame(published, ProtosFrameArguments.publishedActivation(arguments));
+        }
+    }
+
+    @Test
+    void genericWriteSelectionStillRequestsPublicationAndKeepsSelectedDestination() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosObjectValue captured = new ProtosObjectValue(root);
+        captured.createLocalSlot("name", ProtosNullValue.INSTANCE);
+        ProtosActivation caller = deferredSelectionActivation(List.of(captured), root);
+        ProtosClosureValue closure = new ProtosClosureValue(
+                null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
+                caller.prelude().orElseThrow(), null);
+        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                closure, caller, null, new Object[0]);
+        var selection = ProtosLexicalSelectionNodeGen.getUncached();
+
+        assertCompactRead(selection, arguments, "name", ProtosNullValue.INSTANCE);
+        assertNull(selection.execute(arguments, "name", true,
+                ProtosBytecodeRootNode.EMPTY_LEXICAL_FRAME_LAYOUT));
+        assertSame(closure, arguments[0]);
+        ProtosActivation published = ProtosFrameArguments.activation(arguments);
+        var destination = assertInstanceOf(ResolvedLexicalWriteTarget.class,
+                selection.execute(arguments, "name", true));
+        published.context().createLocalSlot("name", Boolean.FALSE);
+        ProtosFrameLocalBindings.assignResolvedLexicalTarget(published, destination, "name", Boolean.TRUE);
+        assertSame(Boolean.TRUE, captured.readLocalSlot("name").orElseThrow());
+        assertSame(Boolean.FALSE, selection.execute(arguments, "name", false));
+        var current = assertInstanceOf(ResolvedLexicalWriteTarget.class,
+                selection.execute(arguments, "name", true));
+        ProtosFrameLocalBindings.assignResolvedLexicalTarget(
+                published, current, "name", ProtosNullValue.INSTANCE);
+        assertSame(ProtosNullValue.INSTANCE, published.context().readLocalSlot("name").orElseThrow());
+        assertSame(Boolean.TRUE, captured.readLocalSlot("name").orElseThrow());
+    }
+
+    @Test
+    void guestEncodingReadsKeepFreshHeadersCompactAcrossModuleShadowingAndRemoval() throws Exception {
+        var prelude = new ProtosCoreBootstrap().bootstrap(java.nio.file.Path.of("protos", "lib", "core"));
+        Object encoding = prelude.bindings().readLocalSlot("Encoding").orElseThrow();
+        var source = com.oracle.truffle.api.source.Source.newBuilder(
+                ProtosLanguage.ID, "() => Encoding", "generic-compact-encoding-read.protos").build();
+        var target = ProtosLanguageContext.current().parsePublic(source);
+        var modules = new java.util.ArrayList<ProtosActivation>();
+        var closures = new java.util.ArrayList<ProtosClosureValue>();
+        for (int index = 0; index < 5; index++) {
+            ProtosActivation module = prelude.newModuleActivation();
+            modules.add(module);
+            closures.add(assertInstanceOf(ProtosClosureValue.class, target.call(module)));
+        }
+        for (int repeat = 0; repeat < 4; repeat++) {
+            for (int index = 0; index < closures.size(); index++) {
+                ProtosClosureValue closure = closures.get(index);
+                ProtosActivation module = modules.get(index);
+                var ordinary = ProtosDispatchTestSupport.direct(closure, module);
+                assertSame(encoding, ProtosDispatchTestSupport.enter(ordinary));
+                assertSame(closure, ordinary.targetArguments()[0]);
+                for (Object shadow : new Object[] {
+                        new ProtosStringValue("module " + index), ProtosNullValue.INSTANCE}) {
+                    module.context().createLocalSlot("Encoding", shadow);
+                    var shadowed = ProtosDispatchTestSupport.direct(closure, module);
+                    assertSame(shadow, ProtosDispatchTestSupport.enter(shadowed));
+                    assertSame(closure, shadowed.targetArguments()[0]);
+                    module.context().removeLocalSlot("Encoding");
+                    var restored = ProtosDispatchTestSupport.direct(closure, module);
+                    assertSame(encoding, ProtosDispatchTestSupport.enter(restored));
+                    assertSame(closure, restored.targetArguments()[0]);
+                }
+            }
+        }
+    }
+
+    private static void assertCompactRead(
+            ProtosLexicalSelectionNode selection, Object[] arguments, String name, Object expected) {
+        ProtosClosureValue closure = assertInstanceOf(ProtosClosureValue.class, arguments[0]);
+        assertSame(expected, selection.execute(
+                arguments, name, false, ProtosBytecodeRootNode.EMPTY_LEXICAL_FRAME_LAYOUT));
+        assertSame(closure, arguments[0]);
+    }
+
     private static ProtosActivation deferredSelectionActivation(
             List<ProtosObjectValue> scopes, ProtosObjectValue receiver) {
         ProtosActivation caller = ProtosTestPrelude.activation(

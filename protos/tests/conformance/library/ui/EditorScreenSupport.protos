@@ -117,3 +117,30 @@ has: (screen, value, reverse: null) => {
     }
     found
 }
+
+/// The last put recorded at (row, column), or null.
+putAt: (screen, row, column) => {
+    found: null
+    for(put in screen.puts) {
+        if((put.row == row) && (put.column == column)) { found = put }
+    }
+    found
+}
+
+/// Whether every non-default put uses a pair of `plan`.
+declared: (screen, plan) => {
+    answer: true
+    for(put in screen.puts) {
+        if((put.foreground != "default") || (put.background != "default")) {
+            found: false
+            for(pair in plan) {
+                if((pair[0] == put.foreground) && (pair[1] == put.background)) { found = true }
+            }
+            if(!found) { answer = false }
+        }
+    }
+    answer
+}
+
+/// The text rows of the current image.
+image: (screen) => Arrays.map(screen.lines, (cells) => "".concat(...cells))

@@ -411,6 +411,49 @@ tests: [
         Assertions.require(probing.presents == 0)
         Assertions.require(probing.closes == 0)
         Assertions.require(Terminal.showOn(S.screen(8, 40, Array(escape)), simple()) === false)
+    }),
+    Test("borrowed extended modal styles are declared and the Screen stays open", () => {
+        plan: Terminal.colorPairs()
+        fake: S.screen(8, 40, Array(tab, enter, escape))
+        dialog: Dialog("Styled", CheckBox("C", checked: true), acceptLabel: "Y", cancelLabel: "N",
+            validate: () => "Not yet")
+        Assertions.require(Terminal.showOn(fake, dialog, extendedColors: true) === false)
+        Assertions.require(putOf(fake, "Styled").foreground == "#82b3ff")
+        Assertions.require(putOf(fake, " [x] C").foreground == "#86efac")
+        focused: putOf(fake, " > Y < ")
+        Assertions.require((focused.foreground == "#e2e8f0") && (focused.background == "#475569"))
+        Assertions.require(putOf(fake, "Not yet").foreground == "#fca5a5")
+        Assertions.require(S.declared(fake, plan))
+        Assertions.require(fake.closes == 0)
+        // The basic selection keeps the historical styles and a neutral status.
+        basic: S.screen(8, 40, Array(tab, enter, escape))
+        Assertions.require(Terminal.showOn(basic, Dialog("Styled", CheckBox("C", checked: true),
+            acceptLabel: "Y", cancelLabel: "N", validate: () => "Not yet")) === false)
+        Assertions.require(putOf(basic, "Styled").foreground == "cyan")
+        Assertions.require(putOf(basic, "Not yet").foreground == "default")
+        Assertions.require(putOf(basic, " > Y < ").reverse === true)
+        // plain stays neutral under extended colors.
+        neutral: S.legacy(S.screen(8, 40, Array(escape)))
+        Assertions.require(Terminal.showOn(neutral, simple(), appearance: "plain",
+            extendedColors: true) === false)
+    }),
+    Test("owned extended presenters acquire with the plan and keep the Screen Error", () => {
+        Screen: import("std:terminal/screen")
+        direct: Assertions.signals(Error, () => Screen.openControlling(colorPairs: Terminal.colorPairs()))
+        for(selection in Array(false, true)) {
+            for(appearance in Array("modern", "plain")) {
+                owned: Assertions.signals(Error, () => Terminal.showModal(simple(),
+                    appearance: appearance, extendedColors: selection))
+                Assertions.require(owned.parent() === direct.parent())
+                Assertions.require(Assertions.signals(Error, () => Terminal.confirm("Sure?",
+                    appearance: appearance, extendedColors: selection)).parent() === direct.parent())
+                Assertions.require(Assertions.signals(Error, () => Terminal.message("Done",
+                    appearance: appearance, extendedColors: selection)).parent() === direct.parent())
+            }
+        }
+        // The guard was released after each failed owned acquisition.
+        Assertions.require(Terminal.showOn(S.screen(8, 40, Array(escape)), simple(),
+            extendedColors: true) === false)
     })
 ]
 tests.freeze()

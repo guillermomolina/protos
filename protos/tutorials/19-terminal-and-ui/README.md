@@ -134,8 +134,9 @@ does.
   [elementary mouse input](../../examples/terminal/mouse-events.protos),
   [drag reports and desktop keys](../../examples/terminal/desktop-input.protos),
   [confirmation](../../examples/ui/confirmation.protos),
-  [server configuration](../../examples/ui/server-configuration.protos) and
-  [a dialog on a borrowed Screen](../../examples/ui/borrowed-screen.protos)
+  [server configuration](../../examples/ui/server-configuration.protos),
+  [a dialog on a borrowed Screen](../../examples/ui/borrowed-screen.protos) and
+  [extended colors](../../examples/terminal/extended-colors.protos)
 
 ## Borrowed regional composition
 
@@ -168,7 +169,39 @@ ncursesw/libc grants as lesson 07. Screen opens with `keys: "editing"` for nativ
 editing keys. The caller owns focus, event dispatch, clear/present and `ensure`
 close. Editor and editorOn acquire no Screen and own no loop. Tab and unsupported
 text are projected without changing the model; Escape exits the example. There
-is no persistence, clipboard or application menu in these lessons.
+is no persistence, clipboard or application menu in these lessons. The lesson
+opens its Screen with `colorPairs: Terminal.colorPairs()` and passes
+`extendedColors: true` to `editorOn`, so the editor uses its extended surface,
+status band and highlighting colors.
+
+## Extended colors
+
+[10-extended-colors.protos](10-extended-colors.protos) uses the same grants.
+Besides the nine color names, `put` accepts palette indexes `"color0"` to
+`"color255"` (`"color0"`..`"color7"` are the basic colors) and exact RGB
+`"#rrggbb"` in lowercase. A palette index shows whatever the terminal is
+configured to show for it; RGB names exact components.
+
+Color pairs are prepared once, when the Screen is acquired: pass the
+combinations you will draw as `colorPairs`, at most 256 two-color Arrays.
+`Terminal.colorPairs()` answers the pairs the extended widget styles use, and
+ordinary Arrays compose it with your own. A pair you did not declare still
+draws: its prepared foreground over the default background, or else the
+nearest basic foreground. The style you wrote is never changed.
+
+```sh
+protos --allow-library ncursesw=libncursesw.so.6 --allow-library libc=libc.so.6 protos/tutorials/19-terminal-and-ui/10-extended-colors.protos
+```
+
+Every existing call keeps working, and lessons 02 to 07 deliberately stay on
+the basic colors. On recognized 8- or 16-color profiles RGB approximates to
+the nearest nominal palette color; on recognized conventional 256-color
+profiles it uses the nearest extended index. Direct RGB is exact only where
+representable by a verified direct profile and an admitted pair. Values
+colliding with reserved indexes approximate to the nearest representable RGB;
+unknown profiles and unavailable pairs use the bounded basic degradation.
+Monochrome terminals keep reverse video and text. No `TERM` changes or escape
+sequences are needed in your program.
 
 ## Drag reports and desktop keys
 

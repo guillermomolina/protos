@@ -334,10 +334,14 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             ProtosSignalException transfer,
             Object[] frameArguments) {
         /*
-         * PERF025-H1: a semantic source root still in compact source-call
-         * form materializes its exact activation here, on the Error path,
-         * exactly as the former eager root prologue would have.
+         * An already selected transfer needs no further handler search.
+         * Do not publish an activation merely to discover that selection
+         * has already completed.
          */
+        if (transfer.selectedHandlerFrame().isPresent()) {
+            return;
+        }
+
         if (frameArguments != null && ProtosFrameArguments.hasActivation(frameArguments)) {
             ProtosActivation activation = ProtosFrameArguments.activation(frameArguments);
             /*
@@ -564,9 +568,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         return callerNeeds.stability();
     }
 
-    private static final class CallerNeeds {
-        @CompilationFinal private int registered;
-        @CompilationFinal private Assumption stable =
+    static final class CallerNeeds {
+        @CompilationFinal private volatile int registered;
+        @CompilationFinal private volatile Assumption stable =
                 com.oracle.truffle.api.Truffle.getRuntime()
                         .createAssumption("Protos root caller needs");
 
@@ -6107,15 +6111,20 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind("$bytecodeIndex") int bytecodeIndex,
                 @Cached ProtosLexicalSelectionNode selection) {
             Object[] arguments = frame.getArguments();
+            LexicalFrameLayout layout = root.lexicalFrameLayoutOrNull();
             if (ProtosFrameArguments.isUnmaterializedCompactCall(arguments)) {
                 Object selected = selection.execute(
-                        arguments, name, access.write(), root.lexicalFrameLayoutOrNull());
+                        arguments, name, access.write(), layout);
                 if (selected != null) {
                     return selected;
                 }
             }
             ProtosActivation activation = lexicalActivation(frame, root);
-            root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, activation);
+            // A read outside the physical layout needs only the existing
+            // lexical authority, not publication of unrelated frame locals.
+            if (access.write() || layout == null || layout.indexOf(name) >= 0) {
+                root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, activation);
+            }
             return selection.execute(activation, name, access.write());
         }
     }
@@ -10249,8 +10258,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static Object arrayMatch(PreparedArrayMatchCall prepared) {
-            return prepared.finish();
+        public static Object arrayMatch(
+                PreparedArrayMatchCall prepared,
+                @Exclusive @Cached ProtosArrayValue.FromArrayNode fromArray) {
+            return prepared.finish(fromArray);
         }
 
         @Specialization
@@ -10264,8 +10275,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static Object mapMatch(PreparedMapMatchCall prepared) {
-            return prepared.finish();
+        public static Object mapMatch(
+                PreparedMapMatchCall prepared,
+                @Exclusive @Cached ProtosArrayValue.FromArrayNode fromArray) {
+            return prepared.finish(fromArray);
         }
 
         @Specialization

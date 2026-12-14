@@ -16,7 +16,7 @@
 //! Borrowed regional editor kernels. One implementation of model observation,
 //! boundary validation, caret navigation, selection, deletion, insertion,
 //! desired-column tracking, projection, highlighted drawing, EOF marker and
-//! status serves both the legacy editorOn adapter (create) and the desktop's
+//! status serves both the borrowed editorOn adapter (create) and the desktop's
 //! EditorView viewports (view, prepare, paint, commit). The caller owns focus,
 //! polling and publication.
 Domains: import("../../internal/Domains.protos")
@@ -24,6 +24,7 @@ Document: import("../../editor/internal/Document.protos")
 Layout: import("./Layout.protos")
 Presentation: import("./Presentation.protos")
 Projection: import("./EditorProjection.protos")
+Appearance: import("./Appearance.protos")
 ScrollBar: import("./ScrollBar.protos")
 JSON: import("std:json/json")
 decimal: (value) => JSON.encode(JSON.number(value, 0))
@@ -117,28 +118,44 @@ preflight: (r, screen, top, last, right) => {
     null
 }
 
-/// Paints the prepared visible lines [top, last) at (row, column), with the
-/// gutter, `available` text columns from r.left, selection, caret and EOF.
-/// A prepared desktop `surface` ({ content; gutter }) draws the gutter
-/// labels in the gutter style and keeps the content background in every
-/// text, tab, caret, selection and EOF write; without it every write is the
-/// legacy one.
-paintLines: (screen, r, row, column, top, last, gutter, available, selection, focused,
-        preparedLeft: null, surface: null) => {
-    // One styled or legacy text write; `foreground` null is the legacy
-    // default foreground.
-    write: (y, x, text, foreground, reverse) => {
-        if(surface === null) {
-            if(foreground === null) {
-                screen.put(y, x, text, reverse: reverse)
-            } else {
-                screen.put(y, x, text, foreground: foreground, reverse: reverse)
+/// Paints the prepared visible lines [top, last) at (row, column),
+/// including gutter labels, selection, caret and EOF. The prepared surface
+/// selects basic or extended rendition without changing projection or
+/// clipping. Without a surface every write retains its historical form.
+paintLines: (screen, r, row, column, top, last, gutter, available,
+        selection, focused, caretLine, preparedLeft: null, surface: null) => {
+    semantic: null
+    if(surface !== null) { semantic = surface.semantic }
+
+    // One text write. A null role denotes a tab or an editable end cell.
+    // Reverse is independent of the selected semantic color.
+    write: (y, x, text, role, reverse) => {
+        if(semantic !== null) {
+            name: "editorText"
+            if(role !== null) {
+                name = Projection.extendedStyle(role)
             }
+            selected: semantic.slotValue(name)
+            screen.put(y, x, text, foreground: selected.foreground,
+                background: selected.background, reverse: reverse)
         } else {
-            color: foreground
-            if(color === null) { color = surface.content.foreground }
-            screen.put(y, x, text, foreground: color,
-                background: surface.content.background, reverse: reverse)
+            foreground: null
+            if(role !== null) {
+                foreground = Projection.basicColor(role)
+            }
+            if(surface === null) {
+                if(foreground === null) {
+                    screen.put(y, x, text, reverse: reverse)
+                } else {
+                    screen.put(y, x, text, foreground: foreground,
+                        reverse: reverse)
+                }
+            } else {
+                color: foreground
+                if(color === null) { color = surface.content.foreground }
+                screen.put(y, x, text, foreground: color,
+                    background: surface.content.background, reverse: reverse)
+            }
         }
         null
     }
@@ -159,6 +176,7 @@ paintLines: (screen, r, row, column, top, last, gutter, available, selection, fo
                         label[x], foreground: "cyan")
                 } else {
                     style: surface.gutter
+                    if(number == caretLine) { style = surface.activeGutter }
                     screen.put(y, column + gutter - label.size() - 1 + x, label[x],
                         foreground: style.foreground, background: style.background,
                         reverse: style.reverse)
@@ -183,7 +201,7 @@ paintLines: (screen, r, row, column, top, last, gutter, available, selection, fo
                 }
             } else {
                 if((x >= 0) && ((x + piece.width) <= available)) {
-                    write(y, column + gutter + x, piece.text, piece.color, reverse)
+                    write(y, column + gutter + x, piece.text, piece.role, reverse)
                 }
             }
             pieceIndex = pieceIndex + 1
@@ -209,22 +227,26 @@ statusText: (r, caretLine, caretColumn) => {
     status
 }
 
-/// Paints the status one ASCII cell at a time in reverse video. A prepared
-/// desktop `style` instead fills the whole `width` and draws every status
-/// cell in that complete style.
-paintStatus: (screen, row, column, width, status, style: null) => {
-    if(style !== null) {
+/// Paints the status in its complete selected style, or retains the
+/// historical reverse status text without a style. Individual contributions
+/// preserve the standalone editor's cell-by-cell rendering contract.
+paintStatus: (screen, row, column, width, status,
+        style: null, cellwise: false) => {
+    if((style !== null) && !cellwise) {
         blank: ""
         while(blank.size() < width) { blank = blank + " " }
         screen.put(row, column, blank, foreground: style.foreground,
             background: style.background, reverse: style.reverse)
     }
     x: 0
-    while((x < status.size()) && (x < width)) {
+    while((x < width) && ((x < status.size()) ||
+            ((style !== null) && cellwise))) {
+        cell: " "
+        if(x < status.size()) { cell = status[x] }
         if(style === null) {
-            screen.put(row, column + x, status[x], reverse: true)
+            screen.put(row, column + x, cell, reverse: true)
         } else {
-            screen.put(row, column + x, status[x], foreground: style.foreground,
+            screen.put(row, column + x, cell, foreground: style.foreground,
                 background: style.background, reverse: style.reverse)
         }
         x = x + 1
@@ -313,14 +335,16 @@ admitText: (event) => {
     null
 }
 
-/// The legacy borrowed editor adapter of editorOn.
-create: (screen, editor, guarded) => {
+/// The borrowed editor adapter of editorOn.
+create: (screen, editor, guarded, extendedColors: false) => {
     // Structural model preflight, without any Screen calls.
     Document.admit(editor.text())
     Domains.nonnegativeInteger(editor.revision())
     editor.selection()
     r: record(editor)
     rectangle: null
+    surface: null
+    if(extendedColors) { surface = Appearance.standaloneEditor() }
 
     {
         /// Fills only this rectangle; no-fit disables interaction without drawing.
@@ -348,15 +372,22 @@ create: (screen, editor, guarded) => {
                 while(y < height) {
                     x: 0
                     while(x < width) {
-                        screen.put(row + y, column + x, " ")
+                        if(surface === null) {
+                            screen.put(row + y, column + x, " ")
+                        } else {
+                            styled(screen, row + y, column + x, " ", surface.content)
+                        }
                         x = x + 1
                     }
                     y = y + 1
                 }
                 paintLines(screen, r, row, column, r.top, last, gutter, available,
-                    selection, focused)
+                    selection, focused, caretLine, surface: surface)
+                statusStyle: null
+                if(surface !== null) { statusStyle = surface.status }
                 paintStatus(screen, row + height - 1, column, width,
-                    statusText(r, caretLine, caretColumn))
+                    statusText(r, caretLine, caretColumn), style: statusStyle,
+                    cellwise: surface !== null)
                 rectangle = area
             }
             fits
@@ -484,6 +515,7 @@ prepare: (screen, v, height, width, focused, validated: null, geometry: null) =>
             left: candidate.left
             selection: selection
             focused: focused
+            caretLine: caretLine
             status: marker + statusText(v, caretLine, caretColumn)
             vertical: { extent: lines; page: rows; offset: candidate.top }.freeze()
             horizontal: { extent: extent; page: available; offset: candidate.left }.freeze()
@@ -529,8 +561,8 @@ paint: (screen, v, plan, row, column, presentation: null) => {
         y = y + 1
     }
     paintLines(screen, v, row, column, plan.top, plan.last, plan.gutter, plan.available,
-        plan.selection, plan.focused && (v.part == "content"), preparedLeft: plan.left,
-        surface: presentation)
+        plan.selection, plan.focused && (v.part == "content"), plan.caretLine,
+        preparedLeft: plan.left, surface: presentation)
     if(plan.normal) {
         vertical: plan.vertical
         horizontal: plan.horizontal

@@ -120,12 +120,15 @@ integration boundary defined in `AGENTS.md`:
   completed by merge;
 - use `Refs #N` for parents/related work that must remain open;
 - report the applicable focal validation and final local `make check-all`;
-- require successful exhaustive remote `protos-pr-exhaustive` validation
-  for the current-base candidate before merge; and
+- require successful exhaustive remote FULL validation of the current-base
+  prospective candidate (`protos-pr-validation`) and the required
+  `protos-pr-exhaustive` acceptance of its published finalization before
+  merge; and
 - do not call an open PR `PUBLISHED`; publication occurs when the accepted change
   reaches `main`.
 
 Focal audit validation does not waive the mandatory exhaustive remote PR
-gate. The exact candidate is the finalized Pull Request (GITHUB034 metadata
-finalization included). Branch protection and its activation follow the
+gate. The exact tested candidate is the prospective finalization of the
+Pull Request (GITHUB034), validated before the metadata commit is published;
+the published finalization must have exactly that tree. Branch protection and its activation follow the
 publication policy in `AGENTS.md`.

@@ -753,6 +753,115 @@ final class ProtosI115PublishedLexicalContextTest {
         });
     }
 
+    @Test
+    void publishedCaptureSurvivesLaterInvocationArgumentFailure() throws Exception {
+        withFixture(f -> {
+            ProtosObjectValue holder = newObject();
+            holder.createLocalSlot("saved", ProtosNullValue.INSTANCE);
+            f.module.context().createLocalSlot("holder", holder);
+            ProtosClosureValue closure = closure(f,
+                    "((value) => { x: value\n reader: (() => x)\n"
+                            + " holder.saved = reader\n"
+                            + " context.removeSlot(\"value\")\n"
+                            + " holder.missing(x, Error().signal())\n later: 9 })");
+            Object value = newObject();
+            ProtosActivation activation = invocation(f, closure, value);
+            ProtosObjectValue observed = activation.context();
+            assertThrows(ProtosSignalException.class,
+                    () -> closure.executionPlan().orElseThrow()
+                            .executeBytecodeActivationForTesting(activation));
+
+            ProtosClosureValue reader = callable(holder, "saved");
+            ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+            assertSame(value, execute(f, reader));
+            assertSame(value, cell.valueOrNullForRuntime());
+            assertSame(observed, activation.context());
+            assertTrue(observed.hasLocalSlot("x"));
+            assertSame(value, local(observed, "x"));
+            assertFalse(observed.hasLocalSlot("value"));
+            assertFalse(observed.hasLocalSlot("later"));
+            Object replacement = newObject();
+            observed.assignLocalSlot("x", replacement);
+            assertSame(cell, reader.capturedCellsForRuntime()[0]);
+            assertSame(replacement, execute(f, reader));
+        });
+    }
+
+    @Test
+    void externalNameReadDoesNotPrematurelyInstallFrameAuthority() throws Exception {
+        withFixture(f -> {
+            ProtosClosureValue closure = closure(f,
+                    "(() => { x: 7\n Encoding })");
+
+            var root = closure.executionPlan().orElseThrow()
+                    .bytecodeActivationRootForTesting();
+
+            var layout = root.lexicalFrameLayoutOrNull();
+            assertNotNull(layout);
+            assertTrue(layout.indexOf("x") >= 0);
+            assertEquals(-1, layout.indexOf("Encoding"));
+
+            BytecodeNode bytecode = root.getBytecodeNode();
+            var site = bytecode.getInstructionsAsList().stream()
+                    .filter(instruction -> instruction.getName()
+                            .contains("AccessNamedLexicalCurrent"))
+                    .filter(instruction -> instruction.getArguments().stream()
+                            .anyMatch(argument -> argument.getKind()
+                                    == com.oracle.truffle.api.bytecode.Instruction.Argument.Kind.CONSTANT
+                                    && "Encoding".equals(argument.asConstant())))
+                    .findFirst().orElseThrow();
+
+            Object encoding = f.module.prelude().orElseThrow()
+                    .bindings().readLocalSlot("Encoding").orElseThrow();
+
+            ProtosActivation activation = invocation(f, closure);
+            ProtosObjectValue context = activation.context();
+
+            var entry = ProtosDispatchTestSupport.rich(
+                    root.getCallTarget(), activation);
+
+            var frame = com.oracle.truffle.api.Truffle.getRuntime()
+                    .createVirtualFrame(
+                            entry.targetArguments(), root.getFrameDescriptor());
+
+            var selection = ProtosLexicalSelectionNodeGen.getUncached();
+
+            assertNull(activation.publishedClosureLexicalAuthorityForRuntime());
+
+            for (int repeat = 0; repeat < 4; repeat++) {
+                assertSame(encoding,
+                        ProtosBytecodeRootNode.AccessNamedLexicalCurrent.compact(
+                                ProtosNamedLexicalAccess.LOOKUP, "Encoding",
+                                frame, root, bytecode, site.getBytecodeIndex(),
+                                selection));
+
+                assertNull(activation.publishedClosureLexicalAuthorityForRuntime());
+
+                for (Object shadow : List.of(Boolean.TRUE, ProtosNullValue.INSTANCE)) {
+                    context.createLocalSlot("Encoding", shadow);
+
+                    assertSame(shadow,
+                            ProtosBytecodeRootNode.AccessNamedLexicalCurrent.compact(
+                                    ProtosNamedLexicalAccess.LOOKUP, "Encoding",
+                                    frame, root, bytecode, site.getBytecodeIndex(),
+                                    selection));
+
+                    assertNull(activation.publishedClosureLexicalAuthorityForRuntime());
+                    assertSame(context, activation.context());
+
+                    context.removeLocalSlot("Encoding");
+                }
+            }
+
+            // Genuine root execution must still preserve the published
+            // activation's physical bindings when leaving the root.
+            assertSame(encoding, ProtosDispatchTestSupport.enter(entry));
+            assertSame(context, activation.context());
+            assertNotNull(activation.publishedClosureLexicalAuthorityForRuntime());
+            assertEquals(7L, local(context, "x"));
+        });
+    }
+
     /* Instruction names without the custom-operation prefix and quickening suffix. */
     private static List<String> operations(BytecodeNode node) {
         return node.getInstructionsAsList().stream()

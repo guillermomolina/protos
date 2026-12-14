@@ -25,6 +25,10 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ci_java_test_shards as shards
 
+# GITHUB034: CI lanes export the validated revision; these tests model
+# GITHUB_SHA explicitly, so the ambient lane value must not leak in.
+__import__("os").environ.pop("PROTOS_VALIDATED_REVISION", None)
+
 
 class ShardTests(unittest.TestCase):
     def setUp(self):

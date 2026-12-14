@@ -1063,6 +1063,17 @@ protos test --tui --project . --group default
   without a terminal or provider, the invocation fails with exit `1` before
   any Case runs.
 
+### Colors
+
+The interactive Screen is acquired with the extended color plan of the
+modern widget presentation plus the Tool's own classification colors, so on a
+256-color or direct-color terminal titles, borders, focus and the PASS, FAIL
+and INFRA labels use the extended palette. The text labels stay the
+authoritative indication: on 8- or 16-color terminals the colors approximate,
+and on a monochrome terminal only text and reverse video remain. No `TERM`
+setting or terminal-specific option is needed, and colors never affect Case
+classification, admission or control.
+
 ### Independent authority
 
 The Test Tool itself receives the two fixed native libraries and the host

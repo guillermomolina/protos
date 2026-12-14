@@ -72,7 +72,11 @@ explicitly authorized release:
    `V-SNAPSHOT` with the ordinary PATCH increment.
 3. Release acceptance may rely on either verified FULL PR evidence bound to
    the exact integrated tree, checked read-only with
-   `python3 tools/merge_metadata/evidence.py pr --pr N --run-id R --attempt A`,
+   `python3 tools/merge_metadata/evidence.py pr --pr N --run-id R --attempt A`
+   (R and A name the PR's successful `protos-pr-exhaustive` acceptance run;
+   the verifier follows the complete chain prospective FULL validation →
+   published finalization → acceptance → integrated tree, and accepts the
+   earlier v1 form only for historical candidates integrated under it),
    or FULL validation executed on the exact selected integrated revision
    (`evidence.py recovery --pr N --revision SHA --run-id R --attempt A`).
    A release baseline is a versioned integration endpoint: the
@@ -81,8 +85,9 @@ explicitly authorized release:
    passed before the merge, its synthetic commit identity is verified
    independently through GitHub, local `main` must equal the canonical remote
    `main`, and legitimate partial reruns of the same run are accepted. The
-   validated synthetic candidate SHA and the integrated SHA remain distinct
-   identities; CI binaries of the validated candidate are never relabeled as
+   GitHub event candidate, the never-published prospective validated commit,
+   the published finalized head and the integrated SHA remain distinct
+   identities, even with equal trees; CI binaries of the validated candidate are never relabeled as
    built from the integrated SHA, and release artifacts are built from the
    selected candidate as before.
 4. Release notes consider every change since the preceding public release,

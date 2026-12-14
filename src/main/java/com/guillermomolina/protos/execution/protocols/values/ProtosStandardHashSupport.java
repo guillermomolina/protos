@@ -25,12 +25,12 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
-import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 
 /**
  * The standard {@code hash} behaviors of root Object, Number and String.
@@ -48,13 +48,18 @@ public final class ProtosStandardHashSupport {
     @GenerateUncached
     abstract static class StringHashNode extends ProtosBuiltinKernelNode {
         @Override
-        final Object execute(ProtosNativeClosureBody body, ProtosActivation activation) {
-            return executeWithCount(activation, activation.suppliedArgumentCountForRuntime());
+        final Object execute(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            return executeWithCount(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    argumentCount(arguments));
         }
 
-        final Object executeWithCount(ProtosActivation activation, int suppliedCount) {
-            if (suppliedCount != 0 || !(activation.receiver() instanceof ProtosStringValue string)) {
-                throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+        final Object executeWithCount(
+                Object receiver, ProtosPrelude prelude, int suppliedCount) {
+            if (suppliedCount != 0 || !(receiver instanceof ProtosStringValue string)) {
+                throw ProtosBuiltinKernelNode.error(prelude);
             }
             return executeHash(string);
         }
@@ -92,7 +97,9 @@ public final class ProtosStandardHashSupport {
 
     private static final ProtosNativeClosureBody STRING_HASH_BODY =
             (activation, supplied) -> ProtosStandardHashSupportFactory.StringHashNodeFactory.getInstance()
-                    .getUncachedInstance().executeWithCount(activation, supplied.size());
+                    .getUncachedInstance().executeWithCount(
+                            activation.receiver(), activation.preludeOrNullForRuntime(),
+                            supplied.size());
 
     private ProtosStandardHashSupport() {}
 

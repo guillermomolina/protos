@@ -306,8 +306,10 @@ rest of GITHUB002-C remains historical authority:
   Request, and merge operations;
 - local validation consists of the complete applicable focal checks followed
   by `make check-all`; exhaustive functional acceptance belongs to the
-  required remote PR gate (the `protos-pr-exhaustive` check, which accepts
-  only FULL validation evidence for the exact candidate);
+  required remote PR gate: the FULL `protos-pr-validation` run of the exact
+  prospective finalized candidate, then the required `protos-pr-exhaustive`
+  check, which accepts only verified FULL evidence for exactly that
+  candidate's tree, base and version;
 - ordinary maintainer Pull Requests do not require a mandatory second
   reviewer; external contributions retain appropriate substantive review and
   the AI-assistance disclosure requirements of CONTRIBUTING.md;
@@ -317,14 +319,19 @@ rest of GITHUB002-C remains historical authority:
   revalidated before integration.
 
 GITHUB034 supersedes the GITHUB028 release-cycle versioning and the redundant
-post-merge push CI: every integrated Pull Request is finalized, immediately
-before its required exhaustive remote validation, by one separate metadata
-commit that increments the root Maven PATCH version once and consolidates the
-pending changelog fragments (`AGENTS.work/IMPLEMENTATION.md`). The strict,
-mandatory, current-base `protos-pr-exhaustive` acceptance of the exact
-finalized candidate is unchanged and rejects unfinalized candidates early;
-integration into main runs no further test suite. Manual and weekly FULL
-validation remain available.
+post-merge push CI: every integrated Pull Request is finalized by one separate
+metadata commit that increments the root Maven PATCH version once and
+consolidates the pending changelog fragments
+(`AGENTS.work/IMPLEMENTATION.md`). That commit is published only after the
+complete FULL validation has passed for the deterministic prospective
+finalized candidate, which exists only inside isolated CI workspaces; a
+failed, cancelled, incomplete or stale validation leaves the PR branch, its
+version and its fragments unchanged. The strict, mandatory, current-base
+`protos-pr-exhaustive` check is then a lightweight identity/evidence
+acceptance of the published finalization, never a second test execution, and
+is absent or failing for any unfinalized, invalid, stale or unproven
+candidate; integration into main runs no further test suite. Manual and
+weekly FULL validation remain available.
 
 Branch protection (mandatory PR plus the strict required `protos-pr-exhaustive`
 status check) is established by the human through GitHub settings only after
@@ -364,7 +371,9 @@ consolidated changelogs, the consumed pending fragments and the creation of
 exactly the calculated new completed-block specification changelog archive
 (never overwriting, modifying or deleting an existing archive), to one eligible
 current maintainer Pull Request branch per execution through GitHub's native
-`createCommitOnBranch` operation guarded by `expectedHeadOid`. This exception
+`createCommitOnBranch` operation guarded by `expectedHeadOid`, and only after
+verified successful prospective FULL evidence for that branch's exact
+substantive head and current main. This exception
 never covers `main`, external or fork branches, general agent-direct commits,
 manual or agent force-pushes, branch-protection or acceptance bypass, or any
 other history rewriting.

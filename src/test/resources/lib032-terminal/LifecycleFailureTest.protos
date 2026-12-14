@@ -25,6 +25,7 @@ Test: import("std:test/test")
 Arrays: import("std:collections/array")
 Unicode: import("terminal-test:Unicode.protos")
 Resources: import("terminal-test:Resources.protos")
+Colors: import("terminal-test:Colors.protos")
 Support: import("./Support.protos")
 
 require: (condition) => {
@@ -551,5 +552,58 @@ tests: [
         screen.close()
         Assertions.signals(IOLifecycleError, () => screen.textWidth(null, allowUnsupported: null))
         Assertions.signals(IOLifecycleError, () => screen.textWidth("\t", allowUnsupported: true))
+        }),
+    Test("extended color queries and attempts keep Error identity and cleanup", () => {
+        plan: Colors.plan(Array(Array("color33", "color34")))
+        for(point in Array("binding", "facts", 81, 82)) {
+            for(strand in Array(false, true)) {
+                double: Support.abi()
+                marker: Marker()
+                double.state.extendedSignals[point] = marker
+                if(strand) { double.state.statuses["endwin"] = -1 }
+                owner: Support.ownership()
+                error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+                    Support.TestScreenError, Unicode.create(), owner, null, "basic", "buttons", plan))
+                // The original Error has precedence over a cleanup failure.
+                require(error === marker)
+                require(Support.same(Support.released(double), afterPad))
+                require(Support.entries(double, "endwin").size() == 1)
+                require(double.state.localeDepth == 0)
+                require(owner.counts.released == 0)
+                expectedStranded: 0
+                if(strand) { expectedStranded = 1 }
+                require(owner.counts.stranded == expectedStranded)
+                once(double)
+            }
+        }
+        // Normal optional rejection is not an Error; a later acquisition
+        // follows a correct retirement.
+        rejecting: Support.abi()
+        rejecting.state.extendedStatuses[81] = -1
+        rejecting.state.extendedStatuses[82] = -1
+        (screen, ignored, counts): Support.open(rejecting, colorPairs: Array(Array("color33", "color34")))
+        require(screen.close().state == "resolved")
+        require(counts.released == 1)
+        once(rejecting)
+        again: Support.abi()
+        (next, ignoredAgain, nextCounts): Support.open(again, colorPairs: Array(Array("color33", "color34")))
+        require(Support.extendedPairs(again).size() == 2)
+        require(next.close().state == "resolved")
+        require(nextCounts.released == 1)
+    }),
+    Test("null, empty and monochrome acquisitions make no extended queries", () => {
+        for(plan in Array(null, Array())) {
+            double: Support.abi()
+            Support.open(double, colorPairs: plan)
+            require(Support.entries(double, "extendedColors").size() == 0)
+            require(Support.entries(double, "initPair").size() == 80)
+        }
+        monochrome: Support.abi()
+        monochrome.state.colors = false
+        monochrome.state.extendedSignals["binding"] = Marker()
+        Support.open(monochrome, colorPairs: Array(Array("#112233", "default")))
+        require(Support.entries(monochrome, "extendedColors").size() == 0)
+        require(Support.entries(monochrome, "initPair").size() == 0)
+        require(Support.entries(monochrome, "startColor").size() == 0)
     })
 ]

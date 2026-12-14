@@ -89,6 +89,7 @@ import tempfile
 import termios
 import threading
 import time
+from typing import Tuple, Union
 
 GRANTS = ("ncursesw=libncursesw.so.6", "libc=libc.so.6")
 NCURSESW_CANDIDATES = (
@@ -200,16 +201,87 @@ RENDITIONS = {
 _CONTROL = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|(?![\[\]])[ -/]*[0-~])")
 
 
-def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[int, int, bool]], list[int]]:
+# An observed color: -1 is the terminal default, 0..255 a palette index and a
+# (red, green, blue) tuple a direct RGB color, never confused with an index.
+Color = Union[int, Tuple[int, int, int]]
+
+
+def _decimal_color_component(value: bytes) -> int | None:
+    """One complete decimal color component, without coercion."""
+    if not value or not value.isdigit():
+        return None
+    component = int(value)
+    return component if 0 <= component <= 255 else None
+
+
+def _color_parameters(groups: list[bytes], index: int) -> tuple[Color | None, int]:
+    """Decode semicolon color parameters without flattening colon groups."""
+    if index >= len(groups):
+        return None, 0
+
+    selector = groups[index]
+
+    if selector == b"5":
+        count = 2
+    elif selector == b"2":
+        count = 4
+    else:
+        return None, len(groups) - index
+
+    if index + count > len(groups):
+        return None, len(groups) - index
+
+    components = [
+        _decimal_color_component(value)
+        for value in groups[index + 1:index + count]
+    ]
+
+    if any(value is None for value in components):
+        return None, count
+
+    if selector == b"5":
+        return components[0], count
+
+    return tuple(components), count
+
+
+def _colon_color(fields: list[bytes]) -> Color | None:
+    """Decode one complete colon-separated 38/48 color group."""
+    if len(fields) == 3 and fields[1] == b"5":
+        return _decimal_color_component(fields[2])
+
+    if len(fields) < 2 or fields[1] != b"2":
+        return None
+
+    if len(fields) == 5:
+        components = fields[2:5]
+    elif len(fields) == 6 and fields[2] in (b"", b"0"):
+        components = fields[3:6]
+    else:
+        return None
+
+    values = [_decimal_color_component(value) for value in components]
+
+    if any(value is None for value in values):
+        return None
+
+    return tuple(values)
+
+
+def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[Color, Color, bool]], list[int]]:
     """Printable bytes with their SGR state and original stream offsets.
 
     Replay the entire preceding stream: ncurses can keep a rendition active
-    across observation offsets. Only xterm basic/indexed colors and reverse
-    affect these witnesses; unrelated attributes never satisfy a witness.
+    across observation offsets. Only basic, bright, indexed and direct RGB
+    colors and reverse affect these witnesses; unrelated attributes never
+    satisfy a witness. Semicolon and colon parameters keep their structure:
+    the components of an extended color never act as independent operations.
     """
-    foreground, background, reverse = -1, -1, False
+    foreground: Color = -1
+    background: Color = -1
+    reverse = False
     text = bytearray()
-    styles: list[tuple[int, int, bool]] = []
+    styles: list[tuple[Color, Color, bool]] = []
     offsets: list[int] = []
     position = 0
     while position < len(screen):
@@ -222,11 +294,25 @@ def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[int, int, bool]], 
             if sequence.startswith(b"\x1b[") and sequence.endswith(b"m"):
                 parameters = sequence[2:-1]
                 if all(value in b"0123456789;:" for value in parameters):
-                    values = [int(value or b"0")
-                              for value in parameters.replace(b":", b";").split(b";")]
+                    groups = parameters.split(b";")
                     index = 0
-                    while index < len(values):
-                        value = values[index]
+                    while index < len(groups):
+                        group = groups[index]
+                        if b":" in group:
+                            fields = group.split(b":")
+                            lead = int(fields[0] or b"0")
+                            if lead in (38, 48):
+                                color = _colon_color(fields)
+                                if color is not None:
+                                    if lead == 38:
+                                        foreground = color
+                                    else:
+                                        background = color
+                            # Other colon groups (for example underline styles)
+                            # are unrelated attributes.
+                            index += 1
+                            continue
+                        value = int(group or b"0")
                         if value == 0:
                             foreground, background, reverse = -1, -1, False
                         elif value == 7:
@@ -245,13 +331,14 @@ def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[int, int, bool]], 
                             foreground = value - 90 + 8
                         elif 100 <= value <= 107:
                             background = value - 100 + 8
-                        elif (value in (38, 48) and index + 2 < len(values)
-                              and values[index + 1] == 5):
-                            if value == 38:
-                                foreground = values[index + 2]
-                            else:
-                                background = values[index + 2]
-                            index += 2
+                        elif value in (38, 48):
+                            color, consumed = _color_parameters(groups, index + 1)
+                            if color is not None:
+                                if value == 38:
+                                    foreground = color
+                                else:
+                                    background = color
+                            index += consumed
                         index += 1
             elif sequence == b"\x1bc":
                 foreground, background, reverse = -1, -1, False
@@ -1118,7 +1205,7 @@ class _UiSession(_Session):
         # Raw output offset from which decoded-cell checks of a stage start.
         self.mark = 0
 
-    def decoded_since(self) -> tuple[bytes, list[tuple[int, int, bool]]]:
+    def decoded_since(self) -> tuple[bytes, list[tuple[Color, Color, bool]]]:
         """Printable stream text and its SGR renditions emitted since the mark.
 
         This is emission evidence only: cursor motion and overwrites are not
@@ -1130,7 +1217,7 @@ class _UiSession(_Session):
                       if offset >= self.mark), len(text))
         return text[start:], styles[start:]
 
-    def styled(self, marker: bytes, rendition: tuple[int, int, bool] | None) -> None:
+    def styled(self, marker: bytes, rendition: tuple[Color, Color, bool] | None) -> None:
         """Block until marker is emitted with exactly (foreground, background, reverse).
 
         The marker may be split across output operations: controls between
@@ -1227,6 +1314,10 @@ class _UiSession(_Session):
                 set_size(self.master, *step[1])
             elif kind == "settle":
                 self.settle(step[1])
+            elif kind == "begin-frame":
+                self.pump(0)
+                self.offset = len(self.result.screen)
+                self.mark = self.offset
             elif kind == "mark":
                 # Only cells published after this point satisfy later checks.
                 self.pump(0)
@@ -1280,12 +1371,16 @@ class _UiSession(_Session):
 
 def run_ui(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
            timeout: float = 240, *, script: dict | None = None,
-           marker: str = UI_PASS_MARKER) -> Result:
+           marker: str = UI_PASS_MARKER, term: str | None = None) -> Result:
     """Run the real std:ui acceptance program under an isolated controlling pseudoterminal."""
     result = Result()
     session = _UiSession(result, timeout, script=script, marker=marker)
     try:
-        session.start([*launcher, *grant_options(), str(program)], cwd, env)
+        command = [*launcher, *grant_options(), str(program)]
+        if term is None:
+            session.start(command, cwd, env)
+        else:
+            session.start(command, cwd, env, term)
         session.run()
     except UiStepFailure:
         pass
@@ -1370,6 +1465,459 @@ def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str
     if expected_stages is not None and tuple(result.stages) != expected_stages:
         result.problems.append(f"stages {result.stages} != {list(expected_stages)}")
     return result
+
+
+# Extended Screen colors (terminal-screen-colors.protos): one program, run
+# once per terminfo profile. Each presentation is granted after its output
+# offset is recorded; only the SGR state of printable marker bytes after that
+# offset satisfies an expectation, so absent markers never pass.
+COLOR_PASS_MARKER = "TERMINAL-SCREEN-COLORS-PASS"
+COLOR_STAGES = (
+    "open", "before colors-declared", "after colors-declared",
+    "before colors-forced", "after colors-forced",
+    "before colors-cleared", "after colors-cleared", "colors-resize",
+    "before colors-resized", "after colors-resized", "closed",
+)
+COLOR_MARKERS = (b"CLR-A1", b"CLR-B2", b"CLR-C3", b"CLR-D4", b"CLR-E5", b"CLR-F6", b"CLR-G7",
+                 b"CLR-H8", b"CLR-I9", b"CLR-J0 SP", b"CLR-K1", "CLR-L2\u754c".encode())
+# Frame -> markers and the reference marker whose rendition each must show.
+COLOR_FRAMES = {
+    "colors-declared": {marker: marker for marker in COLOR_MARKERS},
+    "colors-forced": {marker: marker for marker in COLOR_MARKERS},
+    "colors-cleared": {b"CLR-M3": b"CLR-B2"},
+    "colors-resized": {b"CLR-N4": b"CLR-C3"},
+}
+
+
+def _color_profile(a1, b2, c3, d4, e5, f6, g7, h8, j0, k1) -> dict:
+    """Renditions of the reference markers; aliases and wide text share theirs."""
+    return {
+        b"CLR-A1": a1, b"CLR-B2": b2, b"CLR-C3": c3, b"CLR-D4": d4, b"CLR-E5": e5,
+        b"CLR-F6": f6, b"CLR-G7": g7, b"CLR-H8": h8, b"CLR-I9": h8, b"CLR-J0 SP": j0,
+        b"CLR-K1": k1, "CLR-L2\u754c".encode(): b2,
+    }
+
+
+_GRAY208, _GRAY38, _GRAY48 = (208, 208, 208), (38, 38, 38), (48, 48, 48)
+_AZURE, _NAVY, _SLATE = (0, 135, 255), (17, 34, 51), (51, 65, 85)
+# Expected (foreground, background, reverse) per profile, derived from the
+# ratified nominal palette, quantization and reserved direct prefixes.
+COLOR_PROFILES = {
+    # Monochrome: pair zero everywhere, reverse independent.
+    "vt100": _color_profile(*([(-1, -1, False)] * 8), (-1, -1, True), (-1, -1, False)),
+    # Default-color pairs extend the reported capacity of 64.
+    "xterm": _color_profile((7, 0, False), (6, 0, False), (0, 0, False), (0, 4, False),
+                            (0, -1, False), (0, -1, False), (-1, 6, False), (1, 4, False),
+                            (7, 0, True), (7, -1, False)),
+    # With only 32 reported pairs, the late basic combinations fail.
+    "xterm-limited": _color_profile(
+        (7, -1, False), (6, -1, False), (0, 0, False), (0, 4, False),
+        (0, -1, False), (0, -1, False), (-1, 6, False), (1, 4, False),
+        (7, -1, True), (7, -1, False)),
+    "xterm-16color": _color_profile((7, 0, False), (14, 0, False), (0, 0, False), (0, 12, False),
+                                    (0, -1, False), (0, -1, False), (-1, 6, False), (1, 4, False),
+                                    (7, 0, True), (7, -1, False)),
+    "xterm-256color": _color_profile((252, 235, False), (33, 236, False), (235, 235, False),
+                                     (16, 21, False), (16, -1, False), (16, -1, False),
+                                     (-1, 238, False), (1, 4, False), (252, 235, True),
+                                     (7, -1, False)),
+    "xterm-direct": _color_profile((_GRAY208, _GRAY38, False), (_AZURE, _GRAY48, False),
+                                   (_NAVY, (32, 40, 48), False), ((0, 1, 1), (0, 0, 255), False),
+                                   ((0, 0, 8), -1, False), ((0, 1, 0), -1, False),
+                                   (-1, _SLATE, False), (1, 4, False),
+                                   (_GRAY208, _GRAY38, True), (7, -1, False)),
+    "xterm-direct16": _color_profile((_GRAY208, _GRAY38, False), (_AZURE, _GRAY48, False),
+                                     (_NAVY, (32, 40, 48), False), ((0, 1, 1), (0, 0, 255), False),
+                                     ((0, 1, 8), -1, False), ((0, 1, 0), -1, False),
+                                     (-1, _SLATE, False), (1, 4, False),
+                                     (_GRAY208, _GRAY38, True), (7, -1, False)),
+    "xterm-direct256": _color_profile((252, 235, False), (33, 236, False),
+                                      (_NAVY, (32, 40, 48), False), ((0, 1, 1), (0, 1, 255), False),
+                                      ((0, 1, 8), -1, False), ((0, 1, 0), -1, False),
+                                      (-1, _SLATE, False), (1, 4, False), (252, 235, True),
+                                      (7, -1, False)),
+    # 88 colors: not a conventional palette, so only the basic representation.
+    "xterm-88color": _color_profile((7, 0, False), (6, 0, False), (0, 0, False), (0, 4, False),
+                                    (0, -1, False), (0, -1, False), (-1, 6, False), (1, 4, False),
+                                    (7, 0, True), (7, -1, False)),
+}
+
+# Both indexed syntaxes must produce exactly the same observed indexes.
+COLOR_PROFILES["xterm-256color-colon"] = dict(COLOR_PROFILES["xterm-256color"])
+
+# Scenario names remain stable result identities. The actual TERM values
+# belong exclusively to the controlled fixture compiled for the test child.
+COLOR_FIXTURE_TERMS = {
+    "vt100": "protos-color-mono",
+    "xterm": "protos-color-8",
+    "xterm-limited": "protos-color-limited",
+    "xterm-16color": "protos-color-16",
+    "xterm-256color": "protos-color-256",
+    "xterm-256color-colon": "protos-color-256-colon",
+    "xterm-direct": "protos-color-direct8",
+    "xterm-direct16": "protos-color-direct16",
+    "xterm-direct256": "protos-color-direct256",
+    "xterm-88color": "protos-color-88",
+}
+
+COLOR_TERMINFO_SOURCE = (
+    Path(__file__).resolve().parent
+    / "tests" / "fixtures" / "terminal" / "extended-colors.ti"
+)
+
+
+def prepare_color_terminfo(directory: Path, env: dict[str, str]) -> str | None:
+    """Compile the controlled fixture; never change the system database."""
+    compiler = shutil.which("tic", path=env.get("PATH"))
+    if compiler is None:
+        return "terminfo fixture preparation failed: tic is not installed"
+
+    try:
+        completed = subprocess.run(
+            [compiler, "-x", "-o", str(directory), str(COLOR_TERMINFO_SOURCE)],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"terminfo fixture preparation failed: {error}"
+
+    if completed.returncode != 0:
+        diagnostics = (
+            completed.stdout + b"\n" + completed.stderr
+        ).decode("utf-8", "replace")
+        return (
+            f"terminfo fixture preparation failed: tic exit "
+            f"{completed.returncode}\n{diagnostics}"
+        )
+
+    return None
+
+
+class _ColorSession(_Session):
+    """Grants each color presentation and checks its observed renditions."""
+
+    def __init__(self, result: Result, timeout: float, expected: dict) -> None:
+        super().__init__(result, timeout, marker=COLOR_PASS_MARKER)
+        self.expected = expected
+        self.marks: dict[str, int] = {}
+
+    def missing(self, frame: str) -> list[bytes]:
+        text, styles, offsets = rendition_bytes(self.result.screen)
+        absent = []
+        for marker, reference in COLOR_FRAMES[frame].items():
+            rendition = self.expected[reference]
+            start = text.find(marker)
+            found = False
+            while start >= 0 and not found:
+                end = start + len(marker)
+                found = (offsets[start] >= self.marks[frame]
+                         and all(style == rendition for style in styles[start:end]))
+                start = text.find(marker, start + 1)
+            if not found:
+                absent.append(marker)
+        return absent
+
+    def stage(self, name: str) -> None:
+        if name.startswith("before "):
+            self.pump(0)
+            self.marks[name[len("before "):]] = len(self.result.screen)
+            self.send(b"g")
+        elif name.startswith("after "):
+            frame = name[len("after "):]
+            while self.missing(frame):
+                if self.expired() or self.exited():
+                    self.problem(f"presentation {frame} never showed {self.missing(frame)}")
+                    break
+                self.pump(0.1)
+            self.send(b"g")
+        elif name == "colors-resize":
+            set_size(self.master, *RESIZED)
+        elif name == "closed":
+            after = attributes(self.slave)
+            if not restored(self.before, after):
+                self.problem(f"terminal attributes not restored after close: {self.before} -> {after}")
+        elif name != "open":
+            self.problem("unexpected stage " + name)
+
+
+def run_screen_colors(launcher: list[str], program: Path, cwd: Path,
+                      env: dict[str, str], term: str, timeout: float = 180,
+                      *, system_profile: bool = False) -> Result:
+    """Observe extended colors under a controlled or explicit system profile.
+
+    Automated acceptance uses reproducible private terminfo entries.
+    A system-profile run is separate evidence and is never substituted for
+    the controlled matrix.
+    """
+    result = Result()
+    if term not in COLOR_PROFILES:
+        raise ValueError("unknown color profile " + term)
+
+    child_env = dict(env)
+    selected_term = term
+
+    # Keep temporary data inside the checkout's diagnostic directory.
+    scratch = Path(__file__).resolve().parent.parent / "target"
+    scratch.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(
+            prefix="terminal-colors-", dir=scratch) as temporary:
+        if not system_profile:
+            database = Path(temporary)
+            problem = prepare_color_terminfo(database, child_env)
+            if problem is not None:
+                result.problems.append(problem)
+                return result
+            child_env["TERMINFO"] = str(database)
+            selected_term = COLOR_FIXTURE_TERMS[term]
+
+        session = _ColorSession(result, timeout, COLOR_PROFILES[term])
+        try:
+            session.start(
+                [*launcher, *grant_options(), str(program)],
+                cwd, child_env, selected_term)
+            session.run()
+        except Exception as error:  # noqa: BLE001
+            result.problems.append(f"harness failure: {error!r}")
+        finally:
+            session.close()
+
+    if b"\x1b" in result.stdout:
+        result.problems.append("terminal control output reached standard output")
+    if result.returncode != 0:
+        result.problems.append(f"exit {result.returncode}")
+    if COLOR_PASS_MARKER not in result.stdout.decode("utf-8", "replace").splitlines():
+        result.problems.append("missing " + COLOR_PASS_MARKER)
+    if tuple(result.stages) != COLOR_STAGES:
+        result.problems.append(f"stages {result.stages} != {list(COLOR_STAGES)}")
+    return result
+
+
+# Extended desktop acceptance uses the same controlled terminfo entries,
+# the same UI driver and the same printable rendition decoder.
+DESKTOP_COLOR_PASS_MARKER = "TERMINAL-DESKTOP-COLORS-PASS"
+DESKTOP_COLOR_PROFILES = (
+    "xterm-256color", "xterm-direct", "xterm-limited", "vt100",
+)
+
+# Independent expectations for the visible presentation contract.
+# Values describe the expected RGB, not the implementation's private table.
+_DC_TEXT = "e2e8f0"
+_DC_SURFACE = "1e293b"
+_DC_WORKSPACE = "111827"
+_DC_RAISED = "334155"
+_DC_ACTIVE = "475569"
+_DC_MUTED = "94a3b8"
+_DC_ACCENT = "82b3ff"
+_DC_BORDER = "64748b"
+_DC_LITERAL = "c4b5fd"
+
+# In the controlled eight-color limited profile, every foreground below
+# approximates to white or cyan. Their complete combinations with the
+# expected black/cyan backgrounds are late basic pairs, beyond the
+# restricted capacity, so the established foreground/default pair wins.
+_DC_LIMITED_FOREGROUNDS = {
+    _DC_TEXT: 7,
+    _DC_MUTED: 7,
+    _DC_ACCENT: 7,
+    _DC_BORDER: 6,
+    _DC_LITERAL: 7,
+}
+
+
+def _desktop_indexed(rgb: str) -> int:
+    """Independent nominal 256-color oracle, excluding indexes 0..15."""
+    components = tuple(bytes.fromhex(rgb))
+    levels = (0, 95, 135, 175, 215, 255)
+    candidates = []
+
+    for red in range(6):
+        for green in range(6):
+            for blue in range(6):
+                index = 16 + 36 * red + 6 * green + blue
+                candidates.append(
+                    (index, (levels[red], levels[green], levels[blue]))
+                )
+
+    for index in range(232, 256):
+        level = 8 + 10 * (index - 232)
+        candidates.append((index, (level, level, level)))
+
+    return min(
+        candidates,
+        key=lambda candidate: (
+            sum(
+                (left - right) ** 2
+                for left, right in zip(components, candidate[1])
+            ),
+            candidate[0],
+        ),
+    )[0]
+
+
+def desktop_color_rendition(
+    term: str, foreground: str, background: str, reverse: bool = False,
+) -> tuple[Color, Color, bool]:
+    """The exact expected observed rendition for one desktop witness."""
+    if term == "xterm-256color":
+        return (
+            _desktop_indexed(foreground),
+            _desktop_indexed(background),
+            reverse,
+        )
+    if term == "xterm-direct":
+        return (
+            tuple(bytes.fromhex(foreground)),
+            tuple(bytes.fromhex(background)),
+            reverse,
+        )
+    if term == "xterm-limited":
+        return (_DC_LIMITED_FOREGROUNDS[foreground], -1, reverse)
+    if term == "vt100":
+        return (-1, -1, reverse)
+    raise ValueError("unknown desktop color profile " + term)
+
+
+# Each frame has its own status witness, visible role witnesses, and the
+# single event that permits the program to continue.
+DESKTOP_COLOR_FRAMES = {
+    "horizontal": (
+        b"DCLR-A1",
+        (
+            (b"File", _DC_TEXT, _DC_RAISED, False),
+            (b"Alpha", _DC_MUTED, _DC_WORKSPACE, False),
+            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
+            (b"ColorNote", _DC_MUTED, _DC_SURFACE, False),
+            (b"42", _DC_LITERAL, _DC_SURFACE, False),
+            (b"Ln 1", _DC_TEXT, _DC_RAISED, False),
+            (b"^", _DC_BORDER, _DC_RAISED, False),
+            ("█".encode("utf-8"), _DC_ACCENT, _DC_RAISED, False),
+        ),
+        b"\x1b[21~",
+    ),
+    "menu": (
+        b"DCLR-B2",
+        (
+            (b"[File]", _DC_TEXT, _DC_ACTIVE, False),
+            (b"Run", _DC_TEXT, _DC_ACTIVE, False),
+            ("┌".encode("utf-8"), _DC_TEXT, _DC_RAISED, False),
+        ),
+        ESCAPE,
+    ),
+    "windows": (
+        b"DCLR-C3",
+        (
+            (b"Alpha", _DC_MUTED, _DC_RAISED, False),
+            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
+            (b"ClrBody", _DC_TEXT, _DC_SURFACE, False),
+            ("┌".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, False),
+            ("┌".encode("utf-8"), _DC_ACCENT, _DC_WORKSPACE, False),
+        ),
+        b"g",
+    ),
+    "vertical": (
+        b"DCLR-D4",
+        (
+            (b"Alpha", _DC_MUTED, _DC_WORKSPACE, False),
+            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
+            ("│".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, False),
+        ),
+        b"\x1b[<0;26;12M",
+    ),
+    "adjusting": (
+        b"DCLR-E5",
+        (
+            (b"+", _DC_BORDER, _DC_WORKSPACE, True),
+            ("│".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, True),
+        ),
+        b"\x1b[<0;26;12m",
+    ),
+    "overlay": (
+        b"DCLR-F6",
+        (
+            (b"ClrOverlay", _DC_TEXT, _DC_SURFACE, False),
+            ("┌".encode("utf-8"), _DC_ACCENT, _DC_RAISED, False),
+            (b"Esc Cancel", _DC_ACCENT, _DC_RAISED, False),
+        ),
+        ESCAPE,
+    ),
+}
+
+
+def desktop_color_script(term: str) -> dict:
+    if term not in DESKTOP_COLOR_PROFILES:
+        raise ValueError("unknown desktop color profile " + term)
+
+    script = {}
+
+    for name, (marker, witnesses, event) in DESKTOP_COLOR_FRAMES.items():
+        script["desktop-colors-before-" + name] = (
+            ("begin-frame",),
+            ("send", b"g"),
+        )
+        steps = [
+            ("wait-printable", marker),
+            (
+                "styled", marker,
+                desktop_color_rendition(term, _DC_TEXT, _DC_RAISED),
+            ),
+        ]
+        for value, foreground, background, reverse in witnesses:
+            steps.append(
+                (
+                    "styled", value,
+                    desktop_color_rendition(
+                        term, foreground, background, reverse),
+                )
+            )
+        if name == "vertical":
+            steps.append(
+                (
+                    "absent-styled", b"+",
+                    desktop_color_rendition(
+                        term, _DC_BORDER, _DC_WORKSPACE, True),
+                )
+            )
+        if name in ("vertical", "adjusting"):
+            steps.append(("drag-profile",))
+
+        steps.append(("send", event))
+        script["desktop-colors-after-" + name] = tuple(steps)
+
+    script["desktop-colors-closed"] = _restored_step()
+    return script
+
+
+def run_desktop_colors(
+    launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
+    term: str, timeout: float = 120,
+) -> Result:
+    """Run one focused desktop scenario using the private terminfo fixture."""
+    script = desktop_color_script(term)
+    scratch = Path(__file__).resolve().parent.parent / "target"
+    scratch.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(
+            prefix="terminal-desktop-colors-", dir=scratch) as temporary:
+        database = Path(temporary)
+        child_env = dict(env)
+        problem = prepare_color_terminfo(database, child_env)
+        if problem is not None:
+            result = Result()
+            result.problems.append(problem)
+            return result
+
+        child_env["TERMINFO"] = str(database)
+
+        return run_ui(
+            launcher, program, cwd, child_env, timeout,
+            script=script,
+            marker=DESKTOP_COLOR_PASS_MARKER,
+            term=COLOR_FIXTURE_TERMS[term],
+        )
 
 
 # Interactive Test Tool (protos test --tui) acceptance over the dedicated
@@ -1828,10 +2376,10 @@ def test_tool_presentation_problems(screen: bytes, scenario: str) -> list[str]:
         problems.append("an opaque CaseRef was displayed as a failure heading")
     if b"diagnostic: none" in text:
         problems.append("a missing diagnostic consumed a presentation row")
-    required = [(b"FAIL first failure", (1, -1, False)),
+    required = [(b"FAIL first failure", (217, -1, False)),
                 (b"[stdout readable ", (6, -1, False))]
     if scenario == "infra":
-        required = [(b"INFRA signals a non-transferable error", (3, -1, False))]
+        required = [(b"INFRA signals a non-transferable error", (222, -1, False))]
         if TEST_TOOL_INFRA_DIAGNOSTIC not in text:
             problems.append("missing authoritative infrastructure diagnostic on Screen")
     for marker, rendition in required:
@@ -1850,10 +2398,10 @@ def test_tool_presentation_problems(screen: bytes, scenario: str) -> list[str]:
             problems.append(f"missing styled Test Tool heading {marker!r}")
     # Selection is visible in text and also requests reverse independently of color.
     selected = b"> FAIL " + TEST_TOOL_FIRST_IDENTITY
-    rendition = (1, -1, True)
+    rendition = (217, -1, True)
     if scenario == "infra":
         selected = b"> INFRA " + TEST_TOOL_INFRA_IDENTITY
-        rendition = (3, -1, True)
+        rendition = (222, -1, True)
     found = text.find(selected)
     label_length = len(selected.split(b" ", 2)[1])
     if found < 0 or not all(style == rendition

@@ -41,6 +41,8 @@ Terminal: import("std:ui/terminal")
 
 settings: { theme: "light"; autosave: true }
 
+// No colorPairs: this example keeps the basic styles, so the existing
+// acquisition is all it needs.
 screen: Screen.openControlling()
 
 compose: (status) => {

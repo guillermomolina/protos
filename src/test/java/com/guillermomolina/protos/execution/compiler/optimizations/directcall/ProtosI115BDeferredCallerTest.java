@@ -382,6 +382,139 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     @Test
+    void selectedErrorCrossingDoesNotPublishCompactActivation() throws Exception {
+        withCore(module -> {
+            ProtosClosureValue callee =
+                    closure("(value) => { value + 1 }", module);
+            ProtosBytecodeRootNode root = assertInstanceOf(
+                    ProtosBytecodeRootNode.class,
+                    directTarget(callee).getRootNode());
+
+            ProtosObjectValue prototype = ProtosCoreErrors.prototype(
+                    module, ProtosCoreErrors.StandardError.ERROR);
+            ProtosObjectValue error = ProtosCoreErrors.newError(module);
+            ProtosDynamicControlState state = module.dynamicControlState();
+
+            var outer = state.enterHandlerFrame(
+                    new Object(), prototype);
+            var inner = state.enterHandlerFrame(
+                    new Object(), prototype);
+
+            try {
+                ProtosSignalException transfer =
+                        ProtosCoreErrors.signal(module, error);
+
+                assertSame(inner,
+                        transfer.selectedHandlerFrame().orElseThrow());
+                assertFalse(inner.active());
+                assertTrue(outer.active());
+
+                for (Object caller : new Object[] {
+                        module, module.prelude().orElseThrow(), null
+                }) {
+                    Object[] header =
+                            ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                                    callee, caller, SUPPLIED);
+                    Object[] before = header.clone();
+
+                    var frame = com.oracle.truffle.api.Truffle.getRuntime()
+                            .createVirtualFrame(
+                                    header, root.getFrameDescriptor());
+
+                    for (int crossing = 0; crossing < 2; crossing++) {
+                        assertSame(transfer,
+                                root.interceptTruffleException(
+                                        transfer, frame,
+                                        root.getBytecodeNode(), -1));
+
+                        assertSame(error, transfer.error());
+                        assertSame(inner,
+                                transfer.selectedHandlerFrame().orElseThrow());
+
+                        assertSame(callee, header[0]);
+                        assertUnpublished(header);
+
+                        for (int index = 0; index < header.length; index++) {
+                            assertSame(before[index], header[index]);
+                        }
+
+                        assertFalse(inner.active());
+                        assertTrue(outer.active());
+                    }
+                }
+
+                // Withdrawal by the foreign callback boundary permits
+                // ordinary selection again on subsequent propagation.
+                transfer.releaseHandlerSelectionForForeignCallbackForRuntime();
+
+                assertTrue(transfer.selectedHandlerFrame().isEmpty());
+                assertTrue(inner.active());
+
+                Object[] header =
+                        ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                                callee, module, SUPPLIED);
+
+                var frame = com.oracle.truffle.api.Truffle.getRuntime()
+                        .createVirtualFrame(
+                                header, root.getFrameDescriptor());
+
+                assertSame(transfer,
+                        root.interceptTruffleException(
+                                transfer, frame,
+                                root.getBytecodeNode(), -1));
+
+                assertSame(error, transfer.error());
+                assertSame(inner,
+                        transfer.selectedHandlerFrame().orElseThrow());
+                assertFalse(inner.active());
+                assertTrue(outer.active());
+            } finally {
+                state.leaveFrame(inner);
+                state.leaveFrame(outer);
+            }
+        });
+    }
+
+    @Test
+    void unselectedErrorCrossingDoesNotCreateDynamicControlState()
+            throws Exception {
+        withCore(module -> {
+            ProtosActorExecutionDomain domain =
+                    new ProtosActorExecutionDomain();
+            ProtosActivation caller = domainModule(module, domain);
+
+            ProtosClosureValue callee =
+                    closure("(value) => { value + 1 }", module);
+            ProtosBytecodeRootNode root = assertInstanceOf(
+                    ProtosBytecodeRootNode.class,
+                    directTarget(callee).getRootNode());
+
+            ProtosObjectValue error = ProtosCoreErrors.newError(caller);
+            ProtosSignalException transfer =
+                    new ProtosSignalException(error);
+
+            Object[] header =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, caller, SUPPLIED);
+
+            var frame = com.oracle.truffle.api.Truffle.getRuntime()
+                    .createVirtualFrame(
+                            header, root.getFrameDescriptor());
+
+            assertTrue(caller.dynamicControlStateIfPresent().isEmpty());
+
+            assertSame(transfer,
+                    root.interceptTruffleException(
+                            transfer, frame,
+                            root.getBytecodeNode(), -1));
+
+            assertSame(error, transfer.error());
+            assertTrue(transfer.selectedHandlerFrame().isEmpty());
+            assertTrue(caller.dynamicControlStateIfPresent().isEmpty());
+        });
+    }
+
+    @Test
     void dynamicControlAndReturnHomeFollowExactActivation() throws Exception {
         withCore(module -> {
             ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
@@ -3260,6 +3393,68 @@ final class ProtosI115BDeferredCallerTest {
      * return, Error handling and suspension with resumption) all keep the
      * exact Task identity, across rounds that pass every cache limit.
      */
+    @Test
+    void builtinRecognitionPreservesTaskAcrossSuccessAndHandledFailure() throws Exception {
+        withCore(module -> {
+            List<ProtosTask> observed = new ArrayList<>();
+
+            module.context().createLocalSlot(
+                    "observeRecognitionTask",
+                    ProtosClosureValue.externalClosure((activation, supplied) -> {
+                        observed.add(activation.taskForRuntime());
+                        return ProtosNullValue.INSTANCE;
+                    }));
+
+            evaluate("""
+                    recognize: (value) => { String.recognizes(value) }
+                    guardedRecognition: () => {
+                        Error.handle(
+                            () => { String.recognizes() },
+                            (caught) => {
+                                observeRecognitionTask()
+                                true
+                            })
+                    }
+                    recognizeUnderTask: () => {
+                        observeRecognitionTask()
+                        accepted: recognize("abc")
+                        rejected: recognize(1)
+                        handled: guardedRecognition()
+                        observeRecognitionTask()
+                        accepted && (rejected == false) && handled
+                    }
+                    """, "builtin-recognition-task.protos", module);
+
+            ProtosClosureValue entry = closure("recognizeUnderTask", module);
+
+            for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
+                observed.clear();
+
+                ProtosTask task = module.executionDomain().createTask(
+                        null, current -> ProtosBytecodeTaskExecution.executeRequest(
+                                current,
+                                ProtosCallRequest.taskEntry(
+                                        entry, current, new Object[0], module)));
+
+                assertTrue(module.executionDomain().dispatchOne());
+                assertEquals(ProtosTask.State.COMPLETED, task.state());
+                assertEquals(Boolean.TRUE, task.result().orElseThrow());
+
+                assertEquals(3, observed.size());
+
+                for (ProtosTask actual : observed) {
+                    assertSame(task, actual);
+                }
+            }
+
+            assertEquals(Boolean.TRUE,
+                    evaluate("recognize(\"abc\")", "recognition-ordinary.protos", module));
+
+            assertEquals(Boolean.FALSE,
+                    evaluate("recognize(1)", "recognition-ordinary.protos", module));
+        });
+    }
+
     @Test
     void taskDemandingCalleesKeepTheExactTaskAroundTaskFreeCallees() throws Exception {
         withCore(module -> {

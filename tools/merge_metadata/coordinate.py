@@ -22,18 +22,27 @@ before mutation:
 
 - eligible, non-conflicting PRs are ordered by Auto-merge activation time,
   then PR number;
-- an already finalized, current candidate is never preempted: it waits for
-  the required check and native Auto-merge (no-op);
-- candidates carrying stale finalization, and current candidates that cannot
-  be finalized, are reported and skipped;
+- an already finalized, current candidate whose substantive parent has
+  verified prospective FULL evidence for the exact current main is never
+  preempted: it waits for the lightweight required check and native
+  Auto-merge (no-op);
+- a finalized head without such evidence (a premature or stale finalization)
+  is reported with recovery instructions and skipped, never accepted;
+- candidates carrying stale finalization, current candidates that cannot be
+  finalized, and current candidates still waiting for (or failing) FULL
+  evidence are reported and skipped, so they never block later candidates;
 - the earliest remaining candidate is rebased with GitHub's native
-  expected-head-guarded ``updatePullRequestBranch`` when stale, or receives
+  expected-head-guarded ``updatePullRequestBranch`` when stale, or, only with
+  successful prospective FULL evidence for its exact head and main, receives
   exactly one expected-head-guarded ``createCommitOnBranch`` metadata commit
-  calculated by finalize.py when current.
+  calculated by finalize.py.
 
-If main, the trusted checkout, the selection, its operation, or the selected
-PR's identity or head changes, the execution stops without mutation. Candidate
-Git objects are fetched as data only; no candidate code runs.
+If main, the trusted checkout, the selection, its operation, its evidence, or
+the selected PR's identity or head changes, the execution stops without
+mutation. Candidate Git objects are fetched as data only and artifacts are
+read only as bounded untrusted data; no candidate code runs. Without valid
+evidence nothing is published: no version is consumed and no fragment is
+deleted.
 """
 
 from __future__ import annotations
@@ -51,6 +60,7 @@ from typing import Any, Callable
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import evidence  # noqa: E402
 import finalize  # noqa: E402
 
 REPOSITORY = "guillermomolina/protos"
@@ -98,12 +108,15 @@ mutation($input: CreateCommitOnBranchInput!) {
 """
 
 RECOVERY = (
-    "Human recovery (no force-push): revert only the provably generated "
-    "finalization commit with an ordinary `git revert`, which restores the "
-    "consumed fragments without losing substantive changes; incorporate current "
-    "main with an ordinary history-preserving update when replaying the old "
-    "generated commit would conflict; push; the coordinator then recalculates "
-    "finalization and fresh exhaustive PR validation runs."
+    "Human recovery (no reset, no force-push): disable Auto-merge; verify that the "
+    "head commit is genuinely the deterministic finalization with `python3 "
+    "tools/merge_metadata/finalize.py verify-finalization --base <base> --head <commit>`; "
+    "revert exactly that generated commit with an ordinary `git revert`, which "
+    "restores the previous version and the consumed fragments without losing "
+    "substantive changes; push; update the branch against current main through the "
+    "coordinator or an ordinary history-preserving update; fresh prospective FULL "
+    "validation must pass before metadata is published again. Unknown commits are "
+    "never reverted automatically."
 )
 
 WAIT, REBASE, FINALIZE = "wait", "rebase", "finalize"
@@ -165,12 +178,14 @@ class Selection:
     node: dict[str, Any]
     operation: str
     change: finalize.Transformation | None = None
+    proof: dict[str, Any] | None = None
 
     def same_as(self, other: "Selection | None") -> bool:
         return (other is not None and other.main == self.main
                 and other.operation == self.operation
                 and identity(other.node) == identity(self.node)
-                and other.change == self.change)
+                and other.change == self.change
+                and other.proof == self.proof)
 
 
 class GitHub:
@@ -218,8 +233,11 @@ class Coordinator:
     def __init__(self, github: Any, fetch: Callable[[str], None], root: Path,
                  trusted: str | None,
                  log: Callable[[str], None] = print,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 reader: Any = None):
         self.github = github
+        # Read-only Actions evidence reader with its own narrowly scoped token.
+        self.reader = reader
         self.fetch = fetch
         self.root = root
         self.trusted = trusted
@@ -237,6 +255,18 @@ class Coordinator:
             return False
         return True
 
+    def proof(self, main: str, node: dict[str, Any], head: str, purpose: str) -> dict[str, Any] | None:
+        """Exact successful prospective FULL evidence for (PR, main, head), or None."""
+        if self.reader is None:
+            self.log(f"::warning::PR #{node['number']}: no evidence reader; {purpose} refused.")
+            return None
+        try:
+            return evidence.find_prospective(self.reader, self.root, node["number"], main, head)
+        except (evidence.EvidenceError, finalize.FinalizationError) as exc:
+            self.log(f"::warning::PR #{node['number']}: {purpose} refused: "
+                     + str(exc)[:DIAGNOSTIC_LIMIT])
+            return None
+
     def carries_version_change(self, main: str, node: dict[str, Any]) -> bool:
         """True when the head changed the version of its fork point from main."""
         head = node["headRefOid"]
@@ -253,7 +283,13 @@ class Coordinator:
             if current[node["number"]]:
                 self.fetch(node["headRefOid"])
                 if self.finalized(main, node):
-                    return Selection(main, node, WAIT)
+                    parent = finalize.parents(self.root, node["headRefOid"])[0]
+                    proof = self.proof(main, node, parent, "acceptance of the finalized head")
+                    if proof is not None:
+                        return Selection(main, node, WAIT, proof=proof)
+                    self.log(f"::warning::PR #{node['number']} carries a finalization without "
+                             "verified prospective FULL evidence for current main (premature "
+                             "or stale finalization); skipping. " + RECOVERY)
         for node in ordered:
             number = node["number"]
             self.fetch(node["headRefOid"])
@@ -268,7 +304,12 @@ class Coordinator:
             except finalize.FinalizationError as exc:
                 self.log(f"::warning::PR #{number} cannot be finalized: {exc}")
                 continue
-            return Selection(main, node, FINALIZE, change)
+            proof = self.proof(main, node, node["headRefOid"], "finalization")
+            if proof is None:
+                self.log(f"PR #{number} is waiting for successful prospective FULL validation; "
+                         "nothing is published and later candidates may proceed.")
+                continue
+            return Selection(main, node, FINALIZE, change, proof)
         return None
 
     def recheck(self, selected: Selection) -> Selection | None:
@@ -383,7 +424,11 @@ class Coordinator:
         if not oid or finalize.FULL_SHA_RE.fullmatch(oid) is None:
             raise CoordinationError(f"missing createCommitOnBranch result for PR #{number}")
         self.fetch(oid)
-        finalize.verify_finalization(self.root, selected.main, oid)
+        verified = finalize.verify_finalization(self.root, selected.main, oid)
+        if (finalize.parents(self.root, oid) != [head] or verified != change
+                or finalize.tree(self.root, oid) != fresh.proof["validatedTree"]):
+            raise CoordinationError(f"published commit {oid} of PR #{number} is not the "
+                                    "validated prospective transformation")
         _, ordered, _ = self.snapshot()
         actual = next((n["headRefOid"] for n in ordered if n["number"] == number), None)
         self.log(f"Finalized PR #{number} as {change.version} with commit {oid}; "
@@ -425,10 +470,12 @@ def main() -> int:
     root = finalize.ROOT
     try:
         trusted = finalize.git_text(root, "rev-parse", "HEAD")
-        coordinator = Coordinator(GitHub(), fetch_pull(root, os.environ["GH_TOKEN"]), root, trusted)
+        reader = evidence.GitHub(token=os.environ["EVIDENCE_TOKEN"])
+        coordinator = Coordinator(GitHub(), fetch_pull(root, os.environ["GH_TOKEN"]), root, trusted,
+                                  reader=reader)
         coordinator.run()
     except KeyError:
-        print("::error::integration coordination failed: GH_TOKEN is not set")
+        print("::error::integration coordination failed: GH_TOKEN or EVIDENCE_TOKEN is not set")
         return 1
     except (CoordinationError, finalize.FinalizationError) as exc:
         print(f"::error::integration coordination failed: {exc}")

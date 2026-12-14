@@ -43,19 +43,23 @@ MenuBar  Menu  MenuItem  Window  ScrollBar
 `std:ui/terminal` exports exactly:
 
 ```text
-confirm(text, title: "Confirm", appearance: "modern")  -> Boolean
-message(text, title: "Message", appearance: "modern")  -> null
-showModal(dialog, appearance: "modern")                -> Boolean
-showOn(screen, dialog, appearance: "modern")           -> Boolean
-presentationOn(screen, content, appearance: "modern")  -> ordinary presentation object
-editorOn(screen, editor)                               -> ordinary editor presentation object
+confirm(text, title: "Confirm", appearance: "modern", extendedColors: false)  -> Boolean
+message(text, title: "Message", appearance: "modern", extendedColors: false)  -> null
+showModal(dialog, appearance: "modern", extendedColors: false)                -> Boolean
+showOn(screen, dialog, appearance: "modern", extendedColors: false)           -> Boolean
+presentationOn(screen, content, appearance: "modern", extendedColors: false)  -> ordinary presentation object
+editorOn(screen, editor, extendedColors: false)                               -> ordinary editor presentation object
 desktopOn(screen, menuBar: null, status: null, appearance: "modern",
-          mode: "tabs", tabs: "horizontal")             -> ordinary desktop object
+          mode: "tabs", tabs: "horizontal", extendedColors: false)  -> ordinary desktop object
+colorPairs(appearance: "modern")                                              -> frozen Array
 ```
 
 The optional `appearance` argument (D295-C1-R1, §6.4) admits exactly the
 Strings `"modern"` (the default) and `"plain"`. `editorOn` has no appearance
-argument.
+argument. The optional `extendedColors` argument (D301-C1-R1, §7.9) admits
+exactly the Booleans `true` and `false` (the default); it is validated with the
+other arguments inside the guard, before any construction, preflight or
+acquisition.
 
 `std:ui/editor` exports exactly `Editor` (§11) and `EditorView` (§13).
 
@@ -516,8 +520,9 @@ cleared or modified, never by its visible prefix only; an inadmissible message
 propagates the Screen's Error and is never substituted. The presentation does not depend on colors or reverse video.
 
 Initial styles. `"plain"` draws every cell with the neutral style. `"modern"`
-uses these initial styles, where every attribute not listed is `"default"` or
-`false`:
+with `extendedColors: false` (the default) uses these initial basic styles,
+where every attribute not listed is `"default"` or `false`; `"modern"` with
+`extendedColors: true` uses the extended initial styles of §7.9 instead:
 
 | Drawable | Initial style |
 |---|---|
@@ -531,8 +536,9 @@ uses these initial styles, where every attribute not listed is `"default"` or
 | disabled Button | neutral |
 
 Focus takes precedence over checked styling, and a disabled Button stays
-neutral. Status messages, the insufficient-size warning and unused cells are
-neutral. Regional style precedence is defined in §10.2.
+neutral. Under the basic styles, status messages, the insufficient-size warning
+and unused cells are neutral; under either style set the insufficient-size
+warning and unused cells are neutral. Regional style precedence is defined in §10.2.
 
 ### 7.2 Focus
 
@@ -623,6 +629,41 @@ presentation waits for input, and no cancellation point is introduced.
 Explicit suspension performed by an application callback keeps its existing
 semantics. Callback Futures are never implicitly awaited.
 
+### 7.9 Extended colors (D301-C1-R1)
+
+`extendedColors: true` selects an extended initial style for each drawable of
+§7.1 and for the editor of §12, only under `"modern"`; `"plain"` stays neutral
+with either value. The extended styles may use any color of
+`../io/TERMINAL.md` §6.1, may distinguish a Panel's border from its title, and
+may style the modal status message. Every extended style keeps the textual
+and structural indications of focus, checked, disabled, error and caret
+state, and reverse remains an independent decoration: no state depends on
+color alone. Layout, measurement, clipping, hit regions, events and results
+are identical for both values. *Presentation policy:* the concrete extended
+colors are private and not normative.
+
+`colorPairs(appearance: "modern")` validates `appearance` inside the guard and
+answers a fresh frozen Array of frozen two-element Arrays: the complete set of
+`(foreground, background)` declarations used by the extended initial styles of
+that appearance, deduplicated, within the `colorPairs` limit of
+`../io/TERMINAL.md` §2.2, and empty for `"plain"`. It calls no Screen
+operation, acquires nothing and requires no native authority. Applications
+compose it with their own declarations by ordinary Array construction and
+pass the result to `Screen.openControlling(colorPairs:)`.
+
+Owned presenters (§8.2) acquire their Screen with
+`Screen.openControlling(colorPairs: colorPairs(appearance))` exactly when
+`appearance` is `"modern"` and `extendedColors` is `true`, and with
+`Screen.openControlling()` otherwise. Borrowed presenters never acquire or
+renegotiate the caller's Screen and do not probe its color capabilities;
+ordinary geometry, text-width, drawing and event operations retain their
+existing contracts. A Screen opened without the plan
+still renders every admitted style with the bounded degradation of
+`../io/TERMINAL.md` §6.4, and a structural Screen that rejects an extended
+style propagates its own Error unchanged. Explicit styles (§10.2) admit the
+complete color domain of `../io/TERMINAL.md` §6.1 under either value and still
+replace the initial style whole.
+
 ## 8. Public functions
 
 ### 8.1 Presentation guard
@@ -639,15 +680,15 @@ failure) only after owned cleanup completed.
 ### 8.2 showModal, confirm and message
 
 ```protos
-Terminal.showModal(dialog, appearance: "modern")
-Terminal.confirm(text, title: "Confirm", appearance: "modern")
-Terminal.message(text, title: "Message", appearance: "modern")
+Terminal.showModal(dialog, appearance: "modern", extendedColors: false)
+Terminal.confirm(text, title: "Confirm", appearance: "modern", extendedColors: false)
+Terminal.message(text, title: "Message", appearance: "modern", extendedColors: false)
 ```
 
-These own their Screen. Each first validates `appearance` (§6.4) inside the
-guard, before constructing any convenience widget, then performs the complete
-backend-independent preflight (argument domains and §5), then acquires a Screen with
-`Screen.openControlling()`, presents, and in cleanup observes
+These own their Screen. Each first validates `appearance` (§6.4) and
+`extendedColors` (§7.9) inside the guard, before constructing any convenience
+widget, then performs the complete backend-independent preflight (argument
+domains and §5), then acquires a Screen as §7.9 selects, presents, and in cleanup observes
 `screen.close().value()`. Acquisition errors, restrictions and authority
 (`../io/TERMINAL.md` §2) are unchanged and propagate unwrapped. A normal result
 is answered only after close was observed successfully. A close Error is not
@@ -667,7 +708,7 @@ promised.
 ### 8.3 showOn
 
 ```protos
-Terminal.showOn(screen, dialog, appearance: "modern")
+Terminal.showOn(screen, dialog, appearance: "modern", extendedColors: false)
 ```
 
 `showOn` borrows the caller's operational Screen: it neither acquires nor
@@ -675,7 +716,8 @@ closes it, including after failure, and does not restore its previous image.
 The caller keeps resource custody and must not perform competing Screen
 operations during the presentation. There is no Screen recognizer: `screen`
 is used only through the operations of §7.1 for its appearance and
-`nextEvent`. `appearance` is validated before structural preflight.
+`nextEvent`. `appearance` and `extendedColors` are validated before
+structural preflight.
 
 ### 8.4 Errors
 
@@ -698,8 +740,9 @@ editing belongs to §§11–14. Legacy modal and regional role sets are unchange
 
 ## 10. Borrowed regional presentation (D293-C1-R1)
 
-`presentationOn(screen, content, appearance: "modern")` validates
-`appearance` (§6.4) inside the guard and then creates a new ordinary object
+`presentationOn(screen, content, appearance: "modern", extendedColors: false)`
+validates `appearance` (§6.4) and `extendedColors` (§7.9) inside the guard and
+then creates a new ordinary object
 with exactly these public operations:
 
 ```text
@@ -880,7 +923,8 @@ increments current revision once; it never restores an old revision number.
 
 ## 12. Borrowed editor presentation (D294-C1-R3, R4)
 
-`editorOn(screen, editor)` returns a fresh ordinary object with exactly
+`editorOn(screen, editor, extendedColors: false)` validates `extendedColors`
+(§7.9) inside the guard and returns a fresh ordinary object with exactly
 `draw(row,column,height,width,focused:true)` and `handle(event,extend:false)`.
 Construction and both operations use the same guard as §8.1 and §10; no second
 reentrancy policy exists. The Screen is borrowed: presentation never acquires,
@@ -913,6 +957,11 @@ and default limits, not separate lines or a new lexer. A cluster's first scalar
 selects its canonical role (plain, comment, string, escape, number,
 languageVariable, control, literal, operator, punctuation or invalid). Role/color
 mapping is private presentation policy; selection and caret are decorations.
+With `extendedColors: true` the editor uses extended role colors, an extended
+surface for its editing area including blanks and tabs, and a continuous
+status band across its rectangle; projection, viewport, clipping, selection,
+caret and status text are identical to `extendedColors: false`, which keeps
+the previous rendition exactly.
 Only `std:source/lexer.LexerLimitError` selects explicit plain presentation;
 other Errors propagate unchanged. Reuse of highlighting must match exact model,
 revision and text; no incremental highlighter is introduced.

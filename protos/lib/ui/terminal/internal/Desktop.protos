@@ -57,10 +57,12 @@ compatibleFrame: Input.compatibleFrame
 
 /// Validates every argument and the fixed structure without any Screen call
 /// and answers the desktop object. `guarded` is the shared Actor-local guard.
-create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
+create: (screen, menuBar, status, appearance, mode, tabs, guarded,
+        extendedColors: false) => {
     Domains.appearance(appearance)
     Domains.desktopMode(mode)
     Domains.orientation(tabs)
+    Domains.boolean(extendedColors)
     fixed: Structure.desktopContext()
     menuView: null
     if(menuBar !== null) { menuView = Structure.readMenuBar(menuBar, fixed) }
@@ -85,7 +87,7 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         status: status
         menuView: menuView
         statusView: statusView
-        decoration: Appearance.create(appearance)
+        decoration: Appearance.create(appearance, extendedColors: extendedColors)
         painter: painter
         statusState: Interaction.create(regional: true)
         members: Array()

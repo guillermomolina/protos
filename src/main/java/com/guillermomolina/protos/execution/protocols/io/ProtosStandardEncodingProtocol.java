@@ -24,6 +24,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import java.util.List;
 import java.util.Objects;
 
@@ -37,14 +38,17 @@ public final class ProtosStandardEncodingProtocol {
     abstract static class EncodeNode extends ProtosBuiltinKernelNode {
         @Specialization
         static Object doEncode(
+                VirtualFrame frame,
                 ProtosNativeClosureBody body,
-                ProtosActivation activation,
                 @Cached TruffleString.SwitchEncodingNode switchEncoding,
                 @Cached TruffleString.CopyToByteArrayNode toBytes,
                 @Cached TruffleString.GetCodeRangeNode codeRange) {
-            int count = activation.suppliedArgumentCountForRuntime();
-            return encode(body, activation, count,
-                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
+            Object[] arguments = frame.getArguments();
+            int count = argumentCount(arguments);
+            return encode(body,
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    count, count == 1 ? argument(arguments, 0) : null,
                     switchEncoding, toBytes, codeRange);
         }
     }
@@ -53,14 +57,17 @@ public final class ProtosStandardEncodingProtocol {
     abstract static class DecodeNode extends ProtosBuiltinKernelNode {
         @Specialization
         static Object doDecode(
+                VirtualFrame frame,
                 ProtosNativeClosureBody body,
-                ProtosActivation activation,
                 @Cached TruffleString.FromByteArrayNode fromBytes,
                 @Cached TruffleString.IsValidNode isValid,
                 @Cached TruffleString.SwitchEncodingNode switchEncoding) {
-            int count = activation.suppliedArgumentCountForRuntime();
-            return decode(activation, count,
-                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
+            Object[] arguments = frame.getArguments();
+            int count = argumentCount(arguments);
+            return decode(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    count, count == 1 ? argument(arguments, 0) : null,
                     fromBytes, isValid, switchEncoding);
         }
     }
@@ -76,7 +83,9 @@ public final class ProtosStandardEncodingProtocol {
         @Override
         public Object execute(ProtosActivation activation, List<?> supplied) {
             int count = supplied.size();
-            return encode(this, activation, count, count == 1 ? supplied.get(0) : null,
+            return encode(this,
+                    activation.receiver(), activation.preludeOrNullForRuntime(),
+                    count, count == 1 ? supplied.get(0) : null,
                     TruffleString.SwitchEncodingNode.getUncached(),
                     TruffleString.CopyToByteArrayNode.getUncached(),
                     TruffleString.GetCodeRangeNode.getUncached());
@@ -86,7 +95,9 @@ public final class ProtosStandardEncodingProtocol {
     private static final ProtosNativeClosureBody STANDARD_DECODE_BODY =
             (activation, supplied) -> {
                 int count = supplied.size();
-                return decode(activation, count, count == 1 ? supplied.get(0) : null,
+                return decode(
+                        activation.receiver(), activation.preludeOrNullForRuntime(),
+                        count, count == 1 ? supplied.get(0) : null,
                         TruffleString.FromByteArrayNode.getUncached(),
                         TruffleString.IsValidNode.getUncached(),
                         TruffleString.SwitchEncodingNode.getUncached());
@@ -96,36 +107,42 @@ public final class ProtosStandardEncodingProtocol {
 
 
     /** The transport operand is inspected only after receiver and arity validation. */
-    static Object encode(ProtosNativeClosureBody body, ProtosActivation activation,
+    private static Object encode(
+            ProtosNativeClosureBody body,
+            Object candidate, ProtosPrelude prelude,
             int suppliedCount, Object argument,
             TruffleString.SwitchEncodingNode switchEncoding,
             TruffleString.CopyToByteArrayNode copyToBytes,
             TruffleString.GetCodeRangeNode codeRange) {
-        ProtosEncodingValue encoding = requireReceiver(activation);
+        ProtosEncodingValue encoding = requireReceiver(candidate, prelude);
         if (suppliedCount != 1 || !(argument instanceof ProtosStringValue text)) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         try {
             return encoding.encodeForRuntime(text, ((EncodeBody) body).bytesPrototype,
                     switchEncoding, copyToBytes, codeRange);
         } catch (ProtosEncodingValue.ConversionFailure failure) {
-            throw encodingError(activation);
+            throw ProtosBuiltinKernelNode.error(
+                    prelude, ProtosCoreErrors.StandardError.ENCODING_ERROR);
         }
     }
 
     /** The transport operand is inspected only after receiver and arity validation. */
-    static Object decode(ProtosActivation activation, int suppliedCount, Object argument,
+    private static Object decode(
+            Object candidate, ProtosPrelude prelude,
+            int suppliedCount, Object argument,
             TruffleString.FromByteArrayNode fromBytes,
             TruffleString.IsValidNode isValid,
             TruffleString.SwitchEncodingNode switchEncoding) {
-        ProtosEncodingValue encoding = requireReceiver(activation);
+        ProtosEncodingValue encoding = requireReceiver(candidate, prelude);
         if (suppliedCount != 1 || !(argument instanceof ProtosBytesValue bytes)) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         try {
             return encoding.decodeForRuntime(bytes, fromBytes, isValid, switchEncoding);
         } catch (ProtosEncodingValue.ConversionFailure failure) {
-            throw encodingError(activation);
+            throw ProtosBuiltinKernelNode.error(
+                    prelude, ProtosCoreErrors.StandardError.ENCODING_ERROR);
         }
     }
 
@@ -166,20 +183,11 @@ public final class ProtosStandardEncodingProtocol {
         encodingPrototype.freeze();
     }
 
-    private static ProtosEncodingValue requireReceiver(ProtosActivation activation) {
-        if (!(activation.receiver() instanceof ProtosEncodingValue encoding)) {
-            throw invalid(activation);
+    private static ProtosEncodingValue requireReceiver(
+            Object candidate, ProtosPrelude prelude) {
+        if (!(candidate instanceof ProtosEncodingValue encoding)) {
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         return encoding;
-    }
-
-    private static ProtosSignalException invalid(ProtosActivation activation) {
-        return new ProtosSignalException(ProtosCoreErrors.newError(activation));
-    }
-
-    private static ProtosSignalException encodingError(ProtosActivation activation) {
-        return new ProtosSignalException(
-                ProtosCoreErrors.newOccurrence(
-                        activation, ProtosCoreErrors.StandardError.ENCODING_ERROR));
     }
 }

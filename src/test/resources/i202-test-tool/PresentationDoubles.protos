@@ -25,6 +25,7 @@ LogicalCaseResult: import("./LogicalCaseResult.protos")
 CapturedOutput: import("./CapturedOutput.protos")
 Progress: import("./Progress.protos")
 Arrays: import("std:collections/array")
+Terminal: import("std:ui/terminal")
 
 require: (condition) => {
     Assertions.require(condition)
@@ -61,7 +62,12 @@ glyphWidth: (width) => (glyph) => width
 // Scripted Screen double; every coordinate must be valid and every row fits.
 // Strict application-text measurement and representability probes are
 // recorded separately; `probe` answers the latter.
-fakeScreen: (rows, columns, probe: null) => {
+// The plan an owned extended Test Tool presentation declares before acquisition.
+extendedPlan: () => Array(...Terminal.colorPairs(), ...InteractiveScreen.TOOL_PAIRS)
+
+// With a null plan the double admits exactly the basic D284 colors; with a
+// plan it also admits exactly the declared extended pairs.
+fakeScreen: (rows, columns, probe: null, plan: null) => {
     answer: probe
     if(answer === null) { answer = refuseGlyphs }
     state: {
@@ -115,8 +121,15 @@ fakeScreen: (rows, columns, probe: null) => {
             written: cellsOf(text)
             require(column + written.size() <= state.columns)
             colors: Array("default", "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
-            require(Arrays.contains(colors, foreground))
-            require(Arrays.contains(colors, background))
+            basic: Arrays.contains(colors, foreground) && Arrays.contains(colors, background)
+            if(!basic) {
+                require(plan !== null)
+                declared: false
+                for(pair in plan) {
+                    if((pair[0] == foreground) && (pair[1] == background)) { declared = true }
+                }
+                require(declared)
+            }
             require((reverse === true) || (reverse === false))
             while(state.rowsWritten.size() <= row) {
                 state.rowsWritten = Array(...state.rowsWritten, "")
@@ -422,8 +435,11 @@ rowOf: (fake, part) => {
 
 // A controlled presentation of `selected` Cases, `admitted` admitted, on a
 // rows x columns Screen double, rendered once.
-controlledAt: (rows, columns, probe: null, selected: 8, admitted: 4) => {
-    presentation: InteractiveScreen.over(fakeScreen(rows, columns, probe: probe))
+controlledAt: (rows, columns, probe: null, selected: 8, admitted: 4, extended: false) => {
+    plan: null
+    if(extended) { plan = extendedPlan() }
+    presentation: InteractiveScreen.over(fakeScreen(rows, columns, probe: probe, plan: plan),
+        extendedColors: extended)
     model: createModel(selected)
     model.control = Admission.create(selected, fakeTiming(0), (body) => { body(); true }, InteractiveScreen.cancelledState)
     model.control.admitted = admitted

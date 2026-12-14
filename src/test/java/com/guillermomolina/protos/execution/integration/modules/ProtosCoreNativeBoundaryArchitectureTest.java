@@ -91,7 +91,7 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                     Map.entry("execution/protocols/actors/ProtosStandardFutureProtocol.java", 2),
                     Map.entry("execution/protocols/numeric/ProtosStandardFloatProtocol.java", 2),
                     Map.entry("execution/protocols/numeric/ProtosStandardFractionProtocol.java", 5),
-                    Map.entry("execution/protocols/numeric/ProtosStandardComplexProtocol.java", 1),
+                    Map.entry("execution/protocols/numeric/ProtosStandardComplexProtocol.java", 2),
                     Map.entry("execution/protocols/values/ProtosStandardBooleanProtocol.java", 1),
                     Map.entry("execution/protocols/numeric/ProtosStandardNumberEqualityProtocol.java", 1),
                     Map.entry("execution/runtime/concurrency/ProtosParallelRuntime.java", 1),
@@ -262,7 +262,7 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
 
         assertEquals(EXPECTED_NATIVE_PROVIDERS, actualCore);
         assertEquals(39, actualCore.size());
-        assertEquals(158, actualCore.values().stream().mapToInt(Integer::intValue).sum());
+        assertEquals(159, actualCore.values().stream().mapToInt(Integer::intValue).sum());
         assertEquals(EXPECTED_NON_CORE_NATIVE_PROVIDERS, actualNonCore);
 
     }

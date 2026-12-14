@@ -100,8 +100,13 @@ public final class ProtosStandardComplexProtocol {
             prototype.removeLocalSlot(alias.getKey());
             prototype.createLocalSlot(alias.getValue(), closure);
         }
-        installNative(prototype, "recognizes", ProtosBuiltinDeclaration.COMPLEX_RECOGNIZES, 1, (supplied, prelude) ->
-                Boolean.valueOf(ProtosComplexNumericSupport.isComplex(supplied.get(0))));
+        prototype.createLocalSlot(
+                "recognizes",
+                ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.COMPLEX_RECOGNIZES,
+                        ProtosStandardRecognition.body(
+                                prototype,
+                                ProtosComplexNumericSupport::isComplex)));
         // D198: the arguments become the components exactly; only an exact Integer zero
         // imaginary part collapses to the real part. No conversion or callback occurs.
         installNative(prototype, "construct", ProtosBuiltinDeclaration.COMPLEX_CONSTRUCT, 2, (supplied, prelude) ->

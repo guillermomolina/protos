@@ -194,11 +194,18 @@ For ordinary Pull Request development (the integration boundary defined in
 regression set, followed by a final local `make check-all` on the definitive
 candidate; and
 - integration acceptance is the complete remote `FULL` validation of the Pull
-Request candidate by the required `protos-pr-exhaustive` check before merge.
+Request's prospective finalized candidate (the `protos-pr-validation` check),
+followed, after publication of the metadata commit, by the lightweight
+required `protos-pr-exhaustive` acceptance before merge.
 
-Under GITHUB034 the remote candidate is the finalized Pull Request (substantive
-commits plus the single metadata finalization commit), validated exactly once
-before integration; integration into `main` triggers no further test suite.
+Under GITHUB034 the remote FULL validation runs exactly once, before any
+metadata is published: every lane tests the deterministic prospective
+finalization commit of the unfinalized substantive head against its exact
+base, materialized only inside isolated CI workspaces. Only after that
+evidence is verified is the real metadata commit published; its required
+`protos-pr-exhaustive` acceptance is an identity/evidence verification, not a
+second test execution, and integration into `main` triggers no further test
+suite.
 
 Do not request local `make test` or `make test-all` merely to duplicate that
 mandatory remote gate. Those targets keep their definitions and remain available
@@ -549,7 +556,10 @@ candidate only (`AGENTS.work/RELEASE.md`); and
 Ordinary development MUST NOT modify `pom.xml` to advance the version, MUST
 NOT reserve or predict future versions, and MUST NOT edit the root
 `CHANGELOG.md`. Failed, stale, conflicting, cancelled or abandoned Pull
-Requests consume no version on `main`.
+Requests consume no version on `main` and leave their own branch unchanged:
+a prospective version calculated inside an isolated validation workspace is
+not a published version, and the actual PR version, changelogs and pending
+fragments change only after all required FULL validation has passed.
 
 Every ordinary Pull Request, including documentation, governance,
 specification, test and infrastructure-only Pull Requests, MUST add at least
@@ -570,9 +580,22 @@ Normative specification changes additionally use `spec/changelog/pending/`
 (`spec/AGENTS.md`); the global specification revision stays independent.
 
 Local development and local validation (complete applicable focal checks,
-then `make check-all`) precede integration finalization. Finalization is one
-separate metadata commit appended after the substantive commits, immediately
-before the required exhaustive remote PR validation:
+then `make check-all`) precede integration finalization. The lifecycle is:
+
+1. develop the substantive PR with independent pending fragments, updating it
+against current `main` when necessary;
+2. the `CI` `classify` job calculates the prospective metadata without
+publishing it, and every FULL lane validates exactly that deterministic
+prospective commit (`protos-pr-validation`);
+3. after verified successful FULL evidence for the exact base and substantive
+head, and a recheck of `main`, the PR identity, its head and the queue,
+finalization publishes one separate metadata commit appended after the
+substantive commits;
+4. the lightweight required `protos-pr-exhaustive` acceptance verifies that
+the published commit is exactly the tested prospective transformation, and
+only then may native Auto-merge integrate.
+
+The human-executed preview/apply contract remains:
 
 ```sh
 python3 tools/merge_metadata/finalize.py preview --base <main SHA> --head <PR head SHA>
@@ -590,12 +613,17 @@ modify, remove or create changelog archives under `changelog/` or
 `spec/changelog/`; only the calculated archive addition of finalization may
 create a new one. For eligible maintainer Pull
 Requests the trusted coordinator in `.github/workflows/auto-rebase.yml`
-appends this commit automatically; external and bootstrap Pull Requests are
-finalized by the human with `apply` and an ordinary commit. The required
-`protos-pr-exhaustive` gate starts with `finalize.py verify-pr`, so an
-unfinalized, stale or incorrectly finalized candidate fails before any
-expensive validation. No metadata commit is ever created on `main`, and
-integration into `main` runs no further test suite.
+appends this commit automatically, only after
+`tools/merge_metadata/evidence.py` has verified successful prospective FULL
+evidence for the exact current head and `main`; external and bootstrap Pull
+Requests are finalized by the human with `apply` and an ordinary commit, which
+may be pushed only after
+`python3 tools/merge_metadata/evidence.py prospective --pr N --base <main SHA> --head <PR head SHA>`
+succeeds. The required `protos-pr-exhaustive` check exists only as the
+acceptance job of a validly finalized candidate; it is absent or failing for
+an unfinalized, invalid, stale or unproven candidate. No metadata commit is
+ever created on `main`, and integration into `main` runs no further test
+suite.
 
 ### Implementation changelog archive discipline
 
@@ -624,7 +652,7 @@ unrelated work.
 Because fragments are independent files, concurrent changes need no
 changelog reconciliation during development: a change adds its fragment
 together with its substantive delta, and only the single finalization commit
-immediately before integration assigns the version and consolidates. An
-update from a newer `main` after finalization requires recovery and a fresh
-finalization (`CONTRIBUTING.md`). The rules on unrelated dirty work and
+after successful FULL validation assigns the version and consolidates. An
+update from a newer `main` after finalization requires recovery, fresh FULL
+validation and a fresh finalization (`CONTRIBUTING.md`). The rules on unrelated dirty work and
 explicit staging still apply.

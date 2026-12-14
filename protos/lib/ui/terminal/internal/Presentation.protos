@@ -60,13 +60,14 @@ compatible: (screen, rectangle) => {
 }
 
 /// Creates a new preflighted presentation of the admitted `appearance` using
-/// the shared Actor-local guard. Construction calls no Screen operation.
-create: (screen, content, appearance, guarded) => {
+/// the shared Actor-local guard and the admitted Boolean `extendedColors`.
+/// Construction calls no Screen operation.
+create: (screen, content, appearance, guarded, extendedColors: false) => {
     root: { content: content }
     established: Structure.read(root)
     state: Interaction.create(regional: true)
     Interaction.sync(state, established)
-    decoration: Appearance.create(appearance)
+    decoration: Appearance.create(appearance, extendedColors: extendedColors)
     geometry: { rectangle: null }
     presentation: {
         /// Draws only the requested rectangle, answering false on no-fit.

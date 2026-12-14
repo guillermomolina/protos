@@ -687,7 +687,7 @@ paintSeparator: (screen, plan, splitter) => {
     style: null
     if(surfaces !== null) {
         style = surfaces.tabSeparator
-        if(splitter.adjusting) { style = Appearance.ADJUSTING_SEPARATOR }
+        if(splitter.adjusting) { style = Appearance.reverseStyle(style) }
     }
     middle: null
     if(splitter.adjusting) { middle = area.row + (area.height - 1).div(2) }

@@ -59,6 +59,77 @@ final class ProtosPerf012FrameLexicalLayoutTest {
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF =
             LanguageReference.create(ProtosLanguage.class);
 
+    @Test
+    void sequentialSendSitesDoNotReserveOperandLocalsPerSite() throws Exception {
+        assertSequentialInvocationFrameSize("receiver.capture(a, b)", "CallBinaryMethod");
+    }
+
+    @Test
+    void sequentialCallSitesDoNotReserveOperandLocalsPerSite() throws Exception {
+        assertSequentialInvocationFrameSize("receiver(a, b)", "CallBinaryMethod");
+    }
+
+    @Test
+    void sequentialVariadicCallSitesDoNotReserveOperandLocalsPerSite() throws Exception {
+        assertSequentialInvocationFrameSize("receiver(a, b, a, b, a)", "CallVarargsMethod");
+    }
+
+    private static void assertSequentialInvocationFrameSize(String invocation, String operation)
+            throws Exception {
+        withEnteredLanguage((language, module) -> {
+            ProtosBytecodeRootNode shortRoot = rootOf(closureOf(run(language, module,
+                    "(receiver, a, b) => {\n" + (invocation + "\n").repeat(2) + "null\n}")));
+            ProtosBytecodeRootNode longRoot = rootOf(closureOf(run(language, module,
+                    "(receiver, a, b) => {\n" + (invocation + "\n").repeat(40) + "null\n}")));
+            for (ProtosBytecodeRootNode root : List.of(shortRoot, longRoot)) {
+                long sites = root.getBytecodeNode().getInstructionsAsList().stream()
+                        .map(ProtosInstructionNames::of)
+                        .filter(name -> name.contains(operation)).count();
+                assertEquals(root == shortRoot ? 2L : 40L, sites);
+                assertFalse(root.getBytecodeNode().getLocals().stream()
+                        .map(local -> String.valueOf(local.getName()))
+                        .anyMatch(name -> List.of("invocationCallable", "invocationReceiver",
+                                "invocationArgument", "suppliedArgumentVector").contains(name)));
+            }
+            assertEquals(shortRoot.getFrameDescriptor().getNumberOfSlots(),
+                    longRoot.getFrameDescriptor().getNumberOfSlots());
+        });
+    }
+
+    @Test
+    void invocationStackLoweringPreservesLexicalOffsetsAcrossSourceReparse() throws Exception {
+        withEnteredLanguage((language, module) -> {
+            ProtosBytecodeRootNode root = rootOf(closureOf(run(language, module, """
+                    (receiver, a, b) => {
+                        own: a
+                        reader: () => own
+                        receiver.capture(own, b)
+                        receiver.capture(a, b)
+                        reader
+                    }
+                    """)));
+            var layout = root.lexicalFrameLayoutOrNull();
+            int[] offsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(
+                    root.getBytecodeNode(), layout);
+            List<String> shape = localShape(root);
+            int slots = root.getFrameDescriptor().getNumberOfSlots();
+            assertTrue(layout.isCell(layout.indexOf("own")));
+            assertEquals(List.of("receiver", "a", "b", "own", "reader"),
+                    declaredLocalNames(root, List.of("receiver", "a", "b", "own", "reader")));
+            root.getBytecodeNode().ensureSourceInformation();
+            var reparsed = root.lexicalFrameLayoutOrNull();
+            assertArrayEquals(offsets, ProtosBytecodeLexicalFrameView.resolveLocalOffsets(
+                    root.getBytecodeNode(), reparsed));
+            assertEquals(shape, localShape(root));
+            assertEquals(slots, root.getFrameDescriptor().getNumberOfSlots());
+            for (int binding = 0; binding < layout.size(); binding++) {
+                assertEquals(layout.name(binding), reparsed.name(binding));
+                assertEquals(layout.isCell(binding), reparsed.isCell(binding));
+                assertEquals(layout.ordinal(binding), reparsed.ordinal(binding));
+            }
+        });
+    }
+
     /**
      * Former layout-order evidence: a Closure root owns one native local per
      * declared binding, parameters and body creations alike, in declaration

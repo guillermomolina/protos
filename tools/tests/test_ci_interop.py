@@ -37,6 +37,10 @@ from ci_interop import java_build as j
 from ci_interop import wayland as w
 import test_external_foreign_providers as foreign
 
+# GITHUB034: CI lanes export the validated revision; these tests model
+# GITHUB_SHA explicitly, so the ambient lane value must not leak in.
+__import__("os").environ.pop("PROTOS_VALIDATED_REVISION", None)
+
 REVISION = "a" * 40
 
 
@@ -583,7 +587,7 @@ class ForeignPlanTests(unittest.TestCase):
             "sqlite": 24,
             "sqlite-durable": 9,
             "ffi": 20,
-            "screen": 7 + len(foreign.I211_TERMINAL_KEYS),
+            "screen": 7 + len(foreign.I211_TERMINAL_KEYS) + len(foreign.I214_KEYS),
             "tui-results": 7,
             "tui-control": 19,
             "tui-repository": 1,
@@ -596,7 +600,7 @@ class ForeignPlanTests(unittest.TestCase):
         })
 
         self.assertEqual(
-            (136 if compositor_available else 135) + len(foreign.I211_KEYS),
+            (136 if compositor_available else 135) + len(foreign.I211_KEYS) + len(foreign.I214_KEYS),
             len(plan),
         )
 
@@ -1275,6 +1279,23 @@ class ArtifactTests(unittest.TestCase):
             with patch.dict(os.environ, {"GITHUB_SHA": REVISION}), \
                     patch.object(a.build_portable, "git", side_effect=responses), self.assertRaises(ValueError):
                 a.candidate()
+
+    def test_validated_revision_is_the_tested_source_not_the_event_sha(self):
+        # GITHUB034: the prospective validated commit differs from GITHUB_SHA.
+        validated = "c" * 40
+        environment = {"GITHUB_SHA": REVISION, "PROTOS_VALIDATED_REVISION": validated}
+        with patch.dict(os.environ, environment), \
+                patch.object(a.build_portable, "git", side_effect=[validated, ""]):
+            self.assertEqual(validated, a.candidate())
+        with patch.dict(os.environ, environment), \
+                patch.object(a.build_portable, "git", side_effect=[REVISION]), self.assertRaises(ValueError):
+            a.candidate()
+        workflow = (a.ROOT / ".github/workflows/interop.yml").read_text(encoding="utf-8")
+        self.assertIn("uses: ./.github/actions/validated-revision", workflow)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$PROTOS_VALIDATED_REVISION"', workflow)
+        self.assertIn("--env PROTOS_VALIDATED_REVISION", workflow)
+        self.assertIn('--revision "$PROTOS_VALIDATED_REVISION"', workflow)
+        self.assertNotIn('--revision "$GITHUB_SHA"', workflow)
 
     def test_output_boundaries_and_stale_directory(self):
         stale = self.root / "stale"

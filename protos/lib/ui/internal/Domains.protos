@@ -17,6 +17,8 @@
 //! presentation. Every check answers the exact admitted value or signals an
 //! ordinary Error; nothing is normalized, trimmed, converted or replaced.
 
+Colors: import("../../terminal/screen/internal/Colors.protos")
+
 fail: () => {
     Error().signal()
 }
@@ -167,15 +169,10 @@ validation: (result) => {
     result
 }
 
-/// Answers an exact Screen palette color.
+/// Answers an exact Screen color, admitted by the shared private Screen
+/// color policy: a basic name, "color0".."color255" or lowercase "#rrggbb".
 color: (value) => {
-    String.recognizes(value).ifFalse(() => fail())
-    admitted: false
-    for(name in Array("default", "black", "red", "green", "yellow",
-            "blue", "magenta", "cyan", "white")) {
-        if(value == name) { admitted = true }
-    }
-    admitted.ifFalse(() => fail())
+    Colors.admits(value).ifFalse(() => fail())
     value
 }
 

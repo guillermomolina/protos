@@ -56,9 +56,10 @@ for(argument in process.args()) {
 mouse: "drag"
 keys: "desktop"
 if(keyboard) { mouse = "none"; keys = "basic" }
-screen: Screen.openControlling(mouse: mouse, keys: keys)
+screen: Screen.openControlling(mouse: mouse, keys: keys,
+    colorPairs: Terminal.colorPairs())
 (() => {
-    desktop: Terminal.desktopOn(screen, menuBar: bar)
+    desktop: Terminal.desktopOn(screen, menuBar: bar, extendedColors: true)
     desktop.add(Window("Bounded log", content))
     while(!app.quit) {
         index: 0

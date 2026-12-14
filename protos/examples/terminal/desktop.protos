@@ -66,11 +66,13 @@ status: Label("Escape: menu; Enter: choose; move/resize: arrows, Enter or Escape
 mouse: "drag"
 keys: "desktop"
 if(keyboard) { mouse = "none"; keys = "basic" }
-screen: Screen.openControlling(mouse: mouse, keys: keys)
+screen: Screen.openControlling(mouse: mouse, keys: keys,
+    colorPairs: Terminal.colorPairs())
 (() => {
     // The default modern appearance supplies the colored surfaces, tabs,
     // title bands and scrollbars; this program defines no colors or drawing.
-    desktop: Terminal.desktopOn(screen, menuBar: bar, status: status)
+    desktop: Terminal.desktopOn(screen, menuBar: bar, status: status,
+        extendedColors: true)
     add: () => {
         app.serial = app.serial + 1
         editor: Editor("// Independent document " + decimal(app.serial) + "\n" +

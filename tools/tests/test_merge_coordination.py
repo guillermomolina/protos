@@ -26,6 +26,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_merge_metadata import Repository  # noqa: E402
 import coordinate  # noqa: E402
+import evidence  # noqa: E402
 import finalize  # noqa: E402
 
 
@@ -92,12 +93,27 @@ class CoordinationTests(unittest.TestCase):
     def setUp(self):
         self.repo = Repository(self)
         self.logs = []
+        # Successful prospective FULL evidence, keyed by exact (main, head).
+        # None means every current candidate has passed FULL validation.
+        self.validated = None
+        patcher = mock.patch.object(coordinate.evidence, "find_prospective",
+                                    side_effect=self.find_prospective)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def find_prospective(self, reader, root, number, base, head):
+        if self.validated is not None and (base, head) not in self.validated:
+            raise evidence.EvidenceError("no successful prospective FULL evidence (failed)")
+        _, commit, tree = finalize.prospective_commit(root, base, head)
+        return {"runId": 7, "runAttempt": 1, "pr": number, "base": base, "head": head,
+                "validatedCommit": commit, "validatedTree": tree}
 
     def coordinator(self, github, trusted="main"):
         fetched = []
         trusted = github.main if trusted == "main" else trusted
         result = coordinate.Coordinator(github, fetched.append, self.repo.root, trusted,
-                                        log=self.logs.append, sleep=lambda _: None)
+                                        log=self.logs.append, sleep=lambda _: None,
+                                        reader=object())
         result.fetched = fetched
         return result
 
@@ -346,10 +362,115 @@ class CoordinationTests(unittest.TestCase):
         repo = Repository(self, spec_revisions=(400, 527))
         github = FakeGitHub(repo, repo.base, [node(1, repo.substantive("one"))])
         coordinator = coordinate.Coordinator(github, lambda _: None, repo.root, repo.base,
-                                             log=self.logs.append, sleep=lambda _: None)
+                                             log=self.logs.append, sleep=lambda _: None,
+                                             reader=object())
         self.assertEqual("finalized", coordinator.run())
         paths = {a["path"] for a in github.mutations[0][1]["input"]["fileChanges"]["additions"]}
         self.assertIn("spec/changelog/PROTOS_SPEC_CHANGELOG-0.1.400-0.1.499.md", paths)
+
+    def test_missing_or_failed_evidence_publishes_nothing(self):
+        head = self.branch("one")
+        github = FakeGitHub(self.repo, self.repo.base, [node(1, head)])
+        self.validated = set()
+        self.assertEqual("blocked", self.coordinator(github).run())
+        self.assertEqual([], github.mutations)
+        # The development branch keeps its version and pending fragments.
+        self.assertEqual("0.4.288-SNAPSHOT", finalize.root_version(
+            self.repo.text(github.nodes[0]["headRefOid"], "pom.xml"), "pom"))
+        self.assertEqual(head, github.nodes[0]["headRefOid"])
+        self.assertTrue(any("waiting for successful prospective FULL validation" in line
+                            for line in self.logs))
+        # Without any evidence reader nothing can be finalized either.
+        self.validated = None
+        refused = coordinate.Coordinator(github, lambda _: None, self.repo.root, github.main,
+                                         log=self.logs.append, sleep=lambda _: None)
+        self.assertEqual("blocked", refused.run())
+        self.assertEqual([], github.mutations)
+
+    def test_successful_evidence_allows_exactly_one_finalization(self):
+        head = self.branch("one")
+        github = FakeGitHub(self.repo, self.repo.base, [node(1, head)])
+        self.validated = {(self.repo.base, head)}
+        self.assertEqual("finalized", self.coordinator(github).run())
+        published = github.nodes[0]["headRefOid"]
+        _, _, tree = finalize.prospective_commit(self.repo.root, self.repo.base, head)
+        self.assertEqual(tree, finalize.tree(self.repo.root, published))
+        # The duplicate workflow_run or synchronize event is idempotent.
+        self.assertEqual("waiting", self.coordinator(github).run())
+        self.assertEqual(1, len(github.mutations))
+
+    def test_corrected_head_or_moved_main_invalidates_evidence(self):
+        head = self.branch("one")
+        self.validated = {(self.repo.base, head)}
+        self.repo.checkout(head)
+        corrected = self.repo.substantive("correction")
+        github = FakeGitHub(self.repo, self.repo.base, [node(1, corrected)])
+        self.assertEqual("blocked", self.coordinator(github).run())
+        self.repo.checkout(self.repo.base)
+        main = self.repo.finalize(self.repo.base, self.repo.substantive("main"))
+        rebased = self.branch("one-rebased", main)
+        github = FakeGitHub(self.repo, main, [node(1, rebased)])
+        self.assertEqual("blocked", self.coordinator(github).run())
+        self.assertEqual([], [m for m in github.mutations if "createCommitOnBranch" in m[0]])
+
+    def test_unvalidated_pr_does_not_block_later_validated_pr(self):
+        failing, valid = self.branch("failing"), self.branch("valid")
+        self.validated = {(self.repo.base, valid)}
+        github = FakeGitHub(self.repo, self.repo.base, [node(1, failing), node(2, valid)])
+        self.assertEqual("finalized", self.coordinator(github).run())
+        self.assertEqual("branch-2", github.mutations[0][1]["input"]["branch"]["branchName"])
+        self.assertEqual(failing, github.nodes[0]["headRefOid"])
+
+    def test_premature_finalization_without_evidence_fails_closed(self):
+        substantive = self.branch("premature")
+        finalized = self.repo.finalize(self.repo.base, substantive)
+        valid = self.branch("later")
+        self.validated = {(self.repo.base, valid)}
+        github = FakeGitHub(self.repo, self.repo.base, [node(1, finalized), node(2, valid)])
+        self.assertEqual("finalized", self.coordinator(github).run())
+        self.assertTrue(any("premature" in line and "git revert" in line
+                            and "verify-finalization" in line for line in self.logs))
+        self.assertEqual(finalized, github.nodes[0]["headRefOid"])
+        # With genuine evidence of its substantive parent it is never preempted.
+        self.validated.add((self.repo.base, substantive))
+        github = FakeGitHub(self.repo, self.repo.base, [node(1, finalized), node(3, self.branch("x"))])
+        self.assertEqual("waiting", self.coordinator(github).run())
+
+    def test_evidence_change_before_publication_stops(self):
+        head = self.branch("one")
+        self.validated = {(self.repo.base, head)}
+        github = FakeGitHub(self.repo, self.repo.base, [node(1, head)])
+        reads = []
+
+        def on_read(g):
+            reads.append(1)
+            if len(reads) == 2:
+                self.validated.clear()
+        github.on_read = on_read
+        self.assertEqual("stopped", self.coordinator(github).run())
+        self.assertEqual([], github.mutations)
+
+    def test_coordinator_workflow_trust_boundary(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/auto-rebase.yml").read_text(encoding="utf-8")
+        for token in ("  workflow_run:\n    workflows:\n      - CI\n    types:\n      - completed\n",
+                      "github.event.workflow_run.event == 'pull_request'",
+                      "github.event.workflow_run.conclusion == 'success'",
+                      "github.event.workflow_run.path == '.github/workflows/tests.yml'",
+                      "github.event.workflow_run.head_repository.full_name == 'guillermomolina/protos'",
+                      "github.ref == 'refs/heads/main'", "ref: refs/heads/main",
+                      "persist-credentials: false", "EVIDENCE_TOKEN: ${{ github.token }}",
+                      "  actions: read\n", "group: auto-rebase-main",
+                      "run: python3 tools/merge_metadata/coordinate.py"):
+            self.assertIn(token, workflow)
+        for forbidden in ("download-artifact", "actions/cache", "head_sha", "head_branch",
+                          "workflow_run.head_commit", "run: make", "bin/protos",
+                          "permission-actions", "permission-workflows"):
+            self.assertNotIn(forbidden, workflow)
+        tests = (root / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        trigger = tests.split("\npermissions:", 1)[0]
+        self.assertNotIn("  push:", trigger)
+        self.assertEqual(1, tests.count("'protos-pr-exhaustive'"))
 
     def test_eligibility_rejects_main_head_branch(self):
         self.assertFalse(coordinate.eligible(node(1, "a" * 40, headRefName="main")))

@@ -35,6 +35,44 @@ import org.junit.jupiter.api.Test;
 class ProtosI143NamedSendSelectionTest {
 
     @Test
+    void finalNamedArgumentSelectsReplacementSignatureAfterMixedPacket() throws Exception {
+        assertSame(Boolean.TRUE, evaluate("""
+                a: {}
+                b: {}
+                c: {}
+                state: { receiver: 0; first: 0; replace: 0; calls: 0 }
+                receiver: { capture: (oldLabel) => fail() }
+                entry: () => { state.receiver = state.receiver + 1; receiver }
+                first: () => { state.first = state.first + 1; a }
+                replace: () => {
+                    state.replace = state.replace + 1
+                    receiver.capture = (x, y, newLabel) => {
+                        state.calls = state.calls + 1
+                        (this === receiver) && (x === a) && (y === b) && (newLabel === c)
+                    }
+                    c
+                }
+                result: entry().capture(first(), ...[b], newLabel: replace())
+                result && (state.receiver == 1) && (state.first == 1) && (state.replace == 1) && (state.calls == 1)
+                """));
+    }
+
+    @Test
+    void laterNamedEvaluationErrorPrecedesAssociationFailure() throws Exception {
+        assertSame(Boolean.TRUE, evaluate("""
+                expected: Error()
+                state: { effects: 0; calls: 0 }
+                receiver: { capture: (valid) => { state.calls = state.calls + 1 } }
+                later: () => { state.effects = state.effects + 1; expected.signal() }
+                caught: Error.handle(() => {
+                    receiver.capture(unknown: {}, ...[], another: later())
+                    null
+                }, (e) => e)
+                (caught === expected) && (state.effects == 1) && (state.calls == 0)
+                """));
+    }
+
+    @Test
     void namedSendUsesActualReceiverAndMethodHome() throws Exception {
         assertSame(
                 Boolean.TRUE,

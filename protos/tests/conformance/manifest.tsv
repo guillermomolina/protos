@@ -378,6 +378,7 @@ library/ui/DesktopInteractionTest.protos	suite-native	-
 library/ui/DesktopEditorTest.protos	suite-native	-
 library/ui/DesktopAppearanceTest.protos	suite-native	-
 library/ui/DesktopSplitterTest.protos	suite-native	-
+library/ui/DesktopExtendedColorsTest.protos	suite-native	-
 library/observable/ImportContractTest.protos	suite-native	-
 library/observable/ObservableTest.protos	suite-native	-
 library/observable/SubscriptionTest.protos	suite-native	-

@@ -16,6 +16,103 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.293
+
+- I214: Implement D301-C1-R1 bounded extended terminal Screen colors.
+  `std:terminal/screen` admits `color0`..`color255` and `#rrggbb` colors and
+  a `colorPairs` acquisition plan; a private, authority-free Colors policy
+  shared with `std:ui` validates, canonicalizes and quantizes colors; the
+  ABI adapter binds `init_extended_pair`, `tigetnum`, `tigetflag` and the
+  existing `tgetstr`/`strcmp` pattern only when a nonempty plan is acquired
+  and recognizes a conservative indexed or direct terminfo profile; pairs are
+  prepared once during acquisition and rendition never allocates.
+- `std:ui/terminal` presenters accept `extendedColors`, export
+  `colorPairs(appearance:)`, and render extended modern widget, modal and
+  editor styles from one shared private style table; the Test Tool's owned
+  interactive dashboard declares its plan before acquisition and uses the
+  extended classification colors.
+- Tests: new private `ExtendedColorsTest` suite and additions to the logical
+  cell, lifecycle, import-contract, presentation, modal, editor and Test Tool
+  presentation suites; the PTY harness parses colon/semicolon RGB SGR
+  exactly and runs a new `terminal-screen-colors.protos` acceptance program
+  under reproducible, isolated monochrome, 8-color, restricted-pair,
+  16-color, indexed semicolon/colon, reserved-prefix direct RGB and
+  nonconventional 88-color terminfo fixtures in the JVM and Native terminal
+  planes. These controlled PTY witnesses are distinct from system-profile
+  verification and visual acceptance in a real emulator.
+- Documentation, tutorials and examples describe extended colors, the plan,
+  degradation and `extendedColors`.
+
+## 0.4.292
+
+- PLAT084: Execute adopted String, Array, Encoding and String hash kernels directly on invocation-frame operands, without eagerly publishing the native activation. Unify the eight exact-owner Core `recognizes` implementations while preserving distinct declaration-owned call targets and installation authority.
+- Register exact caller demand adaptively for adopted builtin roots and preserve the existing invocation, Task, return-home and error-transfer contracts. Reconcile the proven generated `STRUCTURED_FINISH` BCI topology and extend compact execution, shared-executable ownership and control-transfer regression coverage.
+- In the interpreted URI parser diagnostic, activation publications decreased from 169,716 to 80,084; the migrated recognition and Encoding kernels published no own activations. Repeated deoptimization and the eventual code-installation size failure of the URI parser remain under investigation.
+
+### Changed
+
+- Generic compact lexical reads now follow the existing live captured-scope and
+  receiver selection when the executing frame layout proves current-local absence
+  and the invoked Closure has its own Prelude, avoiding unnecessary activation
+  publication for successful reads. Later publication restores current-local
+  priority; missing proofs and missing bindings retain exact-activation resolution.
+  Regression coverage includes live mutation, guest null, receiver binding,
+  independent environments, publication and real Bytecode reads of `Encoding`.
+
+- Reading a name outside the executing Closure's physical lexical layout no
+  longer installs unrelated frame-local authority prematurely. Existing
+  lexical selection, dynamic shadowing and frame retention remain authoritative.
+
+Converge ordinary invocation operand lowering on the Bytecode DSL operand stack, eliminating unnecessary per-site physical invocation locals. Preserve left-to-right argument evaluation, late method selection, existing continuation composition, and named and spread argument semantics. Add structural frame-size regressions and functional coverage for suspension, operand identity, selection, and exceptional lexical capture retention.
+
+### Changed
+
+- An Error transfer whose handler has already been selected no longer publishes
+  the exact activation of compact source-call frames it crosses. Handler
+  selection, Error identity and frame headers are preserved; a transfer whose
+  selection is withdrawn by a foreign callback boundary resumes ordinary
+  selection and activation materialization on later propagation.
+
+## 0.4.291
+
+- GITHUB034: Correct the publication order of per-integration metadata. The
+  root Maven PATCH increment and the consolidated changelogs are now
+  published to a Pull Request branch only after the complete `FULL`
+  validation has passed; a failed, cancelled, timed-out, incomplete or stale
+  validation leaves the branch, its version and its pending fragments
+  unchanged.
+- Add deterministic prospective CI candidates: a lightweight `classify` job
+  calculates the prospective finalization of an unfinalized Pull Request, and
+  every `FULL` lane independently rebuilds the same never-published commit
+  (fixed metadata from the immutable base and head) in its own isolated
+  workspace and validates exactly it through the explicit
+  `PROTOS_VALIDATED_REVISION`, while `GITHUB_SHA` stays the event identity.
+  The aggregate of that run is `protos-pr-validation` and records integration
+  identity v2 (event candidate, validated commit, tree and parents, version).
+- Replace the second exhaustive execution with lightweight exact-evidence
+  acceptance: for a validly finalized Pull Request no build or test lane runs
+  again; the required `protos-pr-exhaustive` check exists only as the
+  acceptance job, which verifies the published finalization against the
+  independently reconstructed tested tree, base and version and writes a
+  bounded acceptance record. The trusted coordinator also reacts to `CI`
+  `workflow_run` completions and finalizes only with verified evidence, and
+  post-merge evidence verification follows the complete chain from the
+  original `FULL` validation to the integrated tree.
+- Add bounded CI artifact download resilience after a transient
+  `ECONNRESET` while obtaining a signed artifact URL failed an otherwise
+  valid foreign-partition lane. Every CI and interoperability artifact
+  download now uses `.github/actions/download-artifact-retry`, which retries
+  the official `actions/download-artifact@v4` transfer at most three times
+  (immediately, after 5 seconds, after another 15 seconds) with the identical
+  selection, isolates each attempt in private staging so a failed partial
+  download is never consumed, fails when every attempt failed and starts no
+  attempt after cancellation. The read-only evidence verifier retries its
+  aggregate ZIP transfer for the same immutable artifact ID only on
+  recognized transient transport errors; digest, archive, JSON and identity
+  failures are never retried. No build or test is repeated, and
+  `tools/verify_toolchain.py` confines intermediate failure tolerance to the
+  three download steps of that action.
+
 ## 0.4.290
 
 - `std:terminal/screen`: `Screen.openControlling` admits the explicit `mouse: "drag"` profile, which adds identified button-motion reports (`action: "drag"` with button `"left"`, `"middle"` or `"right"`) to elementary mouse input, and the independent `keys: "desktop"` profile, which adds native-recognized `f1` through `f12` and `backTab` to the editing keys. Defaults are unchanged; unsupported drag capture fails as `"unsupported"` and is never downgraded.

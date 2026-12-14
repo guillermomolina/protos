@@ -1,0 +1,98 @@
+# Controlled terminal-color profiles for the existing PTY harness.
+# These entries are test descriptions, not terminal-emulator claims.
+# They inherit ordinary cursor/input capabilities from xterm-256color,
+# which is already required by the existing terminal acceptance plane.
+#
+# The indexed and direct color expressions follow the corresponding
+# ncurses terminfo.src capability definitions.
+# https://invisible-island.net/ncurses/terminfo.src.html
+#
+# Only the test child receives these entries through TERMINFO.
+# No system terminal database is modified.
+
+protos-color-mono|Protos test monochrome profile,
+        colors@, pairs@, setaf@, setab@,
+        setf@, setb@, initc@, initp@,
+        ccc@, RGB@, CO@, op@, oc@,
+        use=xterm-256color,
+
+protos-color-8|Protos test eight-color profile,
+        colors#8, pairs#64,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB@, CO@,
+        setaf=\E[3%p1%dm,
+        setab=\E[4%p1%dm,
+        use=xterm-256color,
+
+protos-color-limited|Protos test restricted pair capacity,
+        colors#8, pairs#32,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB@, CO@,
+        setaf=\E[3%p1%dm,
+        setab=\E[4%p1%dm,
+        use=xterm-256color,
+
+protos-color-16|Protos test sixteen-color profile,
+        colors#16, pairs#256,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB@, CO@,
+        setaf=\E[%?%p1%{8}%<%t%p1%{30}%+%e%p1%{82}%+%;%dm,
+        setab=\E[%?%p1%{8}%<%t%p1%{40}%+%e%p1%{92}%+%;%dm,
+        use=xterm-256color,
+
+protos-color-256|Protos test indexed semicolon profile,
+        colors#256, pairs#65536,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB@, CO@,
+        setaf=\E[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m,
+        setab=\E[%?%p1%{8}%<%t4%p1%d%e%p1%{16}%<%t10%p1%{8}%-%d%e48;5;%p1%d%;m,
+        use=xterm-256color,
+
+protos-color-256-colon|Protos test indexed colon profile,
+        colors#256, pairs#65536,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB@, CO@,
+        setaf=\E[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38:5:%p1%d%;m,
+        setab=\E[%?%p1%{8}%<%t4%p1%d%e%p1%{16}%<%t10%p1%{8}%-%d%e48:5:%p1%d%;m,
+        use=xterm-256color,
+
+protos-color-direct8|Protos test direct RGB with 8 reserved indexes,
+        colors#16777216, pairs#65536,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB, CO#8,
+        setaf=\E[%?%p1%{8}%<%t3%p1%d%e38:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m,
+        setab=\E[%?%p1%{8}%<%t4%p1%d%e48:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m,
+        use=xterm-256color,
+
+protos-color-direct16|Protos test direct RGB with 16 reserved indexes,
+        colors#16777216, pairs#65536,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB, CO#16,
+        setaf=\E[%?%p1%{8}%<%t3%p1%d%e%?%p1%{16}%<%t%p1%'R'%+%d%e38:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;%;m,
+        setab=\E[%?%p1%{8}%<%t4%p1%d%e%?%p1%{16}%<%t%p1%{92}%+%d%e48:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;%;m,
+        use=xterm-256color,
+
+protos-color-direct256|Protos test direct RGB with 256 reserved indexes,
+        colors#16777216, pairs#65536,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB, CO#256,
+        setaf=\E[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e%?%p1%{256}%<%t38;5;%p1%d%e38:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;%;m,
+        setab=\E[%?%p1%{8}%<%t4%p1%d%e%p1%{16}%<%t10%p1%{8}%-%d%e%?%p1%{256}%<%t48;5;%p1%d%e48:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;%;m,
+        use=xterm-256color,
+
+protos-color-88|Protos test nonconventional indexed profile,
+        colors#88, pairs#7744,
+        ccc@, initc@, initp@, setf@, setb@, oc@,
+        op=\E[39;49m,
+        RGB@, CO@,
+        setaf=\E[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m,
+        setab=\E[%?%p1%{8}%<%t4%p1%d%e%p1%{16}%<%t10%p1%{8}%-%d%e48;5;%p1%d%;m,
+        use=xterm-256color,

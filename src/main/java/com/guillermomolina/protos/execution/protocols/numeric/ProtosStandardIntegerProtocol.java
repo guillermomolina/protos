@@ -114,14 +114,7 @@ public final class ProtosStandardIntegerProtocol {
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
                         declaration,
-                        (activation, supplied) -> {
-                            if (activation.receiver() != prototype
-                                    || supplied.size() != 1) {
-                                throw new ProtosSignalException(
-                                        ProtosCoreErrors.newError(activation));
-                            }
-                            return Boolean.valueOf(member.test(supplied.get(0)));
-                        }));
+                        ProtosStandardRecognition.body(prototype, member)));
     }
 
     /**
