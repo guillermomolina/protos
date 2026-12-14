@@ -16,6 +16,16 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.295
+
+- Add ordinary MenuBar, Menu, MenuItem, Window, ScrollBar and EditorView protocols and a borrowed terminal desktop with shared widget/editor kernels, fixed structural identity, tab/window layouts, menus, pointer capture, independent viewports and modal no-fit input exclusivity.
+- Add desktop conformance, real-terminal acceptance scenarios, bounded performance fixtures, runnable desktop and generic log-viewer examples, tutorials and public API documentation. Preserve existing modal, regional and editor presentation surfaces.
+- Correct transactional free geometry and viewport publication, explicit gesture cancellation, exact membership/menu pointer targets, inactive tab close, modal pointer custody, submenu placement and overlay focus restoration. Reuse membership-local validated editor boundaries and exact caret projection data without skipping model queries or projecting hidden documents.
+- Give the default modern desktop a complete private surface presentation: workspace, menu bar and bodies, tab band, opaque windows with title bands, status row, editor gutter and status, and shared scrollbar tracks and thumbs from the admitted ProgressBar family, with color-independent markers. Plain, editorOn and modal presentations are unchanged. Add cell-style desktop appearance conformance and modern real-terminal acceptance stages.
+- Draw the vertical tab separator as one continuous column over every workspace row, outside every tab and overflow target, in its own complete style (`│` under modern when the box family is admitted, otherwise `|`).
+- Let the vertical tab separator be dragged with real left press, drag and release, or adjusted through `beginResize()` with Left/Right/Home/End, Enter and Escape, over the existing single capture, composition and renderer. The desktop keeps one confirmed width across activation, orientation, mode, overlay, resize and membership changes, limited to ten cells and the active content's measured minimum; the default stays `min(30, floor(workspace / 3))`. Add the desktop example's View/Resize sidebar command, splitter conformance and real-terminal stages.
+- Reconcile the borrowed desktop with extended terminal colors: add the optional Boolean `extendedColors` (default false), prepare the complete automatic desktop color-pair plan, reuse the shared widget renderer and semantic editor roles, preserve the basic and plain policies, and add independent logical and controlled real-PTY color acceptance plus explicit example opt-in.
+
 ## 0.4.294
 
 - Construct closures with their complete captured-cell layout and retain immutable capture references for compilation while preserving shared mutable cells, lexical identity, rebinding, and parallel projection semantics.
