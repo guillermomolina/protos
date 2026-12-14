@@ -368,6 +368,48 @@ gesture: (d, capture, dRow, dColumn) => {
     null
 }
 
+/// The separator of the last drawn frame when it can start an adjustment of
+/// the vertical tab width, otherwise null. Overlay and menu state are read
+/// now: a menu closed by the command that requests the adjustment leaves the
+/// drawn workspace geometry unchanged.
+splitterOf: (d) => {
+    result: null
+    frame: d.frame
+    if((frame !== null) && (d.overlay === null) && !d.menu.open) {
+        if((frame.views !== null) && (frame.strip !== null) && (frame.contents.size() == 1)) {
+            result = frame.strip.splitter
+        }
+    }
+    result
+}
+
+/// Captures the separator of the last drawn frame. The candidate width lives
+/// only in this capture; `column` is the pointer press column, or null for a
+/// keyboard adjustment.
+captureSplitter: (d, splitter, button, column) => {
+    cancelCapture(d)
+    d.capture = { kind: "tabSplitter"; button: button; keyboard: column === null
+        workspace: d.frame.workspace; holder: d.frame.contents[0]
+        original: splitter.width; candidate: splitter.width; column: column }
+    null
+}
+
+/// Sets the candidate width within the limits of the last drawn separator.
+adjustSplitter: (d, capture, width) => {
+    splitter: d.frame.strip.splitter
+    capture.candidate = clamp(width, splitter.minimum, splitter.maximum)
+    null
+}
+
+/// Ends the adjustment. Only a width different from the original effective
+/// width replaces the desktop preference; otherwise the previous preference,
+/// including none, is kept.
+confirmSplitter: (d, capture) => {
+    d.capture = null
+    if(capture.candidate != capture.original) { d.preferredTabWidth = capture.candidate }
+    null
+}
+
 // Whether two regions denote the same visible target.
 same: (left, right) => {
     (left.kind == right.kind) && (left.ref === right.ref) && (left.holder === right.holder) &&
@@ -406,6 +448,20 @@ compatibleCapture: (capture, plan) => {
         result = result && (now !== null) && (now.row == before.row) &&
             (now.column == before.column) && (now.height == before.height) &&
             (now.width == before.width)
+    }
+    if(kind == "tabSplitter") {
+        // The separator column itself may move; the vertical list, the
+        // workspace and the visible active content may not.
+        splitter: null
+        if(plan.strip !== null) { splitter = plan.strip.splitter }
+        before: capture.workspace
+        now: plan.workspace
+        result = (splitter !== null) && (plan.projection == "tabs") && (plan.warning === null)
+        result = result && splitter.eligible && (plan.contents.size() == 1)
+        result = result && (splitter.width == capture.candidate)
+        result = result && (plan.contents[0] === capture.holder) && (now !== null) &&
+            (now.row == before.row) && (now.column == before.column) &&
+            (now.height == before.height) && (now.width == before.width)
     }
     if(kind == "select") {
         if(plan.plans.containsKey(capture.widget)) {

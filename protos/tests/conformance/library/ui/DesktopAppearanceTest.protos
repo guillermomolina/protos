@@ -89,6 +89,18 @@ find: (screen, part) => {
     found
 }
 
+// Requires `glyph` in the complete fixed separator style at `column` of
+// every row in [first, end).
+separator: (screen, first, end, column, glyph) => {
+    row: first
+    while(row < end) {
+        require(S.cell(screen, row, column) == glyph)
+        styled(screen, row, column, "white", "black")
+        row = row + 1
+    }
+    null
+}
+
 // Whether two doubles hold identical final cells and styles.
 sameImage: (left, right) => {
     same: (left.rows == right.rows) && (left.columns == right.columns)
@@ -112,8 +124,10 @@ sameImage: (left, right) => {
 // it is drawn unfocused. Its axis is rows 1..10 at column 1.
 tiledBar: (bar, screen: null) => {
     if(screen === null) { screen = S.screen(rows: 12, columns: 40) }
-    desktop: desk(screen, mode: "windows")
+    desktop: desk(screen)
     desktop.add(Window("Bar", bar)).add(win("Other"))
+    // Establish the workspace without admitting the hidden scrollbar glyphs.
+    draw(screen, desktop)
     require(desktop.arrange("tileVertical"))
     { screen: screen; desktop: desktop }
 }
@@ -199,9 +213,8 @@ tests: [
         a: win("A")
         desktop.add(a).add(win("B"))
         draw(screen, desktop)
-        desktop.handle(S.press(0, 1))
-        desktop.handle(S.release(0, 1))
-        draw(screen, desktop)
+        require(step(screen, desktop, S.press(0, 1)))
+        require(step(screen, desktop, S.release(0, 1)))
         require(desktop.active() === a)
         require(S.showsAt(screen, 0, 0, "*A   | B   |"))
         band(screen, 0, 0, 6, "white", "blue")
@@ -211,19 +224,77 @@ tests: [
     Test("vertical tab band fills every list row and stays separated", () => {
         screen: S.screen(rows: 10, columns: 40)
         desktop: desk(screen, tabs: "vertical")
-        desktop.add(win("A", text: "alpha")).add(win("B", text: "beta"))
+        desktop.add(Window("A", Label("alpha"), close: noop))
+        desktop.add(Window("B", Label("beta"), close: noop))
         draw(screen, desktop)
-        // listWidth = min(30, 40 / 3) = 13.
-        band(screen, 0, 0, 13, "white", "black")
-        band(screen, 1, 0, 13, "white", "blue")
+        // listWidth = min(30, 40 / 3) = 13; its last column 12 is the
+        // separator, outside every tab item.
+        band(screen, 0, 0, 12, "white", "black")
+        band(screen, 1, 0, 12, "white", "blue")
+        require(S.cell(screen, 0, 11) == "x")
+        require(S.cell(screen, 1, 11) == "x")
+        separator(screen, 0, 10, 12, "│")
         row: 2
         while(row < 10) {
-            band(screen, row, 0, 13, "white", "black")
-            require(S.cell(screen, row, 12) == "|")
+            band(screen, row, 0, 12, "white", "black")
             styled(screen, row, 13, "default", "default")
             row = row + 1
         }
         require(S.showsAt(screen, 0, 13, "beta"))
+        true
+    }),
+    Test("modern separator stays continuous across overflowed tabs", () => {
+        screen: S.screen(rows: 6, columns: 40)
+        desktop: desk(screen, tabs: "vertical")
+        for(name in Array("A", "B", "C", "D", "E", "F", "G", "H")) { desktop.add(win(name)) }
+        draw(screen, desktop)
+        // Overflow controls keep their first column and stop before the
+        // separator.
+        require(S.showsAt(screen, 0, 0, "^" + "           " + "│"))
+        require(S.showsAt(screen, 5, 0, "v" + "           " + "│"))
+        require(S.showsAt(screen, 4, 0, "*H"))
+        band(screen, 4, 0, 12, "white", "blue")
+        separator(screen, 0, 6, 12, "│")
+        true
+    }),
+    Test("plain separator is continuous neutral ASCII", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, tabs: "vertical", appearance: "plain")
+        desktop.add(win("A", text: "alpha")).add(win("B", text: "beta"))
+        draw(screen, desktop)
+        require(S.reversed(screen, 1, 0))
+        row: 0
+        while(row < 10) {
+            require(S.cell(screen, row, 12) == "|")
+            styled(screen, row, 12, "default", "default")
+            row = row + 1
+        }
+        require(S.showsAt(screen, 0, 13, "beta"))
+        true
+    }),
+    Test("refused modern box family draws the existing ASCII separator", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        screen.widths["│"] = 2
+        desktop: desk(screen, tabs: "vertical")
+        desktop.add(win("A", text: "alpha")).add(win("B", text: "beta"))
+        draw(screen, desktop)
+        separator(screen, 0, 10, 12, "|")
+        require(!S.shows(screen, "│"))
+        band(screen, 1, 0, 12, "white", "blue")
+        true
+    }),
+    Test("separator stays inside a borrowed region with a nonzero origin", () => {
+        screen: S.screen(rows: 14, columns: 50)
+        desktop: desk(screen, tabs: "vertical")
+        desktop.add(win("A", text: "alpha"))
+        require(desktop.draw(2, 5, 10, 30))
+        // listWidth = min(30, 30 / 3) = 10: the separator is column 5 + 9.
+        separator(screen, 2, 12, 14, "│")
+        require(S.showsAt(screen, 2, 15, "alpha"))
+        for(row in Array(0, 1, 12, 13)) {
+            require(S.cell(screen, row, 14) == " ")
+            styled(screen, row, 14, "default", "default")
+        }
         true
     }),
     Test("cascade headers are solid bands in active and inactive styles", () => {
@@ -249,6 +320,7 @@ tests: [
         screen: S.screen(rows: 24, columns: 80)
         desktop: desk(screen, mode: "windows")
         desktop.add(win("A")).add(win("B"))
+        draw(screen, desktop)
         require(desktop.arrange("tileVertical"))
         draw(screen, desktop)
         require(S.cell(screen, 5, 0) == "│")
@@ -410,8 +482,9 @@ tests: [
         failure: Marker {}
         screen.failures["░"] = failure
         t: tiledBar(ScrollBar("vertical", extent: 100, page: 10), screen: screen)
+        before: screen.contributions
         require(Assertions.signals(Marker, () => t.desktop.draw(0, 0, 12, 40)) === failure)
-        require(screen.contributions == 0)
+        require(screen.contributions == before)
         screen.failures = Map()
         draw(screen, t.desktop)
         require(S.cell(screen, 3, 1) == "░")

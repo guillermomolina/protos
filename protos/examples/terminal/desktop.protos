@@ -38,7 +38,7 @@ for(argument in process.args()) {
     (argument == "--keyboard-only").ifFalse(() => Error().signal())
     keyboard = true
 }
-app: { pending: null; current: null; done: false; serial: 0 }
+app: { pending: null; current: null; done: false; serial: 0; tabs: "horizontal" }
 request: (kind) => {
     // Callback reads application state, never reenters the guarded desktop.
     app.pending = { kind: kind; window: app.current }
@@ -51,6 +51,7 @@ bar: MenuBar(Array(
         command("Close", "close", mnemonic: "c"), command("Quit", "quit", mnemonic: "q")), mnemonic: "f"),
     Menu("View", Array(command("Horizontal tabs", "horizontal", mnemonic: "h"),
         command("Vertical tabs", "vertical", mnemonic: "v"),
+        command("Resize sidebar", "sidebar", mnemonic: "r"),
         command("Scroll vertically", "scrollV"), command("Scroll horizontally", "scrollH"),
         command("Return to editing", "edit")), mnemonic: "v"),
     Menu("Window", Array(command("Next", "next", mnemonic: "n"),
@@ -119,10 +120,18 @@ screen: Screen.openControlling(mouse: mouse, keys: keys)
             }
             if((kind == "horizontal") || (kind == "vertical")) {
                 desktop.setMode("tabs").setTabs(kind)
+                app.tabs = kind
             }
-            if(kind == "windows") { desktop.setMode("windows") }
+            // The library owns the adjustment; it starts only for this request.
+            if((kind == "sidebar") && (app.tabs == "vertical")) { desktop.beginResize() }
+            if(kind == "windows") {
+                desktop.setMode("windows")
+                app.tabs = "windows"
+            }
             for(arrangement in Array("tileHorizontal", "tileVertical", "tileGrid", "cascade")) {
-                if(kind == arrangement) { desktop.arrange(kind) }
+                if(kind == arrangement) {
+                    if(desktop.arrange(kind)) { app.tabs = "windows" }
+                }
             }
             if(kind == "maximize") { desktop.maximize() }
             if(kind == "restore") { desktop.restore() }
@@ -136,6 +145,9 @@ screen: Screen.openControlling(mouse: mouse, keys: keys)
             }
             if(kind == "about") {
                 desktop.setOverlay(Column(Array(Label("In-memory desktop; no persistence"),
+                    Label("Vertical tabs: drag sidebar divider, or View/Resize sidebar:"),
+                    Label("Left/Right resize; Home/End reach limits;"),
+                    Label("Enter confirms; Escape cancels"),
                     Button("OK", () => request("dismiss")))), cancel: () => request("dismiss"))
             }
             if(kind == "dismiss") { desktop.clearOverlay() }

@@ -266,6 +266,16 @@ tabsProjection: (d, plan, workspace, measured: false) => {
         Layout.measure(d.screen, body, d.decoration, regional: true)
     }
     minimum: { height: body.minHeight; width: body.minWidth }
+    // The confirmed desktop preference, or the candidate of an adjustment in
+    // progress; drawDesktop recomposes without it when the capture is lost.
+    preferred: d.preferredTabWidth
+    adjusting: false
+    if(d.capture !== null) {
+        if(d.capture.kind == "tabSplitter") {
+            preferred = d.capture.candidate
+            adjusting = true
+        }
+    }
     orientations: Array("horizontal")
     if(d.tabs == "vertical") { orientations = Array("vertical", "horizontal") }
     done: false
@@ -286,7 +296,8 @@ tabsProjection: (d, plan, workspace, measured: false) => {
                     band = Geometry.rect(workspace.row, workspace.column, 1, workspace.width)
                 }
             } else {
-                listWidth = Geometry.listWidth(workspace.width)
+                listWidth = Geometry.listWidth(workspace.width, preferred: preferred,
+                    contentWidth: minimum.width)
                 if(listWidth !== null) {
                     strip = Geometry.verticalStrip(count, workspace.height, d.leading, active,
                         keep: !d.follow)
@@ -298,8 +309,23 @@ tabsProjection: (d, plan, workspace, measured: false) => {
             }
             if((strip !== null) && (area !== null)) {
                 if(Geometry.admits(area, minimum)) {
+                    splitter: null
+                    if(orientation == "vertical") {
+                        // The separator is the last band column; its limits
+                        // are those of the measured active content.
+                        bounds: Geometry.listBounds(workspace.width, minimum.width)
+                        splitter = {
+                            area: Geometry.rect(band.row, band.column + band.width - 1,
+                                band.height, 1)
+                            width: band.width
+                            minimum: bounds.minimum
+                            maximum: bounds.maximum
+                            eligible: (d.overlay === null) && !d.menu.open
+                            adjusting: adjusting
+                        }
+                    }
                     plan.strip = { orientation: orientation; strip: strip; width: listWidth
-                        band: band; items: Array(); controls: Array() }
+                        band: band; items: Array(); controls: Array(); splitter: splitter }
                     plan.leading = strip.leading
                     regions: stripPlan(d, plan, workspace)
                     plan.windowRegions = Arrays.concat(prepareContent(d, plan, member, area), regions)
@@ -325,6 +351,15 @@ tabsProjection: (d, plan, workspace, measured: false) => {
 stripPlan: (d, plan, workspace) => {
     strip: plan.strip
     regions: Array()
+    // A vertical item keeps its width, title and close positions, but its
+    // last column is the separator, which belongs to no item or control.
+    separator: "|"
+    reserved: 0
+    if(strip.splitter !== null) {
+        separator = ""
+        reserved = 1
+        regions = Arrays.append(regions, region(strip.splitter.area, "tabSplitter"))
+    }
     items: Array()
     for(item in strip.strip.items) {
         member: d.members[item.index]
@@ -348,11 +383,11 @@ stripPlan: (d, plan, workspace) => {
                 "tabClose", holder: member, ref: member.window))
         }
         text: marker + caption.text + Rendering.spaces(width - 4 - caption.width) + " " +
-            close + "|"
+            close + separator
         items = Arrays.append(items, { row: row; column: column; text: text
             active: member.window === d.active })
-        regions = Arrays.append(regions, region(Geometry.rect(row, column, 1, width), "tab",
-            holder: member, ref: member.window))
+        regions = Arrays.append(regions, region(Geometry.rect(row, column, 1, width - reserved),
+            "tab", holder: member, ref: member.window))
     }
     controls: Array()
     if(strip.strip.overflow) {
@@ -368,13 +403,13 @@ stripPlan: (d, plan, workspace) => {
             last: workspace.row + workspace.height - 1
             controls = Array(
                 { row: workspace.row; column: workspace.column
-                    text: "^" + Rendering.spaces(strip.width - 2) + "|" },
+                    text: "^" + Rendering.spaces(strip.width - 2) },
                 { row: last; column: workspace.column
-                    text: "v" + Rendering.spaces(strip.width - 2) + "|" })
+                    text: "v" + Rendering.spaces(strip.width - 2) })
             regions = Arrays.append(regions, region(Geometry.rect(workspace.row, workspace.column,
-                1, strip.width), "tabScroll", index: 0 - 1))
+                1, strip.width - 1), "tabScroll", index: 0 - 1))
             regions = Arrays.append(regions, region(Geometry.rect(last, workspace.column,
-                1, strip.width), "tabScroll", index: 1))
+                1, strip.width - 1), "tabScroll", index: 1))
         }
     }
     strip.items = items
@@ -628,18 +663,7 @@ paintStrip: (screen, plan) => {
         }
         for(control in strip.controls) { screen.put(control.row, control.column, control.text) }
     } else {
-        band: strip.band
-        if(strip.orientation == "vertical") {
-            // Rows without items keep the list separator of the items.
-            line: Rendering.spaces(band.width - 1) + "|"
-            row: band.row
-            while(row < (band.row + band.height)) {
-                Rendering.draw(screen, row, band.column, line, style: surfaces.tabStrip)
-                row = row + 1
-            }
-        } else {
-            fill(screen, band, style: surfaces.tabStrip)
-        }
+        fill(screen, strip.band, style: surfaces.tabStrip)
         for(item in strip.items) {
             style: surfaces.tabInactive
             if(item.active) { style = surfaces.tabActive }
@@ -649,6 +673,34 @@ paintStrip: (screen, plan) => {
             Rendering.draw(screen, control.row, control.column, control.text,
                 style: surfaces.tabStrip)
         }
+    }
+    if(strip.splitter !== null) { paintSeparator(screen, plan, strip.splitter) }
+    null
+}
+
+// The continuous vertical tab separator, drawn after the items over the
+// whole workspace height with the admitted box family. While adjusted, its
+// middle row carries an ASCII "+" and, under modern, the reverse style.
+paintSeparator: (screen, plan, splitter) => {
+    area: splitter.area
+    surfaces: plan.surfaces
+    style: null
+    if(surfaces !== null) {
+        style = surfaces.tabSeparator
+        if(splitter.adjusting) { style = Appearance.ADJUSTING_SEPARATOR }
+    }
+    middle: null
+    if(splitter.adjusting) { middle = area.row + (area.height - 1).div(2) }
+    row: area.row
+    while(row < (area.row + area.height)) {
+        glyph: plan.box.vertical
+        if(row == middle) { glyph = "+" }
+        if(style === null) {
+            screen.put(row, area.column, glyph)
+        } else {
+            Rendering.draw(screen, row, area.column, glyph, style: style)
+        }
+        row = row + 1
     }
     null
 }
@@ -755,11 +807,16 @@ drawDesktop: (d, row, column, height, width) => {
         plan: compose(d, views, outer)
         if((plan !== null) && (d.capture !== null)) {
             if((plan.projection == "warning") || !compatibleCapture(d.capture, plan)) {
-                restoreLayout: d.provisional !== null
+                restoreLayout: (d.provisional !== null) || (d.capture.kind == "tabSplitter")
                 cancelCapture(d)
                 // Roll back before the first write, then preflight the actual
-                // restored arrangement rather than publishing provisional hits.
-                if(restoreLayout) { plan = compose(d, views, outer) }
+                // restored arrangement (or confirmed tab width) rather than
+                // publishing provisional hits. Measured structures already
+                // carry their layout slots, so the preflight reads fresh ones.
+                if(restoreLayout) {
+                    views = current(d)
+                    plan = compose(d, views, outer)
+                }
             }
         }
         if(plan === null) {

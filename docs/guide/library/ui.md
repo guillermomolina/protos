@@ -459,6 +459,14 @@ viewport state. Empty desktop keeps permanent menu/status and New/Quit can
 remain application commands. Tabs have bounded whole-item overflow controls;
 explicit strip scrolling may hide active without switching it. Vertical tabs
 fall back to horizontal then active-only compact content as space shrinks.
+The last column of a vertical list is a continuous separator (`│`, or `|` in
+plain or when the modern box glyphs are refused) that belongs to no tab. Its
+default width is `min(30, floor(workspace / 3))`. Dragging it with the left
+button, or `beginResize()` when it is visible (Left/Right one cell, Home/End
+limits, Enter confirms, Escape cancels), sets one desktop-wide width of at
+least ten cells and at most the workspace minus the active content's minimum;
+a smaller terminal limits it temporarily without forgetting it. Otherwise
+`beginResize()` resizes the active window as before.
 Requested preferences survive. Tiled/cascaded window mode falls back temporarily
 to active-only tabs when all windows cannot fit. Window frames are opaque.
 In windows mode maximize follows active without forgetting arrangement; maximize

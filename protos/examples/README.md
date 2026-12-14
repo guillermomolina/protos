@@ -365,7 +365,10 @@ models, menus, both tab orientations, windows, tiling/cascade, maximize/restore,
 move/resize, scrollbars, keyboard viewport focus, overlays and explicit close
 requests. Menu callbacks record requests; the application processes them after
 `desktop.handle` releases the shared guard. Escape opens the menu; File/Quit
-exits, while closing the last window leaves File/New available.
+exits, while closing the last window leaves File/New available. With vertical
+tabs, drag the sidebar divider with the left button or choose View/Resize
+sidebar, then use Left/Right to resize, Home/End to reach the limits, Enter to
+confirm and Escape to cancel; Help/About repeats these controls.
 
 [ui/log-viewer.protos](ui/log-viewer.protos) uses a generic ScrollBar with ordinary
 bounded log data and labels, without Editor or EditorView. Arrow/page/Home/End

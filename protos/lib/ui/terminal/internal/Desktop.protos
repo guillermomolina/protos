@@ -45,6 +45,8 @@ holderCompatible: State.holderCompatible
 cancelCapture: State.cancelCapture
 invalidateTargets: State.invalidateTargets
 layoutChange: State.layoutChange
+splitterOf: State.splitterOf
+captureSplitter: State.captureSplitter
 
 Composition: import("./DesktopComposition.protos")
 drawDesktop: Composition.drawDesktop
@@ -101,6 +103,9 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         eligible: false
         capture: null
         provisional: null
+        // The confirmed manual width of the vertical tab list, shared by
+        // every document of this desktop; null keeps the default width.
+        preferredTabWidth: null
     }
     desktop: null
     desktop = {
@@ -305,8 +310,13 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         })
         /// Starts keyboard movement of the active visible window.
         beginMove: () => guarded(() => begin(d, "move"))
-        /// Starts keyboard resizing of the active visible window.
-        beginResize: () => guarded(() => begin(d, "resize"))
+        /// Starts keyboard adjustment of the visible vertical tab separator,
+        /// otherwise keyboard resizing of the active visible window.
+        beginResize: () => guarded(() => {
+            started: beginSplitter(d)
+            if(!started) { started = begin(d, "resize") }
+            started
+        })
         /// Moves keyboard focus to a part of a registered visible EditorView.
         focus: (view, part: "content") => guarded(() => {
             Domains.focusPart(part)
@@ -342,6 +352,24 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         })
     }
     desktop
+}
+
+// Keyboard adjustment of the separator of the last compatible drawn frame
+// whose visible active content is still compatible.
+beginSplitter: (d) => {
+    started: false
+    if(compatibleFrame(d)) {
+        current(d)
+        splitter: splitterOf(d)
+        if(splitter !== null) {
+            if(holderCompatible(d, d.frame.contents[0])) {
+                captureSplitter(d, splitter, null, null)
+                d.eligible = false
+                started = true
+            }
+        }
+    }
+    started
 }
 
 // Keyboard move/resize of the active visible non-maximized window.

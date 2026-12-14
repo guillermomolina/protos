@@ -33,6 +33,9 @@ same: State.same
 regionAt: State.regionAt
 setFocus: State.setFocus
 activateItem: State.activateItem
+captureSplitter: State.captureSplitter
+adjustSplitter: State.adjustSplitter
+confirmSplitter: State.confirmSplitter
 
 // Performs the activation of a matching press/release target.
 activateRegion: (d, target) => {
@@ -171,6 +174,10 @@ pressRegion: (d, target, event) => {
         pressScroll(d, target, event)
     }
     if(kind == "editorText") { pressEditor(d, target, event) }
+    // Only captures the separator: no tab, focus, caret or width changes.
+    if(kind == "tabSplitter") {
+        captureSplitter(d, d.frame.strip.splitter, event.button, event.column)
+    }
     consumed
 }
 
@@ -229,6 +236,11 @@ drag: (d, capture, event) => {
             action(offset)
         }
     }
+    if(kind == "tabSplitter") {
+        // Measured from the press column, so redraws never accumulate error;
+        // the row is ignored.
+        adjustSplitter(d, capture, capture.original + event.column - capture.column)
+    }
     true
 }
 
@@ -252,6 +264,7 @@ mouse: (d, event) => {
                         activateRegion(d, target)
                     }
                 }
+                if(capture.kind == "tabSplitter") { confirmSplitter(d, capture) }
                 // A matching release commits a provisional move or resize.
                 d.provisional = null
             } else {
@@ -261,7 +274,20 @@ mouse: (d, event) => {
             consumed = true
             handled = true
         }
-        if(action == "press") { cancelCapture(d) }
+        if(action == "press") {
+            cancelCapture(d)
+            // A press ending a separator adjustment is not a click.
+            if(capture.kind == "tabSplitter") {
+                consumed = true
+                handled = true
+            }
+        }
+        if(((action == "scrollUp") || (action == "scrollDown")) &&
+                (capture.kind == "tabSplitter")) {
+            // Wheel input never reaches content during an adjustment.
+            consumed = true
+            handled = true
+        }
     }
     if(!handled) {
         if((action == "release") || (action == "drag")) {

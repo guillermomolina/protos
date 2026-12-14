@@ -979,6 +979,71 @@ DESKTOP_SCRIPT = {
                                ("styled", b"Esc Cancel", (CYAN, BLACK, False)),
                                ("styled", b"DESK-modal-7Q", (DEFAULT_COLOR, DEFAULT_COLOR, False)),
                                ("send", ESCAPE)),
+    # The vertical tab separator of the same modern session at 24x80: the
+    # workspace is rows 1..22 and the default list is min(30, 80 // 3) = 26
+    # columns, so the separator is column 25 (SGR 26). Members are Alpha
+    # (row 1, SGR 2) and the active Modern editor (row 2, SGR 3). Widths are
+    # witnessed by the fixture through what a click at a fixed column hits.
+    "desktop-modern-splitter-size": (
+        ("wait", b"DESK-modern-splitter-size-7Q"),
+        ("size", INITIAL_SIZE)),
+    "desktop-modern-splitter": (("wait", b"DESK-modern-splitter-7Q"),
+                                ("styled", "│".encode("utf-8"), (WHITE, BLACK, False)),
+                                ("absent-styled", b"+", (WHITE, BLACK, True)),
+                                ("send", b"\x1b[<0;26;12M")),
+    # The pressed separator is marked by "+" before any movement.
+    "desktop-modern-splitter-press": (("wait", b"DESK-modern-splitter-press-7Q"),
+                                      ("styled", b"+", (WHITE, BLACK, True)),
+                                      ("send", b"\x1b[<32;36;12M")),
+    "desktop-modern-splitter-drag": (("wait", b"DESK-modern-splitter-drag-7Q"),
+                                     ("styled", b"+", (WHITE, BLACK, True)),
+                                     ("send", b"\x1b[<0;36;12m")),
+    # Confirmed 36 columns: column 30 of Alpha's row is now its tab.
+    "desktop-modern-splitter-wide": (("wait", b"DESK-modern-splitter-wide-7Q"),
+                                     ("styled", "│".encode("utf-8"), (WHITE, BLACK, False)),
+                                     ("absent-styled", b"+", (WHITE, BLACK, True)),
+                                     ("send", b"\x1b[<0;31;2M")),
+    "desktop-modern-splitter-tab": (("wait", b"DESK-modern-splitter-tab-7Q"),
+                                    ("send", b"\x1b[<0;31;2m")),
+    "desktop-modern-splitter-shrink": (("wait", b"DESK-modern-splitter-shrink-7Q"),
+                                       ("size", (24, 32))),
+    # At 32 columns the preference is temporarily limited by Alpha's content.
+    "desktop-modern-splitter-narrow": (("wait", b"DESK-modern-splitter-narrow-7Q"),
+                                       ("styled", "│".encode("utf-8"), (WHITE, BLACK, False)),
+                                       ("size", INITIAL_SIZE)),
+    # Restored 80 columns recover the confirmed 36: column 30 of Modern's
+    # row is its tab again.
+    "desktop-modern-splitter-restored": (("wait", b"DESK-modern-splitter-restored-7Q"),
+                                         ("send", b"\x1b[<0;31;3M")),
+    "desktop-modern-splitter-reactivate": (("wait", b"DESK-modern-splitter-reactivate-7Q"),
+                                           ("send", b"\x1b[<0;31;3m")),
+    # Keyboard adjustment started by beginResize: Left, Home, Enter.
+    "desktop-modern-splitter-keys": (("wait", b"DESK-modern-splitter-keys-7Q"),
+                                     ("styled", b"+", (WHITE, BLACK, True)),
+                                     ("send", b"\x1bOD")),
+    "desktop-modern-splitter-home": (("wait", b"DESK-modern-splitter-home-7Q"),
+                                     ("send", b"\x1bOH")),
+    "desktop-modern-splitter-confirm": (("wait", b"DESK-modern-splitter-confirm-7Q"),
+                                        ("send", ENTER)),
+    # Confirmed 10 columns: column 11 of Alpha's row is editor content.
+    "desktop-modern-splitter-narrowed": (("wait", b"DESK-modern-splitter-narrowed-7Q"),
+                                         ("absent-styled", b"+", (WHITE, BLACK, True)),
+                                         ("send", b"\x1b[<0;12;2M")),
+    "desktop-modern-splitter-content": (("wait", b"DESK-modern-splitter-content-7Q"),
+                                        ("send", b"\x1b[<0;12;2m")),
+    # A second keyboard adjustment moves to 11 and Escape cancels it.
+    "desktop-modern-splitter-adjust": (("wait", b"DESK-modern-splitter-adjust-7Q"),
+                                       ("styled", b"+", (WHITE, BLACK, True)),
+                                       ("send", b"\x1bOC")),
+    "desktop-modern-splitter-escape": (("wait", b"DESK-modern-splitter-escape-7Q"),
+                                       ("styled", b"+", (WHITE, BLACK, True)),
+                                       ("send", ESCAPE)),
+    # The confirmed 10 columns remain: column 10 is editor content (wheel is
+    # consumed there), whereas the cancelled 11 would make it the separator.
+    "desktop-modern-splitter-cancelled": (("wait", b"DESK-modern-splitter-cancelled-7Q"),
+                                          ("styled", "│".encode("utf-8"), (WHITE, BLACK, False)),
+                                          ("absent-styled", b"+", (WHITE, BLACK, True)),
+                                          ("send", b"\x1b[<65;11;2M")),
     "desktop-modern-closed": _restored_step(),
     "desktop-error": (("wait", b"DESK-error-7Q"), ("drag-profile",), ("send", ENTER)),
     "desktop-error-closed": _restored_step(),
@@ -1174,6 +1239,18 @@ class _UiSession(_Session):
                 text, _ = self.decoded_since()
                 if step[1] in text:
                     self.problem(f"{step[1]!r} was published by {name}")
+            elif kind == "absent-styled":
+                text, styles = self.decoded_since()
+                marker, rendition = step[1], step[2]
+                found = text.find(marker)
+                while found >= 0:
+                    if all(style == rendition for style in
+                           styles[found:found + len(marker)]):
+                        self.problem(
+                            f"{marker!r} with rendition {rendition} "
+                            f"was published by {name}")
+                        break
+                    found = text.find(marker, found + 1)
             elif kind == "family":
                 text, _ = self.decoded_since()
                 for problem in decoration_problems(text):

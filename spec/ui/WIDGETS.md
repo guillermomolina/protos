@@ -1048,8 +1048,21 @@ when non-closable. If all items fit show membership order with no overflow
 controls. Otherwise reserve first/last cells for previous/next, cap each item's
 width to the remaining area and pack a contiguous interval of whole items,
 none below six cells. Below six available item cells use compact projection.
-Vertical list width is `min(30,floor(availableWidth/3))`, requiring ten cells;
-one row per item. Reserve first/last rows only on overflow, retaining at least
+Vertical lists are admitted only when `floor(availableWidth/3)>=10`. Until the
+first confirmed manual adjustment the list width is
+`min(30,floor(availableWidth/3))`. The desktop retains at most one confirmed
+manual list width, shared by every member and kept across activation,
+orientation and mode changes, overlays, resize, removal and addition; it is
+not persisted across desktops. With a manual width the admissible interval is
+from ten cells, separator included, to the available width minus the measured
+minimum width of the active content, with no further maximum; the effective
+width is the manual width clamped to that interval, recomputed from the current
+geometry and measurement at every draw, and never replaces the retained
+manual width. An empty interval uses the adaptive horizontal and compact
+projections of §14.4. The last column of the list is its separator: it spans
+every workspace row, including rows without items, belongs to no tab, close or
+overflow target, and leaves each item's title, active marker and close
+positions unchanged. One row per item. Reserve first/last rows only on overflow, retaining at least
 one item row. Overflow controls change the leading index by one, clamped to
 valid nonempty intervals; explicit strip scrolling may hide active without
 activating another window. On activation, orientation switch or resize retain
@@ -1161,6 +1174,32 @@ rectangles and uses original pointer deltas; keyboard arrows change one cell.
 Matching release/Enter commits; cancellation restores pre-gesture requested
 layout/preferences for surviving windows. beginMove/beginResize require visible
 active non-maximized window and compatible geometry, otherwise false.
+
+The vertical list separator has its own capture of the same mechanism. A left
+press on it captures the button, the press column, the workspace, the holder
+of the visible active content and the original effective width as the
+candidate; it activates, closes, focuses and changes nothing else. Each
+matching drag sets the candidate to the original width plus the column delta
+from the press, clamped to the admissible interval of §14.3, ignoring rows.
+Redraws during the capture use the candidate; the capture stays compatible
+while a vertical list with an interactive separator, the same workspace
+rectangle and the same visible active holder are drawn, and no menu, overlay
+or warning is shown, and the candidate remains admissible under the current
+measured content minimum. If the candidate would be clamped by changed bounds,
+cancel the adjustment and restore the confirmed preference before drawing.
+The separator column itself may move. A matching release
+confirms; Escape, an unknown or different release, a new press (consumed
+without reaching any target), resize, a silent Screen size change and every
+incompatibility of §14.5 cancel without changing the retained width. Wheel
+input during the capture reaches no content. Confirmation stores the candidate
+only when it differs from the original effective width; otherwise the previous
+retained width, including none, is kept. beginResize first starts a keyboard
+adjustment of a compatible drawn separator without overlay or open menu: Left
+and Right change the candidate by one cell, Home and End reach the limits, a
+step at a limit is a consumed no-op, Enter confirms and Escape cancels; every
+other key and all text is consumed without effect. Otherwise beginResize keeps
+the window contract above. Adjustments never change documents, selections,
+revisions, history, membership, stacking or window preferences.
 Visible command targets must belong to the exact currently registered holder
 that owned the successful plan. Removal/re-add and overlay replacement cannot
 reuse the old holder's target geometry, even for the same Window or EditorView.
@@ -1319,6 +1358,7 @@ chosen by the terminal emulator; no RGB or indexed palette is promised.
 | scrollbar track | blue | black |
 | scrollbar thumb | white | black |
 | overlay border | cyan | black |
+| vertical tab separator | white | black |
 
 Every style is complete (foreground, background and reverse `false`). A
 surface covers its whole region: the workspace, the menu bar row, the tab
@@ -1326,6 +1366,13 @@ band (every row of a vertical list), every opaque window and overlay body, the
 whole title band between the frame corners (no horizontal line crosses the
 title), every menu box and the whole width of its selected entry, the desktop
 status row, the editor gutter on every text row and the editor status width.
+The vertical list separator is drawn after the items on every workspace row
+with the vertical glyph of the admitted box decoration family (§6.4), in its
+own complete style that no active tab interrupts; under `"plain"`, or when the
+modern family is refused, it is the ASCII `|` (neutral under `"plain"`). While
+the separator is being adjusted its middle row shows an ASCII `+` and, under
+`"modern"`, the separator uses reverse video; the continuous line returns when
+the adjustment ends.
 Ordinary widgets drawn on a surface take its background instead of `"default"`;
 an explicitly stored regional style still replaces the initial style whole.
 Composition order, geometry, hit regions, focus and event semantics are those

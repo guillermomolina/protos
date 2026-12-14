@@ -263,7 +263,10 @@ unsupported admission fails without downgrade.
 Escape opens menus, arrows and Enter choose commands. Window/Next and Previous
 reach every member independently of strip overflow. View/Scroll Vertically or
 Horizontally requests `focus(view,part:)` outside the guard; arrows/page/Home/End
-then change viewport only. Escape or Tab returns to editing; the next editing
+then change viewport only. With vertical tabs, drag the sidebar divider with
+the left button, or choose View/Resize sidebar: Left/Right resize, Home/End
+reach the limits, Enter confirms and Escape cancels. The confirmed width is
+kept for every document of the desktop. Escape or Tab returns to editing; the next editing
 Tab inserts HT. A compact editor hides tracks but shows V/H focus in status.
 Horizontal extent covers visible logical lines only, and explicit scrolling
 changes neither selection nor history. Modal shrink retains exclusive input:

@@ -114,6 +114,8 @@ SURFACES: {
     tabStrip: { foreground: "white"; background: "black"; reverse: false }.freeze()
     tabInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
     tabActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    // The whole vertical tab separator, independent of the active tab.
+    tabSeparator: { foreground: "white"; background: "black"; reverse: false }.freeze()
     frameInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
     frameActive: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
     titleInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
@@ -129,6 +131,10 @@ SURFACES: {
 
 // A focused scrollbar track: the track style in reverse video.
 FOCUSED_TRACK: { foreground: "blue"; background: "black"; reverse: true }.freeze()
+
+/// The vertical tab separator while it is being adjusted: the separator
+/// style in reverse video. The adjustment is also marked by an ASCII "+".
+ADJUSTING_SEPARATOR: { foreground: "white"; background: "black"; reverse: true }.freeze()
 
 /// The desktop surface styles under the modern appearance; null under plain.
 /// No Screen operation occurs.

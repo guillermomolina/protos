@@ -36,6 +36,8 @@ cancelCapture: State.cancelCapture
 gesture: State.gesture
 holderCompatible: State.holderCompatible
 activateItem: State.activateItem
+adjustSplitter: State.adjustSplitter
+confirmSplitter: State.confirmSplitter
 
 Composition: import("./DesktopComposition.protos")
 interactive: Composition.interactive
@@ -298,25 +300,45 @@ keyboard: (d, event) => {
                 cancelCapture(d)
                 consumed = true
             } else {
-                if((capture !== null) && ((capture.kind == "move") || (capture.kind == "resize"))) {
+                if((capture !== null) && (capture.kind == "tabSplitter")) {
+                    // Every key is consumed; only a keyboard adjustment moves
+                    // or confirms. Escape was handled above.
                     consumed = true
-                    dRow: capture.dRow
-                    dColumn: capture.dColumn
-                    if(key == "up") { gesture(d, capture, dRow - 1, dColumn) }
-                    if(key == "down") { gesture(d, capture, dRow + 1, dColumn) }
-                    if(key == "left") { gesture(d, capture, dRow, dColumn - 1) }
-                    if(key == "right") { gesture(d, capture, dRow, dColumn + 1) }
-                    if(key == "enter") {
-                        d.capture = null
-                        d.provisional = null
-                    }
+                    if(capture.keyboard) { splitterKey(d, capture, key) }
                 } else {
-                    consumed = reserved(d, event, bar)
+                    if((capture !== null) &&
+                            ((capture.kind == "move") || (capture.kind == "resize"))) {
+                        consumed = true
+                        dRow: capture.dRow
+                        dColumn: capture.dColumn
+                        if(key == "up") { gesture(d, capture, dRow - 1, dColumn) }
+                        if(key == "down") { gesture(d, capture, dRow + 1, dColumn) }
+                        if(key == "left") { gesture(d, capture, dRow, dColumn - 1) }
+                        if(key == "right") { gesture(d, capture, dRow, dColumn + 1) }
+                        if(key == "enter") {
+                            d.capture = null
+                            d.provisional = null
+                        }
+                    } else {
+                        consumed = reserved(d, event, bar)
+                    }
                 }
             }
         }
     }
     consumed
+}
+
+// One key of a keyboard separator adjustment over the current candidate;
+// a step at a limit is a consumed no-op.
+splitterKey: (d, capture, key) => {
+    splitter: d.frame.strip.splitter
+    if(key == "left") { adjustSplitter(d, capture, capture.candidate - 1) }
+    if(key == "right") { adjustSplitter(d, capture, capture.candidate + 1) }
+    if(key == "home") { adjustSplitter(d, capture, splitter.minimum) }
+    if(key == "end") { adjustSplitter(d, capture, splitter.maximum) }
+    if(key == "enter") { confirmSplitter(d, capture) }
+    null
 }
 
 // Reserved desktop shortcuts, then the active focused target.
@@ -381,7 +403,8 @@ textInput: (d, event) => {
             consumed = true
         } else {
             capture: d.capture
-            if((capture !== null) && ((capture.kind == "move") || (capture.kind == "resize"))) {
+            if((capture !== null) && ((capture.kind == "move") || (capture.kind == "resize") ||
+                    (capture.kind == "tabSplitter"))) {
                 consumed = true
             } else {
                 consumed = textTarget(d, focusHolder(d), event)

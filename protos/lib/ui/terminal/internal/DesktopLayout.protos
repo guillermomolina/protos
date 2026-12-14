@@ -243,10 +243,38 @@ horizontalStrip: (widths, width, leading, active, keep: false) => {
     result
 }
 
+/// The smallest vertical list width a manual preference may select,
+/// including its separator column.
+LIST_MINIMUM: 10
+
+/// The admissible manual vertical list widths of a `width`-cell workspace
+/// whose active content needs `contentWidth` cells: { minimum, maximum }, or
+/// null when the vertical list is not admitted or no width fits.
+listBounds: (width, contentWidth) => {
+    result: null
+    // The original thirty-column admission threshold is kept for every list.
+    if(width.div(3) >= LIST_MINIMUM) {
+        maximum: width - contentWidth
+        if(maximum >= LIST_MINIMUM) { result = { minimum: LIST_MINIMUM; maximum: maximum } }
+    }
+    result
+}
+
 /// The vertical list width for `width` cells, or null below ten cells.
-listWidth: (width) => {
-    result: smaller(30, width.div(3))
-    if(result < 10) { result = null }
+/// Without a `preferred` manual width the width is min(30, floor(width / 3)).
+/// A manual preference is limited to listBounds(width, contentWidth) without
+/// any further maximum; null when that interval is empty.
+listWidth: (width, preferred: null, contentWidth: 0) => {
+    result: null
+    if(preferred === null) {
+        result = smaller(30, width.div(3))
+        if(result < LIST_MINIMUM) { result = null }
+    } else {
+        bounds: listBounds(width, contentWidth)
+        if(bounds !== null) {
+            result = smaller(larger(preferred, bounds.minimum), bounds.maximum)
+        }
+    }
     result
 }
 
