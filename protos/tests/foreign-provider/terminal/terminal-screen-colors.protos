@@ -1,0 +1,116 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Real-terminal acceptance of extended Screen colors through the public API
+// only, driven by dist/terminal_screen_pty.py (run_screen_colors) once per
+// terminfo profile. Every presentation is bracketed by "before"/"after"
+// stages and gated on the harness's "g" key so the harness attributes the
+// physical output of each frame. Printable markers identify each styled
+// element; the harness checks the SGR state of their bytes.
+
+Screen: import("std:terminal/screen")
+
+CheckFailure: Error {}
+
+check: (label, condition) => {
+    (condition === true).ifFalse(() => {
+        failure: CheckFailure { label: label }
+        failure.signal()
+    })
+    null
+}
+
+stage: (name) => {
+    print("STAGE " + name)
+    null
+}
+
+gate: (screen) => {
+    found: false
+    polls: 0
+    while(!found && (polls < 200)) {
+        event: screen.nextEvent(100)
+        if(event !== null) {
+            if((event.kind == "text") && (event.text == "g")) { found = true }
+        }
+        polls = polls + 1
+    }
+    check("harness answered", found)
+}
+
+presentation: (screen, name, draw, forceRedraw: false) => {
+    stage("before " + name)
+    gate(screen)
+    draw()
+    check("presentation answers the Screen", screen.present(forceRedraw: forceRedraw) === screen)
+    stage("after " + name)
+    gate(screen)
+}
+
+plan: Array(
+    Array("color252", "color235"),
+    Array("color33", "color236"),
+    Array("#112233", "#202830"),
+    Array("#000001", "#0000ff"),
+    Array("#000008", "default"),
+    Array("#000100", "default"),
+    Array("default", "#334155"))
+
+stage("open")
+screen: Screen.openControlling(colorPairs: plan)
+(() => {
+    presentation(screen, "colors-declared", () => {
+        screen.clear()
+        screen.put(0, 0, "CLR-A1", "color252", "color235")
+        screen.put(1, 0, "CLR-B2", "color33", "color236")
+        screen.put(2, 0, "CLR-C3", "#112233", "#202830")
+        screen.put(3, 0, "CLR-D4", "#000001", "#0000ff")
+        screen.put(4, 0, "CLR-E5", "#000008")
+        screen.put(5, 0, "CLR-F6", "#000100")
+        screen.put(6, 0, "CLR-G7", "default", "#334155")
+        // Basic pair and its canonical aliases.
+        screen.put(7, 0, "CLR-H8", "red", "blue")
+        screen.put(8, 0, "CLR-I9", "color1", "color4")
+        // A styled space inside a reverse marker.
+        screen.put(9, 0, "CLR-J0 SP", "color252", "color235", true)
+        // Undeclared pair: the foreground approximates over default.
+        screen.put(10, 0, "CLR-K1", "color99", "color98")
+        // A wide grapheme shares the style of its marker.
+        screen.put(11, 0, "CLR-L2\u{754C}", "color33", "color236")
+    })
+    // The identical pending image is republished completely.
+    presentation(screen, "colors-forced", () => null, forceRedraw: true)
+    presentation(screen, "colors-cleared", () => {
+        screen.clear()
+        screen.put(0, 0, "CLR-M3", "color33", "color236")
+    })
+    stage("colors-resize")
+    resized: null
+    polls: 0
+    while((resized === null) && (polls < 200)) {
+        event: screen.nextEvent(100)
+        if(event !== null) {
+            if(event.kind == "resize") { resized = event }
+        }
+        polls = polls + 1
+    }
+    check("resize observed", resized !== null)
+    presentation(screen, "colors-resized", () => {
+        screen.put(0, 0, "CLR-N4", "#112233", "#202830")
+    }, forceRedraw: true)
+}).ensure(() => screen.close().value())
+check("close resolves to the receiver", screen.close().value() === screen)
+stage("closed")
+print("TERMINAL-SCREEN-COLORS-PASS")

@@ -1,0 +1,362 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Pure, private color policy of std:terminal/screen, shared with std:ui.
+//! Importing it requires no native authority. Logical colors are canonical
+//! Strings: the nine basic names, "color8".."color255" and "#rrggbb" in
+//! lowercase hexadecimal. "color0".."color7" canonicalize to the basic names.
+//! Native values are ordinary Integers: -1 is the terminal default, 0..255 a
+//! palette index and, in direct profiles, r * 65536 + g * 256 + b a packed RGB.
+
+/// The exact basic vocabulary; the index of a name is its basic logical index.
+BASIC: Array("default", "black", "red", "green", "yellow", "blue", "magenta",
+    "cyan", "white").freeze()
+
+/// Longest admitted color spelling ("color255"); longer Strings are rejected
+/// before they are encoded or traversed.
+MAX_LENGTH: 8
+
+/// Most declarations one colorPairs plan admits, counted before deduplication.
+MAX_DECLARATIONS: 256
+
+/// Highest pair identifier a Screen ever attempts: the 80 basic pairs plus
+/// at most 256 additional foregrounds and 256 declared pairs.
+MAX_PAIR: 592
+
+/// Nominal RGB of the sixteen low palette indexes.
+LOW: Array(
+    Array(0, 0, 0), Array(128, 0, 0), Array(0, 128, 0), Array(128, 128, 0),
+    Array(0, 0, 128), Array(128, 0, 128), Array(0, 128, 128), Array(192, 192, 192),
+    Array(128, 128, 128), Array(255, 0, 0), Array(0, 255, 0), Array(255, 255, 0),
+    Array(0, 0, 255), Array(255, 0, 255), Array(0, 255, 255), Array(255, 255, 255)).freeze()
+CUBE: Array(0, 95, 135, 175, 215, 255).freeze()
+
+// The ASCII octets of a String of 1..MAX_LENGTH visible ASCII scalars, or null.
+octetsOf: (value) => {
+    answer: null
+    if(String.recognizes(value)) {
+        if((value.size() >= 1) && (value.size() <= MAX_LENGTH)) {
+            octets: Encoding.UTF8.encode(value)
+            admitted: true
+            for(octet in octets) {
+                if((octet < 33) || (octet > 126)) { admitted = false }
+            }
+            if(admitted) { answer = octets }
+        }
+    }
+    answer
+}
+
+// The value of a lowercase hexadecimal ASCII digit octet, or null.
+hexDigit: (octet) => {
+    answer: null
+    if((octet >= 48) && (octet <= 57)) { answer = octet - 48 }
+    if((octet >= 97) && (octet <= 102)) { answer = octet - 87 }
+    answer
+}
+
+// "color" is c o l o r.
+PREFIX: Array(99, 111, 108, 111, 114).freeze()
+
+// The index n of a canonical "colorN" spelling, or null.
+indexSpelling: (octets) => {
+    answer: null
+    count: octets.size()
+    if((count >= 6) && (count <= 8)) {
+        matches: true
+        position: 0
+        while(position < 5) {
+            if(octets[position] != PREFIX[position]) { matches = false }
+            position = position + 1
+        }
+        // No leading zero except the single digit 0.
+        if(matches && (count > 6) && (octets[5] == 48)) { matches = false }
+        value: 0
+        while(matches && (position < count)) {
+            digit: octets[position]
+            if((digit < 48) || (digit > 57)) {
+                matches = false
+            } else {
+                value = (value * 10) + (digit - 48)
+            }
+            position = position + 1
+        }
+        if(matches && (value <= 255)) { answer = value }
+    }
+    answer
+}
+
+// The Array(r, g, b) of a "#rrggbb" spelling, or null.
+rgbSpelling: (octets) => {
+    answer: null
+    if((octets.size() == 7) && (octets[0] == 35)) {
+        digits: Array(0, 0, 0, 0, 0, 0)
+        admitted: true
+        position: 1
+        while(position < 7) {
+            digit: hexDigit(octets[position])
+            if(digit === null) {
+                admitted = false
+            } else {
+                digits[position - 1] = digit
+            }
+            position = position + 1
+        }
+        if(admitted) {
+            answer = Array((digits[0] * 16) + digits[1], (digits[2] * 16) + digits[3],
+                (digits[4] * 16) + digits[5]).freeze()
+        }
+    }
+    answer
+}
+
+/// The basic logical index 0..8 of a canonical color, or null.
+basicIndex: (value) => {
+    answer: null
+    if(String.recognizes(value)) {
+        index: 0
+        while(index < BASIC.size()) {
+            if(BASIC[index] == value) { answer = index }
+            index = index + 1
+        }
+    }
+    answer
+}
+
+/// The canonical String of an admitted color, or null when value is not one.
+canonical: (value) => {
+    answer: basicIndex(value)
+    if(answer !== null) {
+        answer = value
+    } else {
+        octets: octetsOf(value)
+        if(octets !== null) {
+            index: indexSpelling(octets)
+            if(index !== null) {
+                answer = value
+                if(index < 8) { answer = BASIC[index + 1] }
+            } else {
+                if(rgbSpelling(octets) !== null) { answer = value }
+            }
+        }
+    }
+    answer
+}
+
+/// Whether value is an admitted Screen color.
+admits: (value) => canonical(value) !== null
+
+/// The canonical color of value, or an ordinary Error.
+require: (value) => {
+    answer: canonical(value)
+    if(answer === null) { Error().signal() }
+    answer
+}
+
+/// The palette index 0..255 of a canonical color, or null for default and RGB.
+paletteIndex: (color) => {
+    answer: basicIndex(color)
+    if(answer !== null) {
+        answer = answer - 1
+        if(answer < 0) { answer = null }
+    } else {
+        octets: octetsOf(color)
+        if(octets !== null) { answer = indexSpelling(octets) }
+    }
+    answer
+}
+
+/// The components Array(r, g, b) of a canonical RGB color, or null.
+rgbComponents: (color) => {
+    answer: null
+    octets: octetsOf(color)
+    if(octets !== null) { answer = rgbSpelling(octets) }
+    answer
+}
+
+/// The nominal RGB components of palette index 0..255.
+nominal: (index) => {
+    answer: null
+    if(index < 16) {
+        answer = LOW[index]
+    } else {
+        if(index < 232) {
+            offset: index - 16
+            answer = Array(CUBE[offset.div(36)], CUBE[offset.div(6) % 6], CUBE[offset % 6]).freeze()
+        } else {
+            level: 8 + (10 * (index - 232))
+            answer = Array(level, level, level).freeze()
+        }
+    }
+    answer
+}
+
+/// Squared Euclidean distance of two component triples.
+distance: (left, right) => {
+    red: left[0] - right[0]
+    green: left[1] - right[1]
+    blue: left[2] - right[2]
+    (red * red) + (green * green) + (blue * blue)
+}
+
+/// The palette index in low..high nearest to rgb by nominal RGB; ties select
+/// the lower index.
+nearest: (rgb, low, high) => {
+    best: low
+    bestDistance: distance(rgb, nominal(low))
+    index: low + 1
+    while(index <= high) {
+        candidate: distance(rgb, nominal(index))
+        if(candidate < bestDistance) {
+            best = index
+            bestDistance = candidate
+        }
+        index = index + 1
+    }
+    best
+}
+
+/// The basic logical index 0..8 approximating a canonical color with
+/// only the eight mandatory basic colors; default stays 0.
+basicApproximation: (color) => {
+    answer: basicIndex(color)
+    if(answer === null) {
+        rgb: rgbComponents(color)
+        if(rgb === null) { rgb = nominal(paletteIndex(color)) }
+        answer = nearest(rgb, 0, 7) + 1
+    }
+    answer
+}
+
+/// The safe profile of a Screen with no verified extended representation.
+BASIC_PROFILE: { direct: false; colors: 8; reserved: 8; pairs: 0 }.freeze()
+
+/// A frozen indexed profile of 8, 16 or 256 nominal colors.
+indexedProfile: (colors, pairs) => {
+    { direct: false; colors: colors; reserved: colors; pairs: pairs }.freeze()
+}
+
+/// A frozen direct 24-bit profile whose first reserved values are indexes.
+directProfile: (reserved, pairs) => {
+    { direct: true; colors: 16777216; reserved: reserved; pairs: pairs }.freeze()
+}
+
+/// Direct families and their reserved index prefixes.
+DIRECT_FAMILIES: Array(Array("direct8", 8), Array("direct16", 16),
+    Array("direct256", 256)).freeze()
+
+/// The safe profile of backend facts (see the ABI's extended-color facts).
+/// An extended profile is admitted only when both template families agree
+/// and the declared numbers are coherent with them; RGB and CO only veto.
+/// Everything else, including 88-color and unrecognized terminals, is basic.
+profile: (facts) => {
+    answer: BASIC_PROFILE
+    family: facts.foreground
+    pairs: facts.pairs
+    if(pairs < 0) { pairs = 0 }
+    if((family !== null) && (facts.background !== null) && (family == facts.background)) {
+        for(direct in DIRECT_FAMILIES) {
+            if(family == direct[0]) {
+                coherent: facts.colors == 16777216
+                if((facts.rgb >= 0) && (facts.rgb != 8)) { coherent = false }
+                if((facts.co >= 0) && (facts.co != direct[1])) { coherent = false }
+                if(coherent) { answer = directProfile(direct[1], pairs) }
+            }
+        }
+        if((family == "indexed256") && (facts.colors == 256)) { answer = indexedProfile(256, pairs) }
+        if((family == "indexed16") && (facts.colors == 16)) { answer = indexedProfile(16, pairs) }
+    }
+    answer
+}
+
+/// The packed direct value of rgb under a reserved index prefix. A packed
+/// value below the prefix is never reinterpreted as an index: it is replaced
+/// by the nearest representable RGB (ties select the smaller packed value).
+directValue: (rgb, reserved) => {
+    packed: (rgb[0] * 65536) + (rgb[1] * 256) + rgb[2]
+    answer: packed
+    if(packed < reserved) {
+        // Reserved values have zero red and green components.
+        answer = 256 + rgb[2]
+        if(reserved < 256) {
+            if(distance(rgb, Array(0, 0, reserved)) <= distance(rgb, Array(0, 1, rgb[2]))) {
+                answer = reserved
+            }
+        }
+    }
+    answer
+}
+
+/// The native value of a canonical color under a profile: -1 for default.
+native: (color, profile) => {
+    answer: -1
+    if(color != "default") {
+        index: paletteIndex(color)
+        rgb: null
+        if(index === null) {
+            rgb = rgbComponents(color)
+        } else {
+            if(index < profile.reserved) {
+                answer = index
+            } else {
+                rgb = nominal(index)
+            }
+        }
+        if(rgb !== null) {
+            if(profile.direct) {
+                answer = directValue(rgb, profile.reserved)
+            } else {
+                if(profile.colors == 256) {
+                    answer = nearest(rgb, 16, 255)
+                } else {
+                    answer = nearest(rgb, 0, profile.colors - 1)
+                }
+            }
+        }
+    }
+    answer
+}
+
+/// Validates a colorPairs argument: null or a genuine Array of at most
+/// MAX_DECLARATIONS genuine two-element Arrays of admitted colors. Answers a
+/// fresh frozen Array of fresh frozen canonical Array(foreground, background)
+/// pairs, deduplicated by first appearance; no caller Array is retained.
+plan: (value) => {
+    answer: Array()
+    if(value !== null) {
+        Array.recognizes(value).ifFalse(() => Error().signal())
+        if(value.size() > MAX_DECLARATIONS) { Error().signal() }
+        canonicalPairs: Array(...value)
+        position: 0
+        while(position < canonicalPairs.size()) {
+            declaration: canonicalPairs[position]
+            Array.recognizes(declaration).ifFalse(() => Error().signal())
+            if(declaration.size() != 2) { Error().signal() }
+            canonicalPairs[position] = Array(
+                require(declaration[0]), require(declaration[1]))
+            position = position + 1
+        }
+        seen: Map()
+        for(pair in canonicalPairs) {
+            if(!seen.containsKey(pair[0])) { seen[pair[0]] = Map() }
+            inner: seen[pair[0]]
+            if(!inner.containsKey(pair[1])) {
+                inner[pair[1]] = true
+                answer = Array(...answer, pair.freeze())
+            }
+        }
+    }
+    answer.freeze()
+}

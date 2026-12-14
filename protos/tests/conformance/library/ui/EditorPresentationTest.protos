@@ -554,6 +554,109 @@ tests: [
         editor.select(editor.text().size(), editor.text().size())
         require(p.handle(S.key("enter")))
         require(editor.text() == "\r\nb\r\r\n\r\n")
+    }),
+    Test("extended editor roles, gutter, tabs and status band use declared pairs", () => {
+        screen: S.screen()
+        editor: Editor("/* A\nB */\n\"x\"\t123")
+        p: Terminal.editorOn(screen, editor, extendedColors: true)
+        require(p.draw(1, 2, 5, 16))
+        surface: "#1e293b"
+        role: (text, foreground) => {
+            found: false
+            for(put in screen.puts) {
+                if(((put.row == 2) || (put.row == 3)) && (put.column >= 4) && (put.text == text)) {
+                    require((put.foreground == foreground) && (put.background == surface))
+                    found = true
+                }
+            }
+            require(found)
+        }
+        role("B", "#94a3b8")
+        role("x", "#86efac")
+        role("2", "#c4b5fd")
+        // The caret line number is accented; other numbers are muted.
+        caretLine: S.putAt(screen, 1, 2)
+        otherLine: S.putAt(screen, 2, 2)
+        require((caretLine.text == "1") && (caretLine.foreground == "#82b3ff"))
+        require((otherLine.text == "2") && (otherLine.foreground == "#94a3b8"))
+        require((caretLine.background == surface) && (otherLine.background == surface))
+        // Every editing cell, including blanks and the tab cell, is on the surface.
+        row: 1
+        while(row < 5) {
+            column: 2
+            while(column < 18) {
+                put: S.putAt(screen, row, column)
+                require((put !== null) && (put.background == surface))
+                column = column + 1
+            }
+            row = row + 1
+        }
+        // A continuous status band across the rectangle, without reverse video.
+        column: 2
+        while(column < 18) {
+            band: S.putAt(screen, 5, column)
+            require((band.background == "#334155") && (band.foreground == "#e2e8f0"))
+            require(band.reverse === false)
+            column = column + 1
+        }
+        require(S.declared(screen, Terminal.colorPairs()))
+    }),
+    Test("basic and extended editors share projection, viewport, clipping and reverse", () => {
+        text: "abc\t\u{754C}d\n// \u{754C}\u{754C}\u{754C}\u{754C}\u{754C}\u{754C}\n\"s\"\r\n42\n\nend"
+        basicScreen: S.screen()
+        extendedScreen: S.screen()
+        basicEditor: Editor(text)
+        extendedEditor: Editor(text)
+        basic: Terminal.editorOn(basicScreen, basicEditor)
+        extended: Terminal.editorOn(extendedScreen, extendedEditor, extendedColors: true)
+        compare: () => {
+            require(basic.draw(1, 2, 4, 12) && extended.draw(1, 2, 4, 12))
+            left: S.image(basicScreen)
+            right: S.image(extendedScreen)
+            index: 0
+            while(index < left.size()) {
+                require(left[index] == right[index])
+                index = index + 1
+            }
+            // Selection and caret reverse agree on every editing row.
+            row: 1
+            while(row < 4) {
+                column: 2
+                while(column < 14) {
+                    a: S.putAt(basicScreen, row, column)
+                    b: S.putAt(extendedScreen, row, column)
+                    require((a === null) == (b === null))
+                    if(a !== null) { require(a.reverse === b.reverse) }
+                    column = column + 1
+                }
+                row = row + 1
+            }
+            require(S.declared(extendedScreen, Terminal.colorPairs()))
+            basicScreen.puts = Array()
+            extendedScreen.puts = Array()
+        }
+        compare()
+        for(event in Array(S.key("down"), S.key("end"), S.key("left"), S.key("down"),
+                S.key("down"), S.key("down"), S.key("up"), S.key("right"))) {
+            require(basic.handle(event) == extended.handle(event))
+            compare()
+        }
+        require(basic.handle(S.key("left"), extend: true) == extended.handle(S.key("left"), extend: true))
+        compare()
+        require(basicEditor.text() == extendedEditor.text())
+        require(basicEditor.selection().caret == extendedEditor.selection().caret)
+        require(basicEditor.selection().anchor == extendedEditor.selection().anchor)
+    }),
+    Test("the basic editor keeps its exact historical styles", () => {
+        (screen, editor, p): setup("/* A\nB */\n123")
+        for(put in screen.puts) {
+            require(put.background == "default")
+            require((put.foreground == "default") || (put.foreground == "cyan") ||
+                (put.foreground == "magenta"))
+        }
+        require(S.putAt(screen, 1, 2).foreground == "cyan")
+        // The status band is the reverse-video status text only.
+        require(S.putAt(screen, 5, 2).reverse === true)
+        require(S.putAt(screen, 5, 17).reverse === false)
     })
-
 ]

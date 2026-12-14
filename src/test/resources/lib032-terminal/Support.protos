@@ -23,6 +23,7 @@ Arrays: import("std:collections/array")
 Unicode: import("terminal-test:Unicode.protos")
 Cells: import("terminal-test:Cells.protos")
 Resources: import("terminal-test:Resources.protos")
+Colors: import("terminal-test:Colors.protos")
 
 // Rest arguments are already frozen Arrays.
 table: (...bounds) => bounds
@@ -135,6 +136,12 @@ abi: () => {
         statuses: Map()
         pairStatuses: Map()
         pairSignals: Map()
+        // Extended colors: backend facts answered by the private query, the
+        // optional per-identifier init_extended_pair statuses, and Errors
+        // signalled at "binding", "facts" or an identifier's attempt.
+        extendedFacts: facts("256")
+        extendedStatuses: Map()
+        extendedSignals: Map()
         releaseStatuses: Map()
         releases: Map()
         inputs: Array()
@@ -350,6 +357,26 @@ abi: () => {
             answer
         }
         hasColors: () => state.colors
+        newExtendedColors: () => {
+            record("extendedColors")
+            if(state.extendedSignals.containsKey("binding")) { state.extendedSignals["binding"].signal() }
+            {
+                facts: () => {
+                    record("extendedFacts")
+                    if(state.extendedSignals.containsKey("facts")) {
+                        state.extendedSignals["facts"].signal()
+                    }
+                    state.extendedFacts
+                }
+                initPair: (pair, foreground, background) => {
+                    record("extendedPair", pair, foreground, background)
+                    if(state.extendedSignals.containsKey(pair)) { state.extendedSignals[pair].signal() }
+                    answer: 0
+                    if(state.extendedStatuses.containsKey(pair)) { answer = state.extendedStatuses[pair] }
+                    answer
+                }
+            }
+        }
         startColor: () => {
             record("startColor")
             status("startColor")
@@ -415,6 +442,34 @@ abi: () => {
     double
 }
 
+/// Extended-color backend facts of a named synthetic profile: "8", "16",
+/// "256", "direct8", "direct16", "direct256" or "unknown" (88 colors with
+/// unrecognized templates).
+facts: (kind) => {
+    colors: 88
+    family: null
+    if(kind == "8") { colors = 8; family = "indexed8" }
+    if(kind == "16") { colors = 16; family = "indexed16" }
+    if(kind == "256") { colors = 256; family = "indexed256" }
+    if((kind == "direct8") || (kind == "direct16") || (kind == "direct256")) {
+        colors = 16777216
+        family = kind
+    }
+    {
+        colors: colors
+        pairs: 65536
+        rgb: -1
+        rgbFlag: 0
+        co: -1
+        foreground: family
+        background: family
+    }.freeze()
+}
+
+/// The extended pair attempts, as Array(pair, foreground, background).
+extendedPairs: (double) => Arrays.map(entries(double, "extendedPair"),
+    (entry) => Array(entry[1], entry[2], entry[3]))
+
 /// The recorded operations named name, in order.
 entries: (double, name) => Arrays.filter(double.state.log, (entry) => entry[0] == name)
 
@@ -440,11 +495,12 @@ ownership: () => {
 }
 
 /// A Screen acquired over a fresh double; answers Array(screen, double, counts).
-open: (double, mouse: null, keys: "basic", pointer: "buttons") => {
+/// colorPairs is validated by the production plan policy first.
+open: (double, mouse: null, keys: "basic", pointer: "buttons", colorPairs: null) => {
     owner: ownership()
     unicode: Unicode.create()
     screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner, mouse, keys,
-        pointer)
+        pointer, Colors.plan(colorPairs))
     Array(screen, double, owner.counts)
 }
 

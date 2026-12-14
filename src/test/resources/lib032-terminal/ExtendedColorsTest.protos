@@ -1,0 +1,529 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Extended Screen colors through the production Colors and Resources sources
+// over the scripted ABI double: the exact color domain and its canonical
+// aliases, colorPairs validation, copying and deduplication, the acquisition
+// planner (basic D284 pairs unchanged, prepared foregrounds before declared
+// pairs, physical reuse, no retries or recycling, bounded identifiers),
+// nominal quantization, reserved direct prefixes, conservative profiles,
+// rendition precedence and the separation of rejection from Errors.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+JSON: import("std:json/json")
+Unicode: import("terminal-test:Unicode.protos")
+Colors: import("terminal-test:Colors.protos")
+Resources: import("terminal-test:Resources.protos")
+Support: import("./Support.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+Marker: Error {}
+
+decimal: (value) => JSON.encode(JSON.number(value, 0))
+HEX: "0123456789abcdef"
+hex2: (value) => HEX[value.div(16)] + HEX[value % 16]
+
+rejects: (value) => {
+    require(Colors.canonical(value) === null)
+    require(!Colors.admits(value))
+    Assertions.signals(Error, () => Colors.require(value))
+}
+
+// A fresh 3 x 4 Screen over a double of the named profile.
+screenOf: (kind, plan, configure: null) => {
+    double: Support.abi()
+    double.state.extendedFacts = Support.facts(kind)
+    if(configure !== null) { configure(double.state) }
+    opened: Support.open(double, colorPairs: plan)
+    Array(opened[0], double, opened[2])
+}
+
+// Presents and answers the written cells, as Array(text, pair, reverse).
+presented: (screen, double) => {
+    Support.reset(double)
+    screen.present()
+    Support.writes(double)
+}
+
+// Whether the log records no pair initialization or extended query.
+noPairWork: (double) => {
+    (Support.entries(double, "initPair").size() == 0) &&
+        (Support.entries(double, "extendedPair").size() == 0) &&
+        (Support.entries(double, "extendedFacts").size() == 0) &&
+        (Support.entries(double, "extendedColors").size() == 0)
+}
+
+tests: [
+    Test("all 256 indexed colors and the eight aliases are canonical", () => {
+        index: 0
+        while(index < 256) {
+            name: "color" + decimal(index)
+            canonical: Colors.canonical(name)
+            if(index < 8) {
+                require(canonical == Colors.BASIC[index + 1])
+            } else {
+                require(canonical == name)
+            }
+            require(Colors.paletteIndex(canonical) == index)
+            require(Colors.rgbComponents(canonical) === null)
+            index = index + 1
+        }
+        for(name in Colors.BASIC) { require(Colors.canonical(name) == name) }
+        require(Colors.paletteIndex("default") === null)
+        require(Colors.basicIndex("color1") === null)
+        // Ordinary String equality is unchanged.
+        require("color1" != "red")
+    }),
+    Test("RGB admits exactly lowercase six-digit hexadecimal", () => {
+        require(Support.same(Colors.rgbComponents("#000000"), Array(0, 0, 0)))
+        require(Support.same(Colors.rgbComponents("#ffffff"), Array(255, 255, 255)))
+        require(Support.same(Colors.rgbComponents("#09af90"), Array(9, 175, 144)))
+        require(Support.same(Colors.rgbComponents("#000a0f"), Array(0, 10, 15)))
+        for(value in Array("#000000", "#ffffff", "#00ff00", "#0a0b0c")) {
+            require(Colors.canonical(value) == value)
+            require(Colors.paletteIndex(value) === null)
+        }
+        for(value in Array("#FFFFFF", "#ffffFf", "#fff", "#00000", "#0000000", "#00000000",
+                "# 00000", "#00000 ", " #000000", "#00000g", "#0000:0", "#0000/0", "#0000`0",
+                "000000", "##00000", "#00000\u{E9}", "#\u{FF46}\u{FF46}\u{FF46}\u{FF46}\u{FF46}\u{FF46}",
+                "#-00000", "#+00000")) {
+            rejects(value)
+        }
+    }),
+    Test("out of range, noncanonical and malformed spellings are rejected", () => {
+        for(value in Array("color256", "color999", "color1000", "color00", "color01", "color007",
+                "color-1", "color+1", "color 1", "color1 ", "Color1", "COLOR1", "color",
+                "colour1", "colorx", "color1x", "Red", "RED", " red", "red ", "", "gray",
+                "bright-red", "default ")) {
+            rejects(value)
+        }
+    }),
+    Test("non-String and overlong values are rejected", () => {
+        long: "color1"
+        index: 0
+        while(index < 12) {
+            long = long + long
+            index = index + 1
+        }
+        imitation: { size: () => 3; toString: () => "red" }
+        for(value in Array(null, 1, 0, 1.0, true, false, Array("red"), Array(), imitation,
+                "color2555", "#0000000", long, "         ")) {
+            rejects(value)
+        }
+    }),
+    Test("null and empty plans keep the existing acquisition", () => {
+        require(Colors.plan(null).size() == 0)
+        require(Colors.plan(Array()).size() == 0)
+        require(Colors.plan(null) !== Colors.plan(null))
+        for(plan in Array(null, Array())) {
+            double: Support.abi()
+            screen: Support.open(double, colorPairs: plan)[0]
+            require(Support.entries(double, "initPair").size() == 80)
+            require(Support.entries(double, "extendedColors").size() == 0)
+            require(Support.entries(double, "extendedFacts").size() == 0)
+            screen.put(0, 0, "A", "#112233", "color33")
+            require(Support.same(presented(screen, double), Array(Array("A", 1, false))))
+        }
+    }),
+    Test("invalid plans are rejected before any acquisition", () => {
+        valid: Array("red", "blue")
+        invalids: Array(
+            "red", 1, { size: () => 0 }, Array(Array("red")), Array(Array("red", "blue", "green")),
+            Array(Array()), Array("red"), Array(null),
+            Array(Array("RED", "blue"), valid, valid),
+            Array(valid, Array("red", "#FFF"), valid),
+            Array(valid, valid, Array("color256", "blue")),
+            Array(valid, valid, Array("red", null)),
+            Array(valid, { size: () => 2 }))
+        for(plan in invalids) {
+            Assertions.signals(Error, () => Colors.plan(plan))
+            double: Support.abi()
+            Assertions.signals(Error, () => Support.open(double, colorPairs: plan))
+            require(double.state.log.size() == 0)
+        }
+    }),
+    Test("exactly 256 declarations are admitted and 257 are rejected before deduplication", () => {
+        declarations: Unicode.filled(256, null)
+        position: 0
+        while(position < declarations.size()) {
+            declarations[position] = Array("#010203", "default")
+            position = position + 1
+        }
+        require(Colors.plan(declarations).size() == 1)
+        declarations = Array(...declarations, Array("#010203", "default"))
+        Assertions.signals(Error, () => Colors.plan(declarations))
+        double: Support.abi()
+        Assertions.signals(Error, () => Support.open(double, colorPairs: declarations))
+        require(double.state.log.size() == 0)
+    }),
+    Test("plans canonicalize, deduplicate by first appearance and copy", () => {
+        inner: Array("#000001", "color9")
+        outer: Array(Array("color1", "default"), Array("red", "default"), inner,
+            Array("#000001", "color9"), Array("color9", "red"), Array("color7", "color15"))
+        plan: Colors.plan(outer)
+        expected: Array(Array("red", "default"), Array("#000001", "color9"),
+            Array("color9", "red"), Array("white", "color15"))
+        require(Support.same(plan, expected))
+        outer[5] = Array("color20", "color21")
+        outer[0] = Array("blue", "blue")
+        inner[0] = "green"
+        require(Support.same(plan, expected))
+        Assertions.signals(Error, () => {
+            plan[0] = Array("red", "red")
+        })
+        require(Support.same(plan, expected))
+        Assertions.signals(Error, () => { plan[0][0] = "blue" })
+        // Each call answers a fresh plan.
+        require(Colors.plan(outer) !== Colors.plan(outer))
+    }),
+    Test("the 80 basic attempts are unchanged and foregrounds precede pairs", () => {
+        plan: Array(Array("color252", "color235"), Array("color33", "color236"),
+            Array("color9", "default"), Array("red", "color252"), Array("#ff0000", "default"))
+        (screen, double, counts): screenOf("256", plan)
+        attempts: Support.entries(double, "initPair")
+        require(attempts.size() == 80)
+        pair: 1
+        while(pair <= 8) {
+            require(Support.same(attempts[pair - 1], Array("initPair", pair, pair - 1, -1)))
+            pair = pair + 1
+        }
+        require(Support.same(attempts[8], Array("initPair", 9, -1, 0)))
+        require(Support.same(attempts[79], Array("initPair", 80, 7, 7)))
+        require(Support.entries(double, "extendedColors").size() == 1)
+        require(Support.entries(double, "extendedFacts").size() == 1)
+        require(Support.same(Support.extendedPairs(double), Array(
+            Array(81, 252, -1), Array(82, 33, -1), Array(83, 9, -1), Array(84, 196, -1),
+            Array(85, 252, 235), Array(86, 33, 236), Array(87, 1, 252))))
+        // Every extended step follows the complete basic table.
+        lastBasic: 0
+        firstExtended: null
+        position: 0
+        for(entry in double.state.log) {
+            if(entry[0] == "initPair") { lastBasic = position }
+            if((firstExtended === null) && (entry[0] == "extendedColors")) { firstExtended = position }
+            position = position + 1
+        }
+        require(lastBasic < firstExtended)
+    }),
+    Test("rendition follows the selected precedence", () => {
+        plan: Array(Array("color252", "color235"), Array("color33", "color236"),
+            Array("color9", "default"), Array("red", "color252"), Array("#ff0000", "default"))
+        (screen, double, counts): screenOf("256", plan)
+        screen.put(0, 0, "A", "color252", "color235")
+        screen.put(0, 1, "B", "color33", "color236", true)
+        screen.put(0, 2, "C", "color9")
+        screen.put(0, 3, "D", "color1", "color252")
+        screen.put(1, 0, "E", "color252", "black")
+        screen.put(1, 1, "F", "color200")
+        screen.put(1, 2, "G", background: "color235", reverse: true)
+        screen.put(1, 3, "H", "red", "blue")
+        screen.put(2, 0, "I", "color1", "color4")
+        require(Support.same(presented(screen, double), Array(
+            Array("A", 85, false), Array("B", 86, true), Array("C", 83, false), Array("D", 87, false),
+            Array("E", 81, false), Array("F", 6, false), Array("G", 0, true), Array("H", 29, false),
+            Array("I", 29, false))))
+    }),
+    Test("basic pairs are reused and rejected basic pairs are never retried", () => {
+        (screen, double, counts): screenOf("8", Array(Array("color9", "default"),
+            Array("color9", "color12"), Array("default", "default"), Array("color1", "color4")),
+            configure: (state) => { state.pairStatuses[29] = -1 })
+        require(Support.entries(double, "initPair").size() == 80)
+        require(Support.extendedPairs(double).size() == 0)
+        screen.put(0, 0, "A", "color9")
+        screen.put(0, 1, "B", "color9", "color12")
+        screen.put(0, 2, "C", "red", "blue")
+        screen.put(0, 3, "D")
+        require(Support.same(presented(screen, double), Array(
+            Array("A", 2, false), Array("B", 2, false), Array("C", 2, false), Array("D", 0, false))))
+    }),
+    Test("quantization collisions share one attempt and rejected identifiers are not recycled", () => {
+        plan: Array(Array("#ff0000", "default"), Array("#fe0000", "default"),
+            Array("#ff0000", "#000001"), Array("#fe0000", "#000002"), Array("color100", "color101"),
+            Array("color102", "color101"))
+        (screen, double, counts): screenOf("256", plan, configure: (state) => {
+            state.extendedStatuses[81] = -1
+            state.extendedStatuses[84] = -1
+        })
+        // 81: (196,-1) rejected; 82: color100; 83: color102; 84: (196,16)
+        // rejected; 85: (100,101); 86: (102,101).
+        require(Support.same(Support.extendedPairs(double), Array(
+            Array(81, 196, -1), Array(82, 100, -1), Array(83, 102, -1), Array(84, 196, 16),
+            Array(85, 100, 101), Array(86, 102, 101))))
+        screen.put(0, 0, "A", "#ff0000")
+        screen.put(0, 1, "B", "#fe0000", "#000002")
+        screen.put(0, 2, "C", "color100", "color101")
+        screen.put(0, 3, "D", "color102", "color101")
+        // A rejected foreground degrades to its basic approximation.
+        require(Support.same(presented(screen, double), Array(
+            Array("A", 2, false), Array("B", 2, false), Array("C", 85, false), Array("D", 86, false))))
+    }),
+    Test("reported pair capacity does not replace native admission", () => {
+        plan: Array(Array("color252", "default"),
+            Array("color33", "default"),
+            Array("color235", "default"))
+        (screen, double, counts): screenOf("256", plan, configure: (state) => {
+            facts: state.extendedFacts
+            state.extendedFacts = {
+                colors: facts.colors
+                pairs: 81
+                rgb: facts.rgb
+                rgbFlag: facts.rgbFlag
+                co: facts.co
+                foreground: facts.foreground
+                background: facts.background
+            }.freeze()
+            state.extendedStatuses[82] = -1
+        })
+        require(Support.same(Support.extendedPairs(double), Array(
+            Array(81, 252, -1),
+            Array(82, 33, -1),
+            Array(83, 235, -1))))
+        screen.put(0, 0, "A", "color252")
+        screen.put(0, 1, "B", "color33")
+        screen.put(0, 2, "C", "color235")
+        require(Support.same(presented(screen, double), Array(
+            Array("A", 81, false),
+            Array("B", 7, false),
+            Array("C", 83, false))))
+        require(noPairWork(double))
+    }),
+    Test("at most 592 identifiers are ever attempted", () => {
+        plan: Unicode.filled(256, null)
+        index: 0
+        while(index < 256) {
+            plan[index] = Array("#0101" + hex2(index), "#020202")
+            index = index + 1
+        }
+        (screen, double, counts): screenOf("direct256", plan)
+        attempts: Support.extendedPairs(double)
+        require(attempts.size() == 512)
+        require(attempts[0][0] == 81)
+        require(attempts[255][0] == 336)
+        require(Support.same(attempts[256], Array(337, 65792, 131586)))
+        require(attempts[511][0] == 592)
+        // The highest pair identifier is still drawable.
+        screen.put(0, 0, "Z", "#0101ff", "#020202")
+        require(Support.same(presented(screen, double), Array(Array("Z", 592, false))))
+    }),
+    Test("undeclared colors degrade without new pairs", () => {
+        (screen, double, counts): screenOf("256", Array(Array("color33", "default")))
+        Support.reset(double)
+        screen.put(0, 0, "A", "color33", "#334155")
+        screen.put(0, 1, "B", "default", "#334155")
+        screen.put(0, 2, "C", "#ff00d7")
+        screen.put(0, 3, "D", "color200", "white", true)
+        require(Support.same(presented(screen, double), Array(
+            Array("A", 81, false), Array("B", 0, false), Array("C", 6, false), Array("D", 6, true))))
+        require(noPairWork(double))
+    }),
+    Test("monochrome Screens use pair zero and keep reverse", () => {
+        (screen, double, counts): screenOf("256", Array(Array("#112233", "#445566")),
+            configure: (state) => { state.colors = false })
+        require(Support.entries(double, "extendedColors").size() == 0)
+        require(Support.entries(double, "initPair").size() == 0)
+        screen.put(0, 0, "A", "#112233", "#445566", true)
+        screen.put(0, 1, "B", "color200")
+        require(Support.same(presented(screen, double), Array(Array("A", 0, true), Array("B", 0, false))))
+    }),
+    Test("nominal palette and indexed approximations", () => {
+        require(Support.same(Colors.nominal(7), Array(192, 192, 192)))
+        require(Support.same(Colors.nominal(8), Array(128, 128, 128)))
+        require(Support.same(Colors.nominal(16), Array(0, 0, 0)))
+        require(Support.same(Colors.nominal(33), Array(0, 135, 255)))
+        require(Support.same(Colors.nominal(200), Array(255, 0, 215)))
+        require(Support.same(Colors.nominal(231), Array(255, 255, 255)))
+        require(Support.same(Colors.nominal(232), Array(8, 8, 8)))
+        require(Support.same(Colors.nominal(255), Array(238, 238, 238)))
+        eight: Colors.profile(Support.facts("8"))
+        sixteen: Colors.profile(Support.facts("16"))
+        full: Colors.profile(Support.facts("256"))
+        require(!eight.direct && (eight.colors == 8))
+        require(!sixteen.direct && (sixteen.colors == 16))
+        require(!full.direct && (full.colors == 256))
+        require(Colors.native("default", full) == -1)
+        require(Colors.native("red", eight) == 1)
+        require(Colors.native("#ff0000", eight) == 1)
+        require(Colors.native("color9", eight) == 1)
+        require(Colors.native("color200", eight) == 5)
+        require(Colors.native("#ff0000", sixteen) == 9)
+        require(Colors.native("color9", sixteen) == 9)
+        require(Colors.native("color200", sixteen) == 13)
+        require(Colors.native("#ff0000", full) == 196)
+        require(Colors.native("#000001", full) == 16)
+        require(Colors.native("color33", full) == 33)
+        // Ties select the lower index.
+        require(Colors.native("#400000", eight) == 0)
+        require(Colors.native("#040404", full) == 16)
+        require(Colors.nearest(Array(4, 4, 4), 16, 255) == 16)
+        require(Colors.basicApproximation("default") == 0)
+        require(Colors.basicApproximation("color33") == 7)
+        require(Colors.basicApproximation("#ff0000") == 2)
+    }),
+    Test("direct profiles never reinterpret reserved RGB as indexes", () => {
+        d8: Colors.profile(Support.facts("direct8"))
+        d16: Colors.profile(Support.facts("direct16"))
+        d256: Colors.profile(Support.facts("direct256"))
+        require(d8.direct && (d8.reserved == 8))
+        require(d16.direct && (d16.reserved == 16))
+        require(d256.direct && (d256.reserved == 256))
+        require(Colors.native("#000001", d8) == 257)
+        require(Colors.native("#000007", d8) == 8)
+        require(Colors.native("#000008", d8) == 8)
+        require(Colors.native("#0000ff", d8) == 255)
+        require(Colors.native("#000100", d8) == 256)
+        require(Colors.native("yellow", d8) == 3)
+        require(Colors.native("color9", d8) == 16711680)
+        require(Colors.native("#00000f", d16) == 16)
+        require(Colors.native("#000001", d16) == 257)
+        require(Colors.native("color12", d16) == 12)
+        require(Colors.native("color16", d16) == 256)
+        require(Colors.native("#000001", d256) == 257)
+        require(Colors.native("#0000ff", d256) == 511)
+        require(Colors.native("#000100", d256) == 256)
+        require(Colors.native("#112233", d256) == 1122867)
+        require(Colors.native("color33", d256) == 33)
+        require(Colors.native("color255", d256) == 255)
+        require(Colors.native("color9", d256) == 9)
+    }),
+    Test("unknown and ambiguous profiles stay basic", () => {
+        base: Support.facts("direct256")
+        variant: (changes) => {
+            record: {
+                colors: base.colors; pairs: base.pairs; rgb: base.rgb; rgbFlag: base.rgbFlag
+                co: base.co; foreground: base.foreground; background: base.background
+            }
+            changes(record)
+            record.freeze()
+        }
+        candidates: Array(Support.facts("unknown"),
+            variant((record) => { record.background = "indexed256" }),
+            variant((record) => { record.colors = 256 }),
+            variant((record) => { record.rgb = 10 }),
+            variant((record) => { record.co = 8 }),
+            variant((record) => { record.foreground = null; record.background = null }),
+            variant((record) => { record.foreground = "indexed256"; record.background = "indexed256" }),
+            variant((record) => { record.colors = 88; record.foreground = "indexed256"
+                record.background = "indexed256" }))
+        for(facts in candidates) {
+            profile: Colors.profile(facts)
+            require(!profile.direct && (profile.colors == 8))
+            require(Colors.native("#112233", profile) < 8)
+            require(Colors.native("color33", profile) == 6)
+        }
+        // Coherent RGB and CO evidence is accepted.
+        accepted: Colors.profile(variant((record) => { record.rgb = 8; record.co = 256 }))
+        require(accepted.direct && (accepted.reserved == 256))
+        (screen, double, counts): screenOf("unknown", Array(Array("color33", "default")))
+        // color33 approximates to cyan, already established as pair 7.
+        require(Support.extendedPairs(double).size() == 0)
+        screen.put(0, 0, "A", "color33")
+        require(Support.same(presented(screen, double), Array(Array("A", 7, false))))
+    }),
+    Test("direct acquisition passes reserved-safe native values", () => {
+        plan: Array(Array("#000001", "#0000ff"), Array("#000008", "default"),
+            Array("#000100", "default"), Array("default", "#334155"))
+        for(kind in Array("direct8", "direct16", "direct256")) {
+            (screen, double, counts): screenOf(kind, plan)
+            attempts: Support.extendedPairs(double)
+            values: Arrays.map(attempts, (entry) => Array(entry[1], entry[2]))
+            if(kind == "direct8") {
+                require(Support.same(values, Array(Array(257, -1), Array(8, -1), Array(256, -1),
+                    Array(257, 255), Array(-1, 3359061))))
+            }
+            if(kind == "direct16") {
+                require(Support.same(values, Array(Array(257, -1), Array(264, -1), Array(256, -1),
+                    Array(257, 255), Array(-1, 3359061))))
+            }
+            if(kind == "direct256") {
+                require(Support.same(values, Array(Array(257, -1), Array(264, -1), Array(256, -1),
+                    Array(257, 511), Array(-1, 3359061))))
+            }
+        }
+    }),
+    Test("drawing order never selects pairs", () => {
+        plan: Array(Array("color252", "color235"), Array("#112233", "#202830"))
+        cells: Array(Array(0, 0, "A", "color252", "color235"), Array(0, 1, "B", "#112233", "#202830"),
+            Array(0, 2, "C", "#112233", "color235"), Array(0, 3, "D", "color99", "default"))
+        answers: Array()
+        for(order in Array(Array(0, 1, 2, 3), Array(3, 2, 1, 0), Array(2, 0, 3, 1))) {
+            (screen, double, counts): screenOf("256", plan)
+            for(position in order) {
+                cell: cells[position]
+                screen.put(cell[0], cell[1], cell[2], cell[3], cell[4])
+            }
+            answers = Array(...answers, presented(screen, double))
+        }
+        require(Support.same(answers[0], answers[1]) && Support.same(answers[0], answers[2]))
+    }),
+    Test("put, present, clear, resize and forced redraw initialize no pairs", () => {
+        (screen, double, counts): screenOf("256", Array(Array("color252", "color235")))
+        Support.reset(double)
+        screen.put(0, 0, "AB", "color252", "color235")
+        screen.put(1, 0, "C", "#123456", "#654321")
+        screen.present()
+        screen.present(forceRedraw: true)
+        screen.clear()
+        screen.put(0, 0, "D", "color99")
+        double.state.rows = 4
+        double.state.columns = 5
+        require(screen.nextEvent(0).kind == "resize")
+        screen.put(3, 4, "E", "color252", "color235")
+        screen.present(forceRedraw: true)
+        require(noPairWork(double))
+    }),
+    Test("thousands of undeclared RGB requests do not grow the plan", () => {
+        (screen, double, counts): screenOf("direct256", Array(Array("#102030", "default")))
+        index: 0
+        while(index < 1024) {
+            Support.reset(double)
+            screen.put(0, 0, "X", "#" + hex2(index % 256) + hex2(index.div(4)) + "10",
+                "#" + hex2(255 - (index % 256)) + "0000")
+            screen.present()
+            require(noPairWork(double))
+            index = index + 1
+        }
+        screen.put(0, 0, "Y", "#102030", "#ff0000")
+        require(Support.same(presented(screen, double), Array(Array("Y", 81, false))))
+    }),
+    Test("optional rejection degrades while Errors keep identity and cleanup", () => {
+        (screen, double, counts): screenOf("256", Array(Array("color33", "color34")),
+            configure: (state) => {
+                state.extendedStatuses[81] = -1
+                state.extendedStatuses[82] = -1
+            })
+        screen.put(0, 0, "A", "color33", "color34")
+        require(Support.same(presented(screen, double), Array(Array("A", 7, false))))
+        require(screen.close().state == "resolved")
+        for(point in Array("binding", "facts", 81, 82)) {
+            failing: Support.abi()
+            marker: Marker()
+            failing.state.extendedSignals[point] = marker
+            owner: Support.ownership()
+            error: Assertions.signals(Error, () => Resources.open(failing, Support.terminal(true),
+                Support.TestScreenError, Unicode.create(), owner, null, "basic", "buttons",
+                Colors.plan(Array(Array("color33", "color34")))))
+            require(error === marker)
+            require(owner.counts.released == 0)
+            require(owner.counts.stranded == 0)
+            require(Support.entries(failing, "endwin").size() == 1)
+            require(failing.state.localeDepth == 0)
+        }
+    })
+]

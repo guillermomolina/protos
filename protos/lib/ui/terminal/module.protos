@@ -24,7 +24,12 @@
 //! suspension. showModal, showOn, confirm, message and presentationOn accept
 //! appearance "modern" (default) or "plain", validated inside the guard before
 //! any widget construction, preflight or Screen acquisition. Polling is synchronous: no same-Actor progress is promised
-//! while a presentation waits for input.
+//! while a presentation waits for input. Every presenter also accepts
+//! extendedColors (default false), an exact Boolean validated with the other
+//! arguments: under "modern" it selects the extended automatic styles, whose
+//! complete pair plan colorPairs() answers. Owned presenters then acquire their
+//! Screen with that plan; borrowed presenters never renegotiate the caller's
+//! Screen, which should have been opened with it.
 
 UI: import("std:ui")
 Label: UI.Label
@@ -35,6 +40,7 @@ Structure: import("./internal/Structure.protos")
 Modal: import("./internal/Modal.protos")
 Presentation: import("./internal/Presentation.protos")
 EditorPresentation: import("./internal/EditorPresentation.protos")
+Appearance: import("./internal/Appearance.protos")
 
 // Actor-local presentation guard shared by every public function.
 presenting: false
@@ -51,12 +57,25 @@ guarded: (body) => {
 
 // Backend-independent preflight, then owned acquisition, then presentation.
 // Close is observed in cleanup; its Error is never wrapped or suppressed.
-owned: (root, appearance) => {
+owned: (root, appearance, extendedColors) => {
     established: Structure.read(root)
-    screen: Screen.openControlling()
-    (() => Modal.run(screen, root, established, appearance)).ensure(() => {
+    screen: null
+    if((appearance == "modern") && extendedColors) {
+        screen = Screen.openControlling(colorPairs: pairsOf(appearance))
+    } else {
+        screen = Screen.openControlling()
+    }
+    (() => Modal.run(screen, root, established, appearance,
+            extendedColors: extendedColors)).ensure(() => {
         screen.close().value()
     })
+}
+
+// The unguarded plan of an admitted appearance: empty under plain.
+pairsOf: (appearance) => {
+    answer: Array().freeze()
+    if(appearance == "modern") { answer = Appearance.colorPairs() }
+    answer
 }
 
 dialogRoot: (dialog) => {
@@ -67,33 +86,39 @@ dialogRoot: (dialog) => {
 /// Presents `dialog` on a freshly acquired controlling-terminal Screen and
 /// answers true after successful validated acceptance or false after Cancel
 /// or Escape. The Screen is closed and its close observed before returning.
-this.showModal: (dialog, appearance: "modern") => guarded(() => {
+this.showModal: (dialog, appearance: "modern", extendedColors: false) => guarded(() => {
     Domains.appearance(appearance)
-    owned(dialogRoot(dialog), appearance)
+    Domains.boolean(extendedColors)
+    owned(dialogRoot(dialog), appearance, extendedColors)
 })
 
 /// Presents `dialog` on the borrowed operational `screen`, which is never
 /// acquired, closed or restored, and answers like showModal.
-this.showOn: (screen, dialog, appearance: "modern") => guarded(() => {
+this.showOn: (screen, dialog, appearance: "modern", extendedColors: false) => guarded(() => {
     Domains.appearance(appearance)
+    Domains.boolean(extendedColors)
     root: dialogRoot(dialog)
     established: Structure.read(root)
-    Modal.run(screen, root, established, appearance)
+    Modal.run(screen, root, established, appearance, extendedColors: extendedColors)
 })
 
 /// Presents a Dialog whose body is a Label of `text` on an owned Screen and
 /// answers true when accepted, false when cancelled.
-this.confirm: (text, title: "Confirm", appearance: "modern") => guarded(() => {
+this.confirm: (text, title: "Confirm", appearance: "modern",
+        extendedColors: false) => guarded(() => {
     Domains.appearance(appearance)
-    owned(dialogRoot(Dialog(title, Label(text))), appearance)
+    Domains.boolean(extendedColors)
+    owned(dialogRoot(Dialog(title, Label(text))), appearance, extendedColors)
 })
 
 /// Presents `text` under `title` with one acknowledgement target on an owned
 /// Screen and answers null after acknowledgement or Escape.
-this.message: (text, title: "Message", appearance: "modern") => guarded(() => {
+this.message: (text, title: "Message", appearance: "modern",
+        extendedColors: false) => guarded(() => {
     Domains.appearance(appearance)
+    Domains.boolean(extendedColors)
     root: { message: true; title: title; body: Label(text) }
-    owned(root, appearance)
+    owned(root, appearance, extendedColors)
 })
 
 /// Creates a structurally preflighted presentation over borrowed Screen
@@ -102,13 +127,26 @@ this.message: (text, title: "Message", appearance: "modern") => guarded(() => {
 /// change presentation-local state; measure answers the current extents
 /// without Screen writes. The caller retains Screen custody, polling and
 /// publication.
-this.presentationOn: (screen, content, appearance: "modern") => guarded(() => {
+this.presentationOn: (screen, content, appearance: "modern",
+        extendedColors: false) => guarded(() => {
     Domains.appearance(appearance)
-    Presentation.create(screen, content, appearance, guarded)
+    Domains.boolean(extendedColors)
+    Presentation.create(screen, content, appearance, guarded, extendedColors: extendedColors)
 })
 
 /// Borrows Screen for an ordinary Editor. Answers only draw/handle; the caller
 /// retains polling, focus, global frame cleanup, publication and close.
-this.editorOn: (screen, editor) => guarded(() => {
-    EditorPresentation.create(screen, editor, guarded)
+this.editorOn: (screen, editor, extendedColors: false) => guarded(() => {
+    Domains.boolean(extendedColors)
+    EditorPresentation.create(screen, editor, guarded, extendedColors: extendedColors)
+})
+
+/// Answers the fresh frozen Array of frozen Array(foreground, background)
+/// declarations the extended automatic styles of `appearance` use: empty for
+/// "plain". Pass it, possibly composed with other declarations, as the
+/// colorPairs of Screen.openControlling. Calls no Screen operation and
+/// requires no native authority.
+this.colorPairs: (appearance: "modern") => guarded(() => {
+    Domains.appearance(appearance)
+    pairsOf(appearance)
 })

@@ -629,12 +629,36 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 'stage(label + "-done")'):
             self.assertIn(source, program)
 
+        drag_fragment_stages = tuple(
+            f"drag-fragment-{budget}-{cut}{edge}"
+            for budget in (100, 0)
+            for cut in (0, 2, 7)
+            for edge in ("", "-done")
+        )
+        self.assertEqual(
+            drag_fragment_stages,
+            tuple(stage for stage in harness.EXPECTED_STAGES
+                  if stage.startswith("drag-fragment-")))
+
+        for source in (
+                'for(cut in Array("0", "2", "7"))',
+                'label: "drag-fragment-" + budgetEntry[1] + "-" + cut',
+                'stage(label)',
+                'stage(label + "-done")'):
+            self.assertIn(source, program)
+
+        dynamic_stages = set(fragment_stages + drag_fragment_stages)
         for stage in harness.EXPECTED_STAGES:
-            if stage in fragment_stages:
+            if stage in dynamic_stages:
                 continue
             edge, _, name = stage.partition(" ")
             if edge in ("before", "after"):
-                receiver = "mouseScreen" if name == "mouse-render" else "screen"
+                if name.startswith("drag-"):
+                    receiver = "dragScreen"
+                elif name == "mouse-render":
+                    receiver = "mouseScreen"
+                else:
+                    receiver = "screen"
                 self.assertIn(
                     'presentation(' + receiver + ', "' + name + '"',
                     program)
@@ -689,9 +713,12 @@ class TerminalScreenValidationTest(unittest.TestCase):
         ordinary, ignored, active = harness.Result(), harness.Result(), harness.Result()
         self.ui_result = harness.Result()
         self.unsupported_result = harness.Result()
+        self.colors_result = harness.Result()
+        self.standalone_result = harness.Result()
         self.tui_result = harness.Result()
         for result in (ordinary, ignored, active, self.ui_result,
-                       self.unsupported_result, self.tui_result):
+                       self.unsupported_result, self.colors_result,
+                       self.standalone_result, self.tui_result):
             result.returncode = 0
         active.stderr = self.HOST_READY + self.HOST_SIGNAL * 3 + self.HOST_PASS
         output, environment = io.StringIO(), {"PATH": "/usr/bin"}
@@ -711,8 +738,12 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 harness, "run_screen", side_effect=[ordinary, ignored, active]))
             self.unsupported_run = stack.enter_context(mock.patch.object(
                 harness, "run_unsupported", return_value=self.unsupported_result))
+            self.colors_run = stack.enter_context(mock.patch.object(
+                harness, "run_screen_colors", return_value=self.colors_result))
             self.ui_run = stack.enter_context(mock.patch.object(
                 harness, "run_ui", return_value=self.ui_result))
+            self.standalone_run = stack.enter_context(mock.patch.object(
+                harness, "run_standalone", return_value=self.standalone_result))
             self.tui_run = stack.enter_context(mock.patch.object(
                 harness, "run_test_tool_tui", return_value=self.tui_result))
             self.tui_no_tty_run = stack.enter_context(mock.patch.object(
@@ -752,6 +783,14 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 self.assertEqual({"PATH": "/usr/bin"}, call.args[3])
                 self.assertEqual(validate_native.FFM_CASES / "terminal/terminal-screen.protos", call.args[1])
             self.assertIn("NATIVE_DIST_TERMINAL_SCREEN_ACTIVE_HOST_HANDLER_CHECK: PASS", output.getvalue())
+            self.assertEqual(
+                list(validate_native.terminal_screen_pty.COLOR_PROFILES),
+                [call.args[4] for call in self.colors_run.call_args_list])
+            for term in validate_native.terminal_screen_pty.COLOR_PROFILES:
+                self.assertIn(
+                    "NATIVE_DIST_TERMINAL_SCREEN_COLORS_"
+                    + term.upper().replace("-", "_") + "_CHECK: PASS",
+                    output.getvalue())
             self.assertTrue(output.getvalue().endswith("NATIVE_DIST_TERMINAL=PASS\n"))
             self.unsupported_run.assert_called_once()
             unsupported = self.unsupported_run.call_args
@@ -761,6 +800,9 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 unsupported.args[1])
             self.assertIn("NATIVE_DIST_TERMINAL_SCREEN_UNSUPPORTED_CHECK: PASS",
                           output.getvalue())
+            self.assertEqual(
+                list(validate_native.terminal_screen_pty.STANDALONE_TERMINAL),
+                [call.args[1] for call in self.standalone_run.call_args_list])
             self.ui_run.assert_called_once()
             ui = self.ui_run.call_args
             self.assertEqual([str(installation / "bin/protos")], ui.args[0])
@@ -798,6 +840,21 @@ class TerminalScreenValidationTest(unittest.TestCase):
                     installation / "bin/protos", installation, "libc.so.6", installation, environment)
             self.assertNotIn("NATIVE_DIST_TEST_TOOL_TUI_FAILURES_LIST_CHECK: PASS", output.getvalue())
             self.assertNotIn("NATIVE_DIST_TERMINAL=PASS", output.getvalue())
+
+    def test_native_color_failure_stops_terminal_validation(self) -> None:
+        with self.host_validation() as data:
+            installation, environment, screen, active, output, compiled = data
+            self.colors_result.problems.append(
+                "declared RGB rendition was not observed")
+            with self.assertRaises(SystemExit):
+                validate_native.validate_native_terminal(
+                    installation / "bin/protos", installation,
+                    "libc.so.6", installation, environment)
+            self.colors_run.assert_called_once()
+            self.unsupported_run.assert_not_called()
+            self.ui_run.assert_not_called()
+            self.assertNotIn(
+                "NATIVE_DIST_TERMINAL=PASS", output.getvalue())
 
     def test_native_unsupported_mouse_failure_stops_terminal_validation(self) -> None:
         with self.host_validation() as data:

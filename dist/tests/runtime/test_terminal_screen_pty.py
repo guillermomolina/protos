@@ -52,7 +52,13 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
                                   return_value=result) as screen, \
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
-            self.assertEqual(7 + len(self.harness_scenarios()) + len(validate_native.terminal_screen_pty.STANDALONE_TERMINAL), len(plan))
+            self.assertEqual(
+                7 + len(self.harness_scenarios())
+                + len(validate_native.terminal_screen_pty.STANDALONE_TERMINAL)
+                + len(validate_native.terminal_screen_pty.COLOR_PROFILES),
+                len(plan))
+            self.assertTrue(
+                set(provider_tests.I214_KEYS).issubset(dict(plan)))
             dict(plan)["LIB034_SCREEN_IGNORED_WINCH"]()
             self.assertTrue(screen.call_args.kwargs["ignore_winch"])
             dict(plan)["LIB034_SCREEN_HOST_HANDLER"]()
@@ -192,6 +198,96 @@ class TerminalScreenHarnessTest(unittest.TestCase):
             b"\x1b[38:5:1;48:5:2;7mC")
         self.assertEqual(b"ABC", text)
         self.assertEqual([(7, 4, True), (-1, -1, False), (1, 2, True)], styles)
+
+    def test_direct_rgb_components_are_never_independent_operations(self) -> None:
+        text, styles, _ = self.harness.rendition_bytes(
+            b"\x1b[7;38;2;0;7;27mA\x1b[48;2;39;49;0mB\x1b[38:2::0:0:7mC"
+            b"\x1b[48:2::27:39:49mD\x1b[38:2:0:7:27mE\x1b[0mF")
+        self.assertEqual(b"ABCDEF", text)
+        self.assertEqual([((0, 7, 27), -1, True), ((0, 7, 27), (39, 49, 0), True),
+                          ((0, 0, 7), (39, 49, 0), True), ((0, 0, 7), (27, 39, 49), True),
+                          ((0, 7, 27), (27, 39, 49), True), (-1, -1, False)], styles)
+
+    def test_rgb_is_distinct_from_indexes_and_changes_independently(self) -> None:
+        text, styles, _ = self.harness.rendition_bytes(
+            b"\x1b[38;5;1;48;2;0;0;1mA\x1b[38;2;0;0;1mB\x1b[39mC\x1b[49;7mD"
+            b"\x1b[27;96;101mE\x1b[38:5:200;48:2::1:2:3mF")
+        self.assertEqual(b"ABCDEF", text)
+        self.assertEqual([(1, (0, 0, 1), False), ((0, 0, 1), (0, 0, 1), False),
+                          (-1, (0, 0, 1), False), (-1, -1, True), (14, 9, False),
+                          (200, (1, 2, 3), False)], styles)
+        self.assertNotEqual((0, 0, 1), 1)
+
+    def test_incomplete_extended_colors_change_nothing(self) -> None:
+        text, styles, _ = self.harness.rendition_bytes(
+            b"\x1b[31mA\x1b[38;2;0;7mB\x1b[48;5mC\x1b[38:2::1:2mD\x1b[7;38;5m"
+            b"E\x1b[38;2")
+        self.assertEqual(b"ABCDE", text)
+        self.assertEqual([(1, -1, False), (1, -1, False), (1, -1, False),
+                          (1, -1, False), (1, -1, True)], styles)
+
+    def test_invalid_rgb_groups_cannot_fabricate_color_evidence(self) -> None:
+        text, styles, _ = self.harness.rendition_bytes(
+            b"\x1b[31;7mA"
+            b"\x1b[38:2:1:10:20:30mB"
+            b"\x1b[38:2::10::30mC"
+            b"\x1b[38:2::10:20:256mD"
+            b"\x1b[38:2::10:20:30:40mE"
+            b"\x1b[38;2;10;20;48:5:4mF"
+            b"\x1b[38;2;10;;30mG"
+            b"\x1b[38;5;mH"
+            b"\x1b[38:2:0:10:20:30mI"
+            b"\x1b[48:2::39:49:0;27mJ"
+            b"\x1b[38;2")
+        self.assertEqual(b"ABCDEFGHIJ", text)
+        self.assertEqual(
+            [(1, -1, True)] * 8
+            + [((10, 20, 30), -1, True),
+               ((10, 20, 30), (39, 49, 0), False)],
+            styles)
+
+    def test_color_profiles_cover_every_marker_and_profile_family(self) -> None:
+        self.assertEqual(
+            {"vt100", "xterm", "xterm-limited", "xterm-16color",
+             "xterm-256color", "xterm-256color-colon", "xterm-direct",
+             "xterm-direct16", "xterm-direct256", "xterm-88color"},
+            set(self.harness.COLOR_PROFILES))
+        self.assertEqual(set(self.harness.COLOR_PROFILES),
+                         set(self.harness.COLOR_FIXTURE_TERMS))
+        self.assertEqual(
+            self.harness.COLOR_PROFILES["xterm-256color"],
+            self.harness.COLOR_PROFILES["xterm-256color-colon"])
+        self.assertNotEqual(
+            self.harness.COLOR_PROFILES["xterm"][b"CLR-A1"],
+            self.harness.COLOR_PROFILES["xterm-limited"][b"CLR-A1"])
+        for term, expected in self.harness.COLOR_PROFILES.items():
+            self.assertEqual(set(self.harness.COLOR_MARKERS), set(expected), term)
+        # A direct profile never accepts an indexed degradation of RGB.
+        direct = self.harness.COLOR_PROFILES["xterm-direct256"]
+        self.assertEqual(((0, 1, 1), (0, 1, 255), False), direct[b"CLR-D4"])
+
+    def test_missing_terminfo_compiler_is_not_accepted(self) -> None:
+        with mock.patch.object(self.harness.shutil, "which", return_value=None):
+            result = self.harness.run_screen_colors(
+                ["unused"], Path("unused.protos"), Path("."),
+                {}, "xterm-direct")
+        self.assertFalse(result.ok)
+        self.assertIn("tic is not installed", result.problems[0])
+
+    def test_terminfo_fixture_compilation_failure_is_not_accepted(self) -> None:
+        failed = mock.Mock(
+            returncode=1, stdout=b"", stderr=b"invalid terminfo")
+        with (
+            mock.patch.object(
+                self.harness.shutil, "which", return_value="/usr/bin/tic"),
+            mock.patch.object(
+                self.harness.subprocess, "run", return_value=failed),
+        ):
+            result = self.harness.run_screen_colors(
+                ["unused"], Path("unused.protos"), Path("."),
+                {}, "xterm-direct")
+        self.assertFalse(result.ok)
+        self.assertIn("invalid terminfo", result.problems[0])
 
     def test_control_strings_and_partial_controls_cannot_supply_marker_text(self) -> None:
         text, styles, _ = self.harness.rendition_bytes(
@@ -341,7 +437,7 @@ class TestToolTuiPlanTest(unittest.TestCase):
     harness = validate_native.terminal_screen_pty
 
     def failure_frame(self, indexed: bool = False) -> bytes:
-        red = b"\x1b[38;5;1m" if indexed else b"\x1b[31m"
+        red = b"\x1b[38:5:217m" if indexed else b"\x1b[38;5;217m"
         cyan = b"\x1b[38;5;6m" if indexed else b"\x1b[36m"
         return (b"\x1b[7m> " + red + b"FAIL\x1b[39m "
                 + self.harness.TEST_TOOL_FIRST_IDENTITY
@@ -382,9 +478,17 @@ class TestToolTuiPlanTest(unittest.TestCase):
                       self.harness.test_tool_presentation_problems(
                           self.failure_frame() + b"diagnostic: none", "failures-detail"))
 
+    def test_basic_classification_color_is_not_extended_rendition(self) -> None:
+        frame = self.failure_frame().replace(b"\x1b[38;5;217m", b"\x1b[31m")
+        problems = self.harness.test_tool_presentation_problems(
+            frame, "failures-detail")
+        self.assertTrue(any("styled Test Tool heading" in problem
+                            for problem in problems))
+        self.assertIn("missing reverse-video selected failure identity", problems)
+
     def test_infrastructure_style_and_diagnostic_are_independent_requirements(self) -> None:
-        frame = (b"\x1b[7m> \x1b[33mINFRA\x1b[39m " + self.harness.TEST_TOOL_INFRA_IDENTITY
-                 + b"\x1b[0m\x1b[H\x1b[33mINFRA\x1b[0m signals a non-transferable error"
+        frame = (b"\x1b[7m> \x1b[38;5;222mINFRA\x1b[39m " + self.harness.TEST_TOOL_INFRA_IDENTITY
+                 + b"\x1b[0m\x1b[H\x1b[38;5;222mINFRA\x1b[0m signals a non-transferable error"
                  + b"\x1b[2;1Htests/InfraTest.protos\x1b[3;1H")
         self.assertIn("missing authoritative infrastructure diagnostic on Screen",
                       self.harness.test_tool_presentation_problems(frame, "infra"))
@@ -1189,6 +1293,7 @@ class StandaloneInterruptionHarnessTest(unittest.TestCase):
                 mock.patch.object(self.harness, "system_ncursesw", return_value="libncursesw.so.6"), \
                 mock.patch.object(self.harness, "run_without_terminal", return_value=result), \
                 mock.patch.object(self.harness, "run_screen", return_value=result), \
+                mock.patch.object(self.harness, "run_screen_colors", return_value=result), \
                 mock.patch.object(self.harness, "run_unsupported", return_value=result), \
                 mock.patch.object(self.harness, "run_ui", return_value=result), \
                 mock.patch.object(self.harness, "run_standalone", return_value=result) as run, \

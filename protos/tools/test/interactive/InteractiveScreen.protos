@@ -143,10 +143,20 @@ timingOperation: (presentation, body) => {
     succeeded
 }
 
-/// The presentation state over an already acquired `screen`.
-over: (screen) => {
+// Extended classification colors of the owned presentation; declared before
+// acquisition together with the shared widget plan.
+SUCCESS: "#86efac"
+ERROR: "#fca5a5"
+WARNING: "#fde68a"
+TOOL_PAIRS: Array(Array(SUCCESS, "default").freeze(), Array(ERROR, "default").freeze(),
+    Array(WARNING, "default").freeze()).freeze()
+
+/// The presentation state over an already acquired `screen`. extendedColors
+/// is true only for a Screen acquired with the extended plan.
+over: (screen, extendedColors: false) => {
     {
         screen: screen
+        extendedColors: extendedColors
         model: null
         timing: null
         dashboard: null
@@ -176,7 +186,8 @@ over: (screen) => {
 /// Acquires the controlling terminal for an explicitly selected interactive
 /// presentation. Acquisition failure signals; no Case has run yet.
 open: () => {
-    over(Screen.openControlling())
+    plan: Array(...Terminal.colorPairs(), ...TOOL_PAIRS)
+    over(Screen.openControlling(colorPairs: plan), extendedColors: true)
 }
 
 /// Writes one row of unescaped presentation text, escaped exactly once and
@@ -201,11 +212,17 @@ putEscaped: (screen, size, row, text, column: 0, foreground: "default", reverse:
     width
 }
 
-statusForeground: (classification) => {
+statusForeground: (classification, extendedColors: false) => {
     foreground: "default"
-    if(classification == "pass") { foreground = "green" }
-    if(classification == "fail") { foreground = "red" }
-    if(classification == "tool-error") { foreground = "yellow" }
+    if(extendedColors) {
+        if(classification == "pass") { foreground = SUCCESS }
+        if(classification == "fail") { foreground = ERROR }
+        if(classification == "tool-error") { foreground = WARNING }
+    } else {
+        if(classification == "pass") { foreground = "green" }
+        if(classification == "fail") { foreground = "red" }
+        if(classification == "tool-error") { foreground = "yellow" }
+    }
     foreground
 }
 
@@ -215,6 +232,8 @@ prepareDashboard: (presentation) => {
     if(presentation.dashboard === null) {
         screen: presentation.screen
         model: presentation.model
+        extended: presentation.extendedColors
+        on: (content) => Terminal.presentationOn(screen, content, extendedColors: extended)
         title: Label("Protos Test Tool")
         status: Label("")
         selected: Label("")
@@ -233,36 +252,36 @@ prepareDashboard: (presentation) => {
         failures: Button("Failures", () => inspectLive(presentation))
         yes: Button("Yes", () => confirmStop(presentation))
         no: Button("No", () => rejectStop(presentation))
-        wide: Terminal.presentationOn(screen, Column(Array(
+        wide: on(Column(Array(
             title, status, Row(Array(selected, admitted, completed, pending)),
             Row(Array(passed, failed, infra)), progress), spacing: "none"))
-        small: Terminal.presentationOn(screen, Column(Array(title, status, compact, progress), spacing: "none"))
-        least: Terminal.presentationOn(screen, minimal)
+        small: on(Column(Array(title, status, compact, progress), spacing: "none"))
+        least: on(minimal)
         // Two arrangements of the same four Buttons, each with its own
         // presentation-local focus and geometry.
-        controls: Terminal.presentationOn(screen, Row(Array(pause, resume, stop, failures)))
-        stacked: Terminal.presentationOn(screen, Column(Array(Row(Array(pause, resume)),
+        controls: on(Row(Array(pause, resume, stop, failures)))
+        stacked: on(Column(Array(Row(Array(pause, resume)),
             Row(Array(stop, failures))), spacing: "none"))
-        confirmation: Terminal.presentationOn(screen, Panel("Confirm Stop", Column(Array(
+        confirmation: on(Panel("Confirm Stop", Column(Array(
             Label("Stop admission? Admitted Cases will drain."), Row(Array(yes, no))), spacing: "none")))
-        running: Terminal.presentationOn(screen, Panel("Running", Label("")))
-        recent: Terminal.presentationOn(screen, Panel("Recent failures", Label("")))
+        running: on(Panel("Running", Label("")))
+        recent: on(Panel("Recent failures", Label("")))
         listTitle: Label("")
-        inspectionHeader: Terminal.presentationOn(screen, Column(Array(listTitle,
+        inspectionHeader: on(Column(Array(listTitle,
             Row(Array(selected, completed, passed, failed, infra))), spacing: "none"))
-        inspectionHeader.setStyle(passed, foreground: "green")
-        inspectionHeader.setStyle(failed, foreground: "red")
-        inspectionHeader.setStyle(infra, foreground: "yellow")
+        inspectionHeader.setStyle(passed, foreground: statusForeground("pass", extended))
+        inspectionHeader.setStyle(failed, foreground: statusForeground("fail", extended))
+        inspectionHeader.setStyle(infra, foreground: statusForeground("tool-error", extended))
         detailStatus: Label("")
         detailName: Label("")
         detailPath: Label("")
         detailDiagnostic: Label("")
         detailTitle: Row(Array(detailStatus, detailName), spacing: "none")
-        detailHeader: Terminal.presentationOn(screen, Column(Array(detailTitle, detailPath), spacing: "none"))
-        diagnosedHeader: Terminal.presentationOn(screen, Column(Array(detailTitle, detailPath, detailDiagnostic), spacing: "none"))
-        wide.setStyle(passed, foreground: "green")
-        wide.setStyle(failed, foreground: "red")
-        wide.setStyle(infra, foreground: "yellow")
+        detailHeader: on(Column(Array(detailTitle, detailPath), spacing: "none"))
+        diagnosedHeader: on(Column(Array(detailTitle, detailPath, detailDiagnostic), spacing: "none"))
+        wide.setStyle(passed, foreground: statusForeground("pass", extended))
+        wide.setStyle(failed, foreground: statusForeground("fail", extended))
+        wide.setStyle(infra, foreground: statusForeground("tool-error", extended))
         presentation.dashboard = {
             status: status; selected: selected; admitted: admitted; completed: completed; passed: passed
             failed: failed; infra: infra; pending: pending; compact: compact; minimal: minimal
@@ -821,7 +840,8 @@ publishFinal: (presentation) => {
 }
 
 renderInspection: (presentation) => {
-    Inspection.render(presentation, prepareDashboard(presentation), putText, putEscaped, statusForeground)
+    Inspection.render(presentation, prepareDashboard(presentation), putText, putEscaped,
+        (classification) => statusForeground(classification, presentation.extendedColors))
 }
 
 /// Translates one Screen event into a navigation action, or null.

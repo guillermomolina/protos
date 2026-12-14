@@ -49,6 +49,7 @@ final class ProtosTerminalPrivateSourcesTest {
                 "EventMappingTest.protos",
                 "MouseEventsTest.protos",
                 "EditorIndexTest.protos",
+                "ExtendedColorsTest.protos",
                 "Support.protos")) {
             String alias = "terminal-test:" + filename;
             sources.put(
@@ -59,7 +60,8 @@ final class ProtosTerminalPrivateSourcesTest {
         }
 
         for (String filename : List.of(
-                "Unicode.protos", "Cells.protos", "Resources.protos", "Mouse.protos")) {
+                "Unicode.protos", "Cells.protos", "Resources.protos", "Mouse.protos",
+                "Colors.protos")) {
             sources.put(
                     "terminal-test:" + filename,
                     new ProtosExactModuleOverlayResolver.ExactModule(
@@ -133,7 +135,7 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void logicalCells() throws Exception {
-        verify("LogicalCellsTest.protos", 27L);
+        verify("LogicalCellsTest.protos", 28L);
     }
 
     @Test
@@ -143,7 +145,7 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void lifecycleFailure() throws Exception {
-        verify("LifecycleFailureTest.protos", 24L);
+        verify("LifecycleFailureTest.protos", 26L);
     }
 
     @Test
@@ -159,5 +161,10 @@ final class ProtosTerminalPrivateSourcesTest {
     @Test
     void eventMapping() throws Exception {
         verify("EventMappingTest.protos", 34L);
+    }
+
+    @Test
+    void extendedColors() throws Exception {
+        verify("ExtendedColorsTest.protos", 24L);
     }
 }

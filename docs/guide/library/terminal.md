@@ -156,6 +156,61 @@ the reverse request. This limitation stays stable for that Screen and does not
 depend on drawing order. Foreign invocation errors retain their existing
 categories.
 
+### Indexed and RGB colors
+
+Besides the nine names, both colors accept `"color0"` to `"color255"` (palette
+indexes; `"color0"`..`"color7"` mean the same as `"black"`..`"white"`) and
+`"#rrggbb"` RGB written with exactly six lowercase hexadecimal digits:
+
+```protos
+screen.put(0, 0, " Build ", foreground: "color252", background: "color235")
+screen.put(1, 0, " Ready ", foreground: "#86efac", background: "#1e293b")
+```
+
+`"#FFFFFF"`, `"#fff"`, `"color07"` and `"color256"` are ordinary argument
+errors. An index names whatever the user's terminal palette shows for it; an
+RGB color names exact components. When an index has to be approximated, the
+Screen uses the conventional xterm values as a nominal palette.
+
+Every existing call keeps working: a Screen opened with `openControlling()`
+admits the new colors too, but has prepared only the basic combinations, so an
+extended color is shown as the nearest basic foreground over the default
+background.
+
+### Declaring color pairs before acquisition
+
+Terminal color pairs are prepared once, during acquisition, never while
+drawing. Declare the combinations you will draw:
+
+```protos
+screen: Screen.openControlling(colorPairs: Array(
+    Array("color252", "color235"),
+    Array("#86efac", "default"),
+    Array("default", "#334155")))
+```
+
+`colorPairs` admits `null` (the default) or an Array of at most 256
+two-color Arrays, validated (after `mouse` and `keys`) before anything is
+acquired; the Screen keeps its own copy, removing duplicates. Each additional
+foreground is prepared over the default background, then each declared pair.
+When drawing, a declared pair uses its prepared rendition; an undeclared
+combination falls back to its prepared foreground over the default
+background, then to the nearest basic foreground. Your logical style is never
+changed, and nothing grows while drawing.
+
+Representation depends on the established terminal profile and the pairs
+actually admitted during acquisition. RGB is approximated to the nearest
+nominal palette color on recognized 8- and 16-color profiles and to the
+nearest of the 240 extended indexes on recognized conventional 256-color
+profiles. Verified direct 24-bit profiles preserve packed RGB except when a
+value collides with a reserved palette index; then the nearest representable
+RGB is selected. Nominal distance does not guarantee perceptual equivalence,
+and the terminal's configured palette and defaults may differ. Unknown or
+ambiguous profiles use the basic representation. Monochrome retains the
+independent reverse request. A rejected optional pair is a representation
+limit, not an Error; foreign and operational Errors still propagate. No
+application needs to override `TERM` or emit ANSI color sequences.
+
 If presentation fails, `present()` signals `ScreenError` with kind
 `"render"`; afterwards drawing and text measurement are unavailable, but `close()` still restores
 the terminal.
@@ -409,6 +464,19 @@ presentations, and plain regional rendering without explicit styles, use only
 `textWidth(text)` and the three-argument `put`; an explicit regional
 `setStyle` still uses the styled `put`, even under the plain appearance.
 Screen acquisition, publication, polling and close are unchanged.
+
+With `extendedColors: true`, modern presentations draw extended initial styles.
+`Terminal.colorPairs()` answers the pairs those styles use, so an application
+that owns its Screen opens it with them, optionally adding its own:
+
+```protos
+Terminal: import("std:ui/terminal")
+screen: Screen.openControlling(colorPairs: Array(...Terminal.colorPairs(),
+    Array("#fde68a", "default")))
+```
+
+`showModal`, `confirm` and `message` do this themselves when called with
+`extendedColors: true`.
 
 ## Native editing keys
 

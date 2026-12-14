@@ -301,5 +301,113 @@ newDragReporting: (output) => {
         disable: () => send(DRAG_DISABLE)
     }
 }
+// ---- extended colors: terminfo template families recognized exactly. These
+// Strings are compared with the backend's own descriptions and never written.
+ESCAPE_BRACKET: "\u{1B}["
+// Exact forms of the packed RGB component expressions used by ncurses.
+rgbTemplate: (lead, separator, colorSpace) => {
+    lead + separator + "2" + separator + colorSpace +
+        "%p1%{65536}%/%d" + separator +
+        "%p1%{256}%/%{255}%&%d" + separator +
+        "%p1%{255}%&%d"
+}
+
+LOW_BRANCH: "%?%p1%{8}%<%t"
+BRIGHT_BRANCH: "%e%p1%{16}%<%t"
+BRIGHT_TAIL: "%p1%{8}%-%d"
+
+// Recognizes complete descriptions, never substrings or terminal names.
+// The descriptions are only compared, never emitted to the terminal.
+colorTemplates: (base, bright, lead, arithmetic, normalized, directBright) => {
+    low: ESCAPE_BRACKET + LOW_BRANCH + base + "%p1%d"
+    sixteen: low + BRIGHT_BRANCH + bright + BRIGHT_TAIL
+    indexed: lead + ";5;%p1%d"
+    indexedColon: lead + ":5:%p1%d"
+
+    answer: Array(
+        Array("indexed8", ESCAPE_BRACKET + base + "%p1%dm"),
+        Array("indexed16", ESCAPE_BRACKET + arithmetic),
+        Array("indexed16", ESCAPE_BRACKET + normalized),
+        Array("indexed16", sixteen + "%;m"),
+        Array("indexed256", sixteen + "%e" + indexed + "%;m"),
+        Array("indexed256", sixteen + "%e" + indexedColon + "%;m"))
+
+    rgbColon: rgbTemplate(lead, ":", ":")
+    rgbSemicolon: rgbTemplate(lead, ";", "")
+    rgbOldColon: rgbTemplate(lead, ":", "")
+
+    // The bright-color arm is a nested conditional in these descriptions.
+    nested: low + "%e%?%p1%{16}%<%t" + directBright + "%e"
+
+    // Complete the fixed table without mutating its indexed length.
+    answer = Array(...answer,
+        Array("direct8", low + "%e" + rgbColon + "%;m"),
+        Array("direct8", low + "%e" + rgbSemicolon + "%;m"),
+        Array("direct8", low + "%e" + rgbOldColon + "%;m"),
+        Array("direct16", nested + rgbColon + "%;%;m"),
+        Array("direct16", nested + rgbSemicolon + "%;%;m"),
+        Array("direct256",
+            sixteen + "%e%?%p1%{256}%<%t" + indexed +
+            "%e" + rgbColon + "%;%;m"))
+
+    answer.freeze()
+}
+
+FOREGROUND_TEMPLATES: colorTemplates("3", "9", "38",
+    "%?%p1%{8}%<%t%p1%{30}%+%e%p1%{82}%+%;%dm",
+    "%?%p1%{8}%<%t%p1%{30}%+%e%p1%'R'%+%;%dm",
+    "%p1%'R'%+%d")
+
+BACKGROUND_TEMPLATES: colorTemplates("4", "10", "48",
+    "%?%p1%{8}%<%t%p1%{40}%+%e%p1%{92}%+%;%dm",
+    "%?%p1%{8}%<%t%p1%'('%+%e%p1%{92}%+%;%dm",
+    "%p1%{92}%+%d")
+
+/// Private extended-color access. Its bindings are created only by this
+/// operation, so Screens without a nonempty colorPairs plan never bind them.
+/// facts() answers a frozen record of ordinary values (colors, pairs, rgb and
+/// co numbers, rgbFlag, and the recognized foreground and background template
+/// families or null); no native pointer leaves it. initPair answers the
+/// native init_extended_pair status unchanged.
+newExtendedColors: () => {
+    // int init_extended_pair(int, int, int)
+    initExtendedPair: n("init_extended_pair", FFI.i32, Array(FFI.i32, FFI.i32, FFI.i32))
+    // int tigetnum(const char *); int tigetflag(const char *)
+    tigetnum: n("tigetnum", FFI.i32, Array(FFI.utf8z))
+    tigetflag: n("tigetflag", FFI.i32, Array(FFI.utf8z))
+    character: FFI.pointer(FFI.i8)
+    // char *tgetstr(const char *, char **); absence is null, never a sentinel.
+    tgetstr: n("tgetstr", FFI.nullable(character),
+        Array(FFI.utf8z, FFI.nullable(FFI.pointer(character))))
+    strcmp: c("strcmp", FFI.i32, Array(character, FFI.utf8z))
+    // The borrowed description is compared immediately, before any other
+    // terminfo query can invalidate it.
+    family: (name, candidates) => {
+        answer: null
+        text: tgetstr(name, null)
+        if(text !== null) {
+            for(candidate in candidates) {
+                if((answer === null) && (strcmp(text, candidate[1]) == 0)) { answer = candidate[0] }
+            }
+        }
+        answer
+    }
+    {
+        facts: () => {
+            foreground: family("AF", FOREGROUND_TEMPLATES)
+            background: family("AB", BACKGROUND_TEMPLATES)
+            {
+                colors: tigetnum("colors")
+                pairs: tigetnum("pairs")
+                rgb: tigetnum("RGB")
+                rgbFlag: tigetflag("RGB")
+                co: tigetnum("CO")
+                foreground: foreground
+                background: background
+            }.freeze()
+        }
+        initPair: (pair, foreground, background) => initExtendedPair(pair, foreground, background)
+    }.freeze()
+}
 /// Retires an owned handle or allocation root once; answers the native status.
 release: (handle) => FFI.release(handle)
