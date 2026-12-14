@@ -27,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosLexicalCell;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.oracle.truffle.api.Truffle;
@@ -76,7 +78,9 @@ final class ProtosPerf006B5ABytecodeDebuggerScopeTest {
                             ProtosClosureExecutionPlan.class,
                             com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody.class,
                             ProtosBuiltinDeclaration.class,
-                            java.util.function.Supplier.class);
+                            java.util.function.Supplier.class,
+                            ProtosModuleKey.class,
+                            ProtosLexicalCell[].class);
                     constructor.setAccessible(true);
                     java.util.function.Supplier<ProtosClosureExecutionPlan> rematerializer = () -> {
                         attempts.incrementAndGet();
@@ -85,8 +89,10 @@ final class ProtosPerf006B5ABytecodeDebuggerScopeTest {
                     ProtosClosureValue deferred = constructor.newInstance(
                             original.definition(), List.of(), original.capturedReceiver(), null, null,
                             owner.numericFactoryPreludeForRuntime(), original.executionPlan().orElseThrow(),
-                            null, null, rematerializer);
-                    deferred.installCapturedCellsForRuntime(original.capturedCellsForRuntime());
+                            null, null, rematerializer, null,
+                            original.capturedCellsForRuntime());
+                    assertSame(original.capturedCellsForRuntime(),
+                            deferred.capturedCellsForRuntime());
                     deferred.detachExecutionPlanForGlobalPublicationForRuntime();
                     var template = deferred.executionTemplateOrNullForRuntime();
                     assertEquals(List.of("value"), template.capturedCellNamesForTooling());

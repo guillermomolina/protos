@@ -291,12 +291,15 @@ final class CanonicalBindingAnalysis {
                 || parentScope == null
                 || !parentHasFrameLayout
                 || !ownsInlineMultipleCreations(ownScope)
-                || !parameterIdentities.isEmpty()) {
+                || parameterIdentities.values().stream()
+                        .anyMatch(identity -> identity.owner() == ownScope)) {
             return false;
         }
 
         for (CanonicalBindingIdentity identity : createIdentities.values()) {
-            if (identity.owner() != ownScope) {
+            if (identity.owner() != ownScope
+                    && identity.owner().kind()
+                            != CanonicalLexicalScope.Kind.CLOSURE) {
                 return false;
             }
         }
@@ -309,7 +312,8 @@ final class CanonicalBindingAnalysis {
             }
             CanonicalBindingResolution parent =
                     enclosing.resolutionOf(entry.getKey()).orElse(null);
-            if (descendantAccessOfOwnBinding(local, parent, ownScope, ownWholeTreeScope)
+            if (descendantAccessOfSubtreeBinding(
+                            enclosing, local, parent, ownScope, ownWholeTreeScope)
                     && enclosing.accessOf(entry.getKey()) == LexicalAccess.DIRECT) {
                 continue;
             }
@@ -347,7 +351,8 @@ final class CanonicalBindingAnalysis {
             CanonicalBindingResolution parent =
                     enclosing.resolutionOf(entry.getKey()).orElse(null);
             if (entry.getKey().target().isEmpty()
-                    && descendantAccessOfOwnBinding(local, parent, ownScope, ownWholeTreeScope)
+                    && descendantAccessOfSubtreeBinding(
+                            enclosing, local, parent, ownScope, ownWholeTreeScope)
                     && enclosing.accessOf(entry.getKey()) == LexicalAccess.DIRECT) {
                 continue;
             }
@@ -371,23 +376,57 @@ final class CanonicalBindingAnalysis {
     }
 
     /*
-     * A site of a Closure nested in the callback that reaches one of the
-     * callback's own bindings: captured from {@code ownScope} in isolation
-     * and, in the whole tree, captured from {@code ownWholeTreeScope}, the
-     * same callback, under the same binding of that owner.
+     * Match a binding inside the callback subtree to the same lexical
+     * owner in the enclosing analysis. A nested Closure's own bindings
+     * remain its own, independently of the physical root that executes it.
      */
-    private static boolean descendantAccessOfOwnBinding(
+    private boolean descendantAccessOfSubtreeBinding(
+            CanonicalBindingAnalysis enclosing,
             CanonicalBindingResolution local,
             CanonicalBindingResolution parent,
             CanonicalLexicalScope ownScope,
             CanonicalLexicalScope ownWholeTreeScope) {
-        return ownWholeTreeScope != null
-                && local instanceof CanonicalBindingResolution.CapturedResolved isolated
-                && isolated.identity().owner() == ownScope
-                && parent instanceof CanonicalBindingResolution.CapturedResolved wholeTree
-                && wholeTree.identity().owner() == ownWholeTreeScope
-                && ownWholeTreeScope.declaresName(isolated.identity().name())
-                && wholeTree.identity() == ownWholeTreeScope.identity(isolated.identity().name());
+        if (ownWholeTreeScope == null) {
+            return false;
+        }
+
+        boolean sameResolution =
+                (local instanceof CanonicalBindingResolution.Resolved
+                        && parent instanceof CanonicalBindingResolution.Resolved)
+                || (local instanceof CanonicalBindingResolution.CapturedResolved isolated
+                        && parent instanceof CanonicalBindingResolution.CapturedResolved wholeTree
+                        && isolated.lexicalDepth() == wholeTree.lexicalDepth());
+
+        if (!sameResolution) {
+            return false;
+        }
+
+        CanonicalBindingIdentity isolated = local.staticIdentityOrNull();
+        CanonicalBindingIdentity wholeTree = parent.staticIdentityOrNull();
+
+        if (isolated == null || wholeTree == null) {
+            return false;
+        }
+
+        CanonicalLexicalScope owner = isolated.owner();
+        CanonicalLexicalScope wholeTreeOwner = null;
+
+        if (owner == ownScope) {
+            wholeTreeOwner = ownWholeTreeScope;
+        } else {
+            for (var entry : closureScopes.entrySet()) {
+                if (entry.getValue() == owner) {
+                    wholeTreeOwner =
+                            enclosing.scopeOf(entry.getKey()).orElse(null);
+                    break;
+                }
+            }
+        }
+
+        return wholeTreeOwner != null
+                && wholeTree.owner() == wholeTreeOwner
+                && wholeTreeOwner.declaresName(isolated.name())
+                && wholeTree == wholeTreeOwner.identity(isolated.name());
     }
 
     /*
@@ -421,12 +460,16 @@ final class CanonicalBindingAnalysis {
 
     /** Multiple targets use owned locals without observable structural mutation. */
     private boolean ownsInlineMultipleCreations(CanonicalLexicalScope scope) {
-        if (scope.observesContext() && !multipleCreateIdentities.isEmpty()) {
-            return false;
-        }
         for (List<CanonicalBindingIdentity> identities : multipleCreateIdentities.values()) {
             for (CanonicalBindingIdentity identity : identities) {
-                if (identity.owner() != scope
+                if (identity.owner() != scope) {
+                    if (identity.owner().kind()
+                            != CanonicalLexicalScope.Kind.CLOSURE) {
+                        return false;
+                    }
+                    continue;
+                }
+                if (scope.observesContext()
                         || storageOf(identity) != CanonicalLexicalScope.Storage.LOCAL) {
                     return false;
                 }
@@ -788,8 +831,10 @@ final class CanonicalBindingAnalysis {
                         : parentFrameNames.contains(captured.identity().name()));
     }
 
-    int lexicalCreateSiteCount() {
-        return createIdentities.size();
+    int lexicalCreateSiteCount(CanonicalLexicalScope owner) {
+        return Math.toIntExact(createIdentities.values().stream()
+                .filter(identity -> identity.owner() == owner)
+                .count());
     }
 
     CanonicalLexicalScope topScope() {

@@ -430,6 +430,95 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         System.out.println("PERF025_S3_MULTIPLE_CREATE_ERRORS_PRESERVED=YES");
     }
 
+    @Test
+    void escapingIterationCellsKeepBothLoopsInTheirPhysicalOwners() throws Exception {
+        Run run =
+                runToLine(
+                        """
+                        run: () => {
+                            saved: Array(null, null, null)
+                            i: 0
+                            (() => i < 3).whileTrue() {
+                                a: i
+                                rounds: () => {
+                                    j: 0
+                                    (() => j < 2).whileTrue() {
+                                        step: j + 1
+                                        a = a + step
+                                        j = j + 1
+                                        step
+                                    }
+                                    a
+                                }
+                                saved[i] = rounds
+                                i = i + 1
+                                a
+                            }
+                            first: saved[0]
+                            second: saved[1]
+                            third: saved[2]
+                            first() + second() + third()
+                        }
+                        run()
+                        """,
+                        18, 20, 12, 14);
+
+        run.assertCompleted();
+        assertInteger(12, run.value());
+        assertEquals(13, run.stops().size());
+
+        Stop outerRoot = run.stops().get(3);
+
+        for (int iteration = 0; iteration < 3; iteration++) {
+            Stop outer = run.stops().get(iteration);
+
+            assertTrue(outer.inlined());
+            assertSame(outerRoot.physicalRoot(), outer.physicalRoot());
+            assertInteger(iteration, outer.binding("a"));
+            outer.assertLazy();
+            outer.assertInstruction("CreateCell");
+            outer.assertInstruction("CaptureClosureCells");
+            outer.assertNoRetired();
+        }
+
+        Object roundsRoot = run.stops().get(6).physicalRoot();
+        assertTrue(roundsRoot != outerRoot.physicalRoot());
+
+        for (int iteration = 0; iteration < 3; iteration++) {
+            int base = 4 + iteration * 3;
+
+            Stop first = run.stops().get(base);
+            Stop second = run.stops().get(base + 1);
+            Stop finished = run.stops().get(base + 2);
+
+            assertTrue(first.inlined());
+            assertTrue(second.inlined());
+
+            assertSame(roundsRoot, first.physicalRoot());
+            assertSame(roundsRoot, second.physicalRoot());
+            assertSame(roundsRoot, finished.physicalRoot());
+
+            assertInteger(1, first.binding("step"));
+            assertInteger(2, second.binding("step"));
+
+            assertInteger(iteration + 1L, first.binding("a"));
+            assertInteger(iteration + 3L, second.binding("a"));
+
+            first.assertLazy();
+            second.assertLazy();
+
+            first.assertInstruction("LoadCell");
+            first.assertInstruction("StoreCell");
+            first.assertNoRetired();
+            second.assertNoRetired();
+        }
+
+        System.out.println("PERF080_OUTER_LOOP_INLINE=YES");
+        System.out.println("PERF080_INNER_LOOP_INLINE=YES");
+        System.out.println("PERF080_ITERATION_CELLS_INDEPENDENT=YES");
+        System.out.println("PERF080_PHYSICAL_ROOTS=2");
+    }
+
     private static void assertGuestTrue(String characters) throws Exception {
         ProtosExecutionOutcome outcome =
                 ProtosTestExecutionSupport.execute(
@@ -488,6 +577,7 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
 
     private record Stop(
             Object call,
+            Object physicalRoot,
             boolean inlined,
             boolean materialized,
             Map<String, Object> bindings,
@@ -664,6 +754,9 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
             }
             if (name.startsWith(inlinePrefix)) {
                 inlined = true;
+                if (value instanceof ProtosLexicalCell cell) {
+                    value = cell.valueOrNullForRuntime();
+                }
                 if (value != null) {
                     inlineBindings.put(name.substring(inlinePrefix.length()), value);
                 }
@@ -689,6 +782,8 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
                 ? inlineMaterialized : ProtosFrameArguments.hasPublishedActivation(call);
         List<String> instructions =
                 bytecode.getInstructionsAsList().stream().map(ProtosInstructionNames::of).toList();
-        return new Stop(call, inlined, materialized, bindings, instructions);
+        return new Stop(
+                call, bytecode.getBytecodeRootNode(),
+                inlined, materialized, bindings, instructions);
     }
 }

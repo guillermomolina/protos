@@ -1805,7 +1805,8 @@ DESKTOP_COLOR_FRAMES = {
             (b"Run", _DC_TEXT, _DC_ACTIVE, False),
             ("┌".encode("utf-8"), _DC_TEXT, _DC_RAISED, False),
         ),
-        ESCAPE,
+        # F10 closes every menu level; Escape only pops one level.
+        b"\x1b[21~",
     ),
     "windows": (
         b"DCLR-C3",
@@ -1873,6 +1874,8 @@ def desktop_color_script(term: str) -> dict:
                         term, foreground, background, reverse),
                 )
             )
+        if name in ("windows", "vertical"):
+            steps.append(("absent", b"[File]"))
         if name == "vertical":
             steps.append(
                 (

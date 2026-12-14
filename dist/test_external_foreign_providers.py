@@ -672,7 +672,8 @@ def native_keys() -> list[str]:
     """Result keys that need the native FFM provider (Linux x86_64, JDK 25)."""
     return [key for key in RESULT_KEYS
             if (key.startswith(("I144_", "I169_", "I174_", "I195_", "DOC024_", "LIB030_", "LIB031_",
-                                "LIB032_", "LIB034_", "I201_", "I202_", "I205_", "I211_"))
+                                "LIB032_", "LIB034_", "I201_", "I202_", "I205_", "I211_",
+                                "I213_", "I214_"))
                 or (key.startswith("LIB029_") and key != "LIB029_MISSING"))
             and key not in (*I169_PARSE_KEYS, *I211_NONTERMINAL_KEYS)]
 

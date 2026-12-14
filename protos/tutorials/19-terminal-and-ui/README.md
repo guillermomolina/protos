@@ -288,7 +288,15 @@ autosave or guarantee restoration under forced termination.
 menus, horizontal/vertical tabs, overlapping windows, tiling/cascade and explicit
 close requests. [11-scrollable-content.protos](11-scrollable-content.protos)
 runs the [generic log viewer](../../examples/ui/log-viewer.protos) without an
-Editor. Use the same ncursesw/libc grants as lessons 02–09 (and the JVM FFM
+Editor. Both desktop examples acquire their Screen with
+`colorPairs: Terminal.colorPairs()` and use `extendedColors: true` on the
+borrowed desktop. This applies the extended policy to the menu, workspace,
+tabs, frames, editor, scrollbar, status and overlay without changing input
+or layout. Omit the Boolean to retain the basic modern desktop. Plain stays
+neutral; limited terminals keep textual markers and reverse decoration.
+The [10-extended-colors.protos](10-extended-colors.protos) lesson remains the
+separate exercise for Screen color declarations and degradation.
+Use the same ncursesw/libc grants as lessons 02–09 (and the JVM FFM
 provider when applicable). Pass `--keyboard-only` after the lesson path to choose
 mouse:none/keys:basic explicitly; otherwise drag/desktop is requested and
 unsupported admission fails without downgrade.

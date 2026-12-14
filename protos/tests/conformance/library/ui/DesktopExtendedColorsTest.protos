@@ -557,8 +557,11 @@ tests: [
             column = column + 1
         }
         require(S.cell(s.screen, 1, 6) == "界")
-        require(S.reversed(s.screen, 1, 6))
-        require(S.reversed(s.screen, 1, 7))
+        require(S.cell(s.screen, 1, 7) == "")
+        leader: S.styleAt(s.screen, 1, 6)
+        require(leader.reverse)
+        styled(s.screen, 1, 7, leader.foreground,
+            leader.background, reverse: true)
         require(S.cell(s.screen, 1, 8) == "b")
         require(S.reversed(s.screen, 1, 8))
         s.editor.select(s.editor.text().size(), s.editor.text().size())

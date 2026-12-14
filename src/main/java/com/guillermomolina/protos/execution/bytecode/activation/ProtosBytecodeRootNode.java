@@ -1189,14 +1189,14 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * Installs the creator's cells, in the Closure scope's constant
-     * captured-cell order, into a Closure created by the enclosed operation.
+     * Collects the creator's cell references in the constant capture order
+     * before constructing the Closure.
      */
     @Operation
     public static final class CaptureClosureCells {
         @Specialization
-        public static ProtosClosureValue perform(
-                ProtosClosureValue closure, @Variadic Object[] cells) {
+        public static ProtosLexicalCell[] perform(
+                @Variadic Object[] cells) {
             ProtosLexicalCell[] captured = new ProtosLexicalCell[cells.length];
             try {
                 System.arraycopy(cells, 0, captured, 0, cells.length);
@@ -1204,7 +1204,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw failure;
             }
-            return closure.installCapturedCellsForRuntime(captured);
+            return captured;
         }
     }
 
@@ -6884,12 +6884,15 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     @Operation
+    @ConstantOperand(type = CanonicalClosure.class, name = "definition")
+    @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
     public static final class MaterializeClosure {
         @Specialization
         public static ProtosClosureValue perform(
-                ProtosActivation activation,
                 CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell) {
+                ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosActivation activation,
+                ProtosLexicalCell[] capturedCells) {
             return new ProtosClosureValue(
                     definition,
                     activation.lexicalEnvironmentForClosureCapture(),
@@ -6898,7 +6901,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHome().orElse(null),
                     activation.prelude().orElse(null),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null));
+                    activation.currentModuleKey().orElse(null),
+                    capturedCells);
         }
     }
 
@@ -6937,6 +6941,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = boolean.class, name = "capturesCreatorContext")
     @ConstantOperand(type = boolean.class, name = "requiresInheritedLexicalEnvironment")
     @ConstantOperand(type = boolean.class, name = "mayObserveReturnHome")
+    @ConstantOperand(type = CanonicalClosure.class, name = "definition")
+    @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
     public static final class MaterializeCurrentClosure {
         /*
          * Identity PIC over the creating Closure. While the creator is still
@@ -6969,6 +6975,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Bind VirtualFrame frame,
                 @Bind("admittedCompactCreatorOrNull(frame)") ProtosClosureValue creator,
                 @Cached(value = "creator", weak = true) ProtosClosureValue cachedCreator,
@@ -6978,7 +6985,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("cachedCreator.definingModuleKeyOrNullForRuntime()")
                         ProtosModuleKey cachedModuleKey) {
             return ProtosClosureValue.experimentalNonCapturing(
-                    definition, cachedPlan, cachedModuleKey, cachedPrelude);
+                    definition, cachedPlan, cachedModuleKey, cachedPrelude,
+                    capturedCells);
         }
 
         /*
@@ -7004,6 +7012,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Cached("executionPlanCell") ProtosClosureExecutionPlanCell cachedCell,
                 @Cached("cachedCell.plan()") ProtosClosureExecutionPlan cachedPlan,
                 @Bind VirtualFrame frame) {
@@ -7012,7 +7021,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     ProtosFrameArguments.admittedDefiningModuleKeyForClosureCreation(
                             frame.getArguments()),
                     ProtosFrameArguments.creatorPreludeForClosureCreation(
-                            frame.getArguments()));
+                            frame.getArguments()),
+                    capturedCells);
         }
 
         @Specialization(
@@ -7029,13 +7039,15 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Bind VirtualFrame frame) {
             return ProtosClosureValue.experimentalNonCapturing(
                     definition, executionPlanCell.plan(),
                     ProtosFrameArguments.admittedDefiningModuleKeyForClosureCreation(
                             frame.getArguments()),
                     ProtosFrameArguments.creatorPreludeForClosureCreation(
-                            frame.getArguments()));
+                            frame.getArguments()),
+                    capturedCells);
         }
 
         @Specialization(guards = {
@@ -7049,6 +7061,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
@@ -7060,7 +7073,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null));
+                    activation.currentModuleKey().orElse(null),
+                    capturedCells);
         }
 
         @Specialization(guards = {
@@ -7074,10 +7088,12 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Bind VirtualFrame frame) {
             return ProtosFrameArguments.materializeCompactClosure(
                     frame.getArguments(), definition, executionPlanCell,
-                    false, requiresInheritedLexicalEnvironment, mayObserveReturnHome);
+                    false, requiresInheritedLexicalEnvironment, mayObserveReturnHome,
+                    capturedCells);
         }
 
         @Specialization(guards = {
@@ -7091,6 +7107,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
@@ -7102,7 +7119,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null));
+                    activation.currentModuleKey().orElse(null),
+                    capturedCells);
         }
 
         @Specialization(guards = {
@@ -7116,6 +7134,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
@@ -7127,7 +7146,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null));
+                    activation.currentModuleKey().orElse(null),
+                    capturedCells);
         }
 
         @Specialization(guards = {
@@ -7141,10 +7161,12 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Bind VirtualFrame frame) {
             return ProtosFrameArguments.materializeCompactClosure(
                     frame.getArguments(), definition, executionPlanCell,
-                    true, requiresInheritedLexicalEnvironment, mayObserveReturnHome);
+                    true, requiresInheritedLexicalEnvironment, mayObserveReturnHome,
+                    capturedCells);
         }
 
         @Specialization(guards = {
@@ -7158,11 +7180,13 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosLexicalCell[] capturedCells,
                 @Bind VirtualFrame frame) {
             return MaterializeClosure.perform(
-                    ProtosFrameArguments.activation(frame),
                     definition,
-                    executionPlanCell);
+                    executionPlanCell,
+                    ProtosFrameArguments.activation(frame),
+                    capturedCells);
         }
 
         @NonIdempotent

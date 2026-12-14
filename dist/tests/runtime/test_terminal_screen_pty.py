@@ -1656,9 +1656,13 @@ class DesktopExtendedColorHarnessTest(unittest.TestCase):
             )
             self.assertIn("--foreign-provider-path", call.args[0])
 
+        native = provider_tests.native_keys()
+        self.assertIn("I213_DESKTOP_PTY", native)
+        self.assertTrue(set(provider_tests.I214_KEYS).issubset(native))
+
         for key in provider_tests.I213_COLOR_KEYS:
             self.assertIn(key, provider_tests.RESULT_KEYS)
-            self.assertIn(key, provider_tests.native_keys())
+            self.assertIn(key, native)
             self.assertIn(key, provider_tests.FOREIGN_PARTITIONS["screen"])
             runner.record.assert_any_call(key, provider_tests.PASS, None)
 

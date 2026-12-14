@@ -20,6 +20,7 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.TagTreeNode;
@@ -205,8 +206,11 @@ final class ProtosBytecodeTagTreeNodeExports {
                 if (names[offset] instanceof String name && name.startsWith(prefix)
                         && bytecode.getLocalInfo(index, offset) instanceof Integer ownerRegion
                         && ownerRegion == region) {
+                    Object stored = bytecode.getLocalValue(index, frame, offset);
                     Object value = ProtosNumericValueSupport.guestValue(
-                            bytecode.getLocalValue(index, frame, offset));
+                            stored instanceof ProtosLexicalCell cell
+                                    ? cell.valueOrNullForRuntime()
+                                    : stored);
                     if (value != null) {
                         bindings.put(name.substring(prefix.length()), value);
                     }

@@ -49,9 +49,9 @@ import org.junit.jupiter.api.Test;
  * an indexed read, and that contains a further contextual control reading
  * those bindings, runs inline in its method's physical root. The motivating
  * method is the unchanged source cursor {@code peek}; three reduced shapes
- * isolate indexed initialization and nested control. Shapes whose proof does
- * not hold (escaping Closures capturing a callback binding) keep their
- * genuine callback root, and every shape keeps its observable behavior.
+ * isolate indexed initialization and nested control. Escaping Closures
+ * retain their captured cells without requiring a physical control callback
+ * root, and every shape keeps its observable behavior.
  */
 final class ProtosPerf053CapturedControlInliningTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
@@ -337,9 +337,9 @@ final class ProtosPerf053CapturedControlInliningTest {
         });
     }
 
-    /* A Closure capturing a callback binding keeps the genuine callback and its cell. */
+    /* An escaping Closure retains its cell inside an inline control region. */
     @Test
-    void escapingClosureKeepsTheGenuineCallback() throws Exception {
+    void escapingClosureKeepsItsCellWithoutPhysicalControlCallback() throws Exception {
         execute("""
                 escape: (x) => {
                     f: () => { 0 }
@@ -354,9 +354,26 @@ final class ProtosPerf053CapturedControlInliningTest {
                 (escape(2) == 2) && (escape(1) == 0) && (escape(0) == 0) && (escape(5) == 5)
                 """, run -> {
             assertEquals(Boolean.TRUE, run.result);
-            assertTrue(run.rootsMatching(text -> text.contains("lead: x")
-                    && !text.contains("f: () => { 0 }")).size() >= 1);
+            ProtosBytecodeRootNode owner = run.methodRoot(
+                    text -> text.contains("f: () => { 0 }")
+                            && text.contains("lead: x"));
+
+            assertEquals(0, run.rootsMatching(text -> text.contains("lead: x")
+                    && !text.contains("f: () => { 0 }")).size());
+
+            List<String> instructions = names(owner);
+            assertTrue(count(instructions, "c.CreateCell") >= 1);
+            assertTrue(count(instructions, "c.CaptureClosureCells") >= 1);
+
+            assertTrue(run.rootsMatching(text -> text.contains("lead")
+                            && !text.contains("lead: x")
+                            && !text.contains("f ="))
+                    .stream()
+                    .anyMatch(root -> count(names(root), "c.LoadCell") >= 1));
         });
+
+        System.out.println("PERF080_CAPTURED_CONTROL_INLINE=YES");
+        System.out.println("PERF080_ESCAPING_CLOSURE_CELL_RETAINED=YES");
     }
 
     @Test

@@ -631,9 +631,10 @@ semantics. Callback Futures are never implicitly awaited.
 
 ### 7.9 Extended colors (D301-C1-R1)
 
-`extendedColors: true` selects an extended initial style for each drawable of
-§7.1 and for the editor of §12, only under `"modern"`; `"plain"` stays neutral
-with either value. The extended styles may use any color of
+`extendedColors: true` selects extended initial styles for the drawables of
+§7.1, the editor of §12 and the desktop of §14.9. Where `appearance` is
+admitted, extended colors apply only under `"modern"`; `"plain"` stays neutral
+with either value. The editor of §12 has no `appearance` argument. The extended styles may use any color of
 `../io/TERMINAL.md` §6.1, may distinguish a Panel's border from its title, and
 may style the modal status message. Every extended style keeps the textual
 and structural indications of focus, checked, disabled, error and caret
@@ -645,7 +646,10 @@ colors are private and not normative.
 `colorPairs(appearance: "modern")` validates `appearance` inside the guard and
 answers a fresh frozen Array of frozen two-element Arrays: the complete set of
 `(foreground, background)` declarations used by the extended initial styles of
-that appearance, deduplicated, within the `colorPairs` limit of
+that appearance, including desktop surfaces and automatic widget styles
+composed on them (§14.9). Existing extended declarations retain their order;
+additional desktop declarations follow, deduplicated by first occurrence,
+within the `colorPairs` limit of
 `../io/TERMINAL.md` §2.2, and empty for `"plain"`. It calls no Screen
 operation, acquires nothing and requires no native authority. Applications
 compose it with their own declarations by ordinary Array construction and
@@ -1012,8 +1016,9 @@ propagate normally. Desktop insertion adds §14.7's pre/post checks.
 ### 14.1 Surface, guard and custody
 
 `desktopOn(screen, menuBar:null, status:null, appearance:"modern",
-mode:"tabs", tabs:"horizontal")` validates every argument and fixed structure
-with zero Screen calls and returns a fresh ordinary object exposing exactly:
+mode:"tabs", tabs:"horizontal", extendedColors:false)` validates every
+argument and fixed structure with zero Screen calls and returns a fresh
+ordinary object exposing exactly:
 
 ```text
 draw(row,column,height,width) -> Boolean
@@ -1040,7 +1045,9 @@ focus(view, part:"content") -> Boolean
 Mode is exactly `"tabs"` or `"windows"`; orientation exactly `"horizontal"`
 or `"vertical"`; arrangement exactly `"tileHorizontal"`, `"tileVertical"`,
 `"tileGrid"` or `"cascade"`. Initial arrangement is cascade. Appearance uses
-§6.4. No registry, universal Widget base, Application, dynamic layout tree,
+§6.4. After the other presentation options, `extendedColors` is validated as
+an exact Boolean (§7.9), before structural observation. No registry, universal
+Widget base, Application, dynamic layout tree,
 event pump, Task, Actor, implicit capability or theme framework is added.
 
 Construction and every operation, including queries, share §8.1's Actor-local
@@ -1384,11 +1391,11 @@ outside the guard; no rollback of application callback effects is promised.
 ### 14.9 Desktop surfaces and color independence
 
 The desktop appearance (§6.4) also selects its surface presentation. `"plain"`
-keeps the neutral ASCII presentation of §§14.3–14.8 unchanged. `"modern"`, the
-default, applies one fixed private surface policy: it is not a public style
-registry, theme, inheritance mechanism or configurable palette, and it uses
-only the color names the Screen already admits (TERMINAL). Concrete colors are
-chosen by the terminal emulator; no RGB or indexed palette is promised.
+keeps the neutral ASCII presentation of §§14.3–14.8 unchanged for either
+Boolean value. `"modern"`, the default, applies one fixed private surface
+policy selected by `extendedColors`. It is not a public style registry, theme,
+inheritance mechanism or configurable palette. The default `false` preserves
+the following basic-color styles exactly; the terminal chooses their shades.
 
 | Surface | Foreground | Background |
 |---|---|---|
@@ -1409,6 +1416,19 @@ chosen by the terminal emulator; no RGB or indexed palette is promised.
 | overlay border | cyan | black |
 | vertical tab separator | white | black |
 
+With `extendedColors: true`, the same modern desktop selects extended
+foreground/background pairs for the workspace, opaque content, raised menu
+bodies and bars, selected headings and entries, tab strip and tabs, continuous
+separator, active and inactive frames and title bands, editor gutters and
+status, desktop status, scrollbar tracks and thumbs, and overlay borders and
+content. The active logical editor line has a distinct gutter label style.
+These are fixed private presentation choices using the color domain of
+`../io/TERMINAL.md` §6.1; their concrete RGB values are not normative.
+`colorPairs()` includes all their pairs and the automatic composed widget
+pairs. No color capability is probed, no pair is allocated during drawing,
+and neither a Screen acquisition nor renegotiation is implied. The Screen's
+bounded rendition degradation (§7.9) applies without changing logical styles.
+
 Every style is complete (foreground, background and reverse `false`). A
 surface covers its whole region: the workspace, the menu bar row, the tab
 band (every row of a vertical list), every opaque window and overlay body, the
@@ -1422,12 +1442,22 @@ modern family is refused, it is the ASCII `|` (neutral under `"plain"`). While
 the separator is being adjusted its middle row shows an ASCII `+` and, under
 `"modern"`, the separator uses reverse video; the continuous line returns when
 the adjustment ends.
-Ordinary widgets drawn on a surface take its background instead of `"default"`;
-an explicitly stored regional style still replaces the initial style whole.
-Composition order, geometry, hit regions, focus and event semantics are those
-of §§14.3–14.8 in both appearances; no write leaves the borrowed rectangle.
-Editor syntax classes keep their foreground colors and the editor's selection,
-caret and EOF markers keep reverse video.
+Ordinary widgets use the shared renderer. A neutral implicit style uses the
+complete enclosing surface; an implicit style with `"default"` background
+uses the surface background, while a non-default background is preserved.
+Focus precedes checked styling; disabled styling takes precedence over both.
+An extended desktop distinguishes muted disabled text and Panel border/title
+styles. An explicitly stored regional style still replaces the initial style
+whole; no style is inherited by a child. Passive status uses the complete
+status surface. No new desktop style or enablement operation is added.
+Composition order, geometry, hit regions, focus, glyph admission and event
+semantics are those of §§14.3–14.8 in both appearances and both color modes;
+no write leaves the borrowed rectangle. EditorView shares §12's canonical
+semantic roles and projection: basic foregrounds are unchanged, extended
+styles include text, blanks, tabs, active/inactive gutter labels and status.
+Selection, caret and EOF reverse decoration remain independent of color;
+wide graphemes are never split. Scrollbar track, thumb, focus and corner
+presentation use the selected complete styles.
 
 Generic ScrollBars and EditorView tracks share one presentation. Under
 `"modern"` the track uses the empty glyph and the thumb the filled glyph of the
@@ -1441,5 +1471,6 @@ scrollbar geometry of §14.6.
 No state depends on color alone. The active window and tab keep `*`, selected
 menu entries keep `>` and headings `[...]`, disabled entries `!`, window
 controls and `x` close markers stay textual, and the no-fit warning and
-`Esc Cancel` affordance remain exact ASCII. `editorOn`, `presentationOn` and the
-modal surfaces are unchanged.
+`Esc Cancel` affordance remain exact ASCII. The desktop's surface composition
+does not change the independent `editorOn`, `presentationOn` or modal
+contracts of §§7–12, including their previously selected extended styles.

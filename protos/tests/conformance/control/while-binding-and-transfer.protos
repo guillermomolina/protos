@@ -252,6 +252,197 @@ tests: [
         Assertions.require(accumulate(4) == 4)
         Assertions.require(count == 7)
         Assertions.require(sum == 9)
+    }),
+    Test("inline loop closures retain independent iteration cells", () => {
+        readers: Array(null, null, null)
+        i: 0
+        (() => i < 3).whileTrue() {
+            a: i
+            reader: () => a
+            readers[i] = reader
+            i = i + 1
+        }
+        first: readers[0]
+        second: readers[1]
+        third: readers[2]
+        Assertions.require(first() == 0)
+        Assertions.require(second() == 1)
+        Assertions.require(third() == 2)
+        Assertions.require(first !== second)
+        Assertions.require(second !== third)
+    }),
+    Test("closures from one iteration share only their own mutable cell", () => {
+        readers: Array(null, null)
+        writers: Array(null, null)
+        i: 0
+        (() => i < 2).whileTrue() {
+            a: i
+            reader: () => a
+            writer: (value) => { a = value }
+            readers[i] = reader
+            writers[i] = writer
+            i = i + 1
+        }
+        readFirst: readers[0]
+        readSecond: readers[1]
+        writeFirst: writers[0]
+        writeSecond: writers[1]
+        writeFirst(100)
+        Assertions.require(readFirst() == 100)
+        Assertions.require(readSecond() == 1)
+        writeSecond(200)
+        Assertions.require(readFirst() == 100)
+        Assertions.require(readSecond() == 200)
+    }),
+    Test("genuine nested closure runs internal loop over captured cell", () => {
+        saved: Array(null, null, null)
+        i: 0
+        (() => i < 3).whileTrue() {
+            a: i
+            rounds: () => {
+                j: 0
+                (() => j < 2).whileTrue() {
+                    step: j + 1
+                    a = a + step
+                    j = j + 1
+                    step
+                }
+                a
+            }
+            saved[i] = rounds
+            i = i + 1
+        }
+        first: saved[0]
+        second: saved[1]
+        third: saved[2]
+        Assertions.require(first() == 3)
+        Assertions.require(second() == 4)
+        Assertions.require(third() == 5)
+        Assertions.require(first() == 6)
+        Assertions.require(second() == 7)
+        Assertions.require(third() == 8)
+    }),
+    Test("transitive closures retain the exact shadowed lexical owner", () => {
+        a: 900
+        factories: Array(null, null)
+        i: 0
+        (() => i < 2).whileTrue() {
+            a: i + 10
+            factory: () => {
+                reader: () => a
+                reader
+            }
+            factories[i] = factory
+            i = i + 1
+        }
+        firstFactory: factories[0]
+        secondFactory: factories[1]
+        first: firstFactory()
+        second: secondFactory()
+        Assertions.require(first() == 10)
+        Assertions.require(second() == 11)
+        Assertions.require(a == 900)
+    }),
+    Test("captured iteration cell survives a suspended invocation", () => {
+        readers: Array(null, null)
+        i: 0
+        (() => i < 2).whileTrue() {
+            a: i
+            reader: () => a
+            work: () => 10
+            a = a + work.future().value()
+            readers[i] = reader
+            i = i + 1
+        }
+        first: readers[0]
+        second: readers[1]
+        Assertions.require(first() == 10)
+        Assertions.require(second() == 11)
+    }),
+    Test("observable loop contexts preserve independent lexical authority", () => {
+        contexts: Array(null, null)
+        readers: Array(null, null)
+        i: 0
+        (() => i < 2).whileTrue() {
+            a: i
+            reader: () => a
+            contexts[i] = context
+            readers[i] = reader
+            i = i + 1
+        }
+        firstContext: contexts[0]
+        secondContext: contexts[1]
+        first: readers[0]
+        second: readers[1]
+        Assertions.require(firstContext !== secondContext)
+        Assertions.require(first() == 0)
+        Assertions.require(second() == 1)
+    }),
+    Test("inline mixed storage keeps scalar reset ranges contiguous", () => {
+        readers: Array(null, null)
+        sum: 0
+        i: 0
+
+        while(i < 2) {
+            aLocal: i + 1
+            mCell: i
+            zLocal: i + 2
+            reader: () => mCell
+
+            readers[i] = reader
+            sum = sum + aLocal + zLocal
+            i = i + 1
+        }
+
+        first: readers[0]
+        second: readers[1]
+
+        Assertions.require(sum == 8)
+        Assertions.require(first() == 0)
+        Assertions.require(second() == 1)
+    }),
+    Test("nested integer mixing preserves contiguous inline storage", () => {
+        run: () => {
+            mask: 4294967295
+            words: Array(
+                1779033703,
+                3144134277,
+                1013904242,
+                2773480762
+            )
+
+            checksum: 0
+            block: 0
+
+            while(block < 256) {
+                a: words[0]
+                round: 0
+
+                while(round < 64) {
+                    slot: round & 3
+
+                    word: if((round & 1) == 0) {
+                        (words[slot] + a) & mask
+                    } else {
+                        (words[(slot + 1) & 3] ~ a) & mask
+                    }
+
+                    mixed: ((word >> 2) | (word << 30)) ~ a
+
+                    a = (mixed + word + block + round) & mask
+                    words[slot] = a
+
+                    round = round + 1
+                }
+
+                checksum = (checksum + a) & mask
+                block = block + 1
+            }
+
+            checksum
+        }
+
+        Assertions.require(run() == 124195751)
     })
 ]
 tests.freeze()

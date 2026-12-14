@@ -110,7 +110,9 @@ screen: Screen.openControlling(
     }
 
     check(desktop.handle(frame("horizontal", "DCLR-A1")))
-    check(desktop.handle(frame("menu", "DCLR-B2")))
+    menuClose: frame("menu", "DCLR-B2")
+    check((menuClose.kind == "key") && (menuClose.key == "f10"))
+    check(desktop.handle(menuClose))
     check(commands == 0)
 
     desktop.setMode("windows")
@@ -121,8 +123,17 @@ screen: Screen.openControlling(
     check((event.kind == "text") && (event.text == "g"))
 
     desktop.setMode("tabs").setTabs("vertical")
-    check(desktop.handle(frame("vertical", "DCLR-D4")))
-    check(desktop.handle(frame("adjusting", "DCLR-E5")))
+    press: frame("vertical", "DCLR-D4")
+    check(press.kind == "mouse")
+    check((press.action == "press") && (press.button == "left"))
+    check((press.row == 11) && (press.column == 25))
+    check(desktop.handle(press))
+
+    release: frame("adjusting", "DCLR-E5")
+    check(release.kind == "mouse")
+    check((release.action == "release") && (release.button == "left"))
+    check((release.row == 11) && (release.column == 25))
+    check(desktop.handle(release))
 
     check(desktop.active() === document)
 

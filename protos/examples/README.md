@@ -374,7 +374,11 @@ confirm and Escape to cancel; Help/About repeats these controls.
 bounded log data and labels, without Editor or EditorView. Arrow/page/Home/End
 and wheel/thumb drag change its offset; File/First and File/Last are application
 requests. Both examples own one explicit clear/draw/present/poll loop and observe
-Screen.close in ensure. Run with the ncursesw/libc grants documented above;
+Screen.close in ensure. Both examples prepare `Terminal.colorPairs()` when
+opening the Screen and opt in to `extendedColors: true` on `desktopOn`.
+Their layout, keyboard/pointer controls and custody do not depend on colors;
+the Screen handles rendition limits. The basic modern desktop remains the
+default for applications that omit the option. Run with the ncursesw/libc grants documented above;
 portable JVM also requires its FFM provider. Add `--keyboard-only` after either
 program path to select none/basic explicitly. Default drag/desktop admission
 fails if unsupported, never automatically downgrades. They have no file/editing

@@ -351,6 +351,175 @@ final class ProtosI095BooleanControlInlineTest {
         System.out.println("I095_C_INLINE_ROOT_TAG_AND_SOURCE=PASS");
     }
 
+    /** Every probe call ran in {@code root}, directly below the probe. */
+    private static void assertAllProbesIn(Execution normal, ProtosBytecodeRootNode root) {
+        assertEquals(List.of(INLINE_DEPTH), normal.probe().depths(), normal.probe()::toString);
+        for (List<RootNode> stack : normal.probe().stacks) {
+            assertTrue(stack.get(1) == root,
+                    "Every probe must execute in the enclosing physical root");
+        }
+    }
+
+    /** A branch whose bindings use numeric and bitwise initializers runs in run's root. */
+    @Test
+    void stagedBitwiseBindingsRemainInTheCallerRoot() throws Exception {
+        String source = """
+                run: (flag) => {
+                    p: probe
+                    words: Array(7, 11, 13, 17)
+                    slot: 0
+                    a: 3
+                    mask: 255
+                    p()
+                    flag.ifFalse(() => {
+                        nextSlot: slot + 1
+                        nextIndex: nextSlot & 3
+                        current: words[nextIndex]
+                        xored: current ~ a
+                        right: xored >> 2
+                        left: xored << 1
+                        combined: right | left
+                        p()
+                        combined & mask
+                    })
+                }
+                run(false)
+                """;
+        Execution normal = execute(false, source);
+        assertInteger(18, normal.value());
+        assertEquals(2, normal.probe().calls.get());
+        ProtosBytecodeRootNode root = normal.rootOfFirstProbe();
+        assertAllProbesIn(normal, root);
+        List<String> names = instructionNames(root);
+        assertTrue(position(names, "IntegerBitwise") >= 0, names::toString);
+        assertTrue(position(names, "BinarySubscript") >= 0, names::toString);
+        assertParity(source, 18);
+    }
+
+    /** A callback binding captured by an escaping Closure keeps its own lifetime and identity. */
+    @Test
+    void stagedBitwiseBindingCapturedByAnEscapingClosureSurvives() throws Exception {
+        String source = """
+                run: (flag) => {
+                    a: 3
+                    flag.ifFalse(() => {
+                        counter: a | 8
+                        () => {
+                            counter = counter + 1
+                            counter
+                        }
+                    })
+                }
+                f: run(false)
+                g: run(false)
+                first: f()
+                second: f()
+                other: g()
+                first * 10000 + second * 100 + other
+                """;
+        assertParity(source, 121312);
+    }
+
+    /** Each iteration recreates and shadows its own bitwise-initialized bindings. */
+    @Test
+    void bitwiseBindingsRecreateAndShadowPerIteration() throws Exception {
+        String source = """
+                run: (b) => {
+                    total: 0
+                    shadow: 100
+                    i: 0
+                    while(i < 3) {
+                        if(b) {
+                            own: i | 4
+                            shadow: own << 1
+                            own = own + shadow
+                            total = total + own
+                        }
+                        i = i + 1
+                    }
+                    total * 1000 + shadow
+                }
+                run(true)
+                """;
+        assertParity(source, 45100);
+    }
+
+    /** A loop with bindings and indexed writes, by syntax or explicit atPut, stays in run's root. */
+    @Test
+    void mixedNumericLoopWithIndexedWritesRemainsInTheCallerRoot() throws Exception {
+        String syntax = """
+                run: () => {
+                    p: probe
+                    words: Array(1, 2, 3, 4)
+                    i: 0
+                    sum: 0
+                    p()
+                    while(i < 4) {
+                        index: i & 3
+                        updated: words[index] + 10
+                        words[index] = updated
+                        sum = sum + words[index]
+                        i = i + 1
+                        p()
+                    }
+                    sum
+                }
+                run()
+                """;
+        String explicit = syntax.replace(
+                "words[index] = updated", "words.atPut(index, updated)");
+        assertTrue(!syntax.equals(explicit));
+        for (String program : List.of(syntax, explicit)) {
+            Execution normal = execute(false, program);
+            assertInteger(50, normal.value());
+            assertEquals(5, normal.probe().calls.get());
+            ProtosBytecodeRootNode root = normal.rootOfFirstProbe();
+            assertAllProbesIn(normal, root);
+            List<String> names = instructionNames(root);
+            assertTrue(position(names, "branch.backward") >= 0, names::toString);
+            assertTrue(position(names, "IntegerBitwise") >= 0, names::toString);
+            assertTrue(position(names, "BinarySubscript") >= 0, names::toString);
+            assertTrue(position(names, "SetItem") >= 0, names::toString);
+            assertParity(program, 50);
+        }
+    }
+
+    /** A binding initialized by a value-producing if stays in the loop's root. */
+    @Test
+    void conditionalInitializerRemainsInTheLoopRoot() throws Exception {
+        String source = """
+                run: () => {
+                    p: probe
+                    i: 0
+                    result: 0
+                    p()
+                    while(i < 4) {
+                        value: if(i < 2) {
+                            p()
+                            i + 10
+                        } else {
+                            p()
+                            i + 20
+                        }
+                        result = result + value
+                        i = i + 1
+                    }
+                    result
+                }
+                run()
+                """;
+        Execution normal = execute(false, source);
+        // 10 + 11 from the then branch, 22 + 23 from the else branch.
+        assertInteger(66, normal.value());
+        assertEquals(5, normal.probe().calls.get());
+        ProtosBytecodeRootNode root = normal.rootOfFirstProbe();
+        assertAllProbesIn(normal, root);
+        List<String> names = instructionNames(root);
+        assertTrue(position(names, "branch.backward") >= 0, names::toString);
+        assertTrue(position(names, "branch.false") >= 0, names::toString);
+        assertParity(source, 66);
+    }
+
     /**
      * PLAT067-B: with and without an attached debugger the result, the single
      * callback execution and the physical frame depths agree.

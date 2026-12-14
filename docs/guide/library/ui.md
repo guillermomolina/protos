@@ -400,8 +400,9 @@ and [09](../../../protos/tutorials/19-terminal-and-ui/09-editor-presentation.pro
 ## Borrowed terminal desktop
 
 `Terminal.desktopOn(screen, menuBar:null, status:null, appearance:"modern",
-mode:"tabs", tabs:"horizontal")` adds a borrowed desktop. Existing `showModal`,
-`showOn`, `presentationOn` and `editorOn` retain their signatures and roles.
+mode:"tabs", tabs:"horizontal", extendedColors:false)` adds a borrowed
+desktop. Existing `showModal`, `showOn`, `presentationOn` and `editorOn`
+retain their roles and optional extended-color arguments.
 Importing or constructing a desktop performs no Screen call. Semantic objects
 are ordinary receiver-local objects; uninitialized descendants cannot access
 inherited instance state and frozen receivers cannot mutate their local state.
@@ -525,13 +526,34 @@ when the terminal can show those glyphs as one cell each, and `-`/`=` otherwise;
 a range that cannot scroll shows no thumb. Geometry and behavior are identical
 in both appearances, and `appearance: "plain"` keeps the neutral ASCII desktop.
 
-The policy uses only the Screen's existing colors (default, black, red, green,
-yellow, blue, magenta, cyan, white); the exact shades depend on the terminal
-emulator, and no RGB or indexed palette is offered or configurable. Nothing
-depends on color alone: the active tab and window keep `*`, menus keep `[...]`,
-`>` and `!`, a focused scrollbar shows `:` in its track and reverse video, and
-warnings stay ASCII. Applications define no colors and need no renderer of their
-own to get this presentation.
+That is the basic presentation (`extendedColors: false`, the default).
+For the extended modern presentation, declare the complete pair plan at Screen
+acquisition and opt in on the borrowed desktop:
+
+```protos
+screen: Screen.openControlling(mouse: "drag", keys: "desktop",
+    colorPairs: Terminal.colorPairs())
+desktop: Terminal.desktopOn(screen, menuBar: bar, status: status,
+    extendedColors: true)
+```
+
+The extended policy uses a dark workspace, opaque content and raised bands,
+distinct active/inactive frames, titles and tabs, a continuous sidebar divider,
+shared editor semantic colors, active-line gutter labels, status, scrollbars
+and overlay surfaces. Widget initial styles compose on their enclosing surface;
+the desktop does not introduce a public theme or palette API. The complete plan
+is fresh, frozen, deduplicated and bounded to 256 declarations, including
+automatic desktop pairs. A borrowed desktop never probes color capability or
+reopens the Screen. If a pair cannot be established, the Screen applies its
+[bounded degradation](terminal.md#declaring-color-pairs-before-acquisition).
+`appearance: "plain"` ignores the extended-color choice. Exact terminal shades
+and direct RGB availability depend on the admitted profile and pairs.
+
+Nothing depends on color alone: the active tab and window keep `*`, menus keep
+`[...]`, `>` and `!`, the divider retains its adjustment marker and reverse,
+a focused scrollbar shows `:` in its track and reverse video, and warnings
+stay ASCII. Applications define no colors and need no renderer of their own
+to get this presentation.
 
 All desktop operations share the existing Actor-local presentation guard.
 Reentry, including another presenter during explicit callback suspension, signals
@@ -543,7 +565,8 @@ move/resize and focus. Caller owns clear/draw/present/poll and ensure-close.
 Run the [complete desktop example](../../../protos/examples/terminal/desktop.protos)
 with explicit library grants, adding `--keyboard-only` after its path to select
 mouse none/basic keys. Otherwise it requests drag/desktop and refuses unsupported
-profiles without automatic downgrade. It demonstrates independent models,
+profiles without automatic downgrade. Both runnable desktop examples declare
+`Terminal.colorPairs()` and select `extendedColors: true`. They demonstrate independent models,
 close requests, both tab orientations, windows, arrangements, maximize/restore,
 move/resize, keyboard scroll focus and a modal overlay. Lessons
 [10](../../../protos/tutorials/19-terminal-and-ui/10-terminal-desktop.protos) and
@@ -573,9 +596,10 @@ range: ScrollBar("horizontal", extent: rows.size(), page: 1)
 label: Label(rows[0])
 quit: false
 bar: MenuBar(Array(Menu("File", Array(MenuItem("Quit", () => { quit = true })))))
-screen: Screen.openControlling(mouse: "drag", keys: "desktop")
+screen: Screen.openControlling(mouse: "drag", keys: "desktop",
+    colorPairs: Terminal.colorPairs())
 (() => {
-    desktop: Terminal.desktopOn(screen, menuBar: bar)
+    desktop: Terminal.desktopOn(screen, menuBar: bar, extendedColors: true)
     desktop.add(Window("Rows", Column(Array(label, range))))
     while(!quit) {
         label.setText(rows[range.offset()])

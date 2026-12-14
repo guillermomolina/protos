@@ -161,8 +161,8 @@ final class ProtosPerf026C1WhileInlineCallbackTest {
 
     /**
      * D210 path equivalence: the inline local loop, the structured-dispatch
-     * loop (dynamic condition) and an inline candidate that falls back to the
-     * structured loop (nested Closure literal) produce the same normal
+     * loop (dynamic condition) and an inline loop containing a genuine
+     * nested Closure produce the same normal
      * whileTrue results.
      */
     @Test
@@ -360,9 +360,8 @@ final class ProtosPerf026C1WhileInlineCallbackTest {
     }
 
     @Test
-    void nestedClosureLiteralRetainsStructuredWhile() throws Exception {
-        assertStructuredWhilePreserved(
-                """
+    void nestedClosureLiteralKeepsOnlyItsOwnPhysicalRoot() throws Exception {
+        String characters = """
                 run: () => {
                     n: 0
                     (() => { n < 1 }).whileTrue() {
@@ -372,11 +371,68 @@ final class ProtosPerf026C1WhileInlineCallbackTest {
                     }
                 }
                 run()
-                """,
-                // The callback's own RootTag only: step() keeps its own
-                // CallTarget (owner decision: no I096 expansion into the caller).
-                1);
-        System.out.println("PERF026_C1_NESTED_CLOSURE_LITERAL_FALLBACK=YES");
+                """;
+
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                Probe probe = new Probe();
+                ProtosBytecodeRootNode root = lowerRoot(characters);
+
+                assertInteger(1, root.getCallTarget().call(probe.module()));
+                assertEquals(1, probe.calls.get());
+
+                List<RootNode> bodyStack = probe.stacks.get(0);
+                assertEquals(2, bodyStack.size(), bodyStack::toString);
+
+                ProtosBytecodeRootNode runRoot =
+                        assertInstanceOf(
+                                ProtosBytecodeRootNode.class,
+                                bodyStack.get(0));
+
+                assertSame(root, bodyStack.get(1));
+                assertTrue(runRoot.isSemanticActivationRoot());
+
+                runRoot.getRootNodes().ensureComplete();
+                assertEquals(3, rootTags(runRoot.getBytecodeNode()));
+
+                String literal = "() => { 1 }";
+                int literalStart = characters.indexOf(literal);
+                int literalEnd = literalStart + literal.length();
+
+                assertTrue(literalStart >= 0);
+
+                List<ProtosBytecodeRootNode> stepRoots =
+                        root.getRootNodes().getNodes().stream()
+                                .map(ProtosBytecodeRootNode.class::cast)
+                                .filter(candidate -> candidate != root)
+                                .filter(candidate -> candidate != runRoot)
+                                .filter(candidate -> candidate.isSemanticActivationRoot())
+                                .filter(candidate -> {
+                                    var section = candidate.getBytecodeNode()
+                                            .getSourceSection();
+                                    return section != null
+                                            && section.isAvailable()
+                                            && section.getCharLength() > 0
+                                            && section.getCharIndex() >= literalStart
+                                            && section.getCharEndIndex() <= literalEnd
+                                            && section.getCharacters().toString().contains("1");
+                                })
+                                .toList();
+
+                assertEquals(1, stepRoots.size(), stepRoots::toString);
+
+                ProtosBytecodeRootNode stepRoot = stepRoots.getFirst();
+                assertNotSame(runRoot, stepRoot);
+                assertEquals(1, rootTags(stepRoot.getBytecodeNode()));
+            } finally {
+                context.leave();
+            }
+        }
+
+        System.out.println("PERF080_WHILE_NESTED_CLOSURE_INLINE_BODY=YES");
+        System.out.println("PERF080_WHILE_GENUINE_NESTED_ROOT=YES");
     }
 
     @Test

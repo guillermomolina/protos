@@ -319,15 +319,198 @@ final class ProtosI115LexicalStorageConvergenceTest {
                                     ProtosClosureValue.class,
                                     object.readLocalSlot("second").orElseThrow());
 
-                    ProtosLexicalCell cell = first.capturedCellsForRuntime()[0];
-                    assertSame(cell, second.capturedCellsForRuntime()[0]);
+                    ProtosLexicalCell[] firstCells = first.capturedCellsForRuntime();
+                    ProtosLexicalCell[] secondCells = second.capturedCellsForRuntime();
+                    assertEquals(1, firstCells.length);
+                    assertEquals(1, secondCells.length);
+                    assertNotSame(firstCells, secondCells);
+
+                    ProtosLexicalCell cell = firstCells[0];
+                    assertSame(cell, secondCells[0]);
                     assertEquals(1L, cell.valueOrNullForRuntime());
+
+                    cell.setForRuntime(9L);
+                    assertEquals(9L, execute(fixture, first));
+                    assertEquals(9L, execute(fixture, second));
+                    assertSame(firstCells, first.capturedCellsForRuntime());
+                    assertSame(secondCells, second.capturedCellsForRuntime());
+                    assertSame(cell, firstCells[0]);
+                    assertSame(cell, secondCells[0]);
 
                     List<String> reader = operations(activationNode(first));
                     assertTrue(reader.contains("LoadCapturedCell"), reader::toString);
                     assertTrue(reader.contains("LoadCell"), reader::toString);
                     assertNoRetiredSelection(reader);
                 });
+    }
+
+    @Test
+    void freshCapturingClosuresKeepIndependentCellsAndSharedCode() throws Exception {
+        withFixture(fixture -> {
+            ProtosClosureValue factory = closure(fixture, """
+                    (start) => {
+                        value: start
+                        () => {
+                            value = value + 1
+                            value
+                        }
+                    }
+                    """);
+
+            ProtosClosureValue first = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    execute(fixture, factory, 10L));
+            ProtosClosureValue second = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    execute(fixture, factory, 100L));
+
+            assertNotSame(first, second);
+
+            ProtosLexicalCell[] firstCells = first.capturedCellsForRuntime();
+            ProtosLexicalCell[] secondCells = second.capturedCellsForRuntime();
+
+            assertEquals(1, firstCells.length);
+            assertEquals(1, secondCells.length);
+            assertNotSame(firstCells, secondCells);
+            assertNotSame(firstCells[0], secondCells[0]);
+
+            ProtosLexicalCell firstCell = firstCells[0];
+            ProtosLexicalCell secondCell = secondCells[0];
+
+            assertSame(
+                    first.executionPlan().orElseThrow()
+                            .bytecodeActivationRootForTesting().getCallTarget(),
+                    second.executionPlan().orElseThrow()
+                            .bytecodeActivationRootForTesting().getCallTarget());
+
+            assertEquals(11L, execute(fixture, first));
+            assertEquals(101L, execute(fixture, second));
+            assertEquals(12L, execute(fixture, first));
+            assertEquals(102L, execute(fixture, second));
+
+            assertSame(firstCells, first.capturedCellsForRuntime());
+            assertSame(secondCells, second.capturedCellsForRuntime());
+            assertSame(firstCell, firstCells[0]);
+            assertSame(secondCell, secondCells[0]);
+
+            assertEquals(12L, firstCell.valueOrNullForRuntime());
+            assertEquals(102L, secondCell.valueOrNullForRuntime());
+        });
+    }
+
+    @Test
+    void freshCapturingClosureInsideLoopKeepsItsOwnBinding() throws Exception {
+        withFixture(fixture -> {
+            Object result = run(fixture, """
+                    run: () => {
+                        block: 0
+                        total: 0
+                        while(block < 8) {
+                            value: block
+                            rounds: () => {
+                                value = value + 1
+                                value
+                            }
+                            total = total + rounds()
+                            block = block + 1
+                        }
+                        total
+                    }
+                    run()
+                    """);
+            assertEquals(36L, result);
+        });
+    }
+
+    @Test
+    void rebindingAndParallelProjectionPreserveCaptureLayout() throws Exception {
+        withFixture(fixture -> {
+            ProtosClosureValue factory = closure(fixture, """
+                    (start) => {
+                        first: start
+                        second: start + 1
+                        () => first + second
+                    }
+                    """);
+
+            ProtosClosureValue original = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    execute(fixture, factory, 10L));
+
+            ProtosLexicalCell[] originalCells =
+                    original.capturedCellsForRuntime();
+
+            assertEquals(2, originalCells.length);
+            assertNotSame(originalCells[0], originalCells[1]);
+
+            ProtosLexicalCell firstCell = originalCells[0];
+            ProtosLexicalCell secondCell = originalCells[1];
+
+            ProtosObjectValue receiver = newObject();
+            ProtosObjectValue home = newObject();
+
+            ProtosClosureValue bound = original.bindMethod(receiver, home);
+
+            assertNotSame(original, bound);
+            assertSame(receiver, bound.capturedReceiver());
+            assertSame(home, bound.methodHome().orElseThrow());
+            assertSame(originalCells, bound.capturedCellsForRuntime());
+            assertSame(firstCell, bound.capturedCellsForRuntime()[0]);
+            assertSame(secondCell, bound.capturedCellsForRuntime()[1]);
+
+            ProtosClosureExecutionPlan plan =
+                    original.executionPlan().orElseThrow();
+
+            ProtosPrelude prelude = fixture.module.prelude().orElseThrow();
+
+            ProtosClosureValue projected = original.parallelProjection(
+                    List.of(), newObject(), prelude, plan);
+
+            var rematerializations =
+                    new java.util.concurrent.atomic.AtomicInteger();
+
+            ProtosClosureValue deferred = original.parallelProjectionDeferred(
+                    List.of(), newObject(), prelude, () -> {
+                        rematerializations.incrementAndGet();
+                        return plan;
+                    });
+
+            ProtosLexicalCell[] projectedCells =
+                    projected.capturedCellsForRuntime();
+            ProtosLexicalCell[] deferredCells =
+                    deferred.capturedCellsForRuntime();
+
+            assertEquals(originalCells.length, projectedCells.length);
+            assertEquals(originalCells.length, deferredCells.length);
+
+            assertNotSame(originalCells, projectedCells);
+            assertNotSame(originalCells, deferredCells);
+            assertNotSame(projectedCells, deferredCells);
+
+            for (int index = 0; index < originalCells.length; index++) {
+                assertNotSame(originalCells[index], projectedCells[index]);
+                assertNotSame(originalCells[index], deferredCells[index]);
+                assertNotSame(projectedCells[index], deferredCells[index]);
+
+                assertTrue(projectedCells[index]
+                        .isDiscardedParallelCaptureForRuntime());
+                assertTrue(deferredCells[index]
+                        .isDiscardedParallelCaptureForRuntime());
+
+                assertNull(projectedCells[index].valueOrNullForRuntime());
+                assertNull(deferredCells[index].valueOrNullForRuntime());
+            }
+
+            assertEquals(21L, execute(fixture, original));
+            assertSame(originalCells, original.capturedCellsForRuntime());
+            assertSame(firstCell, originalCells[0]);
+            assertSame(secondCell, originalCells[1]);
+
+            assertSame(projectedCells, projected.capturedCellsForRuntime());
+            assertSame(deferredCells, deferred.capturedCellsForRuntime());
+            assertNull(deferred.preparedExecutionPlanOrNullForRuntime());
+            assertEquals(0, rematerializations.get());
+        });
     }
 
     @Test

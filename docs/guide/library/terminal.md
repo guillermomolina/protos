@@ -504,6 +504,14 @@ selected input profile. It adds no terminal backend, raw output, acquisition,
 polling, publication or close operation. See the [desktop guide](ui.md#borrowed-terminal-desktop),
 [desktop example](../../../protos/examples/terminal/desktop.protos) and
 [non-editor log viewer](../../../protos/examples/ui/log-viewer.protos).
+Both examples declare `colorPairs: Terminal.colorPairs()` at acquisition and
+select `extendedColors: true` on the desktop. That plan includes the automatic
+extended desktop surfaces and composed widget styles as well as the existing
+extended widget/editor styles. The desktop borrows without probing color
+capability, allocating pairs or changing the Screen's admitted profile.
+Omitting the opt-in keeps the historical basic modern desktop; `"plain"`
+remains neutral and all non-color indicators remain usable. The Screen handles
+indexed, direct, limited-pair and monochrome rendition as described above.
 Both examples select `mouse:"drag",keys:"desktop"`; `--keyboard-only` after
 the program path explicitly selects none/basic instead. Acquisition never
 silently downgrades. Native F-keys and BackTab may be kept by the emulator;
