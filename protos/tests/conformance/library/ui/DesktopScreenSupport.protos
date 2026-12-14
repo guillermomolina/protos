@@ -21,7 +21,10 @@
 //! whole-String widths from per-scalar fixtures (zero-width marks join the
 //! preceding cell), counts measurements and Screen operations, and supports
 //! configured measurement and drawing failures and a measurement hook.
-//! Counter mode keeps bounded logs for long-line tests.
+//! Counter mode keeps bounded logs for long-line tests. The logical image
+//! also keeps the final complete style of every cell: a placed grapheme's
+//! continuation cells share its leader's style, explicit spaces carry their
+//! style, and cleared or removed footprints return to the blank style.
 Arrays: import("std:collections/array")
 Assertions: import("std:test/assertions")
 Graphemes: import("std:text/graphemes")
@@ -60,6 +63,19 @@ scalarWidth: (fake, scalar) => {
     result
 }
 
+/// The style of a never-written or cleared cell.
+BLANK: { foreground: "default"; background: "default"; reverse: false }.freeze()
+
+blankStyles: (columns) => {
+    cells: Array()
+    index: 0
+    while(index < columns) {
+        cells = Arrays.append(cells, BLANK)
+        index = index + 1
+    }
+    cells
+}
+
 blankRow: (columns) => {
     cells: Array()
     index: 0
@@ -77,7 +93,7 @@ screen: (rows: 24, columns: 80, counters: false) => {
         clears: 0; presents: 0; polls: 0; closes: 0
         measurements: 0; contributions: 0; sizeCalls: 0
         wide: Map(); zero: Map(); widths: Map(); unsupported: Map(); failures: Map(); putFailures: Map()
-        cells: Array(); reverse: Array()
+        cells: Array(); reverse: Array(); styles: Array()
         onMeasure: null
         counterMode: counters
     }
@@ -90,14 +106,17 @@ screen: (rows: 24, columns: 80, counters: false) => {
     blank: () => {
         cells: Array()
         styles: Array()
+        complete: Array()
         row: 0
         while(row < fake.rows) {
             cells = Arrays.append(cells, blankRow(fake.columns))
             styles = Arrays.append(styles, blankRow(fake.columns))
+            complete = Arrays.append(complete, blankStyles(fake.columns))
             row = row + 1
         }
         fake.cells = cells
         fake.reverse = styles
+        fake.styles = complete
         null
     }
     blank()
@@ -151,6 +170,8 @@ screen: (rows: 24, columns: 80, counters: false) => {
         }.freeze())
         line: fake.cells[row]
         styles: fake.reverse[row]
+        finals: fake.styles[row]
+        written: { foreground: foreground; background: background; reverse: reverse }.freeze()
         at: column
         clipped: false
         scalars: Array()
@@ -176,7 +197,12 @@ screen: (rows: 24, columns: 80, counters: false) => {
                         stop: leader + 1
                         while((stop < fake.columns) && (line[stop] == "")) { stop = stop + 1 }
                         old: leader
-                        while(old < stop) { line[old] = " "; styles[old] = " "; old = old + 1 }
+                        while(old < stop) {
+                            line[old] = " "
+                            styles[old] = " "
+                            finals[old] = BLANK
+                            old = old + 1
+                        }
                     }
                     cell = cell + 1
                 }
@@ -184,10 +210,12 @@ screen: (rows: 24, columns: 80, counters: false) => {
                     line[at] = glyph
                     styles[at] = " "
                     if(reverse) { styles[at] = "r" }
+                    finals[at] = written
                     cell = at + 1
                     while(cell < (at + width)) {
                         line[cell] = ""
                         styles[cell] = ""
+                        finals[cell] = written
                         cell = cell + 1
                     }
                     at = at + width
@@ -230,6 +258,17 @@ cell: (fake, row, column) => fake.cells[row][column]
 
 /// Whether the cell at (row, column) was last written in reverse video.
 reversed: (fake, row, column) => fake.reverse[row][column] == "r"
+
+/// The final complete style { foreground; background; reverse } of the cell
+/// at (row, column); a continuation cell answers its leader's style.
+styleAt: (fake, row, column) => fake.styles[row][column]
+
+/// Whether the cell at (row, column) finally has exactly this style.
+hasStyle: (fake, row, column, foreground, background, reverse: false) => {
+    style: styleAt(fake, row, column)
+    (style.foreground == foreground) && (style.background == background) &&
+        (style.reverse == reverse)
+}
 
 /// Whether `part` occurs at scalar position `start` of `whole`.
 at: (whole, start, part) => {

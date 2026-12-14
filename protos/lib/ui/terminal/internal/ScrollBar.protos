@@ -18,7 +18,14 @@
 //! Integer arithmetic over the range { extent, page, offset }; one geometry
 //! serves both drawing and hit testing. Markers are ASCII and remain visible
 //! without color: arrows, "." track, "#" thumb ("@" when focused) and "-"
-//! ("=" when focused) for an inactive range that cannot move.
+//! ("=" when focused) for an inactive range that cannot move. A prepared
+//! modern presentation, selected by the desktop before drawing, keeps the
+//! same geometry and arrows and draws the track with the selected progress
+//! family's empty glyph and the thumb with its filled glyph; an inactive
+//! range shows no thumb. Focus reverses the track and arrows and replaces
+//! the track glyph with ":", so it stays visible without color.
+
+Rendering: import("./Rendering.protos")
 
 WHEEL: 3
 
@@ -172,8 +179,53 @@ cell: (shape, orientation, index, focused) => {
     glyph
 }
 
-/// Draws the axis at (row, column); every cell is ASCII.
-draw: (screen, row, column, orientation, shape, focused) => {
+// The modern { glyph; style } of the cell at axis position `index`.
+modernCell: (shape, orientation, index, focused, presentation) => {
+    glyph: cell(shape, orientation, index, focused)
+    style: presentation.track
+    arrow: shape.arrows && ((index == 0) || (index == (shape.length - 1)))
+    if(!arrow) {
+        at: index - shape.first
+        if(!shape.active) {
+            glyph = presentation.family.empty
+            if(focused) { glyph = ":" }
+        } else {
+            if((at >= shape.thumbStart) && (at < (shape.thumbStart + shape.thumbLength))) {
+                glyph = presentation.family.filled
+                style = presentation.thumb
+            } else {
+                glyph = presentation.family.empty
+                if(focused) { glyph = ":" }
+            }
+        }
+    }
+    if(focused && (style === presentation.track)) { style = presentation.focusedTrack }
+    result: { glyph: glyph; style: style }
+    result
+}
+
+/// Draws the axis at (row, column). Without `presentation` every cell is
+/// ASCII; with a prepared modern presentation every cell is one admitted
+/// one-cell glyph in its complete style.
+draw: (screen, row, column, orientation, shape, focused, presentation: null) => {
+    if(presentation !== null) {
+        index: 0
+        while(index < shape.length) {
+            part: modernCell(shape, orientation, index, focused, presentation)
+            if(orientation == "vertical") {
+                Rendering.draw(screen, row + index, column, part.glyph, style: part.style)
+            } else {
+                Rendering.draw(screen, row, column + index, part.glyph, style: part.style)
+            }
+            index = index + 1
+        }
+    } else {
+        drawAscii(screen, row, column, orientation, shape, focused)
+    }
+    null
+}
+
+drawAscii: (screen, row, column, orientation, shape, focused) => {
     if(orientation == "vertical") {
         index: 0
         while(index < shape.length) {

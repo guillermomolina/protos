@@ -506,6 +506,25 @@ EditorView prompt only in content focus. Otherwise warning Escape has no
 callback effect; further shrink may answer false with
 no writes. The same overlay returns when space recovers. No implicit dismissal.
 
+The default `appearance: "modern"` draws the desktop as a modern editor-like
+surface from one fixed private policy: a black workspace, a blue menu bar whose
+open heading and selected entry use black on cyan across the whole entry, opaque
+menu boxes, a tab band where the active tab is blue, opaque window bodies with a
+solid title band (blue for the active window, its frame cyan), a blue desktop
+status row, a black editor gutter and a blue editor status row. Scrollbars,
+generic and EditorView alike, draw the track with `░` and the thumb with `█`
+when the terminal can show those glyphs as one cell each, and `-`/`=` otherwise;
+a range that cannot scroll shows no thumb. Geometry and behavior are identical
+in both appearances, and `appearance: "plain"` keeps the neutral ASCII desktop.
+
+The policy uses only the Screen's existing colors (default, black, red, green,
+yellow, blue, magenta, cyan, white); the exact shades depend on the terminal
+emulator, and no RGB or indexed palette is offered or configurable. Nothing
+depends on color alone: the active tab and window keep `*`, menus keep `[...]`,
+`>` and `!`, a focused scrollbar shows `:` in its track and reverse video, and
+warnings stay ASCII. Applications define no colors and need no renderer of their
+own to get this presentation.
+
 All desktop operations share the existing Actor-local presentation guard.
 Reentry, including another presenter during explicit callback suspension, signals
 Error. Callbacks record application requests; execute desktop mutations only

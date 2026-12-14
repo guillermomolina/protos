@@ -69,9 +69,11 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         leaf: painter.plans[node.widget]
         rect: node.rect
         if(leaf.kind == "editor") {
-            Editors.paint(screen, leaf.viewport, leaf.plan, rect.row, rect.column)
+            Editors.paint(screen, leaf.viewport, leaf.plan, rect.row, rect.column,
+                presentation: leaf.presentation)
         } else {
-            ScrollBar.draw(screen, rect.row, rect.column, node.orientation, leaf.shape, leaf.focused)
+            ScrollBar.draw(screen, rect.row, rect.column, node.orientation, leaf.shape, leaf.focused,
+                presentation: leaf.presentation)
         }
         null
     }

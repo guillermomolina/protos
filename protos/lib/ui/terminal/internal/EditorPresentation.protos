@@ -119,8 +119,29 @@ preflight: (r, screen, top, last, right) => {
 
 /// Paints the prepared visible lines [top, last) at (row, column), with the
 /// gutter, `available` text columns from r.left, selection, caret and EOF.
+/// A prepared desktop `surface` ({ content; gutter }) draws the gutter
+/// labels in the gutter style and keeps the content background in every
+/// text, tab, caret, selection and EOF write; without it every write is the
+/// legacy one.
 paintLines: (screen, r, row, column, top, last, gutter, available, selection, focused,
-        preparedLeft: null) => {
+        preparedLeft: null, surface: null) => {
+    // One styled or legacy text write; `foreground` null is the legacy
+    // default foreground.
+    write: (y, x, text, foreground, reverse) => {
+        if(surface === null) {
+            if(foreground === null) {
+                screen.put(y, x, text, reverse: reverse)
+            } else {
+                screen.put(y, x, text, foreground: foreground, reverse: reverse)
+            }
+        } else {
+            color: foreground
+            if(color === null) { color = surface.content.foreground }
+            screen.put(y, x, text, foreground: color,
+                background: surface.content.background, reverse: reverse)
+        }
+        null
+    }
     data: r.data
     left: r.left
     if(preparedLeft !== null) { left = preparedLeft }
@@ -133,8 +154,15 @@ paintLines: (screen, r, row, column, top, last, gutter, available, selection, fo
             label: decimal(number + 1)
             x: 0
             while(x < label.size()) {
-                screen.put(y, column + gutter - label.size() - 1 + x,
-                    label[x], foreground: "cyan")
+                if(surface === null) {
+                    screen.put(y, column + gutter - label.size() - 1 + x,
+                        label[x], foreground: "cyan")
+                } else {
+                    style: surface.gutter
+                    screen.put(y, column + gutter - label.size() - 1 + x, label[x],
+                        foreground: style.foreground, background: style.background,
+                        reverse: style.reverse)
+                }
                 x = x + 1
             }
         }
@@ -150,13 +178,12 @@ paintLines: (screen, r, row, column, top, last, gutter, available, selection, fo
                 first: maximum(0, x)
                 stop: minimum(available, x + piece.width)
                 while(first < stop) {
-                    screen.put(y, column + gutter + first, " ", reverse: reverse)
+                    write(y, column + gutter + first, " ", null, reverse)
                     first = first + 1
                 }
             } else {
                 if((x >= 0) && ((x + piece.width) <= available)) {
-                    screen.put(y, column + gutter + x, piece.text,
-                        foreground: piece.color, reverse: reverse)
+                    write(y, column + gutter + x, piece.text, piece.color, reverse)
                 }
             }
             pieceIndex = pieceIndex + 1
@@ -168,7 +195,7 @@ paintLines: (screen, r, row, column, top, last, gutter, available, selection, fo
         caretEnd: focused && (selection.caret == logical.end)
         if(projected.complete && (selectedEnd || caretEnd) &&
                 (endColumn >= 0) && (endColumn < available)) {
-            screen.put(y, column + gutter + endColumn, " ", reverse: true)
+            write(y, column + gutter + endColumn, " ", null, true)
         }
         number = number + 1
     }
@@ -182,11 +209,24 @@ statusText: (r, caretLine, caretColumn) => {
     status
 }
 
-/// Paints the status one ASCII cell at a time in reverse video.
-paintStatus: (screen, row, column, width, status) => {
+/// Paints the status one ASCII cell at a time in reverse video. A prepared
+/// desktop `style` instead fills the whole `width` and draws every status
+/// cell in that complete style.
+paintStatus: (screen, row, column, width, status, style: null) => {
+    if(style !== null) {
+        blank: ""
+        while(blank.size() < width) { blank = blank + " " }
+        screen.put(row, column, blank, foreground: style.foreground,
+            background: style.background, reverse: style.reverse)
+    }
     x: 0
     while((x < status.size()) && (x < width)) {
-        screen.put(row, column + x, status[x], reverse: true)
+        if(style === null) {
+            screen.put(row, column + x, status[x], reverse: true)
+        } else {
+            screen.put(row, column + x, status[x], foreground: style.foreground,
+                background: style.background, reverse: style.reverse)
+        }
         x = x + 1
     }
     null
@@ -454,8 +494,17 @@ prepare: (screen, v, height, width, focused, validated: null, geometry: null) =>
     plan
 }
 
+// One complete styled write.
+styled: (screen, row, column, text, style) => {
+    screen.put(row, column, text, foreground: style.foreground,
+        background: style.background, reverse: style.reverse)
+    null
+}
+
 /// Paints a prepared viewport at (row, column). Puts only; no measurement.
-paint: (screen, v, plan, row, column) => {
+/// `presentation` is the desktop's prepared modern presentation, or null
+/// for the legacy ASCII presentation.
+paint: (screen, v, plan, row, column, presentation: null) => {
     plan.row = row
     plan.column = column
     blank: ""
@@ -464,25 +513,44 @@ paint: (screen, v, plan, row, column) => {
         blank = blank + " "
         x = x + 1
     }
+    gutterBlank: ""
+    while(gutterBlank.size() < plan.gutter) { gutterBlank = gutterBlank + " " }
     y: 0
     while(y < plan.height) {
-        screen.put(row + y, column, blank)
+        if(presentation === null) {
+            screen.put(row + y, column, blank)
+        } else {
+            styled(screen, row + y, column, blank, presentation.content)
+            // The whole gutter, also on rows without visible lines.
+            if((y < plan.rows) && (plan.gutter > 0)) {
+                styled(screen, row + y, column, gutterBlank, presentation.gutter)
+            }
+        }
         y = y + 1
     }
     paintLines(screen, v, row, column, plan.top, plan.last, plan.gutter, plan.available,
-        plan.selection, plan.focused && (v.part == "content"), preparedLeft: plan.left)
+        plan.selection, plan.focused && (v.part == "content"), preparedLeft: plan.left,
+        surface: presentation)
     if(plan.normal) {
         vertical: plan.vertical
         horizontal: plan.horizontal
+        bars: null
+        if(presentation !== null) { bars = presentation.scroll }
         ScrollBar.draw(screen, row, column + plan.columns, "vertical",
             ScrollBar.geometry(plan.rows, vertical.extent, vertical.page, vertical.offset),
-            plan.focused && (v.part == "vertical"))
+            plan.focused && (v.part == "vertical"), presentation: bars)
         ScrollBar.draw(screen, row + plan.rows, column, "horizontal",
             ScrollBar.geometry(plan.columns, horizontal.extent, horizontal.page, horizontal.offset),
-            plan.focused && (v.part == "horizontal"))
-        screen.put(row + plan.rows, column + plan.columns, "+")
+            plan.focused && (v.part == "horizontal"), presentation: bars)
+        if(presentation === null) {
+            screen.put(row + plan.rows, column + plan.columns, "+")
+        } else {
+            styled(screen, row + plan.rows, column + plan.columns, "+", presentation.corner)
+        }
     }
-    paintStatus(screen, row + plan.height - 1, column, plan.width, plan.status)
+    status: null
+    if(presentation !== null) { status = presentation.status }
+    paintStatus(screen, row + plan.height - 1, column, plan.width, plan.status, style: status)
     null
 }
 

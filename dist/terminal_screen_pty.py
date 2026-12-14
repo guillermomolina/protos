@@ -851,8 +851,11 @@ class _Session:
 UI_PASS_MARKER = "TERMINAL-UI-PASS"
 # Decoded foreground indexes of the modern initial styles.
 DEFAULT_COLOR = -1
+BLACK = 0
 GREEN = 2
+BLUE = 4
 CYAN = 6
+WHITE = 7
 UI_SMALL = (3, 20)
 # The insufficient-size warning as clipped at UI_SMALL; no repeated characters.
 UI_WARNING = b"! Terminal t"
@@ -958,6 +961,25 @@ DESKTOP_SCRIPT = {
     "desktop-late": (("wait", b"DESK-late-7Q"), ("send", b"\x1b[<0;68;3m")),
     "desktop-normal-close": (("wait", b"DESK-normal-close-7Q"), ("send", b"g")),
     "desktop-normal-closed": _restored_step(),
+    # The default modern presentation of a fresh desktop. Each stage only
+    # accepts renditions emitted after the preceding stage's marker, by the
+    # forced full redraw that publishes the stage's own status marker.
+    "desktop-modern": (("wait", b"DESK-modern-7Q"),
+                       ("styled", b"DESK-modern-7Q", (WHITE, BLUE, False)),
+                       ("styled", b"File", (WHITE, BLUE, False)),
+                       ("styled", b"*Modern", (WHITE, BLUE, False)),
+                       ("styled", b"Alpha", (WHITE, BLACK, False)),
+                       ("styled", b"^", (BLUE, BLACK, False)),
+                       ("send", b"\x1b[17~")),
+    "desktop-modern-windows": (("wait", b"DESK-modern-windows-7Q"),
+                               ("styled", b"*Alpha", (WHITE, BLUE, False)),
+                               ("styled", b"Modern", (WHITE, BLACK, False)),
+                               ("send", b"\x1b[17~")),
+    "desktop-modern-overlay": (("wait", b"DESK-modern-overlay-7Q"),
+                               ("styled", b"Esc Cancel", (CYAN, BLACK, False)),
+                               ("styled", b"DESK-modal-7Q", (DEFAULT_COLOR, DEFAULT_COLOR, False)),
+                               ("send", ESCAPE)),
+    "desktop-modern-closed": _restored_step(),
     "desktop-error": (("wait", b"DESK-error-7Q"), ("drag-profile",), ("send", ENTER)),
     "desktop-error-closed": _restored_step(),
 }

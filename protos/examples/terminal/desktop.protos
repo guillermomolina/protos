@@ -67,6 +67,8 @@ keys: "desktop"
 if(keyboard) { mouse = "none"; keys = "basic" }
 screen: Screen.openControlling(mouse: mouse, keys: keys)
 (() => {
+    // The default modern appearance supplies the colored surfaces, tabs,
+    // title bands and scrollbars; this program defines no colors or drawing.
     desktop: Terminal.desktopOn(screen, menuBar: bar, status: status)
     add: () => {
         app.serial = app.serial + 1

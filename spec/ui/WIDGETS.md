@@ -1292,3 +1292,58 @@ drawn. Otherwise no callback. If even warning cannot fit, false with no writes
 or interactive eligibility; overlay persists. Recovery restores the same
 overlay. Application requests bind their own exact document identity and run
 outside the guard; no rollback of application callback effects is promised.
+
+### 14.9 Desktop surfaces and color independence
+
+The desktop appearance (§6.4) also selects its surface presentation. `"plain"`
+keeps the neutral ASCII presentation of §§14.3–14.8 unchanged. `"modern"`, the
+default, applies one fixed private surface policy: it is not a public style
+registry, theme, inheritance mechanism or configurable palette, and it uses
+only the color names the Screen already admits (TERMINAL). Concrete colors are
+chosen by the terminal emulator; no RGB or indexed palette is promised.
+
+| Surface | Foreground | Background |
+|---|---|---|
+| workspace | white | black |
+| window and overlay content | default | default |
+| menu bar | white | blue |
+| menu body | white | black |
+| selected menu heading or entry | black | cyan |
+| tab strip and inactive tab | white | black |
+| active tab | white | blue |
+| inactive window frame and title band | white | black |
+| active window frame | cyan | black |
+| active window title band | white | blue |
+| editor gutter | cyan | black |
+| editor status and desktop status | white | blue |
+| scrollbar track | blue | black |
+| scrollbar thumb | white | black |
+| overlay border | cyan | black |
+
+Every style is complete (foreground, background and reverse `false`). A
+surface covers its whole region: the workspace, the menu bar row, the tab
+band (every row of a vertical list), every opaque window and overlay body, the
+whole title band between the frame corners (no horizontal line crosses the
+title), every menu box and the whole width of its selected entry, the desktop
+status row, the editor gutter on every text row and the editor status width.
+Ordinary widgets drawn on a surface take its background instead of `"default"`;
+an explicitly stored regional style still replaces the initial style whole.
+Composition order, geometry, hit regions, focus and event semantics are those
+of §§14.3–14.8 in both appearances; no write leaves the borrowed rectangle.
+Editor syntax classes keep their foreground colors and the editor's selection,
+caret and EOF markers keep reverse video.
+
+Generic ScrollBars and EditorView tracks share one presentation. Under
+`"modern"` the track uses the empty glyph and the thumb the filled glyph of the
+ProgressBar decoration family, selected with the same admission rule as §6.4
+before any write (the ASCII family when refused; an admission Error propagates
+before any put). Arrows keep their ASCII glyphs and positions; a range that
+cannot move shows no thumb; a focused axis reverses its track and arrows and
+shows its track as `:`. Thumb length and position come only from the exact
+scrollbar geometry of §14.6.
+
+No state depends on color alone. The active window and tab keep `*`, selected
+menu entries keep `>` and headings `[...]`, disabled entries `!`, window
+controls and `x` close markers stay textual, and the no-fit warning and
+`Esc Cancel` affordance remain exact ASCII. `editorOn`, `presentationOn` and the
+modal surfaces are unchanged.

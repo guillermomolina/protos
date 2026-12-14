@@ -1,0 +1,528 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The modern desktop presentation through the public desktopOn API: the
+//! private fixed surface policy, the shared scrollbar presentation, the
+//! editor viewport surfaces, color-independent markers and the unchanged
+//! plain and editorOn presentations. Every check reads the final complete
+//! style of logical cells, never only the existence of some styled write.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+S: import("./DesktopScreenSupport.protos")
+Window: UI.Window
+Label: UI.Label
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+ScrollBar: UI.ScrollBar
+Editor: Models.Editor
+EditorView: Models.EditorView
+require: (value) => Assertions.require(value)
+Marker: Error {}
+noop: () => null
+
+// A modern desktop; `appearance` null leaves the public default.
+desk: (screen, menuBar: null, status: null, mode: "tabs", tabs: "horizontal",
+        appearance: "modern") => {
+    result: null
+    if(appearance === null) {
+        result = Terminal.desktopOn(screen, menuBar: menuBar, status: status, mode: mode,
+            tabs: tabs)
+    } else {
+        result = Terminal.desktopOn(screen, menuBar: menuBar, status: status,
+            appearance: appearance, mode: mode, tabs: tabs)
+    }
+    result
+}
+draw: (screen, desktop) => require(desktop.draw(0, 0, screen.rows, screen.columns))
+step: (screen, desktop, event) => {
+    draw(screen, desktop)
+    consumed: desktop.handle(event)
+    draw(screen, desktop)
+    consumed
+}
+win: (title, text: "x") => Window(title, Label(text))
+fileBar: () => MenuBar(Array(Menu("File", Array(MenuItem("Open", noop), MenuItem("Quit", noop)))))
+
+// Requires the exact final style of one cell.
+styled: (screen, row, column, foreground, background, reverse: false) =>
+    require(S.hasStyle(screen, row, column, foreground, background, reverse: reverse))
+
+// Requires the exact final style of every cell of row `row` in [first, end).
+band: (screen, row, first, end, foreground, background) => {
+    column: first
+    while(column < end) {
+        styled(screen, row, column, foreground, background)
+        column = column + 1
+    }
+    null
+}
+
+// The first { row; column } of `part`, or null.
+find: (screen, part) => {
+    found: null
+    row: 0
+    while((found === null) && (row < screen.rows)) {
+        whole: S.line(screen, row)
+        start: 0
+        while((found === null) && ((start + part.size()) <= whole.size())) {
+            if(S.at(whole, start, part)) { found = { row: row; column: start } }
+            start = start + 1
+        }
+        row = row + 1
+    }
+    found
+}
+
+// Whether two doubles hold identical final cells and styles.
+sameImage: (left, right) => {
+    same: (left.rows == right.rows) && (left.columns == right.columns)
+    row: 0
+    while(same && (row < left.rows)) {
+        column: 0
+        while(same && (column < left.columns)) {
+            a: S.styleAt(left, row, column)
+            b: S.styleAt(right, row, column)
+            same = (S.cell(left, row, column) == S.cell(right, row, column)) &&
+                (a.foreground == b.foreground) && (a.background == b.background) &&
+                (a.reverse == b.reverse)
+            column = column + 1
+        }
+        row = row + 1
+    }
+    same
+}
+
+// A vertical scrollbar in the inactive left tile of two vertical tiles, so
+// it is drawn unfocused. Its axis is rows 1..10 at column 1.
+tiledBar: (bar, screen: null) => {
+    if(screen === null) { screen = S.screen(rows: 12, columns: 40) }
+    desktop: desk(screen, mode: "windows")
+    desktop.add(Window("Bar", bar)).add(win("Other"))
+    require(desktop.arrange("tileVertical"))
+    { screen: screen; desktop: desktop }
+}
+
+editorDesk: (text, appearance: "modern") => {
+    screen: S.screen(rows: 10, columns: 40)
+    editor: Editor(text)
+    view: EditorView(editor)
+    desktop: desk(screen, appearance: appearance)
+    desktop.add(Window("Doc", view))
+    { screen: screen; editor: editor; view: view; desktop: desktop }
+}
+
+lines: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\n"
+
+tests: [
+    Test("default appearance is exactly the explicit modern appearance", () => {
+        images: Array()
+        for(appearance in Array(null, "modern")) {
+            screen: S.screen(rows: 12, columns: 40)
+            desktop: desk(screen, menuBar: fileBar(), status: Label("ready"),
+                appearance: appearance)
+            desktop.add(win("A")).add(Window("Doc", EditorView(Editor(lines))))
+            draw(screen, desktop)
+            images = Array(...images, screen)
+        }
+        require(sameImage(images[0], images[1]))
+        true
+    }),
+    Test("menu bar band covers its whole row including empty cells", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, menuBar: fileBar())
+        desktop.add(win("A"))
+        draw(screen, desktop)
+        require(S.showsAt(screen, 0, 0, " File "))
+        band(screen, 0, 0, 40, "white", "blue")
+        true
+    }),
+    Test("open heading is selected over an opaque menu body", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, menuBar: fileBar())
+        desktop.add(win("A"))
+        require(step(screen, desktop, S.key("f10")))
+        require(S.showsAt(screen, 0, 0, "[File]"))
+        band(screen, 0, 0, 6, "black", "cyan")
+        band(screen, 0, 6, 40, "white", "blue")
+        // Box rows 1..4, columns 0..8: border and every body cell.
+        require(S.cell(screen, 1, 0) == "┌")
+        band(screen, 1, 0, 9, "white", "black")
+        band(screen, 3, 0, 9, "white", "black")
+        band(screen, 4, 0, 9, "white", "black")
+        true
+    }),
+    Test("selected menu option is selected across its whole width", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, menuBar: fileBar())
+        desktop.add(win("A"))
+        require(step(screen, desktop, S.key("f10")))
+        require(S.showsAt(screen, 2, 1, "> Open"))
+        band(screen, 2, 1, 8, "black", "cyan")
+        styled(screen, 2, 0, "white", "black")
+        styled(screen, 2, 8, "white", "black")
+        require(step(screen, desktop, S.key("down")))
+        require(S.showsAt(screen, 3, 1, "> Quit"))
+        band(screen, 3, 1, 8, "black", "cyan")
+        band(screen, 2, 1, 8, "white", "black")
+        true
+    }),
+    Test("horizontal tabs distinguish active and inactive backgrounds", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen)
+        desktop.add(win("A")).add(win("B"))
+        draw(screen, desktop)
+        require(S.showsAt(screen, 0, 0, " A   |*B   |"))
+        band(screen, 0, 0, 6, "white", "black")
+        band(screen, 0, 6, 12, "white", "blue")
+        band(screen, 0, 12, 40, "white", "black")
+        true
+    }),
+    Test("active tab style follows a real pointer activation", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen)
+        a: win("A")
+        desktop.add(a).add(win("B"))
+        draw(screen, desktop)
+        desktop.handle(S.press(0, 1))
+        desktop.handle(S.release(0, 1))
+        draw(screen, desktop)
+        require(desktop.active() === a)
+        require(S.showsAt(screen, 0, 0, "*A   | B   |"))
+        band(screen, 0, 0, 6, "white", "blue")
+        band(screen, 0, 6, 12, "white", "black")
+        true
+    }),
+    Test("vertical tab band fills every list row and stays separated", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, tabs: "vertical")
+        desktop.add(win("A", text: "alpha")).add(win("B", text: "beta"))
+        draw(screen, desktop)
+        // listWidth = min(30, 40 / 3) = 13.
+        band(screen, 0, 0, 13, "white", "black")
+        band(screen, 1, 0, 13, "white", "blue")
+        row: 2
+        while(row < 10) {
+            band(screen, row, 0, 13, "white", "black")
+            require(S.cell(screen, row, 12) == "|")
+            styled(screen, row, 13, "default", "default")
+            row = row + 1
+        }
+        require(S.showsAt(screen, 0, 13, "beta"))
+        true
+    }),
+    Test("cascade headers are solid bands in active and inactive styles", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A")).add(win("B"))
+        draw(screen, desktop)
+        require(S.cell(screen, 0, 0) == "┌")
+        styled(screen, 0, 0, "white", "black")
+        require(S.showsAt(screen, 0, 1, " A"))
+        band(screen, 0, 1, 4, "white", "black")
+        require(S.cell(screen, 1, 1) == "┌")
+        styled(screen, 1, 1, "cyan", "black")
+        require(S.showsAt(screen, 1, 2, "*B "))
+        band(screen, 1, 2, 60, "white", "blue")
+        // No horizontal line crosses the header band.
+        require(S.cell(screen, 1, 10) == " ")
+        styled(screen, 2, 1, "cyan", "black")
+        styled(screen, 5, 5, "default", "default")
+        true
+    }),
+    Test("tiles are opaque surfaces with distinct active and inactive frames", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A")).add(win("B"))
+        require(desktop.arrange("tileVertical"))
+        draw(screen, desktop)
+        require(S.cell(screen, 5, 0) == "│")
+        styled(screen, 5, 0, "white", "black")
+        require(S.cell(screen, 5, 40) == "│")
+        styled(screen, 5, 40, "cyan", "black")
+        styled(screen, 0, 1, "white", "black")
+        styled(screen, 0, 41, "white", "blue")
+        styled(screen, 5, 5, "default", "default")
+        styled(screen, 5, 45, "default", "default")
+        true
+    }),
+    Test("styles follow move maximize restore and activation", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        a: win("A")
+        desktop.add(a).add(win("B"))
+        draw(screen, desktop)
+        require(desktop.beginMove())
+        require(step(screen, desktop, S.key("left")))
+        require(step(screen, desktop, S.key("enter")))
+        require(S.showsAt(screen, 1, 0, "┌*B"))
+        styled(screen, 1, 0, "cyan", "black")
+        styled(screen, 1, 1, "white", "blue")
+        desktop.maximize()
+        draw(screen, desktop)
+        require(S.showsAt(screen, 0, 0, "┌*B"))
+        styled(screen, 0, 0, "cyan", "black")
+        band(screen, 0, 1, 40, "white", "blue")
+        desktop.restore()
+        desktop.activate(a)
+        draw(screen, desktop)
+        require(S.showsAt(screen, 0, 0, "┌*A"))
+        styled(screen, 0, 0, "cyan", "black")
+        styled(screen, 0, 1, "white", "blue")
+        true
+    }),
+    Test("editor gutter fills its whole width including empty rows", () => {
+        s: editorDesk("a\nb")
+        draw(s.screen, s.desktop)
+        // Editor rows 1..9: seven text rows, track row 8, status row 9;
+        // two-line documents have a two-column gutter.
+        require(S.cell(s.screen, 1, 0) == "1")
+        require(S.cell(s.screen, 2, 0) == "2")
+        row: 1
+        while(row < 8) {
+            band(s.screen, row, 0, 2, "cyan", "black")
+            row = row + 1
+        }
+        styled(s.screen, 5, 2, "default", "default")
+        styled(s.screen, 5, 20, "default", "default")
+        true
+    }),
+    Test("highlighting caret and selection keep their exact styles", () => {
+        images: Array()
+        for(appearance in Array("plain", "modern")) {
+            s: editorDesk("x: 12 // note", appearance: appearance)
+            s.editor.select(3, 5)
+            draw(s.screen, s.desktop)
+            images = Array(...images, s.screen)
+        }
+        plain: images[0]
+        modern: images[1]
+        column: 2
+        while(column < 20) {
+            a: S.styleAt(plain, 1, column)
+            b: S.styleAt(modern, 1, column)
+            require(S.cell(plain, 1, column) == S.cell(modern, 1, column))
+            require((a.foreground == b.foreground) && (a.reverse == b.reverse))
+            require(b.background == "default")
+            column = column + 1
+        }
+        require(S.reversed(modern, 1, 5) && S.reversed(modern, 1, 6))
+        require(!S.reversed(modern, 1, 2))
+        true
+    }),
+    Test("generic scrollbar draws modern track and thumb", () => {
+        t: tiledBar(ScrollBar("vertical", extent: 100, page: 10))
+        draw(t.screen, t.desktop)
+        require(S.cell(t.screen, 1, 1) == "^")
+        require(S.cell(t.screen, 10, 1) == "v")
+        styled(t.screen, 1, 1, "blue", "black")
+        require(S.cell(t.screen, 2, 1) == "█")
+        styled(t.screen, 2, 1, "white", "black")
+        row: 3
+        while(row < 10) {
+            require(S.cell(t.screen, row, 1) == "░")
+            styled(t.screen, row, 1, "blue", "black")
+            row = row + 1
+        }
+        true
+    }),
+    Test("EditorView tracks share the scrollbar glyphs and styles", () => {
+        s: editorDesk(lines)
+        draw(s.screen, s.desktop)
+        // Vertical track at column 39 over rows 1..7; 17 lines, page 7.
+        require(S.cell(s.screen, 1, 39) == "^")
+        require(S.cell(s.screen, 7, 39) == "v")
+        require(S.cell(s.screen, 2, 39) == "█")
+        styled(s.screen, 2, 39, "white", "black")
+        require(S.cell(s.screen, 6, 39) == "░")
+        styled(s.screen, 6, 39, "blue", "black")
+        // The short horizontal range cannot move: no thumb glyph.
+        require(S.cell(s.screen, 8, 0) == "<")
+        require(S.cell(s.screen, 8, 5) == "░")
+        styled(s.screen, 8, 5, "blue", "black")
+        require(S.cell(s.screen, 8, 39) == "+")
+        styled(s.screen, 8, 39, "white", "blue")
+        true
+    }),
+    Test("full range scrollbar is distinguishable from an active range", () => {
+        t: tiledBar(ScrollBar("vertical", extent: 4, page: 9))
+        draw(t.screen, t.desktop)
+        require(S.cell(t.screen, 1, 1) == "^")
+        row: 2
+        while(row < 10) {
+            require(S.cell(t.screen, row, 1) == "░")
+            styled(t.screen, row, 1, "blue", "black")
+            row = row + 1
+        }
+        require(!S.shows(t.screen, "█"))
+        true
+    }),
+    Test("scrollbar focus is visible without color", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: desk(screen)
+        bar: ScrollBar("vertical", extent: 100, page: 10)
+        desktop.add(Window("Bar", bar))
+        draw(screen, desktop)
+        // The only target is focused: axis rows 1..11 at column 0.
+        require(S.cell(screen, 1, 0) == "^")
+        require(S.reversed(screen, 1, 0))
+        require(S.cell(screen, 2, 0) == "█")
+        require(!S.reversed(screen, 2, 0))
+        require(S.cell(screen, 3, 0) == ":")
+        styled(screen, 3, 0, "blue", "black", reverse: true)
+        full: tiledBar(ScrollBar("vertical", extent: 4, page: 9))
+        full.desktop.activate(full.desktop.windows()[0])
+        draw(full.screen, full.desktop)
+        require(S.cell(full.screen, 2, 1) == ":")
+        true
+    }),
+    Test("refused modern progress family keeps scrollbar geometry", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        screen.widths["█"] = 2
+        t: tiledBar(ScrollBar("vertical", extent: 100, page: 10), screen: screen)
+        draw(t.screen, t.desktop)
+        require(S.cell(screen, 1, 1) == "^")
+        require(S.cell(screen, 2, 1) == "=")
+        styled(screen, 2, 1, "white", "black")
+        require(S.cell(screen, 3, 1) == "-")
+        styled(screen, 3, 1, "blue", "black")
+        require(S.cell(screen, 10, 1) == "v")
+        require(!S.shows(screen, "░"))
+        true
+    }),
+    Test("glyph admission Error propagates before any contribution", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        failure: Marker {}
+        screen.failures["░"] = failure
+        t: tiledBar(ScrollBar("vertical", extent: 100, page: 10), screen: screen)
+        require(Assertions.signals(Marker, () => t.desktop.draw(0, 0, 12, 40)) === failure)
+        require(screen.contributions == 0)
+        screen.failures = Map()
+        draw(screen, t.desktop)
+        require(S.cell(screen, 3, 1) == "░")
+        true
+    }),
+    Test("desktop status surface covers its whole row", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, status: Label("ready"))
+        desktop.add(win("A"))
+        draw(screen, desktop)
+        require(S.showsAt(screen, 9, 0, "ready"))
+        band(screen, 9, 0, 40, "white", "blue")
+        true
+    }),
+    Test("overlay is opaque and the surface recovers after clearing", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen)
+        desktop.add(win("A", text: "background"))
+        desktop.setOverlay(Label("modal"), cancel: noop)
+        draw(screen, desktop)
+        at: find(screen, "modal")
+        require(at !== null)
+        top: at.row - 1
+        left: at.column - 1
+        require(S.cell(screen, top, left) == "┌")
+        band(screen, top, left, left + 14, "cyan", "black")
+        band(screen, at.row, at.column, left + 13, "default", "default")
+        styled(screen, at.row, left, "cyan", "black")
+        cancel: find(screen, "Esc Cancel")
+        require(cancel.row == (top + 2))
+        styled(screen, cancel.row, cancel.column, "cyan", "black")
+        desktop.clearOverlay()
+        draw(screen, desktop)
+        require(!S.shows(screen, "modal"))
+        require(S.cell(screen, top, left) == " ")
+        styled(screen, top, left, "default", "default")
+        true
+    }),
+    Test("no-fit warnings stay exact ASCII", () => {
+        screen: S.screen(rows: 10, columns: 20)
+        desktop: desk(screen)
+        desktop.add(win("A"))
+        desktop.setOverlay(Label("a modal text far wider than this screen"), cancel: noop)
+        draw(screen, desktop)
+        require(S.showsAt(screen, 0, 0, "! Terminal too small"))
+        require(S.showsAt(screen, 1, 0, "Esc Cancel"))
+        desktop.clearOverlay()
+        desktop.remove(desktop.active())
+        desktop.add(win("B", text: "a window text far wider than this screen"))
+        draw(screen, desktop)
+        require(S.showsAt(screen, 0, 0, "! Terminal too small"))
+        true
+    }),
+    Test("modern painting never writes outside the borrowed region", () => {
+        screen: S.screen(rows: 14, columns: 50)
+        desktop: desk(screen, menuBar: fileBar(), status: Label("ready"), mode: "windows")
+        desktop.add(win("A")).add(Window("Doc", EditorView(Editor(lines))))
+        require(desktop.draw(2, 5, 10, 30))
+        row: 0
+        while(row < 14) {
+            column: 0
+            while(column < 50) {
+                inside: (row >= 2) && (row < 12) && (column >= 5) && (column < 35)
+                if(!inside) {
+                    require(S.cell(screen, row, column) == " ")
+                    styled(screen, row, column, "default", "default")
+                }
+                column = column + 1
+            }
+            row = row + 1
+        }
+        styled(screen, 2, 5, "white", "blue")
+        styled(screen, 11, 34, "white", "blue")
+        true
+    }),
+    Test("plain appearance keeps neutral ASCII decoration", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: desk(screen, menuBar: fileBar(), status: Label("ready"), mode: "windows",
+            appearance: "plain")
+        desktop.add(win("A")).add(Window("Bar", ScrollBar("vertical", extent: 100, page: 10)))
+        draw(screen, desktop)
+        require(S.showsAt(screen, 0, 0, " File "))
+        require(S.showsAt(screen, 2, 1, "+*Bar"))
+        require(S.cell(screen, 4, 2) == "@")
+        require(S.cell(screen, 5, 2) == ".")
+        require(!S.shows(screen, "█") && !S.shows(screen, "┌"))
+        row: 0
+        while(row < 12) {
+            column: 0
+            while(column < 40) {
+                style: S.styleAt(screen, row, column)
+                require((style.foreground == "default") && (style.background == "default"))
+                column = column + 1
+            }
+            row = row + 1
+        }
+        true
+    }),
+    Test("legacy editorOn presentation is unchanged", () => {
+        screen: S.screen(rows: 8, columns: 24)
+        editor: Editor("a\nb")
+        presentation: Terminal.editorOn(screen, editor)
+        require(presentation.draw(1, 2, 5, 16))
+        require(S.cell(screen, 1, 2) == "1")
+        styled(screen, 1, 2, "cyan", "default")
+        styled(screen, 1, 3, "default", "default")
+        require(S.reversed(screen, 5, 2))
+        styled(screen, 5, 2, "default", "default", reverse: true)
+        styled(screen, 5, 17, "default", "default")
+        require(!S.shows(screen, "█") && !S.shows(screen, "░"))
+        true
+    })
+]
+tests.freeze()

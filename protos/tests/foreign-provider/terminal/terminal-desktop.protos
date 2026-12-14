@@ -138,6 +138,42 @@ screen: Screen.openControlling(mouse: "drag", keys: "desktop")
 }).ensure(() => screen.close().value())
 restored("desktop-normal-closed")
 
+// A fresh real Screen draws the same production desktop under its default
+// modern appearance; the harness checks the published renditions.
+modernCancels: 0
+screen = Screen.openControlling(mouse: "drag", keys: "desktop")
+(() => {
+    modernStatus: Label("ready")
+    desktop: Terminal.desktopOn(screen, menuBar: bar, status: modernStatus)
+    alpha: Window("Alpha", Label("alpha"))
+    desktop.add(alpha).add(Window("Modern", EditorView(Editor(source))))
+    eventAt: (name) => {
+        stage("desktop-" + name)
+        modernStatus.setText("DESK-" + name + "-7Q")
+        size: screen.size()
+        screen.clear()
+        check(desktop.draw(0, 0, size.rows, size.columns))
+        screen.present(forceRedraw: true)
+        event: null
+        attempts: 0
+        while((event === null) && (attempts < 200)) {
+            event = screen.nextEvent(100)
+            attempts = attempts + 1
+        }
+        check(event !== null)
+        event
+    }
+    check(desktop.handle(eventAt("modern")))
+    check(desktop.active() === alpha)
+    desktop.setMode("windows")
+    check(desktop.arrange("tileVertical"))
+    check(desktop.handle(eventAt("modern-windows")))
+    desktop.setOverlay(Label("DESK-modal-7Q"), cancel: () => { modernCancels = modernCancels + 1 })
+    check(desktop.handle(eventAt("modern-overlay")))
+    check(modernCancels == 1)
+}).ensure(() => screen.close().value())
+restored("desktop-modern-closed")
+
 // A fresh real Screen plus callback Error exercises ensure-unwind retirement.
 failure: CallbackFailure {}
 caught: null

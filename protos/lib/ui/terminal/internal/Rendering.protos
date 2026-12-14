@@ -181,13 +181,37 @@ implicitStyle: (node, view, state, appearance) => {
     initial(appearance, implicit)
 }
 
-drawNode: (screen, node, view, state, appearance) => {
+// An initial style over a desktop surface: a neutral initial style takes the
+// surface whole and a default background takes the surface background, so
+// an ordinary widget never paints a default background over its surface.
+onSurface: (implicit, surface) => {
+    result: surface
+    if(implicit !== null) {
+        result = implicit
+        if(implicit.background == "default") {
+            over: {
+                foreground: implicit.foreground
+                background: surface.background
+                reverse: implicit.reverse
+            }
+            result = over.freeze()
+        }
+    }
+    result
+}
+
+// `surface` is the desktop's private surface style, or null outside a modern
+// desktop surface; it only adjusts initial styles and is passed unchanged to
+// the children.
+drawNode: (screen, node, view, state, appearance, surface: null) => {
     rect: node.rect
     role: node.role
     widget: node.widget
     style: null
     if((role != "row") && (role != "column")) {
-        style = styleOf(state, widget, implicitStyle(node, view, state, appearance))
+        implicit: implicitStyle(node, view, state, appearance)
+        if(surface !== null) { implicit = onSurface(implicit, surface) }
+        style = styleOf(state, widget, implicit)
     }
     paint: (row, column, text) => draw(screen, row, column, text, style: style)
     if(role == "label") { paint(rect.row, rect.column, node.text) }
@@ -222,14 +246,16 @@ drawNode: (screen, node, view, state, appearance) => {
         }
         paint(bottom, rect.column,
             box.bottomLeft + repeatMarker(box.horizontal, rect.width - 2) + box.bottomRight)
-        drawNode(screen, node.children[0], view, state, appearance)
+        drawNode(screen, node.children[0], view, state, appearance, surface: surface)
     }
     if(role == "progressBar") {
         paint(rect.row, rect.column,
             progressText(node, rect.width, Appearance.progress(appearance, screen)))
     }
     if((role == "row") || (role == "column")) {
-        for(child in node.children) { drawNode(screen, child, view, state, appearance) }
+        for(child in node.children) {
+            drawNode(screen, child, view, state, appearance, surface: surface)
+        }
     }
     // Desktop-only leaves are drawn by the desktop's prepared private kernels.
     if((role == "scrollBar") || (role == "editorView")) {

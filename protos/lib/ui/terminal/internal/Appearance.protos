@@ -19,7 +19,9 @@
 //! validated content needs it, by probing every glyph of the family in order
 //! with Screen.textWidth(glyph, allowUnsupported: true). A family is kept only
 //! after a normally completed selection; application text is never probed or
-//! substituted here.
+//! substituted here. The modern desktop additionally reads one fixed private
+//! surface policy and prepares its scrollbar and editor presentations here,
+//! before drawing; plain answers null for each of them.
 
 Domains: import("../../internal/Domains.protos")
 
@@ -97,4 +99,79 @@ progress: (state, screen) => {
         state.progress = family.freeze()
     }
     state.progress
+}
+
+// The fixed private surface policy of the modern desktop. Every style is a
+// complete frozen { foreground; background; reverse } over the colors the
+// Screen admits; concrete colors are chosen by the terminal emulator. Every
+// distinction also has a textual marker, so nothing depends on color alone.
+SURFACES: {
+    workspace: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    content: { foreground: "default"; background: "default"; reverse: false }.freeze()
+    menuBar: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    menuBody: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    menuSelected: { foreground: "black"; background: "cyan"; reverse: false }.freeze()
+    tabStrip: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    tabInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    tabActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    frameInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    frameActive: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    titleInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    titleActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    editorGutter: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    editorStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    desktopStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
+    scrollTrack: { foreground: "blue"; background: "black"; reverse: false }.freeze()
+    scrollThumb: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    overlayBorder: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    overlayContent: { foreground: "default"; background: "default"; reverse: false }.freeze()
+}.freeze()
+
+// A focused scrollbar track: the track style in reverse video.
+FOCUSED_TRACK: { foreground: "blue"; background: "black"; reverse: true }.freeze()
+
+/// The desktop surface styles under the modern appearance; null under plain.
+/// No Screen operation occurs.
+surfaces: (state) => {
+    result: null
+    if(state.modern) { result = SURFACES }
+    result
+}
+
+/// The prepared scrollbar presentation under the modern appearance:
+/// { family; track; focusedTrack; thumb }, where family is the selected
+/// progress family (ASCII when the modern family is refused). Null under
+/// plain. Selection happens here, before any drawing.
+scroll: (state, screen) => {
+    result: null
+    if(state.modern) {
+        prepared: {
+            family: progress(state, screen)
+            track: SURFACES.scrollTrack
+            focusedTrack: FOCUSED_TRACK
+            thumb: SURFACES.scrollThumb
+        }
+        result = prepared.freeze()
+    }
+    result
+}
+
+/// The prepared presentation of one desktop editor viewport under the
+/// modern appearance: { content; gutter; status; corner; scroll }, where
+/// scroll is selected only when `tracks` are drawn. Null under plain.
+editor: (state, screen, tracks) => {
+    result: null
+    if(state.modern) {
+        bars: null
+        if(tracks) { bars = scroll(state, screen) }
+        prepared: {
+            content: SURFACES.content
+            gutter: SURFACES.editorGutter
+            status: SURFACES.editorStatus
+            corner: SURFACES.editorStatus
+            scroll: bars
+        }
+        result = prepared.freeze()
+    }
+    result
 }

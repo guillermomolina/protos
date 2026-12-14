@@ -376,6 +376,7 @@ library/ui/DesktopWidgetsTest.protos	suite-native	-
 library/ui/DesktopLayoutTest.protos	suite-native	-
 library/ui/DesktopInteractionTest.protos	suite-native	-
 library/ui/DesktopEditorTest.protos	suite-native	-
+library/ui/DesktopAppearanceTest.protos	suite-native	-
 library/observable/ImportContractTest.protos	suite-native	-
 library/observable/ObservableTest.protos	suite-native	-
 library/observable/SubscriptionTest.protos	suite-native	-

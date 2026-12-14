@@ -481,8 +481,18 @@ press: (menu, bar, region) => {
 }
 
 /// Draws a planned menu: the bar row, then each list box over the
-/// workspace. Puts only.
-paint: (screen, plan, outer, row, box) => {
+/// workspace. Puts only. `surfaces` is the desktop's resolved modern surface
+/// policy, or null for the plain decoration.
+paint: (screen, plan, outer, row, box, surfaces: null) => {
+    if(surfaces === null) {
+        paintPlain(screen, plan, outer, row, box)
+    } else {
+        paintModern(screen, plan, outer, row, box, surfaces)
+    }
+    null
+}
+
+paintPlain: (screen, plan, outer, row, box) => {
     if(row !== null) {
         screen.put(row, outer.column, spaces(outer.width))
         for(entry in plan.bar) {
@@ -510,6 +520,41 @@ paint: (screen, plan, outer, row, box) => {
             } else {
                 screen.put(line.row, line.column, line.text)
             }
+        }
+    }
+    null
+}
+
+// The whole bar row in the menu bar style with the open heading selected;
+// each list is one opaque menu body box whose selected entry is selected
+// across its whole width. The ASCII markers stay as planned.
+paintModern: (screen, plan, outer, row, box, surfaces) => {
+    if(row !== null) {
+        Rendering.draw(screen, row, outer.column, spaces(outer.width), style: surfaces.menuBar)
+        for(entry in plan.bar) {
+            style: surfaces.menuBar
+            if(entry.reverse) { style = surfaces.menuSelected }
+            Rendering.draw(screen, row, entry.column, entry.text, style: style)
+        }
+    }
+    body: surfaces.menuBody
+    for(list in plan.lists) {
+        area: list.area
+        horizontal: Rendering.repeatMarker(box.horizontal, area.width - 2)
+        Rendering.draw(screen, area.row, area.column, box.topLeft + horizontal + box.topRight,
+            style: body)
+        y: area.row + 1
+        while(y < (area.row + area.height - 1)) {
+            Rendering.draw(screen, y, area.column,
+                box.vertical + spaces(area.width - 2) + box.vertical, style: body)
+            y = y + 1
+        }
+        Rendering.draw(screen, area.row + area.height - 1, area.column,
+            box.bottomLeft + horizontal + box.bottomRight, style: body)
+        for(line in list.lines) {
+            style: body
+            if(line.reverse) { style = surfaces.menuSelected }
+            Rendering.draw(screen, line.row, line.column, line.text, style: style)
         }
     }
     null

@@ -90,7 +90,8 @@ prepareContent: (d, plan, holder, area) => {
             }
             shape: ScrollBar.geometry(length, range.extent, range.page, range.offset)
             plan.plans[target.widget] = {
-                kind: "scrollBar"; holder: holder; node: node; shape: shape; focused: isFocused; range: range }
+                kind: "scrollBar"; holder: holder; node: node; shape: shape; focused: isFocused; range: range
+                presentation: Appearance.scroll(d.decoration, d.screen) }
             regions = Arrays.append(regions, region(hit, "scrollBar", holder: holder,
                 ref: target.widget, target: target))
         }
@@ -101,7 +102,8 @@ prepareContent: (d, plan, holder, area) => {
             if(prepared === null) { fail() }
             prepared.row = rect.row
             prepared.column = rect.column
-            leaf: { kind: "editor"; holder: holder; viewport: v; plan: prepared }
+            leaf: { kind: "editor"; holder: holder; viewport: v; plan: prepared
+                presentation: Appearance.editor(d.decoration, d.screen, prepared.normal) }
             plan.plans[target.widget] = leaf
             plan.editors = Arrays.append(plan.editors, leaf)
             text: Geometry.rect(rect.row, rect.column, prepared.rows, prepared.columns)
@@ -184,7 +186,8 @@ frameOf: (d, plan, member, area, movable) => {
     regions = Arrays.concat(regions, content)
     regions = Arrays.append(regions, region(area, "frame", holder: member, ref: member.window))
     plan.frames = Arrays.append(plan.frames, {
-        member: member; area: area; marker: marker; caption: caption.text; controls: placed })
+        member: member; area: area; marker: marker; caption: caption.text; controls: placed
+        active: active })
     plan.effective[member.window] = area
     regions
 }
@@ -271,6 +274,7 @@ tabsProjection: (d, plan, workspace, measured: false) => {
             strip: null
             area: null
             listWidth: null
+            band: null
             if(orientation == "horizontal") {
                 if(workspace.height >= 2) {
                     widths: Arrays.map(d.members, (other) =>
@@ -279,6 +283,7 @@ tabsProjection: (d, plan, workspace, measured: false) => {
                         keep: !d.follow)
                     area = Geometry.rect(workspace.row + 1, workspace.column,
                         workspace.height - 1, workspace.width)
+                    band = Geometry.rect(workspace.row, workspace.column, 1, workspace.width)
                 }
             } else {
                 listWidth = Geometry.listWidth(workspace.width)
@@ -287,16 +292,19 @@ tabsProjection: (d, plan, workspace, measured: false) => {
                         keep: !d.follow)
                     area = Geometry.rect(workspace.row, workspace.column + listWidth,
                         workspace.height, workspace.width - listWidth)
+                    band = Geometry.rect(workspace.row, workspace.column, workspace.height,
+                        listWidth)
                 }
             }
             if((strip !== null) && (area !== null)) {
                 if(Geometry.admits(area, minimum)) {
                     plan.strip = { orientation: orientation; strip: strip; width: listWidth
-                        items: Array(); controls: Array() }
+                        band: band; items: Array(); controls: Array() }
                     plan.leading = strip.leading
                     regions: stripPlan(d, plan, workspace)
                     plan.windowRegions = Arrays.concat(prepareContent(d, plan, member, area), regions)
                     plan.contents = Array(member)
+                    plan.contentArea = area
                     plan.projection = "tabs"
                     done = true
                 }
@@ -306,6 +314,7 @@ tabsProjection: (d, plan, workspace, measured: false) => {
     if(!done && Geometry.admits(workspace, minimum)) {
         plan.windowRegions = prepareContent(d, plan, member, workspace)
         plan.contents = Array(member)
+        plan.contentArea = workspace
         plan.projection = "compact"
         done = true
     }
@@ -431,6 +440,7 @@ compose: (d, views, outer) => {
         menuRow: rows.menuRow
         statusRow: null
         box: Appearance.box(d.decoration, d.screen)
+        surfaces: Appearance.surfaces(d.decoration)
         menu: null
         menuBar: null
         status: null
@@ -438,6 +448,7 @@ compose: (d, views, outer) => {
         strip: null
         frames: Array()
         contents: Array()
+        contentArea: null
         overlay: null
         warning: null
         plans: IdentityMap()
@@ -520,75 +531,189 @@ compose: (d, views, outer) => {
 // ---------------------------------------------------------------------------
 // Drawing
 
-fill: (screen, area) => {
+// Fills `area` with spaces, in `style` when one is given.
+fill: (screen, area, style: null) => {
     blank: Rendering.spaces(area.width)
     row: area.row
     while(row < (area.row + area.height)) {
-        screen.put(row, area.column, blank)
+        if(style === null) {
+            screen.put(row, area.column, blank)
+        } else {
+            Rendering.draw(screen, row, area.column, blank, style: style)
+        }
         row = row + 1
     }
     null
 }
 
-border: (screen, area, box) => {
+// Draws the box border of `area`, in `style` when one is given.
+border: (screen, area, box, style: null) => {
     horizontal: Rendering.repeatMarker(box.horizontal, area.width - 2)
-    screen.put(area.row, area.column, box.topLeft + horizontal + box.topRight)
+    put: (row, column, text) => {
+        if(style === null) {
+            screen.put(row, column, text)
+        } else {
+            Rendering.draw(screen, row, column, text, style: style)
+        }
+        null
+    }
+    put(area.row, area.column, box.topLeft + horizontal + box.topRight)
     row: area.row + 1
     while(row < (area.row + area.height - 1)) {
-        screen.put(row, area.column, box.vertical)
-        screen.put(row, area.column + area.width - 1, box.vertical)
+        put(row, area.column, box.vertical)
+        put(row, area.column + area.width - 1, box.vertical)
         row = row + 1
     }
-    screen.put(area.row + area.height - 1, area.column,
+    put(area.row + area.height - 1, area.column,
         box.bottomLeft + horizontal + box.bottomRight)
     null
 }
 
-drawContent: (d, holder) => {
+drawContent: (d, holder, surface: null) => {
     state: holder.passive
     if(interactive(d, holder)) { state = holder.interaction }
-    Rendering.drawNode(d.screen, holder.view.body, holder.view, state, d.decoration)
+    Rendering.drawNode(d.screen, holder.view.body, holder.view, state, d.decoration,
+        surface: surface)
+    null
+}
+
+// The plain frame: ASCII border with the marker, caption and controls
+// drawn over its top line.
+plainFrame: (d, plan, frame) => {
+    screen: d.screen
+    area: frame.area
+    fill(screen, area)
+    border(screen, area, plan.box)
+    screen.put(area.row, area.column + 1, frame.marker)
+    if(frame.caption.size() > 0) { screen.put(area.row, area.column + 2, frame.caption) }
+    for(control in frame.controls) { screen.put(area.row, control.column, control.text) }
+    drawContent(d, frame.member)
+    null
+}
+
+// The modern frame: opaque content surface, border in the active or
+// inactive frame style and a solid header band between the corners that
+// carries the marker, caption and controls at their planned positions.
+modernFrame: (d, plan, frame) => {
+    screen: d.screen
+    surfaces: plan.surfaces
+    area: frame.area
+    edge: surfaces.frameInactive
+    header: surfaces.titleInactive
+    if(frame.active) {
+        edge = surfaces.frameActive
+        header = surfaces.titleActive
+    }
+    fill(screen, area, style: surfaces.content)
+    border(screen, area, plan.box, style: edge)
+    Rendering.draw(screen, area.row, area.column + 1, Rendering.spaces(area.width - 2),
+        style: header)
+    Rendering.draw(screen, area.row, area.column + 1, frame.marker, style: header)
+    Rendering.draw(screen, area.row, area.column + 2, frame.caption, style: header)
+    for(control in frame.controls) {
+        Rendering.draw(screen, area.row, control.column, control.text, style: header)
+    }
+    drawContent(d, frame.member, surface: surfaces.content)
+    null
+}
+
+// The tab strip: under the modern appearance its whole band is filled first
+// and every item carries its complete active or inactive style.
+paintStrip: (screen, plan) => {
+    strip: plan.strip
+    surfaces: plan.surfaces
+    if(surfaces === null) {
+        for(item in strip.items) {
+            screen.put(item.row, item.column, item.text, reverse: item.active)
+        }
+        for(control in strip.controls) { screen.put(control.row, control.column, control.text) }
+    } else {
+        band: strip.band
+        if(strip.orientation == "vertical") {
+            // Rows without items keep the list separator of the items.
+            line: Rendering.spaces(band.width - 1) + "|"
+            row: band.row
+            while(row < (band.row + band.height)) {
+                Rendering.draw(screen, row, band.column, line, style: surfaces.tabStrip)
+                row = row + 1
+            }
+        } else {
+            fill(screen, band, style: surfaces.tabStrip)
+        }
+        for(item in strip.items) {
+            style: surfaces.tabInactive
+            if(item.active) { style = surfaces.tabActive }
+            Rendering.draw(screen, item.row, item.column, item.text, style: style)
+        }
+        for(control in strip.controls) {
+            Rendering.draw(screen, control.row, control.column, control.text,
+                style: surfaces.tabStrip)
+        }
+    }
     null
 }
 
 /// Emits a preflighted plan: background, strip, opaque windows back to
-/// front, status, menu and overlay. Puts only.
+/// front, status, menu and overlay. Puts only; every decoration family and
+/// style was resolved by the preflight.
 paint: (d, plan) => {
     screen: d.screen
     box: plan.box
+    surfaces: plan.surfaces
+    modern: surfaces !== null
     d.painter.plans = plan.plans
-    fill(screen, plan.outer)
-    if(plan.strip !== null) {
-        for(item in plan.strip.items) {
-            screen.put(item.row, item.column, item.text, reverse: item.active)
-        }
-        for(control in plan.strip.controls) { screen.put(control.row, control.column, control.text) }
+    content: null
+    statusSurface: null
+    overlayBorder: null
+    overlayContent: null
+    if(modern) {
+        content = surfaces.content
+        statusSurface = surfaces.desktopStatus
+        overlayBorder = surfaces.overlayBorder
+        overlayContent = surfaces.overlayContent
+        fill(screen, plan.outer, style: surfaces.workspace)
+    } else {
+        fill(screen, plan.outer)
     }
+    if(plan.strip !== null) { paintStrip(screen, plan) }
     for(frame in plan.frames) {
-        area: frame.area
-        fill(screen, area)
-        border(screen, area, box)
-        screen.put(area.row, area.column + 1, frame.marker)
-        if(frame.caption.size() > 0) { screen.put(area.row, area.column + 2, frame.caption) }
-        for(control in frame.controls) { screen.put(area.row, control.column, control.text) }
-        drawContent(d, frame.member)
+        if(modern) { modernFrame(d, plan, frame) } else { plainFrame(d, plan, frame) }
     }
-    for(member in plan.contents) { drawContent(d, member) }
+    for(member in plan.contents) {
+        if(modern) {
+            area: plan.contentArea
+            fill(screen, area, style: content)
+        }
+        drawContent(d, member, surface: content)
+    }
     if(plan.status !== null) {
-        Rendering.drawNode(screen, plan.status.body, plan.status, d.statusState, d.decoration)
+        if(modern) {
+            fill(screen, Geometry.rect(plan.statusRow, plan.outer.column, 1, plan.outer.width),
+                style: statusSurface)
+        }
+        Rendering.drawNode(screen, plan.status.body, plan.status, d.statusState, d.decoration,
+            surface: statusSurface)
     }
     if(plan.warning !== null) {
         for(line in plan.warning.lines) { screen.put(line.row, plan.outer.column, line.text) }
     }
-    if(plan.menu !== null) { Menu.paint(screen, plan.menu, plan.outer, plan.menuRow, box) }
+    if(plan.menu !== null) {
+        Menu.paint(screen, plan.menu, plan.outer, plan.menuRow, box, surfaces: surfaces)
+    }
     if(plan.overlay !== null) {
         area: plan.overlay.area
-        fill(screen, area)
-        border(screen, area, box)
+        fill(screen, area, style: overlayContent)
+        border(screen, area, box, style: overlayBorder)
         if(plan.overlay.cancel) {
-            screen.put(area.row + area.height - 1, area.column + 1, " " + CANCEL + " ")
+            text: " " + CANCEL + " "
+            if(modern) {
+                Rendering.draw(screen, area.row + area.height - 1, area.column + 1, text,
+                    style: overlayBorder)
+            } else {
+                screen.put(area.row + area.height - 1, area.column + 1, text)
+            }
         }
-        drawContent(d, d.overlay)
+        drawContent(d, d.overlay, surface: overlayContent)
     }
     null
 }

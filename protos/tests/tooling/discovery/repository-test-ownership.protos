@@ -144,7 +144,7 @@ tests: Array(
         for(name in Array("ImportContractTest", "WidgetsTest", "CallbackTest", "StructureTest",
                 "LayoutTest", "InteractionTest", "ModalTest", "PresentationTest", "EditorTest",
                 "EditorPresentationTest", "DesktopWidgetsTest", "DesktopLayoutTest",
-                "DesktopInteractionTest", "DesktopEditorTest")) {
+                "DesktopInteractionTest", "DesktopEditorTest", "DesktopAppearanceTest")) {
             path: "library/ui/" + name + ".protos"
             Assertions.require(Ownership.classify(conformance, path) == "ui")
             for(scope in Array("all", "libraries", "library:ui")) {
