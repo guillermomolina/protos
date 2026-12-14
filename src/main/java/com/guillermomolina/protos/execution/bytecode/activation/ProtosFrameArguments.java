@@ -1034,7 +1034,7 @@ final class ProtosFrameArguments {
                 receiver,
                 methodHome,
                 compactReturnHome(arguments),
-                preludeOrNull(arguments),
+                creatorPreludeForClosureCreation(arguments),
                 executionPlanCell.plan(),
                 currentClosure.definingModuleKeyOrNullForRuntime(),
                 capturedCells);
@@ -1153,37 +1153,21 @@ final class ProtosFrameArguments {
 
 
     /**
-     * The Prelude a new Closure retains from its creator, read from the
-     * creator's admitted header without publishing an activation, registering
-     * caller needs or writing the header. A published activation yields its
-     * own Prelude; a compact Closure header yields the Closure's own Prelude,
-     * otherwise the caller-transported one, either possibly null. Both are
-     * the complete answer for that header, so no second recovery read
-     * follows. Inputs in neither admitted shape keep the non-publishing
-     * recovery behind a boundary.
+     * The effective Prelude retained by a newly created Closure.
+     * Read the creator's own or transported provenance first. If an
+     * active invocation still lacks inherited transport, use the same
+     * adaptive recovery as other consumers of its effective Prelude.
+     * This does not publish an activation or change the caller payload.
      */
     static ProtosPrelude creatorPreludeForClosureCreation(Object[] arguments) {
-        if (arguments.length >= HEADER_LENGTH) {
-            Object first = arguments[CLOSURE_INDEX];
-            if (first instanceof ProtosActivation activation) {
-                return activation.preludeOrNullForRuntime();
-            }
-            if (first instanceof ProtosClosureValue closure) {
-                ProtosPrelude own = closure.preludeOrNullForRuntime();
-                if (own != null) {
-                    return own;
-                }
-                return callerPreludeOrNull(arguments);
-            }
-        }
-        return recoveredCreatorPrelude(arguments);
+        return admittedPreludeOrNull(arguments);
     }
 
-    @TruffleBoundary
-    private static ProtosPrelude recoveredCreatorPrelude(Object[] arguments) {
-        return preludeOrNull(arguments);
-    }
-
+    /**
+     * Reads only the already available Prelude. Stack recovery uses this
+     * accessor to inspect candidate frames without recursively recovering
+     * their callers or registering additional demands.
+     */
     static ProtosPrelude preludeOrNull(Object[] arguments) {
         if (hasPublishedActivation(arguments)) {
             return publishedActivation(arguments).preludeOrNullForRuntime();
@@ -1198,9 +1182,9 @@ final class ProtosFrameArguments {
      * A published activation is admitted independently of the B5 header length.
      * A published activation or the Closure's own Prelude takes precedence;
      * otherwise slot 3 supplies a Prelude or an exact Activation's Prelude.
-     * Null means no transported Prelude. The dispatcher registers inherited
-     * Prelude demand when needed so later source calls transport it. This
-     * accessor does not recover an exact caller from a synthetic header.
+     * A missing inherited Prelude can be recovered from an active invocation
+     * by the caller-frame reader, which records the required transport.
+     * This accessor does not recover or publish an exact caller activation.
      */
     static ProtosPrelude admittedPreludeOrNull(Object[] arguments) {
         if (hasPublishedActivation(arguments)) {
@@ -1365,7 +1349,7 @@ final class ProtosFrameArguments {
             rest.add(ProtosNumericValueSupport.guestValue(
                     arguments[SUPPLIED_ARGUMENT_OFFSET + index]));
         }
-        ProtosPrelude prelude = preludeOrNull(arguments);
+        ProtosPrelude prelude = admittedPreludeOrNull(arguments);
         if (prelude == null) {
             throw new IllegalStateException(
                     "parameter binding requires an owning Core prelude");

@@ -1,0 +1,2 @@
+- PLAT084: Preserve the effective creator Prelude when constructing compact source Closures, using the existing adaptive inherited-Prelude recovery only when admitted provenance is missing. Keep pure header inspection, captured Prelude specialization, and deferred activation publication unchanged.
+- Use the existing effective-Prelude recovery for compact rest-parameter Array construction when inherited provenance is missing, preserving fresh frozen Arrays and their owning Core without publishing an activation.
