@@ -16,6 +16,33 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.293
+
+- I214: Implement D301-C1-R1 bounded extended terminal Screen colors.
+  `std:terminal/screen` admits `color0`..`color255` and `#rrggbb` colors and
+  a `colorPairs` acquisition plan; a private, authority-free Colors policy
+  shared with `std:ui` validates, canonicalizes and quantizes colors; the
+  ABI adapter binds `init_extended_pair`, `tigetnum`, `tigetflag` and the
+  existing `tgetstr`/`strcmp` pattern only when a nonempty plan is acquired
+  and recognizes a conservative indexed or direct terminfo profile; pairs are
+  prepared once during acquisition and rendition never allocates.
+- `std:ui/terminal` presenters accept `extendedColors`, export
+  `colorPairs(appearance:)`, and render extended modern widget, modal and
+  editor styles from one shared private style table; the Test Tool's owned
+  interactive dashboard declares its plan before acquisition and uses the
+  extended classification colors.
+- Tests: new private `ExtendedColorsTest` suite and additions to the logical
+  cell, lifecycle, import-contract, presentation, modal, editor and Test Tool
+  presentation suites; the PTY harness parses colon/semicolon RGB SGR
+  exactly and runs a new `terminal-screen-colors.protos` acceptance program
+  under reproducible, isolated monochrome, 8-color, restricted-pair,
+  16-color, indexed semicolon/colon, reserved-prefix direct RGB and
+  nonconventional 88-color terminfo fixtures in the JVM and Native terminal
+  planes. These controlled PTY witnesses are distinct from system-profile
+  verification and visual acceptance in a real emulator.
+- Documentation, tutorials and examples describe extended colors, the plan,
+  degradation and `extendedColors`.
+
 ## 0.4.292
 
 - PLAT084: Execute adopted String, Array, Encoding and String hash kernels directly on invocation-frame operands, without eagerly publishing the native activation. Unify the eight exact-owner Core `recognizes` implementations while preserving distinct declaration-owned call targets and installation authority.
