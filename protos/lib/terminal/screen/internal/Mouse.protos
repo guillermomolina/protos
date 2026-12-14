@@ -15,10 +15,12 @@
 
 //! Incremental SGR payload decoding. Prefix recognition belongs to the backend.
 //! Each parser owns bounded lexical state, retained across input deadlines.
+//! drag, fixed for the parser's lifetime, additionally admits identified
+//! button-motion reports (M-final codes 32, 33 and 34 after modifier removal).
 
 hasBit: (flags, mask) => (flags.div(mask) % 2) == 1
 
-create: () => {
+create: (drag: false) => {
     reading: false
     valid: true
     field: 0
@@ -70,6 +72,14 @@ create: () => {
                             if(scalar == 109) { action = "release" }
                         }
                         if((buttonCode == 3) && (scalar == 109)) { action = "release" }
+                        // Motion is never an ordinary press or release: only
+                        // the three identified buttons, and only M-final.
+                        if(drag && (scalar == 77) && (buttonCode >= 32) && (buttonCode <= 34)) {
+                            if(buttonCode == 32) { button = "left" }
+                            if(buttonCode == 33) { button = "middle" }
+                            if(buttonCode == 34) { button = "right" }
+                            action = "drag"
+                        }
                         if(scalar == 77) {
                             if(buttonCode == 64) { action = "scrollUp" }
                             if(buttonCode == 65) { action = "scrollDown" }

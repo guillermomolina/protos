@@ -39,6 +39,9 @@ KEY_END: 360
 KEY_BACKSPACE: 263
 KEY_ENTER: 343
 KEY_RESIZE: 410
+// KEY_F(n) is the C macro KEY_F0 + n; desktop admits exactly F1..F12.
+KEY_F0: 264
+KEY_BTAB: 353
 // ncurses bit 10 shifted by NCURSES_ATTR_SHIFT (8), Linux x86-64 ABI.
 A_REVERSE: 262144
 // glibc: LC_CTYPE is category 0, so LC_CTYPE_MASK is 1; CLOCK_MONOTONIC is 1.
@@ -274,6 +277,29 @@ waitReadable: (region, milliseconds) => {
     region["revents"] = 0
     status: pollNative(FFI.addressOf(region), 1, milliseconds)
     Array(status, region["revents"])
+}
+/// Backend-owned button-motion selection: elementary tracking is reset before
+/// button-motion tracking is enabled; the SGR encoding is left unchanged.
+DRAG_ENABLE: "\u{1B}[?1000l\u{1B}[?1002h"
+DRAG_DISABLE: "\u{1B}[?1002l"
+/// Private button-motion reporting over the owned controlling-terminal output
+/// stream. Its libc bindings are created only by this operation, so Screens
+/// that do not request drag reporting never bind them. enable() and disable()
+/// write only the fixed sequences above and answer whether both the write
+/// (nonnegative) and the flush (zero) succeeded.
+newDragReporting: (output) => {
+    // int fputs(const char *, FILE *); int fflush(FILE *)
+    fputs: c("fputs", FFI.i32, Array(FFI.utf8z, file))
+    fflush: c("fflush", FFI.i32, Array(file))
+    send: (sequence) => {
+        written: fputs(sequence, output) >= 0
+        flushed: fflush(output) == 0
+        written && flushed
+    }
+    {
+        enable: () => send(DRAG_ENABLE)
+        disable: () => send(DRAG_DISABLE)
+    }
 }
 /// Retires an owned handle or allocation root once; answers the native status.
 release: (handle) => FFI.release(handle)

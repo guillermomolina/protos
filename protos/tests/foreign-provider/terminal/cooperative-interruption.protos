@@ -51,7 +51,11 @@ if((mode == "no-tty") || (mode == "cpu") || (mode == "unrelated")) {
     }
 } else {
     Screen: import("std:terminal/screen")
-    screen: Screen.openControlling()
+    // The drag mode selects button-motion reporting; its interruption and
+    // cleanup are otherwise identical to the default poll mode.
+    pointer: "none"
+    if(mode == "drag") { pointer = "drag" }
+    screen: Screen.openControlling(mouse: pointer)
     waitKey: (waitingMarker) => {
         first: true
         readEvent: () => {

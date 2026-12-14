@@ -71,18 +71,29 @@ driven by the supported backend, acquisition signals `ScreenError` with kind
 `"unsupported"`.
 
 The optional named argument `mouse` admits exactly the Strings `"none"`
-(the default) and `"buttons"`. Every other value signals an ordinary Error
-before native resources are acquired. `"none"` preserves existing input
+(the default), `"buttons"` and `"drag"`. Every other value signals an ordinary
+Error before native resources are acquired. `"none"` preserves existing input
 behavior and does not activate mouse reporting. `"buttons"` explicitly requests
-elementary mouse reporting for the acquired Screen's lifetime. If the backend
-cannot support that request, acquisition signals `ScreenError` with operation
-`"openControlling"` and kind `"unsupported"`; it never silently downgrades.
-Reporting is restored during close or failed-acquisition cleanup (§9).
+elementary mouse reporting for the acquired Screen's lifetime. `"drag"`
+explicitly requests elementary mouse reporting plus identified button-motion
+reports (§7.5) for the acquired Screen's lifetime. If the backend cannot
+support the requested profile, or cannot establish it during acquisition,
+acquisition signals `ScreenError` with operation `"openControlling"` and kind
+`"unsupported"`, unless an existing foreign or earlier primary Error applies
+(§2.3, §2.6); it never silently downgrades `"drag"` to `"buttons"` or
+`"none"`, nor `"buttons"` to `"none"`. Reporting is restored during close or
+failed-acquisition cleanup (§9).
 
 The optional named argument `keys` admits exactly the Strings `"basic"`
-(default) and `"editing"`. Other values signal ordinary Error before native
-resource acquisition. Editing extends only the recognized native key names
-listed in §7.2; mouse, exclusivity, availability and lifecycle remain unchanged.
+(default), `"editing"` and `"desktop"`. Other values signal ordinary Error
+before native resource acquisition. Editing extends only the recognized native
+key names listed in §7.2; desktop includes every editing key and extends them
+only with the native function keys and BackTab listed in §7.2. Mouse,
+exclusivity, availability and lifecycle remain unchanged.
+
+The `mouse` and `keys` arguments are independent: every admitted combination
+is admitted, and both are validated before any native resource is acquired or
+native authorization is entered.
 
 ### 2.3 Host authority
 
@@ -189,7 +200,9 @@ A presentation failure signals `ScreenError` with kind `"render"`. A failed
 presentation may already have emitted a prefix of its output and promises no
 rollback. After a presentation failure, `clear`, `put`, `textWidth` and `present` signal
 `ScreenError` with kind `"render"`; `size`, `nextEvent` and `close` remain
-available.
+available, except that `nextEvent` of a drag Screen whose presentation left
+button-motion reporting uncertain signals `ScreenError` with kind `"input"`
+(§9).
 
 `present` accepts one optional argument `forceRedraw`, positionally or by name,
 whose default is `false`. Open and drawable state is checked first, exactly as
@@ -415,8 +428,21 @@ controls and unrecognized keys are skipped; no event is invented for them.
 With `keys: "editing"`, native Home, End, Delete, PageUp and PageDown additionally
 answer `home`, `end`, `delete`, `pageUp` and `pageDown`, respectively, in the
 same frozen key record format. Basic mode continues to skip these native codes.
-Only keys actually recognized by the backend are reported. This adds no raw
+Only keys actually recognized by the backend are reported. Editing adds no raw
 mode, modifier inference, function keys, ANSI parser or control-key remapping.
+
+With `keys: "desktop"`, every editing key name is recognized, and native
+function keys F1 through F12 additionally answer exactly `f1`, `f2`, `f3`,
+`f4`, `f5`, `f6`, `f7`, `f8`, `f9`, `f10`, `f11` and `f12`, and native BackTab
+(Shift+Tab as recognized by the backend) answers exactly `backTab`, in the same
+frozen key record format. Only these native key identities are added: function
+keys outside F1 through F12, modified function-key identities and other native
+codes remain unrecognized and are skipped. A key is reported only when the
+backend itself recognized it as that native key; a character whose value merely
+coincides with a native key identity retains its ordinary character mapping.
+Basic and editing modes continue to skip these keys. Desktop adds no raw mode,
+modifier inference, ANSI parser, control-key remapping or change to Tab,
+Escape, Backspace, Enter or control-character handling.
 
 ### 7.3 Ordering
 
@@ -432,8 +458,9 @@ implicitly; the application recomposes before presenting.
 
 ### 7.5 Mouse
 
-A Screen acquired with `mouse: "buttons"` additionally answers fresh frozen
-ordinary transferable objects with exactly these eight own slots:
+A Screen acquired with `mouse: "buttons"` or `mouse: "drag"` additionally
+answers fresh frozen ordinary transferable objects with exactly these eight own
+slots:
 
 ```protos
 {
@@ -448,11 +475,20 @@ ordinary transferable objects with exactly these eight own slots:
 }.freeze()
 ```
 
-`action` is exactly `"press"`, `"release"`, `"scrollUp"` or `"scrollDown"`.
+`action` is exactly `"press"`, `"release"`, `"scrollUp"` or `"scrollDown"`,
+and additionally `"drag"` only for a Screen acquired with `mouse: "drag"`.
 `button` is `"left"`, `"middle"` or `"right"` for an identified ordinary button,
 and `null` for scrolling or a release whose identity is unavailable. A release
 does not require an earlier press, and no held-button state or button identity
-is invented. `shift`, `alt` and `ctrl` are the Boolean indicators encoded in
+is invented.
+
+A `"drag"` event reports one native button-motion report whose held button the
+backend identified; its `button` is always `"left"`, `"middle"` or `"right"`.
+A drag event does not require an earlier press, and button identity,
+modifiers, gesture state, click count and releases are never inferred from
+earlier reports. Motion without an identified held button (hover), motion
+combined with wheel input and motion reported as a release are never answered,
+and never become a press, release or text. `shift`, `alt` and `ctrl` are the Boolean indicators encoded in
 that specific report. `row` and `column` are exact zero-based Integer Screen
 cell coordinates, validated against logical geometry at event delivery.
 Out-of-bounds reports are discarded, never clipped.
@@ -460,8 +496,10 @@ Out-of-bounds reports are discarded, never clipped.
 Mouse events follow the same backend recognition ordering as other events
 (§7.3), without changing the pending image, cursor, focus, selection or
 presentation. Resize continues to publish logical geometry only at resize
-delivery (§7.4). There is no click or double-click synthesis, dragging, hover,
-motion, horizontal wheel, pixel reporting, device identity or dynamic capture.
+delivery (§7.4). There is no click or double-click synthesis, hover, motion
+without a held identified button, horizontal wheel, pixel reporting, device
+identity, focus reporting or dynamic capture. Button-motion reports exist only
+under `mouse: "drag"`.
 
 Recognized incomplete reports retain their bounded partial decoding state
 across `nextEvent` calls, including a timeout. They never wait for future
@@ -480,7 +518,20 @@ recognition, existing backend escape disambiguation is unchanged.
 The initial backend supports SGR cell-coordinate reporting on compatible
 terminal and terminal-description configurations. Unsupported explicit capture
 fails as specified in §2.2, including when a terminal supports mouse input
-through a different protocol.
+through a different protocol. The drag profile is admitted on exactly the
+configurations admitted for the buttons profile, and additionally requires the
+backend to establish button-motion reporting (§9).
+
+For a complete SGR report with button code `b`, the backend removes only the
+modifier bits 4 (`shift`), 8 (`alt`) and 16 (`ctrl`) from `b` before
+interpreting the remaining button code; no other bit is removed. Under
+`mouse: "drag"`, the remaining codes 32, 33 and 34 with final `M` answer
+`"drag"` with button `"left"`, `"middle"` and `"right"`, respectively. Code 35
+(motion without an identified button), any motion code with final `m`, motion
+combined with a wheel code, and every other unknown button or unsupported
+combination are discarded. Under `mouse: "buttons"` every motion code is
+discarded. The bounded lexical parsing, field, coordinate and geometry rules
+above apply unchanged to drag reports.
 
 ### 7.6 Input failure
 
@@ -532,7 +583,18 @@ the cutover, `size`, `clear`, `put`, `textWidth`, `present` and `nextEvent` sign
 
 Close restores the terminal, including mouse reporting and relevant input
 configuration changes made by the Screen, and releases every Screen resource
-exactly once.
+exactly once. Restoration covers the mouse reporting profile explicitly
+selected at acquisition: for `mouse: "drag"`, button-motion reporting is
+deactivated, once, whenever its activation was attempted, before the remaining
+mouse reporting and terminal restoration, and a failure to deactivate it never
+prevents those remaining restoration and release steps. An uncertain
+button-motion deactivation is a terminal-restoration failure (below).
+
+While a drag Screen is open, the backend keeps button-motion reporting
+established across its presentations. If a presentation leaves that reporting
+mode uncertain, `present` fails as specified in §4.3, and every later
+`nextEvent` signals `ScreenError` with kind `"input"` until the Screen is
+closed; no reporting profile is silently downgraded.
 Native destruction is never retried. Every remaining safe cleanup step is
 attempted even when an earlier step failed; the first failure is recorded.
 A restoration or release failure is a `ScreenError` with kind `"restore"`,

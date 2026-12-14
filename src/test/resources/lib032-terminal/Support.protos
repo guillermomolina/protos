@@ -150,9 +150,28 @@ abi: () => {
         restoreFails: false
         signals: Map()
         widthOverrides: Map()
+        // Effective physical mouse tracking: "none", "buttons" (elementary,
+        // as selected by native mouse registration and refresh) or "drag".
+        tracking: "none"
     }
     record: (...entry) => {
         state.log = Arrays.append(state.log, entry)
+    }
+    // One fixed drag sequence: the "<name>Before" signal precedes any physical
+    // effect; "<name>Write" and "<name>Flush" script the fputs and fflush
+    // statuses; the selection is effective only when both succeed; the
+    // "<name>" signal follows that effect.
+    transmit: (stream, name, selected) => {
+        record(name, stream.name)
+        if(state.signals.containsKey(name + "Before")) { state.signals[name + "Before"].signal() }
+        written: 0
+        if(state.statuses.containsKey(name + "Write")) { written = state.statuses[name + "Write"] }
+        flushed: 0
+        if(state.statuses.containsKey(name + "Flush")) { flushed = state.statuses[name + "Flush"] }
+        succeeded: (written >= 0) && (flushed == 0)
+        if(succeeded) { state.tracking = selected(state.tracking) }
+        if(state.signals.containsKey(name)) { state.signals[name].signal() }
+        succeeded
     }
     status: (name) => {
         if(state.signals.containsKey(name)) { state.signals[name].signal() }
@@ -182,6 +201,8 @@ abi: () => {
         KEY_BACKSPACE: 263
         KEY_ENTER: 343
         KEY_RESIZE: 410
+        KEY_F0: 264
+        KEY_BTAB: 353
         POLLIN: 1
         POLLERR: 8
         POLLHUP: 16
@@ -298,7 +319,21 @@ abi: () => {
         }
         refresh: (target) => {
             record("refresh")
+            // Native refresh re-emits the registered elementary activation.
+            if(state.tracking == "drag") { state.tracking = "buttons" }
             status("refresh")
+        }
+        newDragReporting: (stream) => {
+            record("dragReporting", stream.name)
+            status("dragReporting")
+            {
+                enable: () => transmit(stream, "dragEnable", (current) => "drag")
+                disable: () => transmit(stream, "dragDisable", (current) => {
+                    answer: current
+                    if(current == "drag") { answer = "none" }
+                    answer
+                })
+            }
         }
         timeout: (target, milliseconds) => {
             record("timeout", target.name, milliseconds)
@@ -405,10 +440,11 @@ ownership: () => {
 }
 
 /// A Screen acquired over a fresh double; answers Array(screen, double, counts).
-open: (double, mouse: null, keys: "basic") => {
+open: (double, mouse: null, keys: "basic", pointer: "buttons") => {
     owner: ownership()
     unicode: Unicode.create()
-    screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner, mouse, keys)
+    screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner, mouse, keys,
+        pointer)
     Array(screen, double, owner.counts)
 }
 
@@ -487,11 +523,13 @@ mouseAbi: (double) => {
             accepted: state.accepted
             if(mask == 0) {
                 state.mask = 0
+                double.state.tracking = "none"
                 if(state.definition == 409) { state.definition = 0 }
                 accepted = state.restoreAccepted
                 status("restoreMask")
             } else {
                 state.mask = mask
+                double.state.tracking = "buttons"
                 state.definition = state.activateDefinition
                 status("activate")
             }

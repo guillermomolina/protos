@@ -57,6 +57,68 @@ mouseEvent: (event, action, button, row: 1, column: 2,
     require(event.slotNames().size() == 8)
     Assertions.signals(Error, () => { event.extra: true })
 }
+parseDrag: (text, rows: 300, columns: 400) => {
+    parser: Mouse.create(true)
+    parser.begin()
+    feed(parser, text, rows, columns)
+}
+// A drag Screen with its acquisition log cleared; keys selects the key profile.
+openedDrag: (inputs, keys: "basic") => {
+    double: Support.abi()
+    mouse: Support.mouseAbi(double)
+    (screen, ignored, counts): Support.open(double, mouse, keys, "drag")
+    double.state.inputs = inputs
+    Support.reset(double)
+    Array(screen, double, mouse, counts)
+}
+// Index of the first recorded operation named name at or after start, or -1.
+position: (double, name, start: 0) => {
+    answer: -1
+    index: start
+    while((answer < 0) && (index < double.state.log.size())) {
+        if(double.state.log[index][0] == name) { answer = index }
+        index = index + 1
+    }
+    answer
+}
+// Index of the last recorded operation named name, or -1.
+lastPosition: (double, name) => {
+    answer: -1
+    index: 0
+    while(index < double.state.log.size()) {
+        if(double.state.log[index][0] == name) { answer = index }
+        index = index + 1
+    }
+    answer
+}
+// Acquisition with the explicit drag profile over the given doubles.
+openDrag: (double, mouse, owner) => Resources.open(double, Support.terminal(true),
+    Support.TestScreenError, Unicode.create(), owner, mouse, "basic", "drag")
+refused: (double, mouse, owner) => {
+    error: Assertions.signals(Error, () => openDrag(double, mouse, owner))
+    require((error.parent() === Support.TestScreenError) && (error.kind == "unsupported"))
+    require(error.operation == "openControlling")
+    error
+}
+dragFailure: (error, operation, kind) => {
+    require((error.parent() === Support.TestScreenError) && (error.kind == kind))
+    require(error.operation == operation)
+}
+// Every identified drag button with every modifier combination.
+DRAG_REPORTS: Array(Array("32", "left", false, false, false),
+    Array("36", "left", true, false, false), Array("40", "left", false, true, false),
+    Array("48", "left", false, false, true), Array("44", "left", true, true, false),
+    Array("52", "left", true, false, true), Array("56", "left", false, true, true),
+    Array("60", "left", true, true, true), Array("33", "middle", false, false, false),
+    Array("37", "middle", true, false, false), Array("41", "middle", false, true, false),
+    Array("49", "middle", false, false, true), Array("45", "middle", true, true, false),
+    Array("53", "middle", true, false, true), Array("57", "middle", false, true, true),
+    Array("61", "middle", true, true, true), Array("34", "right", false, false, false),
+    Array("38", "right", true, false, false), Array("42", "right", false, true, false),
+    Array("50", "right", false, false, true), Array("46", "right", true, true, false),
+    Array("54", "right", true, false, true), Array("58", "right", false, true, true),
+    Array("62", "right", true, true, true))
+
 unsupported: (double, mouse, owner) => {
     error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
         Support.TestScreenError, Unicode.create(), owner, mouse))
@@ -482,5 +544,404 @@ tests: [
         screen.present()
         require(screen.close().state == "resolved")
         require(unused.state.log.size() == 0)
+    }),
+    Test("drag reports identify every button with every modifier combination", () => {
+        for(entry in DRAG_REPORTS) {
+            mouseEvent(parseDrag(entry[0] + ";3;2M"), "drag", entry[1], 1, 2,
+                entry[2], entry[3], entry[4])
+        }
+    }),
+    Test("drag events are fresh frozen data without a preceding press", () => {
+        parser: Mouse.create(true)
+        parser.begin()
+        first: feed(parser, "32;1;1M")
+        parser.begin()
+        second: feed(parser, "32;1;1M")
+        mouseEvent(first, "drag", "left", 0, 0)
+        mouseEvent(second, "drag", "left", 0, 0)
+        require((first !== second) && (first.parent() === Object))
+        Assertions.signals(Error, () => { first.action = "press" })
+        mouseEvent(parseDrag("34;400;300M"), "drag", "right", 299, 399)
+    }),
+    Test("drag mode keeps ordinary press release and wheel decoding unchanged", () => {
+        for(entry in Array(Array("0", "left"), Array("1", "middle"), Array("2", "right"))) {
+            mouseEvent(parseDrag(entry[0] + ";3;2M"), "press", entry[1])
+            mouseEvent(parseDrag(entry[0] + ";3;2m"), "release", entry[1])
+        }
+        mouseEvent(parseDrag("3;3;2m"), "release", null)
+        mouseEvent(parseDrag("64;3;2M"), "scrollUp", null)
+        mouseEvent(parseDrag("93;3;2M"), "scrollDown", null, 1, 2, true, true, true)
+    }),
+    Test("motion is rejected by parsers and Screens that did not request drag", () => {
+        for(code in Array("32", "33", "34", "36", "60")) {
+            require(parse(code + ";3;2M") === null)
+            require(Mouse.create(false).active() === false)
+        }
+        (screen, double, mouse, counts): opened(Arrays.concat(report("32;3;2M"), report("0;3;2M")))
+        mouseEvent(screen.nextEvent(0), "press", "left")
+        require(screen.nextEvent(0) === null)
+    }),
+    Test("unsupported motion combinations never become drag press or release", () => {
+        for(text in Array("35;3;2M", "39;3;2M", "63;3;2M", "32;3;2m", "33;3;2m", "34;3;2m",
+                "35;3;2m", "96;3;2M", "97;3;2M", "98;3;2M", "99;3;2M", "124;3;2M", "160;3;2M",
+                "288;3;2M", "66;3;2M", "67;3;2M", "128;3;2M", "3;3;2M")) {
+            require(parseDrag(text) === null)
+        }
+    }),
+    Test("drag reports keep coordinate field decimal and final admission", () => {
+        for(text in Array("32;0;2M", "32;3;0M", "32;401;2M", "32;3;301M", ";3;2M", "32;;2M",
+                "32;3;M", "32M", "32;3M", "32;3;2;1M", "-32;3;2M", "32:3;2M", "32;3;2.0M",
+                "2147483680;3;2M", "32;2147483648;2M", "32;3;2147483648M", "00000000032;3;2M")) {
+            require(parseDrag(text) === null)
+        }
+        parser: Mouse.create(true)
+        parser.begin()
+        require(feed(parser, "32;3;2Z") === null)
+        require(!parser.active())
+        index: 0
+        parser.begin()
+        while(index < 10000) {
+            require(parser.accept(57, 300, 400) === null)
+            index = index + 1
+        }
+        require(feed(parser, ";3;2M") === null)
+        parser.begin()
+        mouseEvent(feed(parser, "32;3;2M"), "drag", "left")
+    }),
+    Test("motion admission is fixed per independent parser instance", () => {
+        dragging: Mouse.create(true)
+        buttons: Mouse.create()
+        dragging.begin()
+        buttons.begin()
+        feed(dragging, "33;3;")
+        require(feed(buttons, "33;3;2M") === null)
+        mouseEvent(feed(dragging, "2M"), "drag", "middle")
+        dragging.begin()
+        feed(dragging, "33;3;")
+        dragging.reset()
+        require(feed(dragging, "2M") === null)
+    }),
+    Test("every drag payload split survives zero and positive timeout calls", () => {
+        scalars: payload("60;3;2M")
+        split: 0
+        while(split < scalars.size()) {
+            for(timeout in Array(0, 100)) {
+                prefix: Array(Array(256, 1024))
+                suffix: Array()
+                index: 0
+                while(index < scalars.size()) {
+                    if(index < split) { prefix = Arrays.append(prefix, scalars[index]) } else { suffix = Arrays.append(suffix, scalars[index]) }
+                    index = index + 1
+                }
+                (screen, double, mouse, counts): openedDrag(prefix)
+                require(screen.nextEvent(timeout) === null)
+                require(double.state.now == timeout)
+                double.state.inputs = suffix
+                double.state.inputIndex = 0
+                mouseEvent(screen.nextEvent(0), "drag", "left", 1, 2, true, true, true)
+                require(screen.nextEvent(0) === null)
+            }
+            split = split + 1
+        }
+    }),
+    Test("rapid press drag release for every button preserves order beside other input", () => {
+        inputs: Array()
+        for(text in Array("0;3;2M", "32;4;2M", "32;4;3M", "0;4;3m", "1;3;2M", "33;3;3M",
+                "1;3;3m", "2;3;2M", "34;1;1M", "2;1;1m", "64;3;2M")) {
+            inputs = Arrays.concat(inputs, report(text))
+        }
+        inputs = Arrays.concat(inputs, Array(Array(0, 65), Array(256, 259)))
+        inputs = Arrays.concat(inputs, report("32;3;2M"))
+        (screen, double, mouse, counts): openedDrag(inputs)
+        mouseEvent(screen.nextEvent(0), "press", "left")
+        mouseEvent(screen.nextEvent(0), "drag", "left", 1, 3)
+        mouseEvent(screen.nextEvent(0), "drag", "left", 2, 3)
+        mouseEvent(screen.nextEvent(0), "release", "left", 2, 3)
+        mouseEvent(screen.nextEvent(0), "press", "middle")
+        mouseEvent(screen.nextEvent(0), "drag", "middle", 2, 2)
+        mouseEvent(screen.nextEvent(0), "release", "middle", 2, 2)
+        mouseEvent(screen.nextEvent(0), "press", "right")
+        mouseEvent(screen.nextEvent(0), "drag", "right", 0, 0)
+        mouseEvent(screen.nextEvent(0), "release", "right", 0, 0)
+        mouseEvent(screen.nextEvent(0), "scrollUp", null)
+        require(screen.nextEvent(0).text == "A")
+        require(screen.nextEvent(0).key == "up")
+        mouseEvent(screen.nextEvent(0), "drag", "left")
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.entries(double, "dragEnable").size() == 0)
+    }),
+    Test("drag partial reports survive resize and recover after malformed or overlong input", () => {
+        (screen, double, mouse, counts): openedDrag(report("32;6;"))
+        require(screen.nextEvent(0) === null)
+        double.state.rows = 5
+        double.state.columns = 6
+        double.state.inputs = Array(Array(256, 410))
+        double.state.inputIndex = 0
+        require(screen.nextEvent(0).kind == "resize")
+        double.state.inputs = payload("5M")
+        double.state.inputIndex = 0
+        mouseEvent(screen.nextEvent(0), "drag", "left", 4, 5)
+        overlong: Array(Array(256, 1024))
+        index: 0
+        while(index < 20) {
+            overlong = Arrays.append(overlong, Array(0, 57))
+            index = index + 1
+        }
+        inputs: Arrays.concat(report("32;;2M"), overlong)
+        inputs = Arrays.concat(inputs, payload(";3;2M"))
+        inputs = Arrays.concat(inputs, report("33;3;2M"))
+        double.state.inputs = inputs
+        double.state.inputIndex = 0
+        mouseEvent(screen.nextEvent(100), "drag", "middle")
+        require(screen.nextEvent(0) === null)
+    }),
+    Test("new prefixes and recognized desktop keys interrupt partial drag reports", () => {
+        inputs: Arrays.concat(report("32;3;"), Array(Array(256, 265), Array(0, 65)))
+        inputs = Arrays.concat(inputs, report("999;"))
+        inputs = Arrays.concat(inputs, report("34;3;"))
+        inputs = Arrays.concat(inputs, Array(Array(256, 353)))
+        inputs = Arrays.concat(inputs, report("33;3;2M"))
+        (screen, double, mouse, counts): openedDrag(inputs, "desktop")
+        require(screen.nextEvent(0).key == "f1")
+        require(screen.nextEvent(0).text == "A")
+        require(screen.nextEvent(0).key == "backTab")
+        mouseEvent(screen.nextEvent(0), "drag", "middle")
+        require(screen.nextEvent(0) === null)
+    }),
+    Test("unrecognized native keys keep partial drag payload", () => {
+        for(code in Array(264, 277, 999)) {
+            inputs: Arrays.concat(report("32;"), Array(Array(256, code)))
+            inputs = Arrays.concat(inputs, payload("3;2M"))
+            (screen, double, mouse, counts): openedDrag(inputs, "desktop")
+            mouseEvent(screen.nextEvent(0), "drag", "left")
+        }
+    }),
+    Test("one positive deadline is not renewed by drag payload bytes", () => {
+        (screen, double, mouse, counts): openedDrag(report("33;3;2M"))
+        double.state.tick = 2
+        require(screen.nextEvent(6) === null)
+        require(double.state.now == 6)
+        mouseEvent(screen.nextEvent(0), "drag", "middle")
+        require(Support.entries(double, "refresh").size() == 0)
+    }),
+    Test("none and buttons profiles never create or invoke drag reporting", () => {
+        for(profile in Array("none", "buttons")) {
+            double: Support.abi()
+            adapter: null
+            if(profile == "buttons") { adapter = Support.mouseAbi(double) }
+            (screen, ignored, counts): Support.open(double, adapter, "basic", "buttons")
+            screen.present()
+            screen.present(forceRedraw: true)
+            require(screen.close().state == "resolved")
+            require(Support.entries(double, "dragReporting").size() == 0)
+            require(Support.entries(double, "dragEnable").size() == 0)
+            require(Support.entries(double, "dragDisable").size() == 0)
+        }
+        // Without a mouse adapter, a drag selection is never activated.
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double, null, "basic", "drag")
+        screen.present()
+        require(screen.close().state == "resolved")
+        require(Support.entries(double, "dragReporting").size() == 0)
+        require(double.state.tracking == "none")
+    }),
+    Test("drag activation follows successful native registration on the output stream", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        (screen, ignored, counts): Support.open(double, mouse, "basic", "drag")
+        require(double.state.tracking == "drag")
+        creation: position(double, "dragReporting")
+        enabled: position(double, "dragEnable")
+        require((creation > lastPosition(double, "mouseHasKey")) && (enabled > creation))
+        require(enabled > position(double, "mouseDefine"))
+        require(enabled > position(double, "mouseMask"))
+        require(Support.same(double.state.log[enabled], Array("dragEnable", "output")))
+        require(Support.entries(double, "dragEnable").size() == 1)
+        require(screen.close().state == "resolved")
+    }),
+    Test("every native refresh is followed by drag reestablishment", () => {
+        (screen, double, mouse, counts): openedDrag(Array())
+        screen.put(0, 0, "A")
+        screen.present()
+        require(double.state.tracking == "drag")
+        require(position(double, "dragEnable") > position(double, "refresh"))
+        screen.present()
+        screen.present(forceRedraw: true)
+        require(Support.entries(double, "refresh").size() == 3)
+        require(Support.entries(double, "dragEnable").size() == 3)
+        require(double.state.tracking == "drag")
+        double.state.rows = 5
+        double.state.inputs = Array(Array(256, 410))
+        double.state.inputIndex = 0
+        require(screen.nextEvent(0).kind == "resize")
+        require(Support.entries(double, "dragEnable").size() == 3)
+        screen.present()
+        require(double.state.tracking == "drag")
+        require(Support.entries(double, "dragEnable").size() == 4)
+        double.state.inputs = report("34;3;5M")
+        double.state.inputIndex = 0
+        mouseEvent(screen.nextEvent(0), "drag", "right", 4, 2)
+    }),
+    Test("unsupported capabilities refuse drag before drag reporting is created", () => {
+        for(reason in Array("capability", "collision", "prefix")) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            if(reason == "capability") { mouse.state.supported = false }
+            if(reason == "collision") { mouse.state.collision = true }
+            if(reason == "prefix") { mouse.state.definition = 777 }
+            owner: Support.ownership()
+            refused(double, mouse, owner)
+            require(Support.entries(double, "dragReporting").size() == 0)
+            require(Support.entries(double, "dragDisable").size() == 0)
+            require((owner.counts.released == 0) && (owner.counts.stranded == 0))
+        }
+    }),
+    Test("failed activation writes and flushes refuse acquisition and restore completely", () => {
+        for(name in Array("dragEnableWrite", "dragEnableFlush")) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            double.state.statuses[name] = -1
+            owner: Support.ownership()
+            refused(double, mouse, owner)
+            require(Support.entries(double, "dragEnable").size() == 1)
+            require(Support.entries(double, "dragDisable").size() == 1)
+            require(position(double, "dragDisable") < lastPosition(double, "mouseMask"))
+            require((mouse.state.mask == 0) && (mouse.state.definition == 0))
+            require(double.state.tracking == "none")
+            require(owner.counts.stranded == 0)
+            require(Support.entries(double, "endwin").size() == 1)
+        }
+        // fputs succeeds with any nonnegative count.
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        double.state.statuses["dragEnableWrite"] = 7
+        (screen, ignored, counts): Support.open(double, mouse, "basic", "drag")
+        require(double.state.tracking == "drag")
+        require(screen.close().state == "resolved")
+    }),
+    Test("foreign activation errors keep identity before and after physical mutation", () => {
+        for(name in Array("dragReporting", "dragEnableBefore", "dragEnable")) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            marker: Error()
+            double.state.signals[name] = marker
+            owner: Support.ownership()
+            require(Assertions.signals(Error, () => openDrag(double, mouse, owner)) === marker)
+            disables: 1
+            if(name == "dragReporting") { disables = 0 }
+            require(Support.entries(double, "dragDisable").size() == disables)
+            require((mouse.state.mask == 0) && (mouse.state.definition == 0))
+            require(double.state.tracking == "none")
+            require(owner.counts.stranded == 0)
+        }
+    }),
+    Test("late acquisition failure retires drag before mouse key and mask", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        marker: Error()
+        double.state.signals["startColor"] = marker
+        owner: Support.ownership()
+        require(Assertions.signals(Error, () => openDrag(double, mouse, owner)) === marker)
+        disabled: position(double, "dragDisable")
+        restored: position(double, "mouseDefine", disabled)
+        require((disabled > position(double, "startColor")) && (restored > disabled))
+        require(lastPosition(double, "mouseMask") > restored)
+        require(position(double, "endwin") > lastPosition(double, "mouseMask"))
+        require(double.state.tracking == "none")
+        require(owner.counts.stranded == 0)
+    }),
+    Test("uncertain drag restoration after failed acquisition preserves primary and strands", () => {
+        for(name in Array("dragDisableWrite", "dragDisableFlush", "signal")) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            marker: Error()
+            double.state.signals["startColor"] = marker
+            if(name == "signal") { double.state.signals["dragDisable"] = Error() } else { double.state.statuses[name] = -1 }
+            owner: Support.ownership()
+            require(Assertions.signals(Error, () => openDrag(double, mouse, owner)) === marker)
+            require(owner.counts.stranded == 1)
+            require((mouse.state.mask == 0) && (mouse.state.definition == 0))
+            require(Support.entries(double, "endwin").size() == 1)
+            require(double.state.releases["output"] == 1)
+        }
+    }),
+    Test("successful close disables drag first exactly once and permits fresh acquisition", () => {
+        (screen, double, mouse, counts): openedDrag(report("32;"))
+        require(screen.nextEvent(0) === null)
+        Support.reset(double)
+        first: screen.close()
+        require((first.state == "resolved") && (first.value === screen))
+        require(counts.released == 1)
+        require(Support.same(double.state.log[0], Array("dragDisable", "output")))
+        require(double.state.log[1][0] == "mouseDefine")
+        require(double.state.log[2][0] == "mouseDefinition")
+        require(double.state.log[3][0] == "mouseMask")
+        pad: position(double, "release")
+        require(Support.same(double.state.log[pad], Array("release", "pad")))
+        require(position(double, "endwin") > pad)
+        require(double.state.tracking == "none")
+        length: double.state.log.size()
+        second: screen.close()
+        require((first !== second) && (second.value === screen))
+        require(double.state.log.size() == length)
+        require(Support.entries(double, "dragDisable").size() == 1)
+        (fresh, ignored, freshCounts): Support.open(double, mouse, "basic", "drag")
+        require((fresh !== screen) && (double.state.tracking == "drag"))
+        require(fresh.close().state == "resolved")
+    }),
+    Test("every drag restoration failure is recorded while later cleanup continues", () => {
+        for(name in Array("dragDisableWrite", "dragDisableFlush", "dragDisableBefore", "dragDisable")) {
+            (screen, double, mouse, counts): openedDrag(Array())
+            marker: Error()
+            if((name == "dragDisableWrite") || (name == "dragDisableFlush")) {
+                double.state.statuses[name] = -1
+            } else {
+                double.state.signals[name] = marker
+            }
+            mouse.state.signals["restoreMask"] = Error()
+            first: screen.close()
+            require(first.state == "failed")
+            if((name == "dragDisableWrite") || (name == "dragDisableFlush")) {
+                dragFailure(first.error, "close", "restore")
+            } else {
+                require(first.error === marker)
+            }
+            require(counts.released == 0)
+            require((mouse.state.mask == 0) && (mouse.state.definition == 0))
+            require(Support.entries(double, "endwin").size() == 1)
+            require(double.state.releases["output"] == 1)
+            length: double.state.log.size()
+            second: screen.close()
+            require((first !== second) && (second.error === first.error))
+            require(double.state.log.size() == length)
+        }
+    }),
+    Test("failed native presentation leaves drag uncertain until close", () => {
+        (screen, double, mouse, counts): openedDrag(report("32;3;2M"))
+        double.state.statuses["refresh"] = -1
+        dragFailure(Assertions.signals(Error, () => screen.present()), "present", "render")
+        require(double.state.tracking == "buttons")
+        require(Support.entries(double, "dragEnable").size() == 0)
+        dragFailure(Assertions.signals(Error, () => screen.nextEvent(0)), "nextEvent", "input")
+        require(Support.entries(double, "getWideChar").size() == 0)
+        require(double.state.localeDepth == 0)
+        result: screen.close()
+        require((result.state == "resolved") && (counts.released == 1))
+        require(Support.entries(double, "dragDisable").size() == 1)
+    }),
+    Test("failed drag reestablishment after refresh fails presentation and later input", () => {
+        for(name in Array("dragEnableWrite", "dragEnableFlush", "signal")) {
+            (screen, double, mouse, counts): openedDrag(report("32;3;2M"))
+            marker: Error()
+            if(name == "signal") { double.state.signals["dragEnable"] = marker } else { double.state.statuses[name] = -1 }
+            error: Assertions.signals(Error, () => screen.present())
+            if(name == "signal") { require(error === marker) } else { dragFailure(error, "present", "render") }
+            require(position(double, "dragEnable") > position(double, "refresh"))
+            dragFailure(Assertions.signals(Error, () => screen.nextEvent(0)), "nextEvent", "input")
+            result: screen.close()
+            require((result.state == "resolved") && (counts.released == 1))
+            require(double.state.tracking == "none")
+        }
     })
 ]

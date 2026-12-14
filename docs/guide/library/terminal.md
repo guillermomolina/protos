@@ -50,13 +50,15 @@ the library grants shown below:
 
 The cookbook adds the complete
 [interactive demonstration](../../../protos/examples/terminal/screen.protos)
-and an [elementary mouse example](../../../protos/examples/terminal/mouse-events.protos).
+an [elementary mouse example](../../../protos/examples/terminal/mouse-events.protos)
+and a [drag and desktop-key example](../../../protos/examples/terminal/desktop-input.protos).
 Dialogs on a Screen are covered by the [UI guide](ui.md).
 
 Keep these points in mind throughout:
 
 - Default acquisition does not enable mouse reporting; explicit
-  `mouse: "buttons"` can fail with `ScreenError` kind `"unsupported"`.
+  `mouse: "buttons"` or `mouse: "drag"` can fail with `ScreenError` kind
+  `"unsupported"`, and is never downgraded.
 - `textWidth()` measures logical columns of the whole text before clipping;
   it is not `String.size()`.
 - Unicode admission is bounded: modern Hangul is admitted only in the forms
@@ -293,8 +295,10 @@ them on the Screen instead. The complete
 [mouse example](../../../protos/examples/terminal/mouse-events.protos) shows
 every action, button and modifier and handles resize.
 
-The default `mouse: "none"` leaves existing behavior unchanged. The only other
-admitted value is `"buttons"`; invalid arguments signal an ordinary Error.
+The default `mouse: "none"` leaves existing behavior unchanged. The other
+admitted values are `"buttons"` and `"drag"` (see
+[Dragging](#dragging-with-button-motion-reports)); invalid arguments signal an
+ordinary Error.
 Mouse capture requires compatible terminal and terminfo configuration. The
 initial backend admits SGR cell-coordinate reporting conservatively; requesting
 unsupported capture signals `ScreenError` kind `"unsupported"` instead of
@@ -314,6 +318,48 @@ introducing another event loop. Their consumed bytes do not become text events.
 Input does not present pending content. Motion, dragging, click synthesis and
 horizontal wheel are outside this feature; widgets may interpret elementary
 events themselves. Closing restores reporting along with terminal modes.
+
+## Dragging with button-motion reports
+
+`mouse: "drag"` is an explicit opt-in that answers every elementary mouse event
+described above plus one more action: `"drag"`, reported while an identified
+button is held and the pointer moves to another cell.
+
+```protos
+screen: Screen.openControlling(mouse: "drag")
+```
+
+A drag event uses exactly the same eight-slot frozen record:
+
+```protos
+{ kind: "mouse", action: "drag", row: 7, column: 20, button: "left",
+  shift: false, alt: false, ctrl: false }
+```
+
+`button` is always `"left"`, `"middle"` or `"right"`; coordinates are zero-based
+Screen cells; `shift`, `alt` and `ctrl` are those encoded in that report. A drag
+event may arrive without an earlier press, and the Screen never infers held
+buttons, modifiers, gestures, click counts or releases from previous reports.
+Pointer movement with no button held (hover) is never reported, nor is motion
+combined with the wheel. Compose your own gesture state from press, drag and
+release if you need it.
+
+Drag is admitted on exactly the terminals admitted for `"buttons"`, and the
+backend must also establish button-motion reporting. When it cannot,
+acquisition signals `ScreenError` kind `"unsupported"`; the library never
+substitutes `"buttons"` or `"none"`. Request one of those yourself if your
+application can work without drag. The requested reporting mode is kept across
+presentation; if a presentation leaves it uncertain, `present()` fails with
+kind `"render"` and later `nextEvent()` calls fail with kind `"input"` until
+you close the Screen. Closing deactivates button-motion reporting before the
+rest of the terminal restoration, with the same ownership and `"busy"` rules
+described under [Closing](#closing).
+
+Actual support depends on the terminal emulator, any multiplexer between it and
+the program, and the terminal description: the initial backend requires the
+SGR mouse protocol as described above. Some emulators reserve dragging for
+their own text selection unless a modifier is held, and may never deliver
+those reports; that is a terminal limitation, not an event the Screen invents.
 
 ## Resizing
 
@@ -369,8 +415,15 @@ Screen acquisition, publication, polling and close are unchanged.
 `Screen.openControlling(mouse: "none", keys: "basic")` keeps existing defaults.
 Select `keys: "editing"` to additionally recognize native Home, End, Delete,
 PageUp and PageDown as `home`, `end`, `delete`, `pageUp` and `pageDown` key events.
-Only these two String modes are admitted, before native resource acquisition.
-Unavailable terminal keys are never synthesized. Mouse, timeout, resize, close
+Select `keys: "desktop"` to recognize every editing key plus native F1 through
+F12 as `f1` ... `f12` and native BackTab (usually Shift+Tab) as `backTab`.
+Only these three String modes are admitted, before native resource acquisition;
+`keys` is independent of `mouse`, so `Screen.openControlling(mouse: "drag",
+keys: "desktop")` is valid. Function keys beyond F12, modified function keys
+and keys the terminal description does not define are skipped. Many emulators
+and desktops reserve some function keys (for example F1, F10 or F11) for
+themselves; those never reach the program. Unavailable terminal keys are never
+synthesized. Mouse, timeout, resize, close
 and restoration contracts are unchanged; there is no raw mode or modifier
 inference. The [editor example](../../../protos/examples/terminal/editor.protos)
 keeps its own loop and borrows Screen to `editorOn`.
