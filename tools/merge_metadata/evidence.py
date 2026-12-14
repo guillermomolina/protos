@@ -13,29 +13,41 @@
 # WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 # the specific language governing rights and limitations under the License.
 
-"""Read-only verification of FULL validation evidence for an integrated revision.
+"""Read-only verification of FULL validation evidence (GITHUB034, corrected).
 
-Human-executed after ``git fetch origin``; it performs only GitHub REST reads
-through the gh CLI, executes no tests or product code and writes nothing
-remotely. Two modes, both naming the merged PR whose integration endpoint
-(its ``merge_commit_sha``, the versioned revision) is being proven; an
-arbitrary intermediate commit of a rebase merge is never an endpoint:
+It performs only GitHub REST reads through the gh CLI, executes no tests or
+product code and writes nothing remotely. The chain it proves is::
 
-- ``pr --pr N --run-id R --attempt A``: the FULL ``protos-pr-exhaustive``
-  evidence that passed before the merge, bound to the integrated revision by
-  tree equality. The validated synthetic commit, the PR head and the
-  integrated commit stay distinct, and the synthetic commit's tree and
-  parents are verified independently through GitHub (or an exact local
-  object), not taken from the artifact.
+    prospective FULL validation -> published metadata finalization
+        -> lightweight required acceptance -> integrated tree
+
+and it keeps distinct the GitHub event candidate (synthetic merge commit),
+the never-published prospective validated commit, the published finalized
+head and the integrated revision; equal trees never make commits identical.
+
+- ``prospective --pr N --base SHA --head SHA``: locate, with bounded
+  pagination and exact identities, successful FULL ``protos-pr-validation``
+  evidence for the unfinalized substantive head against the exact base. The
+  prospective commit exists only in validation runners: it is reconstructed
+  here from immutable objects and never taken from the artifact.
+- ``accept --pr N --base SHA --head SHA --candidate SHA``: the lightweight
+  ``protos-pr-exhaustive`` acceptance of a published finalization; it
+  verifies the finalization, locates the FULL evidence of its substantive
+  parent, requires an identical tree, base and version, and writes a bounded
+  acceptance record. It never runs or fabricates tests.
+- ``pr --pr N --run-id R --attempt A``: post-merge verification of a merged PR
+  from its acceptance run (or, only for historical candidates integrated
+  under the earlier GITHUB034 v1 contract, from its v1 FULL run).
 - ``recovery --pr N --revision SHA --run-id R --attempt A``: a FULL manual or
   scheduled run that tested exactly that PR's integrated endpoint.
 
 A legitimate partial rerun, whose aggregate reuses successful producer jobs
 of an earlier attempt of the same run, is accepted: only the requested
 attempt's aggregate job, its unique artifact and its exact dependency
-evidence are required. The record is printed as one compact JSON line; any
+evidence are required. Records are printed as one compact JSON line; any
 doubt fails closed. Evidence created before GITHUB034 has no integration
-identity and is never upgraded retroactively.
+identity and is never upgraded retroactively; v1 evidence never authorizes a
+new finalization.
 """
 
 from __future__ import annotations
@@ -45,10 +57,12 @@ import datetime
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import Any, Callable, NoReturn
 import zipfile
 
@@ -64,11 +78,17 @@ REPOSITORY = "guillermomolina/protos"
 API = "repos/" + REPOSITORY
 WORKFLOW_PATH = ".github/workflows/tests.yml"
 PR_AGGREGATE = "protos-pr-exhaustive"
+PR_VALIDATION = "protos-pr-validation"
 AGGREGATE = "aggregate"
 RESULT_SCHEMA = "protos.ci.validation-result/v2"
 IDENTITY_SCHEMA = "protos.ci.integration-identity/v1"
+IDENTITY_SCHEMA_V2 = "protos.ci.integration-identity/v2"
+ACCEPTANCE_SCHEMA = "protos.ci.integration-acceptance/v1"
 RESULT_MEMBER = "result.json"
+ACCEPTANCE_MEMBER = "acceptance.json"
 RESULT_LIMIT = 4 * 1024 * 1024
+ACCEPTANCE_LIMIT = 64 * 1024
+RUN_PAGES = 5
 RECOVERY_EVENTS = ("workflow_dispatch", "schedule")
 FAILED_CONCLUSIONS = ("failure", "cancelled", "timed_out", "action_required", "stale")
 SHA = finalize.FULL_SHA_RE
@@ -76,6 +96,36 @@ SHA = finalize.FULL_SHA_RE
 
 class EvidenceError(RuntimeError):
     """The evidence does not prove the claimed revision."""
+
+
+class TransportError(EvidenceError):
+    """A recognized transient transport failure of one read-only GET."""
+
+
+# Bounded artifact ZIP transport retry: immediate, then after 5 and 15 more
+# seconds, always for the same immutable artifact ID. Only the transfer is
+# retried; digest, archive, JSON and identity failures are never retried.
+DOWNLOAD_DELAYS = (0, 5, 15)
+RETRYABLE_HTTP = frozenset((408, 429, 500, 502, 503, 504))
+TRANSIENT_MARKERS = (
+    "econnreset", "connection reset", "connection refused", "broken pipe",
+    "unexpected eof", "i/o timeout", "tls handshake timeout",
+    "timeout awaiting response headers", "context deadline exceeded",
+    "temporary failure in name resolution",
+)
+
+
+def redact(message: str) -> str:
+    """Never expose signed URLs or credentials in diagnostics."""
+    return re.sub(r"[a-z][a-z0-9+.-]*://\S+", "<redacted-url>", message, flags=re.IGNORECASE)
+
+
+def transient(stderr: str) -> bool:
+    status = re.search(r"\(HTTP (\d{3})\)", stderr)
+    if status is not None:
+        return int(status.group(1)) in RETRYABLE_HTTP
+    lowered = stderr.lower()
+    return any(marker in lowered for marker in TRANSIENT_MARKERS)
 
 
 def fail(message: str) -> NoReturn:
@@ -97,14 +147,24 @@ def strict_json(data: bytes | str) -> Any:
 class GitHub:
     """Read-only REST access through the gh CLI."""
 
-    def __init__(self, run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run):
+    def __init__(self, run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
+                 token: str | None = None):
         self._run = run
+        # A separately scoped read-only token, passed only through the child
+        # environment, never through arguments or logs.
+        self._env = None if token is None else dict(os.environ, GH_TOKEN=token)
 
     def raw(self, path: str, *extra: str) -> bytes:
-        result = self._run(["gh", "api", "--method", "GET", *extra, path], capture_output=True)
+        kwargs: dict[str, Any] = {"capture_output": True}
+        if self._env is not None:
+            kwargs["env"] = self._env
+        result = self._run(["gh", "api", "--method", "GET", *extra, path], **kwargs)
         if result.returncode != 0:
-            fail(f"GET {path} failed: "
-                 + result.stderr.decode("utf-8", "replace").strip()[:300])
+            stderr = result.stderr.decode("utf-8", "replace")
+            message = f"GET {path} failed: " + redact(stderr).strip()[:300]
+            if transient(stderr):
+                raise TransportError(message)
+            fail(message)
         return result.stdout
 
     def get(self, path: str) -> Any:
@@ -113,6 +173,18 @@ class GitHub:
     def items(self, path: str, key: str) -> list[dict[str, Any]]:
         pages = strict_json(self.raw(path + "?per_page=100", "--paginate", "--slurp"))
         return [item for page in pages for item in page[key]]
+
+    def bounded(self, path: str, key: str, query: str, pages: int = RUN_PAGES) -> list[dict[str, Any]]:
+        """At most ``pages`` explicit pages; fail closed beyond that bound."""
+        found: list[dict[str, Any]] = []
+        for page in range(1, pages + 1):
+            data = self.get(f"{path}?{query}&per_page=100&page={page}")
+            require(isinstance(data, dict) and isinstance(data.get(key), list),
+                    f"malformed {key} listing")
+            found += data[key]
+            if len(data[key]) < 100:
+                return found
+        fail(f"more than {pages * 100} {key} for one exact identity; refusing to guess")
 
 
 def timestamp(value: Any, label: str) -> datetime.datetime:
@@ -126,35 +198,67 @@ def artifact_name(validated: str, attempt: int) -> str:
     return f"aggregate-{validated}-{attempt}"
 
 
-def aggregate_artifact(github: Any, run_id: int, attempt: int) -> tuple[dict[str, Any], dict[str, Any]]:
-    pattern = re.compile(rf"aggregate-([0-9a-f]{{40}})-{attempt}")
+def download_artifact_zip(github: Any, artifact_id: Any) -> bytes:
+    """The ZIP of exactly ``artifact_id``, with at most three bounded attempts."""
+    require(type(artifact_id) is int and artifact_id > 0, "artifact has no valid immutable ID")
+    path = f"{API}/actions/artifacts/{artifact_id}/zip"
+    last: TransportError | None = None
+    for attempt, delay in enumerate(DOWNLOAD_DELAYS, 1):
+        if delay:
+            time.sleep(delay)
+        try:
+            data = github.raw(path)
+        except TransportError as exc:
+            last = exc
+            print(f"artifact {artifact_id} download attempt {attempt} of {len(DOWNLOAD_DELAYS)} "
+                  "failed with a transient transport error", file=sys.stderr)
+            continue
+        if attempt > 1:
+            print(f"artifact {artifact_id} downloaded on attempt {attempt} of {len(DOWNLOAD_DELAYS)}",
+                  file=sys.stderr)
+        return data
+    fail(f"artifact {artifact_id} download failed after {len(DOWNLOAD_DELAYS)} attempts: {last}")
+
+
+def run_artifact(github: Any, run_id: int, attempt: int, prefix: str, member: str,
+                 limit: int) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The unique digest-verified ``<prefix>-<sha>-<attempt>`` artifact, or None."""
+    pattern = re.compile(rf"{re.escape(prefix)}-([0-9a-f]{{40}})-{attempt}")
     artifacts = [artifact for artifact in github.items(f"{API}/actions/runs/{run_id}/artifacts",
                                                        "artifacts")
                  if pattern.fullmatch(artifact.get("name", ""))]
-    require(len(artifacts) == 1, f"expected exactly one aggregate artifact for attempt {attempt}, "
+    if not artifacts:
+        return None
+    require(len(artifacts) == 1, f"expected exactly one {prefix} artifact for attempt {attempt}, "
             f"found {len(artifacts)}")
     artifact = artifacts[0]
-    require(artifact.get("expired") is False, "aggregate artifact expired")
+    require(artifact.get("expired") is False, f"{prefix} artifact expired")
     require((artifact.get("workflow_run") or {}).get("id") == run_id, "artifact run mismatch")
     digest = artifact.get("digest") or ""
-    require(re.fullmatch(r"sha256:[0-9a-f]{64}", digest), "aggregate artifact has no SHA-256 digest")
-    data = github.raw(f"{API}/actions/artifacts/{artifact['id']}/zip")
+    require(re.fullmatch(r"sha256:[0-9a-f]{64}", digest), f"{prefix} artifact has no SHA-256 digest")
+    data = download_artifact_zip(github, artifact.get("id"))
     require("sha256:" + hashlib.sha256(data).hexdigest() == digest,
-            "aggregate artifact digest mismatch")
+            f"{prefix} artifact digest mismatch")
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             members = archive.infolist()
-            require([m.filename for m in members] == [RESULT_MEMBER],
-                    "aggregate artifact must contain exactly result.json")
-            require(members[0].file_size <= RESULT_LIMIT, "aggregate result is too large")
+            require([m.filename for m in members] == [member],
+                    f"{prefix} artifact must contain exactly {member}")
+            require(members[0].file_size <= limit, f"{prefix} record is too large")
             with archive.open(members[0]) as stream:
-                content = stream.read(RESULT_LIMIT + 1)
+                content = stream.read(limit + 1)
     except zipfile.BadZipFile:
-        fail("aggregate artifact is not a valid ZIP archive")
-    require(len(content) <= RESULT_LIMIT, "aggregate result is too large")
+        fail(f"{prefix} artifact is not a valid ZIP archive")
+    require(len(content) <= limit, f"{prefix} record is too large")
     result = strict_json(content.decode("utf-8", "strict"))
-    require(isinstance(result, dict), "aggregate result is not an object")
+    require(isinstance(result, dict), f"{prefix} record is not an object")
     return artifact, result
+
+
+def aggregate_artifact(github: Any, run_id: int, attempt: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    found = run_artifact(github, run_id, attempt, "aggregate", RESULT_MEMBER, RESULT_LIMIT)
+    require(found is not None, f"expected exactly one aggregate artifact for attempt {attempt}, found 0")
+    return found
 
 
 def verify_run(github: Any, run_id: int, attempt: int, events: tuple[str, ...],
@@ -193,7 +297,8 @@ def verify_result(result: dict[str, Any], run_id: int, attempt: int, event: str)
     require(all(dependencies[lane] == "success" for lane in LANES),
             "a required lane did not succeed")
     integration = result.get("integration")
-    require(isinstance(integration, dict) and integration.get("schema") == IDENTITY_SCHEMA,
+    require(isinstance(integration, dict)
+            and integration.get("schema") in (IDENTITY_SCHEMA, IDENTITY_SCHEMA_V2),
             "aggregate evidence carries no integration identity")
     require(integration.get("repository") == REPOSITORY, "evidence repository mismatch")
     require(integration.get("event") == event, "evidence event mismatch")
@@ -294,6 +399,123 @@ def record(run_id: int, attempt: int, job: dict[str, Any], artifact: dict[str, A
     }
 
 
+def local_commit(root: Path, sha: str, label: str) -> str:
+    try:
+        return finalize.commit(root, sha, label)
+    except finalize.FinalizationError as exc:
+        fail(f"{exc}; run `git fetch origin` first")
+
+
+def committed_at(root: Path, sha: str) -> datetime.datetime:
+    seconds = finalize.git_text(root, "show", "-s", "--format=%ct", sha)
+    require(seconds.isdigit(), f"invalid committer timestamp of {sha}")
+    return datetime.datetime.fromtimestamp(int(seconds), datetime.timezone.utc)
+
+
+def verify_prospective(github: Any, root: Path, run_id: int, attempt: int, number: int,
+                       base: str, head: str) -> dict[str, Any]:
+    """Verify one successful pre-finalization FULL run for exactly (PR, base, head)."""
+    for sha, label in ((base, "base"), (head, "substantive head")):
+        require(SHA.fullmatch(sha or ""), f"{label} must be an exact 40-hex SHA")
+        local_commit(root, sha, label)
+    run, job = verify_run(github, run_id, attempt, ("pull_request",), PR_VALIDATION)
+    require(run.get("head_sha") == head, "run head is not the substantive head")
+    artifact, result = aggregate_artifact(github, run_id, attempt)
+    integration = verify_result(result, run_id, attempt, "pull_request")
+    require(integration.get("schema") == IDENTITY_SCHEMA_V2 and integration.get("mode") == "prospective",
+            "evidence is not prospective FULL validation (v1 evidence never authorizes finalization)")
+    pull = integration.get("pullRequest")
+    require(isinstance(pull, dict) and pull.get("number") == number, "evidence PR number mismatch")
+    require(pull.get("base") == base, "evidence base differs; main moved, fresh FULL validation is required")
+    require(pull.get("head") == head, "evidence head differs; the PR changed, fresh FULL validation is required")
+    event = integration.get("eventCandidate")
+    require(isinstance(event, dict) and SHA.fullmatch(event.get("commit") or ""),
+            "evidence event candidate is invalid")
+    require(artifact["name"] == artifact_name(event["commit"], attempt),
+            "artifact name does not match the event candidate")
+    event_tree, event_parents = commit_identity(github, root, event["commit"], "event candidate")
+    require(event_parents == [base, head] == event.get("parents"),
+            "actual event candidate parents are not the evidence base and head")
+    require(event_tree == finalize.tree(root, head) == event.get("tree"),
+            "actual event candidate tree differs from the substantive head tree")
+    try:
+        change, commit, tree = finalize.prospective_commit(root, base, head)
+    except finalize.FinalizationError as exc:
+        fail(f"cannot reconstruct the prospective commit: {exc}")
+    require(integration["validatedCommit"] == commit, "declared validated commit is not the "
+            "independently reconstructed prospective commit")
+    require(integration["validatedTree"] == tree, "declared validated tree is not the "
+            "independently reconstructed prospective tree")
+    require(integration.get("validatedParents") == [head], "declared validated parents are not [head]")
+    require(integration.get("implementationVersion") == change.version,
+            "declared version is not the deterministic transformation version")
+    return {
+        "runId": run_id, "runAttempt": attempt, "aggregateJobId": job.get("id"),
+        "completedAt": job.get("completed_at"),
+        "aggregateArtifactId": artifact.get("id"), "aggregateArtifactDigest": artifact.get("digest"),
+        "pr": number, "base": base, "head": head,
+        "eventCandidate": event["commit"], "eventCandidateTree": event_tree,
+        "validatedCommit": commit, "validatedTree": tree, "implementationVersion": change.version,
+    }
+
+
+def find_prospective(github: Any, root: Path, number: int, base: str, head: str) -> dict[str, Any]:
+    """Exact successful FULL evidence for (PR, base, head), bounded; never 'latest'."""
+    require(SHA.fullmatch(head or ""), "substantive head must be an exact 40-hex SHA")
+    runs = github.bounded(f"{API}/actions/workflows/tests.yml/runs", "workflow_runs",
+                          f"event=pull_request&head_sha={head}")
+    pending, problems = [], []
+    for run in sorted(runs, key=lambda item: item.get("id") or 0, reverse=True):
+        if run.get("head_sha") != head or run.get("path") != WORKFLOW_PATH:
+            continue
+        if run.get("status") != "completed":
+            pending.append(run.get("id"))
+            continue
+        if run.get("conclusion") != "success":
+            problems.append(f"run {run.get('id')}: {run.get('conclusion')}")
+            continue
+        try:
+            return verify_prospective(github, root, int(run["id"]), int(run["run_attempt"]),
+                                      number, base, head)
+        except (EvidenceError, KeyError, TypeError, ValueError) as exc:
+            problems.append(f"run {run.get('id')}: {exc}")
+    state = "running" if pending else "absent, failed or invalid"
+    fail(f"no successful prospective FULL evidence for PR #{number} head {head} on base {base} "
+         f"({state}; " + ("; ".join(problems)[:600] or "no completed run") + ")")
+
+
+def accept(github: Any, root: Path, number: int, base: str, head: str, candidate: str,
+           run_id: int, attempt: int) -> dict[str, Any]:
+    """Lightweight acceptance of a published finalization; executes no tests."""
+    try:
+        expected = finalize.verify_pr(root, base, head, candidate)
+    except finalize.FinalizationError as exc:
+        fail(str(exc))
+    parent = finalize.parents(root, head)[0]
+    current = (github.get(f"{API}/git/ref/heads/main").get("object") or {}).get("sha")
+    require(current == base, f"the tested base {base} is no longer the current main {current}")
+    evidence = find_prospective(github, root, number, base, parent)
+    final_tree = finalize.tree(root, head)
+    require(final_tree == evidence["validatedTree"],
+            "finalized tree differs from the independently reconstructed tested tree")
+    require(expected.version == evidence["implementationVersion"],
+            "finalized version differs from the tested prospective version")
+    require(timestamp(evidence["completedAt"], "FULL completion") <= committed_at(root, head),
+            "FULL evidence does not predate the metadata publication")
+    return {
+        "schema": ACCEPTANCE_SCHEMA, "repository": REPOSITORY, "pr": number, "base": base,
+        "substantiveHead": parent, "finalizedHead": head, "finalizedTree": final_tree,
+        "eventCandidate": candidate, "eventCandidateTree": finalize.tree(root, candidate),
+        "acceptanceRunId": run_id, "acceptanceRunAttempt": attempt,
+        "fullRunId": evidence["runId"], "fullRunAttempt": evidence["runAttempt"],
+        "fullAggregateJobId": evidence["aggregateJobId"],
+        "fullArtifactId": evidence["aggregateArtifactId"],
+        "fullArtifactDigest": evidence["aggregateArtifactDigest"],
+        "validatedCommit": evidence["validatedCommit"], "validatedTree": evidence["validatedTree"],
+        "implementationVersion": expected.version, "verdict": "ACCEPTED",
+    }
+
+
 def verify_pull_request(github: Any, root: Path, number: int, run_id: int, attempt: int,
                         main_ref: str = "origin/main") -> dict[str, Any]:
     pull = merged_pull(github, number)
@@ -305,8 +527,17 @@ def verify_pull_request(github: Any, root: Path, number: int, run_id: int, attem
     require(timestamp(job.get("completed_at"), "aggregate completion")
             <= timestamp(pull.get("merged_at"), "merge"),
             "the aggregate completed after the merge; it is not pre-integration evidence")
+    acceptance = run_artifact(github, run_id, attempt, "acceptance", ACCEPTANCE_MEMBER,
+                              ACCEPTANCE_LIMIT)
+    if acceptance is not None:
+        return verify_accepted_chain(github, root, number, pull, run_id, attempt, job,
+                                     acceptance, main_ref)
+    # Historical GITHUB034 v1 candidates only: FULL evidence of the finalized
+    # head itself. It proves an integrated revision; it never authorizes one.
     artifact, result = aggregate_artifact(github, run_id, attempt)
     integration = verify_result(result, run_id, attempt, "pull_request")
+    require(integration.get("schema") == IDENTITY_SCHEMA,
+            "a historical PR aggregate must carry v1 integration identity")
     validated = integration["validatedCommit"]
     require(artifact["name"] == artifact_name(validated, attempt),
             "artifact name does not match the validated commit")
@@ -335,6 +566,65 @@ def verify_pull_request(github: Any, root: Path, number: int, run_id: int, attem
     return record(run_id, attempt, job, artifact, integration, identity, number)
 
 
+def verify_accepted_chain(github: Any, root: Path, number: int, pull: dict[str, Any], run_id: int,
+                          attempt: int, job: dict[str, Any],
+                          acceptance: tuple[dict[str, Any], dict[str, Any]],
+                          main_ref: str) -> dict[str, Any]:
+    """FULL prospective evidence -> finalization -> acceptance -> integrated tree."""
+    artifact, accepted = acceptance
+    head, integrated = pull["head"]["sha"], pull["merge_commit_sha"]
+    require(accepted.get("schema") == ACCEPTANCE_SCHEMA and accepted.get("verdict") == "ACCEPTED",
+            "acceptance record schema or verdict is invalid")
+    require(accepted.get("repository") == REPOSITORY and accepted.get("pr") == number,
+            "acceptance record PR mismatch")
+    require(accepted.get("acceptanceRunId") == run_id and accepted.get("acceptanceRunAttempt") == attempt,
+            "acceptance record run identity mismatch")
+    require(accepted.get("finalizedHead") == head, "acceptance record finalized head mismatch")
+    require(artifact["name"] == f"acceptance-{accepted.get('eventCandidate')}-{attempt}",
+            "acceptance artifact name does not match its event candidate")
+    base = accepted.get("base") or ""
+    local_commit(root, head, "finalized head")
+    try:
+        expected = finalize.verify_finalization(root, base, head)
+    except finalize.FinalizationError as exc:
+        fail(f"merged head is not the deterministic finalization: {exc}")
+    parent = finalize.parents(root, head)[0]
+    require(accepted.get("substantiveHead") == parent, "acceptance record substantive head mismatch")
+    full = verify_prospective(github, root, accepted.get("fullRunId"), accepted.get("fullRunAttempt"),
+                              number, base, parent)
+    for key, field in (("fullArtifactId", "aggregateArtifactId"),
+                       ("fullArtifactDigest", "aggregateArtifactDigest"),
+                       ("validatedCommit", "validatedCommit"), ("validatedTree", "validatedTree"),
+                       ("implementationVersion", "implementationVersion")):
+        require(accepted.get(key) == full[field], f"acceptance record {key} differs from the FULL evidence")
+    require(finalize.tree(root, head) == full["validatedTree"],
+            "finalized tree differs from the tested prospective tree")
+    require(timestamp(full["completedAt"], "FULL completion") <= committed_at(root, head)
+            <= timestamp(job.get("completed_at"), "acceptance completion")
+            <= timestamp(pull.get("merged_at"), "merge"),
+            "evidence chain is not ordered FULL -> finalization -> acceptance -> merge")
+    identity = integrated_identity(github, root, integrated, main_ref)
+    require(identity["tree"] == full["validatedTree"], "integrated tree differs from the tested tree")
+    require(identity["version"] == expected.version, "integrated version differs from the tested version")
+    require(finalize.is_ancestor(root, base, integrated),
+            "evidence base is not an ancestor of the integrated revision")
+    return {
+        "schema": "protos.integration-evidence/v2", "pr": number, "base": base,
+        "substantiveHead": parent, "finalizedHead": head,
+        "validatedSha": full["validatedCommit"], "validatedTree": full["validatedTree"],
+        "eventCandidate": full["eventCandidate"],
+        "integratedSha": identity["sha"], "integratedTree": identity["tree"],
+        "runId": full["runId"], "runAttempt": full["runAttempt"],
+        "aggregateJobId": full["aggregateJobId"],
+        "aggregateArtifactId": full["aggregateArtifactId"],
+        "aggregateArtifactDigest": full["aggregateArtifactDigest"],
+        "acceptanceRunId": run_id, "acceptanceRunAttempt": attempt,
+        "acceptanceJobId": job.get("id"), "acceptanceArtifactId": artifact.get("id"),
+        "acceptanceArtifactDigest": artifact.get("digest"),
+        "implementationVersion": identity["version"], "verdict": "FULL PASS",
+    }
+
+
 def verify_recovery(github: Any, root: Path, number: int, revision: str, run_id: int,
                     attempt: int, main_ref: str = "origin/main") -> dict[str, Any]:
     require(SHA.fullmatch(revision), "revision must be an exact 40-hex SHA")
@@ -353,6 +643,11 @@ def verify_recovery(github: Any, root: Path, number: int, revision: str, run_id:
                   integrated_identity(github, root, revision, main_ref), number)
 
 
+def write_record(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -365,15 +660,32 @@ def main(argv: list[str] | None = None) -> int:
         mode.add_argument("--attempt", type=int, required=True)
         mode.add_argument("--main-ref", default="origin/main",
                           help="local lookup of main; must equal the canonical remote main")
+    prospective = modes.add_parser("prospective")
+    acceptance = modes.add_parser("accept")
+    acceptance.add_argument("--candidate", required=True)
+    acceptance.add_argument("--output", type=Path, required=True)
+    for mode in (prospective, acceptance):
+        mode.add_argument("--pr", type=int, required=True)
+        mode.add_argument("--base", required=True)
+        mode.add_argument("--head", required=True)
     args = parser.parse_args(argv)
     try:
         if args.mode == "pr":
             verified = verify_pull_request(GitHub(), finalize.ROOT, args.pr, args.run_id,
                                            args.attempt, args.main_ref)
-        else:
+        elif args.mode == "recovery":
             verified = verify_recovery(GitHub(), finalize.ROOT, args.pr, args.revision,
                                        args.run_id, args.attempt, args.main_ref)
-    except (EvidenceError, finalize.FinalizationError, ValueError, KeyError) as exc:
+        elif args.mode == "prospective":
+            verified = find_prospective(GitHub(), finalize.ROOT, args.pr, args.base, args.head)
+        else:
+            run_id = int(os.environ.get("GITHUB_RUN_ID", "0"))
+            attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT", "0"))
+            require(run_id > 0 and attempt > 0, "acceptance requires the GitHub run identity")
+            verified = accept(GitHub(), finalize.ROOT, args.pr, args.base, args.head,
+                              args.candidate, run_id, attempt)
+            write_record(args.output, verified)
+    except (EvidenceError, finalize.FinalizationError, ValueError, KeyError, TypeError) as exc:
         print(f"evidence verification failed: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(verified, sort_keys=True, separators=(",", ":")))

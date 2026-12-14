@@ -109,7 +109,7 @@ def interoperability(dependencies, rev, directory, run_id, attempt):
     return evidence
 
 
-def foreign_coverage(dependencies, rev, directory, run_id, attempt):
+def foreign_coverage(dependencies, rev, directory, run_id, attempt, *, event_candidate=None):
     """Accept complete foreign-provider evidence for one exact JVM producer."""
     foreign = interop.foreign_runner
     directory = Path(directory)
@@ -125,8 +125,10 @@ def foreign_coverage(dependencies, rev, directory, run_id, attempt):
         "missing or invalid foreign evidence directory",
     )
 
+    transport_revision = interop.hex_value(
+        rev if event_candidate is None else event_candidate, 40)
     expected_names = {
-        partition: f"foreign-evidence-{partition}-{rev}-{run_id}"
+        partition: f"foreign-evidence-{partition}-{transport_revision}-{run_id}"
         for partition in foreign.FOREIGN_PARTITIONS
     }
 
@@ -294,19 +296,21 @@ def foreign_coverage(dependencies, rev, directory, run_id, attempt):
 
 
 def aggregate(plan, results, dependencies, rev, protos_plan, protos_results, protos_shard_count,
-              *, interop_results, foreign_results, run_id, attempt):
+              *, interop_results, foreign_results, run_id, attempt, event_candidate=None):
     """Java and Protos evidence are accepted independently and reported separately."""
     check_dependencies(dependencies)
     java = java_coverage(plan, results, rev)
     protos = protos_shards.check_results(protos_plan, protos_results, rev, protos_shard_count)
     return dict(java, dependencies={n: dependencies[n]["result"] for n in LANES}, protos=protos,
                 interoperability=interoperability(dependencies, rev, interop_results, run_id, attempt),
-                foreignProvider=foreign_coverage(dependencies, rev, foreign_results, run_id, attempt))
+                foreignProvider=foreign_coverage(
+                    dependencies, rev, foreign_results, run_id, attempt,
+                    event_candidate=event_candidate))
 
 
 def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plans,
                      protos_results, configured_counts, require_exhaustive=False,
-                     *, interop_results, foreign_results, run_id, attempt):
+                     *, interop_results, foreign_results, run_id, attempt, event_candidate=None):
     """Accept exactly the scopes selected for this immutable candidate.
 
     configured_counts is the independently configured (core, libraries,
@@ -356,7 +360,8 @@ def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plan
                   protosScopes=coverage)
     result["interoperability"] = interoperability(dependencies, rev, interop_results, run_id, attempt)
     result["foreignProvider"] = foreign_coverage(
-        dependencies, rev, foreign_results, run_id, attempt)
+        dependencies, rev, foreign_results, run_id, attempt,
+        event_candidate=event_candidate)
     return result
 
 
@@ -500,7 +505,7 @@ def summary(result, dependencies):
 
 
 CANONICAL_REPOSITORY = "guillermomolina/protos"
-INTEGRATION_SCHEMA = "protos.ci.integration-identity/v1"
+INTEGRATION_SCHEMA = "protos.ci.integration-identity/v2"
 
 
 def git_object(root, expression):
@@ -512,45 +517,66 @@ def git_object(root, expression):
     return value
 
 
-def integration_identity(result, event, rev, run_id, attempt, pull_request, root=Path(".")):
-    """Bind a passing result to the actual checked-out revision (GITHUB034).
+def commit_parents(root, commit):
+    return subprocess.run(["git", "rev-list", "--parents", "-n", "1", commit], cwd=root,
+                          capture_output=True, text=True).stdout.split()[1:]
 
-    Commit, tree and parents come from Git object inspection; PR runs are
-    additionally bound to the verified finalization metadata of the candidate.
-    Manual and scheduled runs keep their actual revision and claim no PR.
+
+def integration_identity(result, event, rev, run_id, attempt, pull_request, root=Path("."),
+                         event_candidate=None, classification=None):
+    """Bind a passing result to the actual checked-out validated commit (GITHUB034).
+
+    Commit, tree and parents come from Git object inspection of the actual
+    checkout, never from an environment value alone. A PR run must have
+    tested the independently reconstructed prospective commit of its exact
+    base and substantive head; its GitHub event candidate is recorded
+    separately. The classification computed in this job must equal the one
+    propagated to every lane. Manual and scheduled runs keep their actual
+    revision and claim no PR.
     """
     require(os.environ.get("GITHUB_REPOSITORY", CANONICAL_REPOSITORY) == CANONICAL_REPOSITORY,
             "evidence repository is not canonical")
     commit = git_object(root, "HEAD^{commit}")
     require(not rev or commit == rev.lower(), "checked-out commit differs from the validated revision")
-    parents = subprocess.run(["git", "rev-list", "--parents", "-n", "1", commit], cwd=root,
-                             capture_output=True, text=True).stdout.split()[1:]
     sys.path.insert(0, str(Path(__file__).resolve().parent / "merge_metadata"))
     import finalize
+    candidate = event_candidate or os.environ.get("GITHUB_SHA", commit)
     if event == "pull_request":
         require(pull_request is not None and all(pull_request.values()),
                 "pull request evidence requires PR number, base and head")
         number = pull_request["number"]
         require(re.fullmatch(r"[1-9][0-9]*", str(number)) is not None, "invalid PR number")
-        verified = finalize.verify_pr(Path(root), pull_request["base"], pull_request["head"], commit)
-        version = verified.version
+        classified = finalize.classify(Path(root), event, pull_request["base"],
+                                       pull_request["head"], candidate)
+        require(classified["mode"] == finalize.PROSPECTIVE,
+                "a pull request FULL run must validate a prospective candidate")
         pull = {"number": int(number), "base": pull_request["base"], "head": pull_request["head"]}
+        mode = finalize.PROSPECTIVE
+        event_identity = {"commit": candidate, "tree": git_object(root, candidate + "^{tree}"),
+                          "parents": commit_parents(root, candidate)}
     else:
         require(pull_request is None or not any(pull_request.values()),
                 "non-PR evidence must not claim a pull request")
-        version = finalize.root_version(finalize.text_at(Path(root), commit, finalize.POM), "pom.xml")
-        pull = None
+        classified = finalize.classify(Path(root), event, "", "", commit)
+        pull, mode, event_identity = None, finalize.REVISION, None
+    require(classified["validatedCommit"] == commit,
+            "checked-out commit is not the classified validated commit")
+    if classification is not None:
+        require(json.loads(classification) == classified,
+                "propagated classification differs from the independent classification")
     return {
         "schema": INTEGRATION_SCHEMA,
         "repository": CANONICAL_REPOSITORY,
         "event": event,
+        "mode": mode,
         "runId": run_id,
         "runAttempt": attempt,
+        "pullRequest": pull,
+        "eventCandidate": event_identity,
         "validatedCommit": commit,
         "validatedTree": git_object(root, commit + "^{tree}"),
-        "validatedParents": parents,
-        "pullRequest": pull,
-        "implementationVersion": version,
+        "validatedParents": commit_parents(root, commit),
+        "implementationVersion": classified["version"],
         "validationProfile": result.get("validationProfile", "UNSCOPED"),
         "verdict": result["status"],
     }
@@ -613,6 +639,8 @@ def main():
     parser.add_argument("--pr-number", default="")
     parser.add_argument("--pr-base", default="")
     parser.add_argument("--pr-head", default="")
+    parser.add_argument("--event-candidate", default="")
+    parser.add_argument("--classification", default="")
     args = parser.parse_args()
     require_exhaustive = args.event == "pull_request"
     dependencies = {}
@@ -625,6 +653,7 @@ def main():
         files = sorted(args.results.rglob("result.json"))
         results = [read_json(file) for file in files]
         rev = revision(args.revision)
+        event_candidate = interop.hex_value(args.event_candidate or rev, 40)
         run_id, attempt = interop.run_identity(args.run_id, args.attempt)
         configured = (args.protos_core_shard_count, args.protos_libraries_shard_count,
                       args.protos_library_shard_count)
@@ -650,7 +679,8 @@ def main():
                                       require_exhaustive=require_exhaustive,
                                       interop_results=args.interop_results,
                                       foreign_results=args.foreign_results,
-                                      run_id=run_id, attempt=attempt)
+                                      run_id=run_id, attempt=attempt,
+                               event_candidate=event_candidate)
         else:
             require(all(count is None for count in configured),
                     "unscoped aggregation rejects scope-specific Protos shard counts")
@@ -661,15 +691,20 @@ def main():
                                protos_plan, protos_results, args.protos_shard_count,
                                interop_results=args.interop_results,
                                foreign_results=args.foreign_results,
-                               run_id=run_id, attempt=attempt)
+                               run_id=run_id, attempt=attempt,
+                               event_candidate=event_candidate)
         if result.get("status") == "pass":
             pull_request = {"number": args.pr_number, "base": args.pr_base, "head": args.pr_head}
             if not any(pull_request.values()):
                 pull_request = None
             result["integration"] = integration_identity(
-                result, args.event, rev, run_id, attempt, pull_request)
+                result, args.event, rev, run_id, attempt, pull_request,
+                event_candidate=event_candidate,
+                classification=args.classification or None)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
         result = dict(schema="protos.ci.validation-result/v1", status="fail", reason=str(error))
+    if result["status"] != "pass":
+        print("CI validation failed: " + result["reason"], file=sys.stderr)
     write_json(args.output, result)
     args.summary.parent.mkdir(parents=True, exist_ok=True)
     with args.summary.open("a", encoding="utf-8") as stream:

@@ -557,6 +557,157 @@ def step_with(blocks, token):
     return found[0] if len(found) == 1 else None
 
 
+# GITHUB034: every workflow artifact download goes through the local bounded
+# retry action, which alone may call the official download action.
+DOWNLOAD_ACTION = "./.github/actions/download-artifact-retry"
+DOWNLOAD_USES = "uses: " + DOWNLOAD_ACTION + "\n"
+OFFICIAL_DOWNLOAD = "actions/download-artifact@v4"
+
+
+def is_download_step(block):
+    return bool(re.search(r"(?m)^\s*-?\s*uses: (?:actions/download-artifact@|"
+                          + re.escape(DOWNLOAD_ACTION) + r")", block))
+
+
+def workflow_downloads_confined(text):
+    """No direct official download; every download step is the exact retry action."""
+    if "actions/download-artifact@" in text:
+        return False
+    uses = re.findall(r"(?m)^\s*-?\s*uses: (\S*download-artifact\S*)\s*$", text)
+    if not all(use == DOWNLOAD_ACTION for use in uses):
+        return False
+    # Only the five supported selection inputs: never a run, repository or token.
+    for block in workflow_step_blocks(text):
+        if is_download_step(block):
+            inputs = re.findall(r"(?m)^          ([A-Za-z_-]+):", block)
+            if not inputs or not set(inputs) <= set(DOWNLOAD_INPUTS) or len(inputs) != len(set(inputs)):
+                return False
+    return True
+
+
+DOWNLOAD_INPUTS = ("artifact-ids", "name", "pattern", "path", "merge-multiple")
+DOWNLOAD_SELECTION = (
+    "        artifact-ids: ${{ inputs.artifact-ids }}\n"
+    "        name: ${{ inputs.name }}\n"
+    "        pattern: ${{ inputs.pattern }}\n"
+    "        merge-multiple: ${{ inputs.merge-multiple }}\n"
+)
+DOWNLOAD_ATTEMPT_CONDITIONS = (
+    "${{ !cancelled() && steps.stage.outcome == 'success' }}",
+    "${{ !cancelled() && steps.attempt-1.outcome == 'failure' }}",
+    "${{ !cancelled() && steps.attempt-1.outcome == 'failure' && steps.attempt-2.outcome == 'failure' }}",
+)
+DOWNLOAD_PUBLISH_TOKENS = (
+    "        OUTCOME_1: ${{ steps.attempt-1.outcome }}\n",
+    "        OUTCOME_2: ${{ steps.attempt-2.outcome }}\n",
+    "        OUTCOME_3: ${{ steps.attempt-3.outcome }}\n",
+    "        STAGE_ROOT: ${{ steps.stage.outputs.root }}\n",
+    "        DESTINATION: ${{ steps.stage.outputs.destination }}\n",
+    '"$RUNNER_TEMP"/protos-download.*) ;;',
+    'if [ "$OUTCOME_1" = success ]; then\n          attempt=1\n',
+    'elif [ "$OUTCOME_2" = success ]; then\n          attempt=2\n',
+    'elif [ "$OUTCOME_3" = success ]; then\n          attempt=3\n',
+    'if [ "$attempt" -eq 0 ]; then\n          rm -rf -- "$STAGE_ROOT"\n'
+    "          printf '::error::artifact download failed after 3 bounded attempts\\n'\n"
+    "          exit 1\n        fi\n",
+    'staged="$STAGE_ROOT/attempt-$attempt"\n',
+    'cp -a -- "$staged/." "$DESTINATION/"\n',
+    "printf 'download-path=%s\\n' \"$DESTINATION\" >> \"$GITHUB_OUTPUT\"\n",
+)
+
+
+def composite_steps(text):
+    # Split a composite action into its step blocks (four-space "- " items).
+    runs = text.split("\nruns:\n", 1)
+    return re.split(r"(?m)^    - ", runs[1])[1:] if len(runs) == 2 else []
+
+
+def download_retry_action_contract(root):
+    # type: (Path) -> bool
+    """Exactly three bounded, staged, cancellation-aware official downloads.
+
+    Intermediate failure tolerance exists only on the three official download
+    steps of this action; the action itself fails when every attempt failed.
+    """
+    path = root / ".github" / "actions" / "download-artifact-retry" / "action.yml"
+    if not path.is_file():
+        return False
+    text = path.read_text(encoding="utf-8")
+    if not re.search(r"(?m)^  using: composite\s*$", text):
+        return False
+    if re.findall(r"(?m)^\s*-?\s*uses: (\S+)\s*$", text) != [OFFICIAL_DOWNLOAD] * 3:
+        return False
+    if any(token in text for token in ("github-token", "run-id:", "repository:", "GITHUB_TOKEN",
+                                       "secrets.", "set +", "|| true")):
+        return False
+    # It retries the transfer only: never a build, test, Native Image or coverage step.
+    if re.search(r"\b(?:make|mvn|mvnw|native-image|gradle)\b|bin/protos|tools/ci_|python", text):
+        return False
+    steps = composite_steps(text)
+    ids = [re.findall(r"(?m)^      id: (\S+)\s*$", step) for step in steps]
+    expected_ids = [["stage"], ["attempt-1"], [], ["attempt-2"], [], ["attempt-3"], ["publish"], []]
+    if ids != expected_ids:
+        return False
+    stage, first, wait2, second, wait3, third, publish, cancel = steps
+    conditions = [re.findall(r"(?m)^      if: (.+?)\s*$", step) for step in steps]
+    expected_conditions = [
+        ["${{ !cancelled() }}"], [DOWNLOAD_ATTEMPT_CONDITIONS[0]], [DOWNLOAD_ATTEMPT_CONDITIONS[1]],
+        [DOWNLOAD_ATTEMPT_CONDITIONS[1]], [DOWNLOAD_ATTEMPT_CONDITIONS[2]],
+        [DOWNLOAD_ATTEMPT_CONDITIONS[2]], [DOWNLOAD_ATTEMPT_CONDITIONS[0]], ["${{ cancelled() }}"]]
+    if conditions != expected_conditions:
+        return False
+    tolerances = [re.findall(r"(?m)^\s*continue-on-error:\s*(.*?)\s*$", step) for step in steps]
+    if tolerances != [[], ["true"], [], ["true"], [], ["true"], [], []]:
+        return False
+    for number, attempt in enumerate((first, second, third), 1):
+        if not attempt.count(DOWNLOAD_SELECTION) == 1 or re.search(r"(?m)^\s*run:", attempt):
+            return False
+        withs = re.findall(r"(?m)^        ([a-z-]+):", attempt)
+        if withs != ["artifact-ids", "name", "pattern", "merge-multiple", "path"]:
+            return False
+        if attempt.count("        path: ${{ steps.stage.outputs.root }}/attempt-%d\n" % number) != 1:
+            return False
+    if re.findall(r"(?m)^\s+sleep (\S+)\s*$", wait2) != ["5"] or re.findall(r"(?m)^\s+sleep (\S+)\s*$", wait3) != ["15"]:
+        return False
+    if len(re.findall(r"(?m)^\s+sleep ", text)) != 2:
+        return False
+    if not all(token in stage for token in (
+            'stage_root=$(mktemp -d "$RUNNER_TEMP/protos-download.XXXXXX")',
+            "printf 'root=%s\\n' \"$stage_root\" >> \"$GITHUB_OUTPUT\"", '"~"*)')):
+        return False
+    if not all(publish.count(token) == 1 for token in DOWNLOAD_PUBLISH_TOKENS):
+        return False
+    # Only the private staging root is ever removed; caller paths never are.
+    removals = re.findall(r"(?m)^\s*rm (.+?)\s*$", text)
+    if removals != ['-rf -- "$STAGE_ROOT"'] * 2 or re.search(r"\b(?:mv|rmdir|find)\b", publish):
+        return False
+    return "exit 1" in cancel and "    value: ${{ steps.publish.outputs.download-path }}\n" in text
+
+
+def interop_download_contract(root):
+    # type: (Path) -> bool
+    """The reusable interoperability workflow downloads its exact producer once."""
+    path = root / ".github" / "workflows" / "interop.yml"
+    if not path.is_file():
+        return False
+    text = path.read_text(encoding="utf-8")
+    if not workflow_downloads_confined(text) or "continue-on-error" in text:
+        return False
+    blocks = workflow_step_blocks(text)
+    downloads = [index for index, block in enumerate(blocks) if is_download_step(block)]
+    if len(downloads) != 1:
+        return False
+    block = blocks[downloads[0]]
+    if not all(token in block for token in (
+            DOWNLOAD_USES, "          artifact-ids: ${{ inputs.artifact-id }}\n",
+            "          path: ${{ env.BUNDLE }}\n", "          merge-multiple: true\n")):
+        return False
+    if re.search(r"(?m)^\s*(?:if|name|pattern):", block.split("\n", 1)[1]):
+        return False
+    verify = step_with(blocks, "python3 tools/ci_interop/artifacts.py prepare")
+    return verify is not None and verify > downloads[0] and "if:" not in blocks[verify]
+
+
 def scoped_workflow(path):
     text = read_text(path)
     return any(token in text for token in ("protos_matrix:", "matrix.scope", "--requirements"))
@@ -687,8 +838,10 @@ def protos_evidence_contract(path):
     return valid
 
 
+# GITHUB034: the FULL aggregate of a pull request is protos-pr-validation,
+# which never satisfies the required merge check.
 PR_AGGREGATE_NAME = ("    name: ${{ github.event_name == 'pull_request' && "
-                     "'protos-pr-exhaustive' || 'aggregate' }}\n")
+                     "'protos-pr-validation' || 'aggregate' }}\n")
 
 
 def aggregate_evidence_contract(path):
@@ -713,7 +866,7 @@ def aggregate_evidence_contract(path):
         )
 
         if not all(token in block for token in (
-                "uses: actions/download-artifact@v4",
+                DOWNLOAD_USES,
                 "path: target/ci-interop-evidence/" + profile + "\n",
                 "merge-multiple: true",
                 condition + "\n")):
@@ -736,7 +889,7 @@ def aggregate_evidence_contract(path):
         return False
 
     if not all(token in blocks[foreign] for token in (
-            "uses: actions/download-artifact@v4",
+            DOWNLOAD_USES,
             "if: always() && needs.protos-foreign.result == 'success'",
             "path: target/ci-foreign-results",
             "merge-multiple: false")):
@@ -764,7 +917,7 @@ def aggregate_evidence_contract(path):
             return False
         block = blocks[download]
         if not all(token in block for token in (
-                "uses: actions/download-artifact@v4", "        if: always()\n", "path: " + destination)):
+                DOWNLOAD_USES, "        if: always()\n", "path: " + destination)):
             return False
         if "merge-multiple: true" in block:
             return False
@@ -824,7 +977,7 @@ def exact_bundle_download(blocks, producer, output, destination):
     )
 
     index = required_step(blocks, identity, (
-        "uses: actions/download-artifact@v4",
+        DOWNLOAD_USES,
         "path: " + destination + "\n",
         "merge-multiple: true",
     ))
@@ -938,7 +1091,7 @@ def compiled_jvm_contract(path):
         if job in ("protos-plan", "protos-suite"):
             downloads = [
                 index for index, block in enumerate(blocks)
-                if "actions/download-artifact@" in block
+                if is_download_step(block)
             ]
 
             if downloads != [download]:
@@ -1138,23 +1291,59 @@ def stable_artifact_retry_contract(path):
     return True
 
 
-METADATA_ADMISSION = (
-    "      - name: Verify finalized integration metadata\n"
-    "        if: github.event_name == 'pull_request'\n"
+CLASSIFY_STEP = (
+    "      - name: Classify validation candidate\n"
+    "        id: classify\n"
     "        env:\n"
-    "          METADATA_BASE: ${{ github.event.pull_request.base.sha }}\n"
-    "          METADATA_HEAD: ${{ github.event.pull_request.head.sha }}\n"
-    "          METADATA_CANDIDATE: ${{ github.sha }}\n"
-    "        run: python3 tools/merge_metadata/finalize.py verify-pr"
-    ' --base "$METADATA_BASE" --head "$METADATA_HEAD" --candidate "$METADATA_CANDIDATE"\n'
+    "          CLASSIFY_EVENT: ${{ github.event_name }}\n"
+    "          CLASSIFY_BASE: ${{ github.event.pull_request.base.sha }}\n"
+    "          CLASSIFY_HEAD: ${{ github.event.pull_request.head.sha }}\n"
+    "        run: python3 tools/merge_metadata/finalize.py classify"
+    ' --event "$CLASSIFY_EVENT" --base "$CLASSIFY_BASE" --head "$CLASSIFY_HEAD"'
+    ' --candidate "$GITHUB_SHA" >> "$GITHUB_OUTPUT"\n'
 )
+CLASSIFY_OUTPUTS = tuple("      %s: ${{ steps.classify.outputs.%s }}\n" % (name, name)
+                         for name in ("mode", "full", "identity"))
+PREPARE_CLASSIFIED = "    needs: classify\n    if: needs.classify.outputs.full == 'true'\n"
+PREPARE_IDENTITY = "      validated_identity: ${{ needs.classify.outputs.identity }}\n"
+NATIVE_IDENTITY = "      validated_identity: ${{ needs.prepare.outputs.validated_identity }}\n"
+AGGREGATE_CONDITION = "    if: always() && needs.prepare.result != 'skipped'\n"
+ACCEPTANCE_NAME = ("    name: ${{ needs.classify.outputs.mode == 'finalized' && "
+                   "'protos-pr-exhaustive' || 'integration-acceptance' }}\n")
+ACCEPTANCE_COMMAND = ('python3 tools/merge_metadata/evidence.py accept --pr "$ACCEPT_PR" '
+                      '--base "$ACCEPT_BASE" --head "$ACCEPT_HEAD" --candidate "$GITHUB_SHA" '
+                      '--output target/ci-acceptance/acceptance.json')
+ACCEPTANCE_TOKENS = (
+    "    if: always()\n", "    needs: classify\n", "      actions: read\n",
+    "          CLASSIFICATION: ${{ needs.classify.result }}\n", 'test "$CLASSIFICATION" = success',
+    "          ACCEPT_PR: ${{ github.event.pull_request.number }}\n",
+    "          ACCEPT_BASE: ${{ github.event.pull_request.base.sha }}\n",
+    "          ACCEPT_HEAD: ${{ github.event.pull_request.head.sha }}\n",
+    "          name: acceptance-${{ github.sha }}-${{ github.run_attempt }}\n",
+)
+# The lightweight acceptance never builds, downloads binaries or runs tests.
+HEAVY_TOKENS = ("make ", "mvn", "maven-cache", "download-artifact", "native", "bin/protos",
+                "tools/ci_", "continue-on-error", "container:")
+
+
+def materialize_step(source):
+    return ("      - name: Materialize validated revision\n"
+            "        uses: ./.github/actions/validated-revision\n"
+            "        with:\n"
+            "          identity: ${{ needs.%s }}\n" % source)
+
+
 INTEGRATION_BINDINGS = (
     "          INTEGRATION_PR: ${{ github.event.pull_request.number }}\n",
     "          INTEGRATION_BASE: ${{ github.event.pull_request.base.sha }}\n",
     "          INTEGRATION_HEAD: ${{ github.event.pull_request.head.sha }}\n",
+    "          INTEGRATION_CANDIDATE: ${{ github.sha }}\n",
+    "          VALIDATED_IDENTITY: ${{ needs.prepare.outputs.validated_identity }}\n",
     '--pr-number "$INTEGRATION_PR"',
     '--pr-base "$INTEGRATION_BASE"',
     '--pr-head "$INTEGRATION_HEAD"',
+    '--event-candidate "$INTEGRATION_CANDIDATE"',
+    '--classification "$VALIDATED_IDENTITY"',
 )
 AGGREGATE_EVIDENCE_NAME = "          name: aggregate-${{ github.sha }}-${{ github.run_attempt }}\n"
 
@@ -1181,22 +1370,73 @@ def ci_trigger_contract(text):
     return [line.strip() for line in schedule] == ["- cron: '0 3 * * 0'"]
 
 
+def materialized_first(body, source):
+    """One unconditional materialization before any build, cache or download."""
+    blocks = workflow_step_blocks(body)
+    step = materialize_step(source)
+    found = [index for index, block in enumerate(blocks) if "validated-revision" in block]
+    if len(found) != 1 or blocks[found[0]].strip() != step[len("      - "):].strip():
+        return False
+    return not any(token in block for block in blocks[:found[0]]
+                   for token in ("maven-cache-restore", "make ", "mvn ", "download-artifact",
+                                 "bin/protos", "tools/ci_"))
+
+
 def integration_metadata_contract(path):
-    # The finalized-metadata admission runs exactly once, for pull requests,
-    # without failure tolerance, early in prepare before any Maven, Native
-    # Image or functional work, with the immutable PR identities; the
-    # aggregate binds the same identities into its per-attempt evidence.
+    # GITHUB034 (corrected): a lightweight classification precedes all FULL
+    # work; every FULL lane rebuilds the same validated revision before any
+    # build; the required check exists only as the evidence-verifying
+    # acceptance job of a finalized candidate; the aggregate binds the event
+    # candidate and the propagated classification into its evidence.
+    text = read_text(path)
+    if "finalize.py verify-pr" in text or sum(line.count("protos-pr-exhaustive") for line in text.splitlines() if not line.lstrip().startswith("#")) != 1:
+        return False
+    classify = workflow_job_text(path, "classify")
+    if classify.count(CLASSIFY_STEP) != 1 or classify.count("finalize.py") != 1:
+        return False
+    if not all(classify.count(line) == 1 for line in CLASSIFY_OUTPUTS):
+        return False
+    if any(token in classify for token in HEAVY_TOKENS) or re.search(r"(?m)^\s*if:", classify):
+        return False
+    acceptance = workflow_job_text(path, "acceptance")
+    if not acceptance.startswith(ACCEPTANCE_NAME) or acceptance.count(ACCEPTANCE_COMMAND) != 1:
+        return False
+    if not all(acceptance.count(token) == 1 for token in ACCEPTANCE_TOKENS):
+        return False
+    if any(token in acceptance for token in HEAVY_TOKENS):
+        return False
+    blocks = workflow_step_blocks(acceptance)
+    gate = step_with(blocks, 'test "$CLASSIFICATION" = success')
+    verify = step_with(blocks, ACCEPTANCE_COMMAND)
+    upload = step_with(
+        blocks, "name: acceptance-${{ github.sha }}-${{ github.run_attempt }}")
+    if upload is None or verify is None or upload <= verify:
+        return False
+    if not all(token in blocks[upload] for token in (
+            "uses: actions/upload-artifact@v4",
+            "if: needs.classify.outputs.mode == 'finalized'",
+            "if-no-files-found: error",
+            "path: target/ci-acceptance/acceptance.json")):
+        return False
+    if gate is None or verify is None or gate != 0 or "if:" in blocks[gate]:
+        return False
+    if "        if: needs.classify.outputs.mode == 'finalized'\n" not in blocks[verify]:
+        return False
+    if re.search(r"\|\||;|&&|set \+", blocks[verify]):
+        return False
     prepare = workflow_job_text(path, "prepare")
-    if prepare.count(METADATA_ADMISSION) != 1 or prepare.count("finalize.py") != 1:
+    if prepare.count(PREPARE_CLASSIFIED) != 1 or prepare.count(PREPARE_IDENTITY) != 1:
         return False
-    blocks = workflow_step_blocks(prepare)
-    admission = step_with(blocks, "tools/merge_metadata/finalize.py verify-pr")
-    if admission is None or blocks[admission].strip() != METADATA_ADMISSION[len("      - "):].strip():
+    if not materialized_first(prepare, "classify.outputs.identity"):
         return False
-    if any(token in block for block in blocks[:admission]
-           for token in ("maven-cache-restore", "make ", "mvn ")):
+    for job in CI_CONTAINER_JOBS[1:] + ("aggregate",):
+        if not materialized_first(workflow_job_text(path, job), "prepare.outputs.validated_identity"):
+            return False
+    if workflow_job_text(path, "native-image").count(NATIVE_IDENTITY) != 1:
         return False
     aggregate = workflow_job_text(path, "aggregate")
+    if aggregate.count(AGGREGATE_CONDITION) != 1:
+        return False
     blocks = workflow_step_blocks(aggregate)
     gate = step_with(blocks, "tools/ci_validation_aggregate.py")
     if gate is None or not all(blocks[gate].count(token) == 1 for token in INTEGRATION_BINDINGS):
@@ -1216,13 +1456,14 @@ def workflow_job_test_command(path, job_id):
     jobs = text.split("\njobs:\n", 1)[-1]
     ids = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", jobs)
     expected = set(CI_CONTAINER_JOBS) | {
-        "interoperability-jvm", "interoperability-native", "aggregate"
+        "classify", "acceptance", "interoperability-jvm", "interoperability-native", "aggregate"
     }
     valid = len(ids) == len(expected) and set(ids) == expected
     valid = valid and ci_trigger_contract(text)
     valid = valid and integration_metadata_contract(path)
     valid = valid and continue_on_error_confined(text)
     valid = valid and stable_artifact_retry_contract(path)
+    valid = valid and workflow_downloads_confined(text)
     valid = valid and "hashFiles(" not in text and not re.search(r"actions/cache@", text)
     valid = valid and "devcontainers/ci@" not in text
     shells = re.findall(r"(?m)^\s*shell: (.+)$", text)
@@ -1257,7 +1498,7 @@ def workflow_job_test_command(path, job_id):
     count_tokens = (tuple('%s "$%s"' % (argument, name) for name, _, _, argument in PROTOS_SCOPE_COUNTS)
                     if scoped else (PROTOS_LEGACY_AGGREGATE_COUNT,))
     for token in ("tools/ci_validation_aggregate.py", "--plan", "--results", "--dependencies",
-                  "${{ toJSON(needs) }}", "actions/download-artifact@v4", "java-plan-${{ github.sha }}",
+                  "${{ toJSON(needs) }}", DOWNLOAD_USES, "java-plan-${{ github.sha }}",
                   "java-evidence-*-${{ github.sha }}",
                   "protos-plan-[0-9]*-${{ github.sha }}" if scoped else "protos-plan-${{ github.sha }}",
                   "protos-evidence-*-${{ github.sha }}", "--protos-plan", "--protos-results") + count_tokens:
@@ -1281,6 +1522,8 @@ def workflow_job_test_command(path, job_id):
             expected_caller.append(
                 "      %s: ${{ needs.%s.outputs.interop_%s }}"
                 % (field, lane, output))
+        expected_caller.append(
+            "      validated-identity: ${{ needs.%s.outputs.validated_identity }}" % lane)
 
         valid = valid and caller.strip() == "\n".join(expected_caller).strip()
 
@@ -1293,7 +1536,7 @@ def workflow_job_test_command(path, job_id):
     for name in ("java-parallel", "java-serial"):
         body = workflow_job_text(path, name)
         valid = valid and "    needs: prepare" in body
-        valid = valid and "actions/download-artifact@v4" in body
+        valid = valid and DOWNLOAD_USES in body
         valid = valid and "java-plan-${{ github.sha }}" in body
     return "distributed validation gates" if valid else "<drift:distributed.command>"
 
@@ -1931,8 +2174,12 @@ def audit_bindings(root, contract):
     expected_image = str(contract["ci"]["image"])
     rows.append(("ci.tests.container", expected_image,
                  expected_image if all(image == expected_image for image in images) else " | ".join(images)))
-    rows.append(("ci.tests.command", "distributed validation gates",
-                 workflow_job_test_command(ci_workflow, "aggregate")))
+    command = workflow_job_test_command(ci_workflow, "aggregate")
+    if command == "distributed validation gates" and not download_retry_action_contract(root):
+        command = "<drift:download-artifact-retry.action>"
+    if command == "distributed validation gates" and not interop_download_contract(root):
+        command = "<drift:interop.download>"
+    rows.append(("ci.tests.command", "distributed validation gates", command))
     rows.append(("ci.tests.workers", CI_WORKERS_EXPECTED,
                  workflow_job_test_workers(ci_workflow, "java-parallel")))
     caches = [

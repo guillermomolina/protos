@@ -60,17 +60,67 @@ STALE_CI_IMAGE = (
 REPOSITORY = Path(__file__).resolve().parents[2]
 CACHE_ACTION_PATH = Path(".github") / "actions" / "maven-cache-restore" / "action.yml"
 DIAGNOSTICS_PATH = Path(".github") / "workflows" / "ci-diagnostics.yml"
+DOWNLOAD_ACTION_PATH = Path(".github") / "actions" / "download-artifact-retry" / "action.yml"
+INTEROP_PATH = Path(".github") / "workflows" / "interop.yml"
 
-METADATA_ADMISSION_STEP = (
-    "      - name: Verify finalized integration metadata\n"
-    "        if: github.event_name == 'pull_request'\n"
-    "        env:\n"
-    "          METADATA_BASE: ${{ github.event.pull_request.base.sha }}\n"
-    "          METADATA_HEAD: ${{ github.event.pull_request.head.sha }}\n"
-    "          METADATA_CANDIDATE: ${{ github.sha }}\n"
-    "        run: python3 tools/merge_metadata/finalize.py verify-pr"
-    ' --base "$METADATA_BASE" --head "$METADATA_HEAD" --candidate "$METADATA_CANDIDATE"\n'
-)
+def materialize_fixture(source):
+    return ("      - name: Materialize validated revision\n"
+            "        uses: ./.github/actions/validated-revision\n"
+            "        with:\n"
+            "          identity: ${{ needs.%s }}\n" % source)
+
+
+PREPARE_MATERIALIZE = materialize_fixture("classify.outputs.identity")
+LANE_MATERIALIZE = materialize_fixture("prepare.outputs.validated_identity")
+CLASSIFY_JOB = """  classify:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+      full: ${{ steps.classify.outputs.full }}
+      identity: ${{ steps.classify.outputs.identity }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Classify validation candidate
+        id: classify
+        env:
+          CLASSIFY_EVENT: ${{ github.event_name }}
+          CLASSIFY_BASE: ${{ github.event.pull_request.base.sha }}
+          CLASSIFY_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/merge_metadata/finalize.py classify --event "$CLASSIFY_EVENT" --base "$CLASSIFY_BASE" --head "$CLASSIFY_HEAD" --candidate "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+"""
+ACCEPTANCE_JOB = """  acceptance:
+    name: ${{ needs.classify.outputs.mode == 'finalized' && 'protos-pr-exhaustive' || 'integration-acceptance' }}
+    if: always()
+    needs: classify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require successful classification
+        env:
+          CLASSIFICATION: ${{ needs.classify.result }}
+          MODE: ${{ needs.classify.outputs.mode }}
+        run: |
+          test "$CLASSIFICATION" = success
+          test -n "$MODE"
+      - name: Verify exact FULL evidence of the finalized candidate
+        if: needs.classify.outputs.mode == 'finalized'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACCEPT_PR: ${{ github.event.pull_request.number }}
+          ACCEPT_BASE: ${{ github.event.pull_request.base.sha }}
+          ACCEPT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/merge_metadata/evidence.py accept --pr "$ACCEPT_PR" --base "$ACCEPT_BASE" --head "$ACCEPT_HEAD" --candidate "$GITHUB_SHA" --output target/ci-acceptance/acceptance.json
+      - name: Upload acceptance record
+        if: needs.classify.outputs.mode == 'finalized'
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: target/ci-acceptance/acceptance.json
+"""
 RESTORE_STEP = """      - name: Restore Maven dependency cache
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
@@ -235,7 +285,7 @@ FOREIGN_EVIDENCE_UPLOAD = """      - name: Upload foreign evidence
 
 FOREIGN_EVIDENCE_DOWNLOAD = """      - name: Download foreign evidence
         if: always() && needs.protos-foreign.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: ./.github/actions/download-artifact-retry
         with:
           pattern: foreign-evidence-*-${{ github.sha }}-${{ github.run_id }}
           path: target/ci-foreign-results
@@ -273,7 +323,7 @@ def fixture_bundle_env(profile, producer):
 def fixture_download(producer, output, destination):
     return (
         "      - name: Download exact producer artifact\n"
-        "        uses: actions/download-artifact@v4\n"
+        "        uses: ./.github/actions/download-artifact-retry\n"
         "        with:\n"
         "          artifact-ids: ${{ needs.%s.outputs.%s }}\n"
         "          path: %s\n"
@@ -362,7 +412,10 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
     extra = ""
 
     if name == "prepare":
-        extra = """    outputs:
+        extra = """    needs: classify
+    if: needs.classify.outputs.full == 'true'
+    outputs:
+      validated_identity: ${{ needs.classify.outputs.identity }}
       count: ${{ steps.plan.outputs.count }}
       indices: ${{ steps.plan.outputs.indices }}
       foreign_partitions: ${{ steps.foreign-partitions.outputs.partitions }}
@@ -398,6 +451,7 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
 
     elif name == "native-image":
         extra = "    needs: prepare\n    outputs:\n"
+        extra += "      validated_identity: ${{ needs.prepare.outputs.validated_identity }}\n"
         extra += fixture_outputs(
             "interop", "interop-upload", "interop-identity")
         extra += "    env:\n"
@@ -422,8 +476,7 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
     body = "  %s:\n%s    container:\n      image: %s\n    steps:\n" % (
         name, extra, image)
 
-    if name == "prepare":
-        body += METADATA_ADMISSION_STEP
+    body += PREPARE_MATERIALIZE if name == "prepare" else LANE_MATERIALIZE
 
     if name in FIXTURE_MAVEN_JOBS:
         body += RESTORE_STEP
@@ -432,7 +485,7 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
         body += JVM_BUILD_DOWNLOAD + JVM_BUILD_RESTORE
 
     if name in ("java-parallel", "java-serial"):
-        body += """      - uses: actions/download-artifact@v4
+        body += """      - uses: ./.github/actions/download-artifact-retry
         with:
           name: java-plan-${{ github.sha }}
 """
@@ -520,7 +573,7 @@ defaults:
   run:
     shell: bash
 jobs:
-""" % (workers, workers)
+""" % (workers, workers) + CLASSIFY_JOB + ACCEPTANCE_JOB
     text += "".join(ci_job(name, test_image, command, cache_action, workers)
                     for name, command in commands.items())
     return text + """  interoperability-jvm:
@@ -531,6 +584,7 @@ jobs:
       artifact-id: ${{ needs.prepare.outputs.interop_artifact_id }}
       manifest-sha256: ${{ needs.prepare.outputs.interop_manifest_sha256 }}
       producer-attempt: ${{ needs.prepare.outputs.interop_producer_attempt }}
+      validated-identity: ${{ needs.prepare.outputs.validated_identity }}
   interoperability-native:
     needs: native-image
     uses: ./.github/workflows/interop.yml
@@ -539,48 +593,51 @@ jobs:
       artifact-id: ${{ needs.native-image.outputs.interop_artifact_id }}
       manifest-sha256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}
       producer-attempt: ${{ needs.native-image.outputs.interop_producer_attempt }}
+      validated-identity: ${{ needs.native-image.outputs.validated_identity }}
   aggregate:
-    if: always()
+    if: always() && needs.prepare.result != 'skipped'
     needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image, native-regressions, interoperability-jvm, interoperability-native]
     steps:
-      - uses: actions/download-artifact@v4
+""" + LANE_MATERIALIZE + """      - uses: ./.github/actions/download-artifact-retry
         with:
           name: java-plan-${{ github.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: ./.github/actions/download-artifact-retry
         with:
           pattern: java-evidence-*-${{ github.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: ./.github/actions/download-artifact-retry
         if: always()
         with:
           name: protos-plan-${{ github.sha }}
           path: target/protos-test-shards
-      - uses: actions/download-artifact@v4
+      - uses: ./.github/actions/download-artifact-retry
         if: always()
         with:
           pattern: protos-evidence-*-${{ github.sha }}
           path: target/ci-protos-evidence
 """ + FOREIGN_EVIDENCE_DOWNLOAD + """      - name: Download exact JVM interoperability evidence
         if: always() && needs.interoperability-jvm.result == 'success' && needs.interoperability-jvm.outputs.artifact_id != ''
-        uses: actions/download-artifact@v4
+        uses: ./.github/actions/download-artifact-retry
         with:
           artifact-ids: ${{ needs.interoperability-jvm.outputs.artifact_id }}
           path: target/ci-interop-evidence/jvm
           merge-multiple: true
       - name: Download exact NATIVE interoperability evidence
         if: always() && needs.interoperability-native.result == 'success' && needs.interoperability-native.outputs.artifact_id != ''
-        uses: actions/download-artifact@v4
+        uses: ./.github/actions/download-artifact-retry
         with:
           artifact-ids: ${{ needs.interoperability-native.outputs.artifact_id }}
           path: target/ci-interop-evidence/native
           merge-multiple: true
       - name: Verify dependencies and coverage
         if: always()
-        run: python3 tools/ci_validation_aggregate.py --plan p --results r --dependencies "$DEPENDENCIES" --protos-plan target/protos-test-shards/plan.json --protos-results target/ci-protos-evidence --protos-shard-count "$PROTOS_TEST_SHARD_COUNT" --interop-results target/ci-interop-evidence --foreign-results target/ci-foreign-results --pr-number "$INTEGRATION_PR" --pr-base "$INTEGRATION_BASE" --pr-head "$INTEGRATION_HEAD"
+        run: python3 tools/ci_validation_aggregate.py --plan p --results r --dependencies "$DEPENDENCIES" --protos-plan target/protos-test-shards/plan.json --protos-results target/ci-protos-evidence --protos-shard-count "$PROTOS_TEST_SHARD_COUNT" --interop-results target/ci-interop-evidence --foreign-results target/ci-foreign-results --pr-number "$INTEGRATION_PR" --pr-base "$INTEGRATION_BASE" --pr-head "$INTEGRATION_HEAD" --event-candidate "$INTEGRATION_CANDIDATE" --classification "$VALIDATED_IDENTITY"
         env:
           DEPENDENCIES: ${{ toJSON(needs) }}
           INTEGRATION_PR: ${{ github.event.pull_request.number }}
           INTEGRATION_BASE: ${{ github.event.pull_request.base.sha }}
           INTEGRATION_HEAD: ${{ github.event.pull_request.head.sha }}
+          INTEGRATION_CANDIDATE: ${{ github.sha }}
+          VALIDATED_IDENTITY: ${{ needs.prepare.outputs.validated_identity }}
       - name: Upload aggregate evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -656,15 +713,15 @@ def scoped_ci_workflow(test_image=CI_IMAGE, test_command="make test-java-paralle
                         "protos-evidence-suite-${{ matrix.scopeIndex }}-${{ matrix.shard }}")
     text = text.replace("      - name: Verify dependencies and coverage\n", """      - name: Download requirements
         if: always()
-        uses: actions/download-artifact@v4
+        uses: ./.github/actions/download-artifact-retry
         with:
           name: validation-requirements-${{ github.sha }}
           path: target/validation-requirements
       - name: Verify dependencies and coverage
 """)
-    text = text.replace("  aggregate:\n    if: always()\n",
+    text = text.replace("  aggregate:\n    if: always()",
                         "  aggregate:\n    name: ${{ github.event_name == 'pull_request' && "
-                        "'protos-pr-exhaustive' || 'aggregate' }}\n    if: always()\n", 1)
+                        "'protos-pr-validation' || 'aggregate' }}\n    if: always()", 1)
     text = text.replace("run: python3 tools/ci_validation_aggregate.py --plan p",
                         'run: python3 tools/ci_validation_aggregate.py --event "$VALIDATION_EVENT" --plan p', 1)
     text = text.replace("          DEPENDENCIES: ${{ toJSON(needs) }}\n",
@@ -792,6 +849,10 @@ actual_version=25.0.5.1
         ),
     )
     write(root / CACHE_ACTION_PATH, cache_action_text())
+    # The bounded download retry action and the reusable interoperability
+    # workflow are exercised as committed.
+    write(root / DOWNLOAD_ACTION_PATH, (REPOSITORY / DOWNLOAD_ACTION_PATH).read_text(encoding="utf-8"))
+    write(root / INTEROP_PATH, (REPOSITORY / INTEROP_PATH).read_text(encoding="utf-8"))
     write(root / DIAGNOSTICS_PATH, diagnostics_text(test_ci_image))
 
     if old_c_state:
@@ -843,6 +904,322 @@ def require(condition, message, result=None):
         print(result.stdout)
         print(result.stderr, file=sys.stderr)
     raise SystemExit(message)
+
+
+OFFICIAL_DOWNLOAD = "actions/download-artifact@v4"
+DOWNLOAD_INPUT_DEFAULTS = {"artifact-ids": "", "name": "", "pattern": "", "path": "", "merge-multiple": "false"}
+
+
+def action_field(step, key):
+    match = re.search(r"(?m)^      %s: (.+?)\s*$" % re.escape(key), step)
+    return match.group(1) if match else None
+
+
+def action_mapping(step, key):
+    match = re.search(r"(?m)^      %s:\n((?:        \S.*\n?)+)" % re.escape(key), step)
+    if not match:
+        return {}
+    return dict(line.strip().split(": ", 1) for line in match.group(1).splitlines())
+
+
+def action_script(step):
+    match = re.search(r"(?m)^      run: \|\n", step)
+    if not match:
+        return None
+    lines = []
+    for line in step[match.end():].splitlines():
+        if line.strip() and not line.startswith("        "):
+            break
+        lines.append(line[8:])
+    return "\n".join(lines) + "\n"
+
+
+def evaluate_condition(expression, outcomes, cancelled):
+    """The exact expression subset the retry action is allowed to use."""
+    match = re.fullmatch(r"\$\{\{ (.+) \}\}", expression)
+    require(match is not None, "unsupported retry condition: " + expression)
+    value = True
+    for term in match.group(1).split(" && "):
+        if term == "!cancelled()":
+            value = value and not cancelled
+        elif term == "cancelled()":
+            value = value and cancelled
+        else:
+            outcome = re.fullmatch(r"steps\.([\w-]+)\.outcome == '(\w+)'", term)
+            require(outcome is not None, "unsupported retry condition term: " + term)
+            value = value and outcomes.get(outcome.group(1), "") == outcome.group(2)
+    return value
+
+
+def substitute(value, inputs, outcomes, outputs):
+    def resolve(match):
+        expression = match.group(1)
+        if expression.startswith("inputs."):
+            return inputs[expression[len("inputs."):]]
+        outcome = re.fullmatch(r"steps\.([\w-]+)\.outcome", expression)
+        if outcome:
+            return outcomes.get(outcome.group(1), "")
+        output = re.fullmatch(r"steps\.([\w-]+)\.outputs\.([\w-]+)", expression)
+        require(output is not None, "unsupported retry expression: " + expression)
+        return outputs.get(output.group(1), {}).get(output.group(2), "")
+    return re.sub(r"\$\{\{ (.+?) \}\}", resolve, value)
+
+
+def simulate_download_action(steps, work, transport, inputs, cancel_after=None):
+    """Run the committed composite action against a mocked artifact transport.
+
+    Official download steps never touch the network: each consumes the next
+    scripted (outcome, files) result, writing those files (also for a failed,
+    partial attempt) under the path it was given. Wait steps are recorded
+    instead of slept. Every other step runs as real bash, exactly as written.
+    """
+    runner_temp, workspace = work / "runner-temp", work / "workspace"
+    runner_temp.mkdir(parents=True, exist_ok=True)
+    workspace.mkdir(parents=True, exist_ok=True)
+    inputs = dict(DOWNLOAD_INPUT_DEFAULTS, **inputs)
+    outcomes, outputs = {}, {}
+    trace = {"downloads": [], "sleeps": [], "failed": False, "scripts": []}
+    cancelled = False
+    for index, step in enumerate(steps):
+        identifier = action_field(step, "id") or "step-%d" % index
+        condition = action_field(step, "if")
+        require(condition is not None, "retry action step without explicit condition")
+        if not evaluate_condition(condition, outcomes, cancelled):
+            outcomes[identifier] = "skipped"
+            continue
+        tolerant = action_field(step, "continue-on-error") == "true"
+        uses = action_field(step, "uses")
+        if uses is not None:
+            require(uses == OFFICIAL_DOWNLOAD, "retry action used another action: " + uses)
+            selection = {key: substitute(value, inputs, outcomes, outputs)
+                         for key, value in action_mapping(step, "with").items()}
+            destination = Path(selection.pop("path"))
+            require(len(trace["downloads"]) < len(transport), "more download attempts than scripted")
+            outcome, files = transport[len(trace["downloads"])]
+            trace["downloads"].append((selection, destination))
+            for name, content in files.items():
+                write(destination / name, content)
+            outcomes[identifier] = outcome
+            if cancel_after is not None and len(trace["downloads"]) == cancel_after:
+                cancelled = True
+        else:
+            script = action_script(step)
+            trace["scripts"].append(script)
+            sleep = re.findall(r"(?m)^sleep (\d+)$", script)
+            if sleep:
+                trace["sleeps"].append(int(sleep[0]))
+                outcomes[identifier] = "success"
+                continue
+            output_file = work / ("output-%d" % index)
+            output_file.write_text("", encoding="utf-8")
+            env = {"PATH": "/usr/bin:/bin", "RUNNER_TEMP": str(runner_temp),
+                   "GITHUB_WORKSPACE": str(workspace), "GITHUB_OUTPUT": str(output_file)}
+            env.update({key: substitute(value, inputs, outcomes, outputs)
+                        for key, value in action_mapping(step, "env").items()})
+            result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                                    cwd=str(workspace), env=env, text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            outcomes[identifier] = "success" if result.returncode == 0 else "failure"
+            outputs[identifier] = dict(line.split("=", 1) for line in
+                                       output_file.read_text(encoding="utf-8").splitlines() if "=" in line)
+        if outcomes[identifier] == "failure" and not tolerant:
+            trace["failed"] = True
+    trace["outputs"] = outputs.get("publish", {})
+    trace["staging"] = sorted(path.name for path in runner_temp.glob("protos-download.*"))
+    trace["workspace"] = workspace
+    return trace
+
+
+def tree(path):
+    return {str(item.relative_to(path)): item.read_text(encoding="utf-8")
+            for item in sorted(path.rglob("*")) if item.is_file()} if path.is_dir() else None
+
+
+def download_retry_runtime_checks(verifier_api):
+    steps = verifier_api["composite_steps"]((REPOSITORY / DOWNLOAD_ACTION_PATH).read_text(encoding="utf-8"))
+    exact = {"artifact-ids": "16717386892", "path": "target/ci-interop-input/jvm", "merge-multiple": "true"}
+    good = {"manifest.json": "{}", "bin/protos": "complete"}
+    partial = {"manifest.json": "truncated", "partial.tmp": "left by a failed attempt"}
+    failure = ("failure", partial)
+    with tempfile.TemporaryDirectory(prefix="protos-download-retry-") as tmp:
+        tmp = Path(tmp)
+
+        def scenario(label, transport, inputs=exact, cancel_after=None):
+            return simulate_download_action(steps, tmp / label, transport, inputs, cancel_after)
+
+        def selections(trace):
+            return [selection for selection, _ in trace["downloads"]]
+
+        cases = (
+            ("first-attempt", [("success", good)], 1, []),
+            ("second-attempt", [failure, ("success", good)], 2, [5]),
+            ("third-attempt", [failure, failure, ("success", good)], 3, [5, 15]),
+        )
+        for label, transport, attempt, sleeps in cases:
+            trace = scenario(label, transport)
+            destination = trace["workspace"] / "target/ci-interop-input/jvm"
+            require(not trace["failed"], "retry action failed with a successful attempt: " + label)
+            require(len(trace["downloads"]) == attempt, "a successful attempt did not stop retries: " + label)
+            require(trace["sleeps"] == sleeps, "unexpected retry delays: " + label)
+            require(trace["outputs"].get("attempt") == str(attempt), "attempt number not reported: " + label)
+            require(trace["outputs"].get("download-path") == str(destination),
+                    "download-path output not preserved: " + label)
+            # Partial-download isolation: only the complete attempt is visible.
+            require(tree(destination) == good, "partial download contaminated the result: " + label)
+            require(len({str(path) for _, path in trace["downloads"]}) == attempt,
+                    "attempts shared a staging directory: " + label)
+            require(all(str(path).startswith(str(tmp / label / "runner-temp")) for _, path in trace["downloads"]),
+                    "an attempt downloaded outside private staging: " + label)
+            require(trace["staging"] == [], "private staging was left behind: " + label)
+            # Identical immutable selection, never a name, pattern, run or producer.
+            expected = {"artifact-ids": "16717386892", "name": "", "pattern": "", "merge-multiple": "true"}
+            require(selections(trace) == [expected] * attempt, "artifact selection changed across attempts: " + label)
+
+        for label in ("exhausted", "permanently-unavailable"):
+            trace = scenario(label, [failure, failure, failure])
+            destination = trace["workspace"] / "target/ci-interop-input/jvm"
+            require(trace["failed"], "exhausted attempts did not fail the action: " + label)
+            require(len(trace["downloads"]) == 3 and trace["sleeps"] == [5, 15], "attempts were not bounded: " + label)
+            require(tree(destination) is None, "a failed download became visible: " + label)
+            require(trace["staging"] == [], "failed staging was left behind: " + label)
+
+        trace = scenario("cancelled", [failure, ("success", good), ("success", good)], cancel_after=1)
+        require(trace["failed"], "cancellation did not fail the action")
+        require(len(trace["downloads"]) == 1 and trace["sleeps"] == [], "a download started after cancellation")
+        require(tree(trace["workspace"] / "target/ci-interop-input/jvm") is None,
+                "a cancelled download became visible")
+
+        # Name and pattern selections keep the official layout; unrelated
+        # destination content is never removed.
+        layout = {"foreign-evidence-a/result.json": "a", "foreign-evidence-b/result.json": "b"}
+        pattern = {"pattern": "foreign-evidence-*-sha-1", "path": "target/ci-foreign-results",
+                   "merge-multiple": "false"}
+        work = tmp / "pattern"
+        write(work / "workspace" / "target/ci-foreign-results/unrelated.txt", "kept")
+        trace = scenario("pattern", [failure, ("success", layout)], pattern)
+        require(not trace["failed"], "pattern download failed")
+        require(tree(trace["workspace"] / "target/ci-foreign-results") == dict(layout, **{"unrelated.txt": "kept"}),
+                "pattern layout or unrelated destination content was not preserved")
+        require(selections(trace)[0] == selections(trace)[1] == {
+            "artifact-ids": "", "name": "", "pattern": "foreign-evidence-*-sha-1", "merge-multiple": "false"},
+            "pattern selection changed across attempts")
+        trace = scenario("name", [("success", {"plan.json": "{}"})],
+                         {"name": "java-plan-sha", "path": "target/java-test-shards"})
+        require(tree(trace["workspace"] / "target/java-test-shards") == {"plan.json": "{}"}, "named download layout")
+        require(selections(trace)[0]["name"] == "java-plan-sha", "name selection was not forwarded")
+        trace = scenario("workspace", [("success", {"a.txt": "a"})], {"name": "x"})
+        require(trace["outputs"].get("download-path") == str(trace["workspace"]), "default destination changed")
+        trace = scenario("tilde", [("success", good)], {"name": "x", "path": "~/x"})
+        require(trace["failed"] and trace["downloads"] == [], "a home-relative destination was accepted")
+        # The action retries the transfer only: no build, test or coverage.
+        scripts = [action_script(step) for step in steps if action_script(step) is not None]
+        require(len(scripts) == 5, "unexpected retry action script inventory")
+        for script in scripts:
+            require(not re.search(r"\b(?:make|mvn|python3?)\b|bin/protos", script),
+                    "retry action executes more than the transfer")
+
+
+def download_retry_static_checks(verifier_api, tmp, good_ci, workflow, workflow_command):
+    action_contract = verifier_api["download_retry_action_contract"]
+    interop_contract = verifier_api["interop_download_contract"]
+    root = tmp / "download-retry"
+    make_fixture(root)
+    require(action_contract(root), "committed download retry action was rejected")
+    require(interop_contract(root), "committed interoperability download was rejected")
+    action = (REPOSITORY / DOWNLOAD_ACTION_PATH).read_text(encoding="utf-8")
+    selection = ("        artifact-ids: ${{ inputs.artifact-ids }}\n        name: ${{ inputs.name }}\n"
+                 "        pattern: ${{ inputs.pattern }}\n        merge-multiple: ${{ inputs.merge-multiple }}\n")
+    third = selection + "        path: ${{ steps.stage.outputs.root }}/attempt-3\n"
+    fourth = ("    - name: Download artifact (attempt 4)\n      id: attempt-4\n      if: ${{ !cancelled() }}\n"
+              "      continue-on-error: true\n      uses: actions/download-artifact@v4\n      with:\n"
+              + selection + "        path: ${{ steps.stage.outputs.root }}/attempt-4\n\n")
+    second_if = "      id: attempt-2\n      if: ${{ !cancelled() && steps.attempt-1.outcome == 'failure' }}\n"
+    third_if = ("      id: attempt-3\n      if: ${{ !cancelled() && steps.attempt-1.outcome == 'failure'"
+                " && steps.attempt-2.outcome == 'failure' }}\n")
+    publish_if = "      id: publish\n      if: ${{ !cancelled() && steps.stage.outcome == 'success' }}\n"
+    cancel_guard = action[action.index("    - name: Refuse further attempts after cancellation\n"):]
+    action_drift = (
+        ("fourth attempt", action.replace("    - name: Publish the successful download\n",
+                                          fourth + "    - name: Publish the successful download\n", 1)),
+        ("retry without preceding failure", action.replace(second_if, "      id: attempt-2\n      if: ${{ !cancelled() }}\n", 1)),
+        ("retry after a successful attempt", action.replace(
+            third_if, "      id: attempt-3\n      if: ${{ !cancelled() && steps.attempt-1.outcome == 'failure' }}\n", 1)),
+        ("cancellation-blind retry", action.replace(
+            second_if, second_if.replace("!cancelled()", "always()"), 1)),
+        ("missing cancellation guard", action.replace(cancel_guard, "", 1)),
+        ("tolerant publication", action.replace("      id: publish\n",
+                                                "      id: publish\n      continue-on-error: true\n", 1)),
+        ("unconditional publication", action.replace(publish_if, "      id: publish\n      if: ${{ always() }}\n", 1)),
+        ("tolerance expression", action.replace("      continue-on-error: true\n",
+                                                "      continue-on-error: ${{ always() }}\n", 1)),
+        ("missing intermediate tolerance", action.replace("      continue-on-error: true\n", "", 1)),
+        ("shared staging", action.replace("/attempt-2\n", "/attempt-1\n", 1)),
+        ("name fallback", action.replace(third, third.replace("${{ inputs.name }}", "interop-jvm"), 1)),
+        ("pattern fallback", action.replace(third, third.replace("${{ inputs.pattern }}", "interop-*"), 1)),
+        ("previous run fallback", action.replace(third, third + "        run-id: 1\n", 1)),
+        ("token override", action.replace(third, third + "        github-token: ${{ github.token }}\n", 1)),
+        ("third-party retry", action.replace("      uses: actions/download-artifact@v4\n",
+                                             "      uses: nick-fields/retry@v3\n", 1)),
+        ("unpinned official action", action.replace(
+            "      uses: actions/download-artifact@v4\n",
+            "      uses: actions/download-artifact@main\n", 1)),
+        ("swallowed exhaustion", action.replace("          exit 1\n        fi\n        staged=",
+                                                "          exit 0\n        fi\n        staged=", 1)),
+        ("whole staging published", action.replace('cp -a -- "$staged/."', 'cp -a -- "$STAGE_ROOT/."', 1)),
+        ("destination removal", action.replace('          mkdir -p -- "$DESTINATION"\n',
+                                               '          rm -rf -- "$DESTINATION"\n          mkdir -p -- "$DESTINATION"\n', 1)),
+        ("shortened backoff", action.replace("        sleep 15\n", "        sleep 1\n", 1)),
+        ("repeated build", action.replace("        printf 'artifact downloaded on attempt",
+                                          "        make test-java\n        printf 'artifact downloaded on attempt", 1)),
+        ("suppressed failure", action.replace("        attempt=0\n", "        set +e\n        attempt=0\n", 1)),
+    )
+    path = root / DOWNLOAD_ACTION_PATH
+    for label, text in action_drift:
+        require(text != action, "download retry fixture did not apply: " + label)
+        write(path, text)
+        require(not action_contract(root), "weakened download retry action accepted: " + label)
+    path.unlink()
+    require(not action_contract(root), "missing download retry action accepted")
+    write(path, action)
+
+    interop = (REPOSITORY / INTEROP_PATH).read_text(encoding="utf-8")
+    retry_uses = "        uses: ./.github/actions/download-artifact-retry\n"
+    interop_drift = (
+        ("direct official download", interop.replace(retry_uses, "        uses: actions/download-artifact@v4\n", 1)),
+        ("name substitution", interop.replace("artifact-ids: ${{ inputs.artifact-id }}",
+                                              "name: interop-${{ inputs.profile }}", 1)),
+        ("conditional download", interop.replace(retry_uses, "        if: always()\n" + retry_uses, 1)),
+        ("tolerant download", interop.replace(retry_uses, retry_uses + "        continue-on-error: true\n", 1)),
+        ("previous run", interop.replace("          merge-multiple: true\n",
+                                         "          merge-multiple: true\n          run-id: 1\n", 1)),
+        ("skipped verification", interop.replace("python3 tools/ci_interop/artifacts.py prepare",
+                                                 "python3 tools/ci_interop/artifacts.py inspect", 1)),
+    )
+    for label, text in interop_drift:
+        require(text != interop, "interoperability download fixture did not apply: " + label)
+        write(root / INTEROP_PATH, text)
+        require(not interop_contract(root), "weakened interoperability download accepted: " + label)
+    write(root / INTEROP_PATH, interop)
+
+    # Every workflow call site keeps the exact retry action, its selection and
+    # its mandatory verification; no call site tolerates a failure.
+    workflow_drift = (
+        ("direct official download", good_ci.replace(retry_uses.strip(), "uses: " + OFFICIAL_DOWNLOAD, 1)),
+        ("impostor retry action", good_ci.replace("download-artifact-retry\n", "download-artifact-retry-any\n", 1)),
+        ("tolerant download", good_ci.replace(
+            JVM_BUILD_DOWNLOAD, JVM_BUILD_DOWNLOAD.replace("        with:\n", "        continue-on-error: true\n        with:\n"), 1)),
+        ("previous run", good_ci.replace("          path: target/ci-java-build-input\n",
+                                         "          path: target/ci-java-build-input\n          run-id: 1\n", 1)),
+        ("name substitution", good_ci.replace("artifact-ids: ${{ needs.prepare.outputs.interop_artifact_id }}",
+                                              "name: interop-jvm", 1)),
+        ("skipped restoration", good_ci.replace(JVM_BUILD_RESTORE, "", 1)),
+    )
+    for label, text in workflow_drift:
+        require(text != good_ci, "download call-site fixture did not apply: " + label)
+        write(workflow, text)
+        require(workflow_command(workflow, "aggregate") != "distributed validation gates",
+                "weakened artifact download call site accepted: " + label)
+    write(workflow, good_ci)
 
 
 def main():
@@ -1132,8 +1509,10 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("incorrect aggregate event binding", "VALIDATION_EVENT: ${{ github.event_name }}",
              "VALIDATION_EVENT: push"),
             ("missing PR aggregate identity",
-             "    name: ${{ github.event_name == 'pull_request' && 'protos-pr-exhaustive' || 'aggregate' }}\n", ""),
-            ("incorrect PR aggregate identity", "'protos-pr-exhaustive'", "'aggregate-pr'"),
+             "    name: ${{ github.event_name == 'pull_request' && 'protos-pr-validation' || 'aggregate' }}\n", ""),
+            ("incorrect PR aggregate identity", "'protos-pr-validation'", "'aggregate-pr'"),
+            ("FULL aggregate impersonates the required check", "'protos-pr-validation'",
+             "'protos-pr-exhaustive'"),
         )
         for label, before, after in scoped_drift:
             changed = scoped_ci.replace(before, after)
@@ -1262,18 +1641,46 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                               ("- cron: '0 3 * * 0'", "- cron: '0 3 * * *'"),
                               ("        run: python3 tools/merge_metadata/finalize.py",
                                "        continue-on-error: true\n        run: python3 tools/merge_metadata/finalize.py"),
-                              ('--candidate "$METADATA_CANDIDATE"\n',
-                               '--candidate "$METADATA_CANDIDATE" || true\n'),
-                              ("      - name: Verify finalized integration metadata\n",
-                               "      - run: make check-static\n      - name: Verify finalized integration metadata\n"),
-                              ("      - name: Verify finalized integration metadata\n", "      - name: Verify metadata\n"),
-                              ('--base "$METADATA_BASE"', '--base "$METADATA_HEAD"'),
-                              ("METADATA_HEAD: ${{ github.event.pull_request.head.sha }}",
-                               "METADATA_HEAD: ${{ github.sha }}"),
-                              ("METADATA_CANDIDATE: ${{ github.sha }}",
-                               "METADATA_CANDIDATE: ${{ github.event.pull_request.head.sha }}"),
-                              ("        if: github.event_name == 'pull_request'\n        env:\n          METADATA_BASE",
-                               "        if: false\n        env:\n          METADATA_BASE"),
+                              ('--candidate "$GITHUB_SHA" >> "$GITHUB_OUTPUT"\n',
+                               '--candidate "$GITHUB_SHA" >> "$GITHUB_OUTPUT" || true\n'),
+                              ('--base "$CLASSIFY_BASE"', '--base "$CLASSIFY_HEAD"'),
+                              ("CLASSIFY_HEAD: ${{ github.event.pull_request.head.sha }}",
+                               "CLASSIFY_HEAD: ${{ github.sha }}"),
+                              ("    needs: classify\n    if: needs.classify.outputs.full == 'true'\n",
+                               "    needs: classify\n"),
+                              ("    needs: classify\n    if: needs.classify.outputs.full == 'true'\n",
+                               "    needs: classify\n    if: always()\n"),
+                              (PREPARE_MATERIALIZE, ""),
+                              (PREPARE_MATERIALIZE, "      - run: make check-static\n" + PREPARE_MATERIALIZE),
+                              (LANE_MATERIALIZE, ""),
+                              ("  acceptance:\n    name: ${{ needs.classify.outputs.mode == 'finalized' && "
+                               "'protos-pr-exhaustive' || 'integration-acceptance' }}\n",
+                               "  acceptance:\n    name: protos-pr-exhaustive\n"),
+                              ("'protos-pr-exhaustive' || 'integration-acceptance'",
+                               "'integration-acceptance' || 'protos-pr-exhaustive'"),
+                              ("  acceptance:\n    name: ${{ needs.classify.outputs.mode == 'finalized'",
+                               "  acceptance:\n    name: ${{ needs.classify.outputs.mode != 'invalid'"),
+                              ("      - name: Require successful classification\n",
+                               "      - name: Require successful classification\n        if: false\n"),
+                              ('test "$CLASSIFICATION" = success', 'test "$CLASSIFICATION" != failure'),
+                              ("        if: needs.classify.outputs.mode == 'finalized'\n        env:\n          GH_TOKEN",
+                               "        if: false\n        env:\n          GH_TOKEN"),
+                              ('--candidate "$GITHUB_SHA" --output',
+                               '--candidate "$GITHUB_SHA" --output target/x.json || true --output'),
+                              ("          name: acceptance-${{ github.sha }}-${{ github.run_attempt }}\n",
+                               "          name: acceptance-${{ github.sha }}\n"),
+                              ("      - name: Upload acceptance record\n",
+                               "      - run: make test-java\n      - name: Upload acceptance record\n"),
+                              ("      - name: Upload acceptance record\n",
+                               "      - uses: ./.github/actions/download-artifact-retry\n      - name: Upload acceptance record\n"),
+                              ("    if: always() && needs.prepare.result != 'skipped'\n", "    if: always()\n"),
+                              ("      validated-identity: ${{ needs.native-image.outputs.validated_identity }}\n", ""),
+                              ("      validated_identity: ${{ needs.prepare.outputs.validated_identity }}\n    "
+                               "  interop", "      interop"),
+                              (' --event-candidate "$INTEGRATION_CANDIDATE"', ""),
+                              (' --classification "$VALIDATED_IDENTITY"', ""),
+                              ("          INTEGRATION_CANDIDATE: ${{ github.sha }}\n",
+                               "          INTEGRATION_CANDIDATE: ${{ github.event.pull_request.head.sha }}\n"),
                               (' --pr-number "$INTEGRATION_PR"', ""),
                               ("INTEGRATION_BASE: ${{ github.event.pull_request.base.sha }}",
                                "INTEGRATION_BASE: ${{ github.event.pull_request.head.sha }}"),
@@ -1337,7 +1744,18 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("missing complete plan listing",
              "          bin/protos test --list-cases > target/protos-test-shards/listing.json 2> target/ci-logs/protos-plan.log\n",
              "          true\n"),
-            ("tolerant Protos plan upload", "          if-no-files-found: error\n", "          if-no-files-found: warn\n"),
+            ("tolerant Protos plan upload",
+             "          name: protos-plan-${{ github.sha }}\n"
+             "          overwrite: true\n"
+             "          if-no-files-found: error\n",
+             "          name: protos-plan-${{ github.sha }}\n"
+             "          overwrite: true\n"
+             "          if-no-files-found: warn\n"),
+            ("tolerant acceptance upload",
+             "          name: acceptance-${{ github.sha }}-${{ github.run_attempt }}\n"
+             "          if-no-files-found: error\n",
+             "          name: acceptance-${{ github.sha }}-${{ github.run_attempt }}\n"
+             "          if-no-files-found: warn\n"),
             ("missing shard listing", "--shard-run \"$PROTOS_TEST_SHARD_INDEX\" >", "--shard-run 1 >"),
             ("lost exit status", PROTOS_TRAP + "\n", ""),
             ("conditional Protos run", "      - name: Run partition\n",
@@ -1348,7 +1766,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("conditional evidence upload", "      - name: Upload evidence\n        if: always()\n",
              "      - name: Upload evidence\n"),
             ("transferred Protos directories", "      - name: Obtain listings\n",
-             "      - uses: actions/download-artifact@v4\n      - name: Obtain listings\n"),
+             "      - uses: ./.github/actions/download-artifact-retry\n      - name: Obtain listings\n"),
             ("dependent Protos shards", PROTOS_MATRIX, "    needs: protos-plan\n" + PROTOS_MATRIX),
         )
         for label, before, after in protos_evidence_drift:
@@ -1477,6 +1895,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             write(workflow, text)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "failure suppression accepted: " + label)
+        download_retry_static_checks(module, tmp, good_ci, workflow, workflow_command)
 
         # Native Image ownership: compilerability runs the static/JVM checks and
         # the quick-build TLS test image; native-image runs the single production
@@ -2217,6 +2636,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             result,
         )
 
+    download_retry_runtime_checks(runpy.run_path(str(verifier)))
     print("TOOLCHAIN_VERIFIER_TESTS: PASS")
     return 0
 

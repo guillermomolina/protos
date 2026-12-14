@@ -632,7 +632,7 @@ When an approved semantic change is made, update all affected canonical specific
 ## Concurrency design work
 
 The global consolidated specification revision is the newest entry in `spec/PROTOS_SPEC_CHANGELOG.md`; the exact current specification is its Git source revision.
-Individual specification documents do not carry independent revision numbers; changelog fragments and entries identify affected documents/domains and Git provides exact per-file history. Fragment rules are in `spec/AGENTS.md`; pending normative fragments are consolidated during Pull Request integration finalization, not at release preparation (GITHUB034).
+Individual specification documents do not carry independent revision numbers; changelog fragments and entries identify affected documents/domains and Git provides exact per-file history. Fragment rules are in `spec/AGENTS.md`; pending normative fragments are consolidated during Pull Request integration finalization, published only after successful FULL validation of the prospective finalized candidate, not at release preparation (GITHUB034).
 
 `docs/design/CONCURRENCY_DESIGN.md` is entirely non-normative. It preserves
 unresolved, directional, and historical concurrency-design material after the

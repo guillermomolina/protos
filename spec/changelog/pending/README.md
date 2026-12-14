@@ -16,8 +16,9 @@ integrated; a pending fragment neither defers nor grants normative authority.
 
 Fragments are moved into `spec/PROTOS_SPEC_CHANGELOG.md` as one new global
 revision only by the integration finalization of the Pull Request that carries
-them (`tools/merge_metadata/finalize.py`), immediately before its required
-exhaustive remote validation. A Pull Request without fragments here assigns no
+them (`tools/merge_metadata/finalize.py`), published only after the complete
+FULL validation of its prospective finalized candidate has passed; until then
+the fragments stay here unchanged. A Pull Request without fragments here assigns no
 revision. The revision date is the UTC calendar date of the committer
 timestamp of the unfinalized Pull Request head. A normative change also adds
 the implementation fragment every Pull Request requires under

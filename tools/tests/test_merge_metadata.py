@@ -464,5 +464,143 @@ class MetadataTests(unittest.TestCase):
                                            "--base", "main", "--head", head]))
 
 
+class ProspectiveCandidateTests(unittest.TestCase):
+    """GITHUB034 (corrected): validation before publication."""
+
+    def setUp(self):
+        self.repo = Repository(self)
+        self.base = self.repo.base
+        self.head = self.repo.substantive(spec=True)
+        self.candidate = self.repo.candidate(self.base, self.head)
+
+    def clone(self):
+        """An independent workspace with the same immutable objects."""
+        storage = ROOT / "target" / "merge-metadata-tests"
+        directory = tempfile.TemporaryDirectory(dir=storage)
+        self.addCleanup(directory.cleanup)
+        other = Path(directory.name) / "clone"
+        self.repo.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        subprocess.run(["git", "clone", "-q", "--no-local", str(self.repo.root), str(other)],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "fetch", "-q", "origin", self.candidate],
+                       cwd=other, check=True, capture_output=True)
+        return other
+
+    def test_deterministic_across_independent_workspaces(self):
+        first = finalize.prospective_commit(self.repo.root, self.base, self.head)
+        other = self.clone()
+        environment = dict(os.environ, GIT_AUTHOR_NAME="Someone", GIT_COMMITTER_NAME="Else",
+                           GIT_AUTHOR_DATE="1 +0000", GIT_COMMITTER_DATE="2 +0000",
+                           LC_ALL="de_DE.UTF-8", TZ="America/Argentina/Buenos_Aires")
+        saved = dict(os.environ)
+        try:
+            os.environ.clear()
+            os.environ.update(environment)
+            second = finalize.prospective_commit(other, self.base, self.head)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        self.assertEqual(first, second)
+        self.assertEqual(first, finalize.prospective_commit(self.repo.root, self.base, self.head))
+        change, commit, tree = first
+        self.assertEqual([self.head], finalize.parents(self.repo.root, commit))
+        self.assertEqual(tree, finalize.tree(self.repo.root, commit))
+        self.assertEqual("0.4.289-SNAPSHOT", change.version)
+
+    def test_source_branch_is_unchanged_and_no_ref_is_created(self):
+        self.repo.checkout(self.head)
+        refs = self.repo.git("for-each-ref")
+        status = self.repo.git("status", "--porcelain=v1", "--untracked-files=all")
+        finalize.prospective_commit(self.repo.root, self.base, self.head)
+        self.assertEqual(self.head, self.repo.git("rev-parse", "HEAD"))
+        self.assertEqual(refs, self.repo.git("for-each-ref"))
+        self.assertEqual(status, self.repo.git("status", "--porcelain=v1", "--untracked-files=all"))
+        self.assertEqual("0.4.288-SNAPSHOT", finalize.root_version(
+            (self.repo.root / "pom.xml").read_text(), "pom"))
+        self.assertTrue((self.repo.root / "changelog/pending/feature.md").exists())
+
+    def test_prospective_tree_equals_the_published_finalized_tree(self):
+        _, commit, tree = finalize.prospective_commit(self.repo.root, self.base, self.head)
+        published = self.repo.finalize(self.base, self.head)
+        self.assertEqual(tree, finalize.tree(self.repo.root, published))
+        # Equal trees never make the commits identical.
+        self.assertNotEqual(commit, published)
+
+    def test_classification_modes(self):
+        identity = finalize.classify(self.repo.root, "pull_request", self.base, self.head,
+                                     self.candidate)
+        self.assertEqual(("prospective", True), (identity["mode"], identity["full"]))
+        self.assertEqual(self.candidate, identity["candidate"])
+        self.assertNotEqual(self.candidate, identity["validatedCommit"])
+        finalized = self.repo.finalize(self.base, self.head)
+        candidate = self.repo.candidate(self.base, finalized)
+        identity = finalize.classify(self.repo.root, "pull_request", self.base, finalized, candidate)
+        self.assertEqual(("finalized", False, ""), (identity["mode"], identity["full"],
+                                                    identity["validatedCommit"]))
+        for event in ("workflow_dispatch", "schedule"):
+            identity = finalize.classify(self.repo.root, event, "", "", self.head)
+            self.assertEqual(("revision", self.head), (identity["mode"], identity["validatedCommit"]))
+        outputs = finalize.classification_outputs(identity)
+        self.assertIn("mode=revision\nfull=true\n", outputs)
+        self.assertEqual(1, outputs.count("identity={"))
+
+    def test_invalid_candidates_fail_closed(self):
+        stale = self.repo.substantive("later")
+        self.repo.checkout(self.base)
+        self.repo.write("src/main.txt", "main\n")
+        moved = self.repo.commit("Main moved")
+        cases = (
+            ("wrong parents", self.base, self.head, self.repo.candidate(moved, self.head)),
+            ("tree mismatch", self.base, self.head,
+             self.repo.git("commit-tree", self.base + "^{tree}", "-p", self.base, "-p", self.head,
+                           "-m", "Merge")),
+            ("other head", self.base, self.head, self.repo.candidate(self.base, stale)),
+            ("base not ancestor", moved, self.head, self.repo.candidate(moved, self.head)),
+        )
+        for label, base, head, candidate in cases:
+            with self.subTest(label=label), self.assertRaises(finalize.FinalizationError):
+                finalize.classify(self.repo.root, "pull_request", base, head, candidate)
+        self.repo.checkout(self.head)
+        self.repo.write("pom.xml", POM % "0.4.300-SNAPSHOT")
+        direct = self.repo.commit("Direct version change")
+        with self.assertRaises(finalize.FinalizationError):
+            finalize.classify(self.repo.root, "pull_request", self.base, direct,
+                              self.repo.candidate(self.base, direct))
+
+    def test_materialize_checks_out_exactly_the_classified_commit(self):
+        identity = finalize.classify(self.repo.root, "pull_request", self.base, self.head,
+                                     self.candidate)
+        encoded = finalize.encode_identity(identity)
+        other = self.clone()
+        subprocess.run(["git", "checkout", "-q", "--detach", self.candidate], cwd=other, check=True)
+        output = finalize.materialize(other, encoded, self.candidate)
+        self.assertEqual("PROTOS_VALIDATED_REVISION=%s\n" % identity["validatedCommit"], output)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=other, check=True,
+                              capture_output=True, text=True).stdout.strip()
+        self.assertEqual(identity["validatedCommit"], head)
+        for forged in (dict(identity, validatedCommit=self.head), dict(identity, validatedTree=self.base),
+                       dict(identity, version="0.4.300-SNAPSHOT"), dict(identity, mode="finalized"),
+                       dict(identity, head=self.base)):
+            with self.subTest(forged=forged), self.assertRaises(finalize.FinalizationError):
+                finalize.materialize(self.repo.root, finalize.encode_identity(forged), self.candidate)
+        with self.assertRaises(finalize.FinalizationError):
+            finalize.materialize(self.repo.root, encoded, self.head)
+
+    def test_recovery_revert_restores_original_fragments_and_version(self):
+        published = self.repo.finalize(self.base, self.head)
+        self.assertEqual("0.4.289-SNAPSHOT", finalize.verify_finalization(
+            self.repo.root, self.base, published).version)
+        self.repo.git("revert", "--no-edit", published)
+        reverted = self.repo.git("rev-parse", "HEAD")
+        self.assertEqual(finalize.tree(self.repo.root, self.head), finalize.tree(self.repo.root, reverted))
+        self.assertEqual("- Add feature.\n", self.repo.text(reverted, "changelog/pending/feature.md") + "\n")
+        self.assertEqual("0.4.288-SNAPSHOT", finalize.root_version(
+            self.repo.text(reverted, "pom.xml"), "pom"))
+        # The recovered head is again an ordinary candidate for fresh validation.
+        identity = finalize.classify(self.repo.root, "pull_request", self.base, reverted,
+                                     self.repo.candidate(self.base, reverted))
+        self.assertEqual("prospective", identity["mode"])
+
+
 if __name__ == "__main__":
     unittest.main()

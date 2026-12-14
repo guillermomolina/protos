@@ -46,7 +46,9 @@ def write_json(path, value):
 
 
 def revision(value=None):
-    value = value or os.environ.get("GITHUB_SHA", "")
+    # GITHUB034: the validated revision may be a prospective commit that is
+    # not GitHub's event SHA; GITHUB_SHA remains the event identity only.
+    value = value or os.environ.get("PROTOS_VALIDATED_REVISION") or os.environ.get("GITHUB_SHA", "")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         require(bool(re.fullmatch(r"[0-9a-fA-F]{40}", value)), "CI requires an exact revision")
     return value

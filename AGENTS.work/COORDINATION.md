@@ -497,9 +497,10 @@ Under the GITHUB028 Pull Request integration boundary, product publication is
 accepted integration into `main`; a pushed PR branch or an open/green Pull
 Request is not yet publication. `PROTOS_REVISION` below names the exact commit
 integrated into `main` (the merge, squash, or rebased commit), not the PR
-branch head. Under GITHUB034 the validated revision (the synthetic CI
-candidate of the finalized PR) and the integrated revision are distinct
-identities with equal trees; closure evidence names the integrated revision
+branch head. Under GITHUB034 the validated revision (the never-published
+prospective finalization commit tested by the FULL run), the published
+finalized PR head and the integrated revision are distinct identities with
+equal trees; closure evidence names the integrated revision
 and, where validation is cited, the validated revision and run as verified by
 `tools/merge_metadata/evidence.py`, never one relabeled as the other.
 

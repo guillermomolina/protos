@@ -29,6 +29,10 @@ import ci_protos_test_shards as protos
 import ci_validation_aggregate as gate
 from test_ci_interop import aggregate_fixture
 
+# GITHUB034: CI lanes export the validated revision; these tests model
+# GITHUB_SHA explicitly, so the ambient lane value must not leak in.
+__import__("os").environ.pop("PROTOS_VALIDATED_REVISION", None)
+
 
 def listing(refs):
     return json.dumps({"schema": protos.LISTING_SCHEMA,
@@ -1021,6 +1025,45 @@ class AggregateTests(unittest.TestCase):
 
         self.assertEqual("pass", self.accept()["status"])
 
+    def test_foreign_transport_identity_differs_from_validated_revision(self):
+        transport = "b" * 40
+
+        def accept(candidate):
+            return gate.foreign_coverage(
+                self.dependencies, self.rev, self.foreign_path,
+                123, 2, event_candidate=candidate)
+
+        with self.assertRaises(ValueError):
+            accept(transport)
+
+        for partition in gate.interop.foreign_runner.FOREIGN_PARTITIONS:
+            original = self.foreign_result_path(partition).parent
+            destination = self.foreign_path / (
+                f"foreign-evidence-{partition}-{transport}-123")
+            original.rename(destination)
+
+        accepted = accept(transport)
+        self.assertEqual("PASS", accepted["status"])
+        self.assertEqual(9, accepted["partitionCount"])
+
+        for wrong in (self.rev, "c" * 40, "invalid"):
+            with self.subTest(candidate=wrong), self.assertRaises(ValueError):
+                accept(wrong)
+
+        path = self.foreign_path / (
+            f"foreign-evidence-ffi-{transport}-123") / "result.json"
+
+        original = path.read_bytes()
+        document = gate.interop.decode(original)
+        document["revision"] = transport
+        path.write_bytes(gate.interop.canonical(document))
+
+        with self.assertRaises(ValueError):
+            accept(transport)
+
+        path.write_bytes(original)
+        self.assertEqual("PASS", accept(transport)["status"])
+
     def test_foreign_partial_retry_accepts_same_producer_only(self):
         self.aggregate_attempt = 3
 
@@ -1126,65 +1169,97 @@ class AggregateTests(unittest.TestCase):
 
 
 class IntegrationIdentityTests(unittest.TestCase):
-    """GITHUB034: passing evidence names the exact validated Git identities."""
+    """GITHUB034: passing evidence names the exact validated Git identities.
+
+    A pull request FULL run validates the never-published prospective commit
+    of its exact base and substantive head; the GitHub event candidate is
+    recorded separately and never confused with it.
+    """
 
     def setUp(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from test_merge_metadata import Repository
+        import finalize
+        self.finalize = finalize
         self.repo = Repository(self)
         self.base = self.repo.base
-        self.head = self.repo.finalize(self.base, self.repo.substantive())
+        self.head = self.repo.substantive()
         self.candidate = self.repo.candidate(self.base, self.head)
-        self.repo.checkout(self.candidate)
+        _, self.validated, self.tree = finalize.prospective_commit(self.repo.root, self.base, self.head)
+        self.repo.checkout(self.validated)
         self.pull = {"number": "1510", "base": self.base, "head": self.head}
         self.result = {"status": "pass", "validationProfile": "FULL"}
 
-    def identity(self, event="pull_request", rev=None, pull="default", run_id=5, attempt=2):
+    def identity(self, event="pull_request", rev=None, pull="default", run_id=5, attempt=2,
+                 candidate=None, classification=None):
         pull = self.pull if pull == "default" else pull
-        return gate.integration_identity(self.result, event, rev or self.candidate,
-                                         run_id, attempt, pull, root=self.repo.root)
+        return gate.integration_identity(self.result, event, rev or self.validated,
+                                         run_id, attempt, pull, root=self.repo.root,
+                                         event_candidate=candidate or self.candidate,
+                                         classification=classification)
 
-    def test_pull_request_identity(self):
+    def test_pull_request_identity_is_the_prospective_commit(self):
         identity = self.identity()
-        self.assertEqual("protos.ci.integration-identity/v1", identity["schema"])
+        self.assertEqual("protos.ci.integration-identity/v2", identity["schema"])
+        self.assertEqual("prospective", identity["mode"])
         self.assertEqual("guillermomolina/protos", identity["repository"])
         self.assertEqual((5, 2), (identity["runId"], identity["runAttempt"]))
-        self.assertEqual(self.candidate, identity["validatedCommit"])
-        self.assertEqual(self.repo.git("rev-parse", self.head + "^{tree}"), identity["validatedTree"])
-        self.assertEqual([self.base, self.head], identity["validatedParents"])
+        self.assertEqual(self.validated, identity["validatedCommit"])
+        self.assertNotEqual(self.candidate, identity["validatedCommit"])
+        self.assertEqual(self.tree, identity["validatedTree"])
+        self.assertEqual([self.head], identity["validatedParents"])
+        self.assertEqual({"commit": self.candidate,
+                          "tree": self.repo.git("rev-parse", self.head + "^{tree}"),
+                          "parents": [self.base, self.head]}, identity["eventCandidate"])
         self.assertEqual({"number": 1510, "base": self.base, "head": self.head},
                          identity["pullRequest"])
         self.assertEqual("0.4.289-SNAPSHOT", identity["implementationVersion"])
         self.assertEqual(("FULL", "pass"), (identity["validationProfile"], identity["verdict"]))
 
+    def test_propagated_classification_must_match(self):
+        classified = self.finalize.classify(self.repo.root, "pull_request", self.base,
+                                            self.head, self.candidate)
+        encoded = self.finalize.encode_identity(classified)
+        self.assertEqual(self.validated, self.identity(classification=encoded)["validatedCommit"])
+        forged = self.finalize.encode_identity(dict(classified, validatedTree=self.base))
+        with self.assertRaises((ValueError, RuntimeError)):
+            self.identity(classification=forged)
+
     def test_rejected_pull_request_identities(self):
-        unfinalized = self.repo.git("rev-parse", self.head + "^")
+        finalized = self.repo.finalize(self.base, self.head)
+        self.repo.checkout(self.validated)
         cases = [
-            ("candidate", dict(rev=self.head)),
+            ("environment revision only", dict(rev=self.candidate)),
             ("base", dict(pull=dict(self.pull, base=self.head))),
-            ("head", dict(pull=dict(self.pull, head=unfinalized))),
+            ("head", dict(pull=dict(self.pull, head=self.base))),
             ("pr", dict(pull=dict(self.pull, number="x"))),
             ("missing pr", dict(pull=None)),
+            ("event candidate", dict(candidate=self.head)),
+            ("finalized head", dict(pull=dict(self.pull, head=finalized),
+                                    candidate=self.repo.candidate(self.base, finalized))),
         ]
         for label, arguments in cases:
             with self.subTest(label=label), self.assertRaises((ValueError, RuntimeError)):
                 self.identity(**arguments)
-        self.repo.checkout(self.head)
+        # The checkout, not the declared revision, decides the evidence.
+        self.repo.checkout(self.candidate)
         with self.assertRaises((ValueError, RuntimeError)):
             self.identity()
 
     def test_manual_and_scheduled_runs_keep_actual_revision(self):
         self.repo.checkout(self.head)
         for event in ("workflow_dispatch", "schedule"):
-            identity = self.identity(event, rev=self.head, pull=None)
+            identity = self.identity(event, rev=self.head, pull=None, candidate=self.head)
             self.assertIsNone(identity["pullRequest"])
+            self.assertEqual("revision", identity["mode"])
+            self.assertIsNone(identity["eventCandidate"])
             self.assertEqual(self.head, identity["validatedCommit"])
             self.assertEqual("FULL", identity["validationProfile"])
         with self.assertRaises(ValueError):
-            self.identity("workflow_dispatch", rev=self.head)
+            self.identity("workflow_dispatch", rev=self.head, candidate=self.head)
         self.result["validationProfile"] = "SELECTIVE"
-        self.assertEqual("SELECTIVE", self.identity("schedule", rev=self.head, pull=None)
-                         ["validationProfile"])
+        self.assertEqual("SELECTIVE", self.identity("schedule", rev=self.head, pull=None,
+                                                    candidate=self.head)["validationProfile"])
 
     def test_repository_must_be_canonical(self):
         with patch.dict("os.environ", {"GITHUB_REPOSITORY": "someone/protos"}), \
