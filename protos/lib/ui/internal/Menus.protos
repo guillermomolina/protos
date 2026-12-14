@@ -1,0 +1,109 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private structural reading of menu compositions, shared by the semantic
+//! constructors and by the terminal desktop. Menus are read through their
+//! ordinary role() protocol and queries; prototype identity is never
+//! consulted. One caller-supplied IdentityMap rejects cycles and repeated
+//! identities; one context rejects duplicate function keys across the whole
+//! composition. Sibling mnemonics are compared after ASCII case folding.
+
+Arrays: import("std:collections/array")
+Domains: import("./Domains.protos")
+
+fail: () => {
+    Error().signal()
+}
+
+/// A fresh reading context: the depth-first structural entries and the
+/// function keys seen so far.
+context: () => {
+    result: { entries: Array(); functionKeys: Map() }
+    result
+}
+
+visit: (widget, seen) => {
+    if(widget === null) { fail() }
+    if(seen.containsKey(widget)) { fail() }
+    seen[widget] = true
+    null
+}
+
+/// Reads one Menu or MenuItem depth-first.
+readNode: (widget, seen, state) => {
+    visit(widget, seen)
+    role: Domains.text(widget.role())
+    node: {
+        widget: widget
+        role: role
+        label: null
+        mnemonic: null
+        key: null
+        children: null
+        enabled: null
+    }
+    entry: { widget: widget; role: role; count: 0; spacing: null; weights: null }
+    state.entries = Arrays.append(state.entries, entry)
+    known: false
+    if(role == "menuItem") {
+        known = true
+        node.label = Domains.nonemptyText(widget.label())
+        node.mnemonic = Domains.mnemonic(widget.mnemonic())
+        node.key = Domains.menuKey(widget.key())
+        node.enabled = Domains.boolean(widget.enabled())
+        if(node.key !== null) {
+            if(state.functionKeys.containsKey(node.key)) { fail() }
+            state.functionKeys[node.key] = true
+        }
+    }
+    if(role == "menu") {
+        known = true
+        node.label = Domains.nonemptyText(widget.label())
+        node.mnemonic = Domains.mnemonic(widget.mnemonic())
+        node.children = readChildren(Domains.children(widget.items()), seen, state, true)
+        entry.count = node.children.size()
+    }
+    known.ifFalse(() => fail())
+    node
+}
+
+/// Reads the frozen child snapshot `children`; `nested` admits MenuItems.
+readChildren: (children, seen, state, nested) => {
+    folded: Map()
+    Arrays.map(children, (child) => {
+        node: readNode(child, seen, state)
+        if(!nested && (node.role != "menu")) { fail() }
+        if(node.mnemonic !== null) {
+            key: Domains.fold(node.mnemonic)
+            if(folded.containsKey(key)) { fail() }
+            folded[key] = true
+        }
+        node
+    })
+}
+
+/// Reads a complete menu bar: { widget, role: "menuBar", children }.
+readBar: (widget, seen, state) => {
+    visit(widget, seen)
+    role: Domains.text(widget.role())
+    (role == "menuBar").ifFalse(() => fail())
+    entry: { widget: widget; role: role; count: 0; spacing: null; weights: null }
+    state.entries = Arrays.append(state.entries, entry)
+    children: readChildren(Domains.children(widget.menus()), seen, state, false)
+    entry.count = children.size()
+    node: { widget: widget; role: role; label: null; mnemonic: null; key: null
+        enabled: null; children: children }
+    node
+}

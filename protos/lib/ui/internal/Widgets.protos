@@ -21,6 +21,7 @@
 //! Screen, presentation, focus or caret state.
 
 Domains: import("./Domains.protos")
+Menus: import("./Menus.protos")
 
 // Answers the receiver-local state slot `name`, or signals an ordinary Error
 // for a receiver whose own init never created it.
@@ -237,4 +238,157 @@ Dialog: {
     acceptLabel: () => local(this, "dialogAcceptLabel")
     /// Answers the nonempty cancel caption.
     cancelLabel: () => local(this, "dialogCancelLabel")
+}
+
+/// A permanent menu bar over a frozen shallow snapshot of Menu children.
+MenuBar: {
+    init: (menus) => {
+        snapshot: Domains.children(menus)
+        Menus.readChildren(snapshot, IdentityMap(), Menus.context(), false)
+        this.menuBarMenus: snapshot
+    }
+    /// Answers "menuBar".
+    role: () => "menuBar"
+    /// Answers the frozen shallow Menu snapshot.
+    menus: () => local(this, "menuBarMenus")
+}
+
+/// A labelled list of Menu and MenuItem children with an optional mnemonic.
+Menu: {
+    init: (label, items, mnemonic: null) => {
+        caption: Domains.nonemptyText(label)
+        snapshot: Domains.children(items)
+        key: Domains.mnemonic(mnemonic)
+        seen: IdentityMap()
+        seen[this] = true
+        Menus.readChildren(snapshot, seen, Menus.context(), true)
+        this.menuLabel: caption
+        this.menuItems: snapshot
+        this.menuMnemonic: key
+    }
+    /// Answers "menu".
+    role: () => "menu"
+    /// Answers the nonempty label.
+    label: () => local(this, "menuLabel")
+    /// Answers the frozen shallow child snapshot.
+    items: () => local(this, "menuItems")
+    /// Answers null or the one-character ASCII mnemonic.
+    mnemonic: () => local(this, "menuMnemonic")
+}
+
+/// A menu command whose action is the exact supplied invokable value.
+MenuItem: {
+    init: (label, action, mnemonic: null, key: null, enabled: true) => {
+        caption: Domains.nonemptyText(label)
+        Domains.invokable(action)
+        letter: Domains.mnemonic(mnemonic)
+        shortcut: Domains.menuKey(key)
+        state: Domains.boolean(enabled)
+        this.menuItemLabel: caption
+        this.menuItemAction: action
+        this.menuItemMnemonic: letter
+        this.menuItemKey: shortcut
+        this.menuItemEnabled: state
+    }
+    /// Answers "menuItem".
+    role: () => "menuItem"
+    /// Answers the nonempty label.
+    label: () => local(this, "menuItemLabel")
+    /// Answers null or the one-character ASCII mnemonic.
+    mnemonic: () => local(this, "menuItemMnemonic")
+    /// Answers null or the function key name.
+    key: () => local(this, "menuItemKey")
+    /// Answers the current canonical Boolean enablement.
+    enabled: () => local(this, "menuItemEnabled")
+    /// Replaces the enablement with a canonical Boolean; answers the receiver.
+    setEnabled: (value) => {
+        local(this, "menuItemEnabled")
+        admitted: Domains.boolean(value)
+        this.menuItemEnabled = admitted
+        this
+    }
+    /// Answers null without invoking the action when disabled; otherwise
+    /// invokes the stored action once with no arguments and without receiver
+    /// rebinding and answers its exact normal result; nothing is awaited.
+    activate: () => {
+        action: local(this, "menuItemAction")
+        result: null
+        if(local(this, "menuItemEnabled")) { result = action() }
+        result
+    }
+}
+
+/// A titled document window over the exact supplied content.
+Window: {
+    init: (title, content, close: null) => {
+        heading: Domains.nonemptyText(title)
+        Domains.optionalInvokable(close)
+        this.windowTitle: heading
+        this.windowContent: content
+        this.windowClose: close
+    }
+    /// Answers "window".
+    role: () => "window"
+    /// Answers the nonempty title.
+    title: () => local(this, "windowTitle")
+    /// Replaces the title after validating it; answers the receiver.
+    setTitle: (value) => {
+        local(this, "windowTitle")
+        admitted: Domains.nonemptyText(value)
+        this.windowTitle = admitted
+        this
+    }
+    /// Answers the exact supplied content.
+    content: () => local(this, "windowContent")
+    /// Answers whether a close callback is present.
+    closable: () => local(this, "windowClose") !== null
+    /// Invokes the close callback once with no arguments and without receiver
+    /// rebinding and answers its exact normal result, or answers null when no
+    /// callback is present. Nothing is removed, saved or discarded.
+    requestClose: () => {
+        callback: local(this, "windowClose")
+        result: null
+        if(callback !== null) { result = callback() }
+        result
+    }
+}
+
+/// An exact Integer scroll range with an immutable orientation.
+ScrollBar: {
+    init: (orientation, extent: 0, page: 0, offset: 0) => {
+        axis: Domains.orientation(orientation)
+        current: Domains.range(extent, page, offset)
+        this.scrollOrientation: axis
+        this.scrollRange: current
+    }
+    /// Answers "scrollBar".
+    role: () => "scrollBar"
+    /// Answers "horizontal" or "vertical".
+    orientation: () => local(this, "scrollOrientation")
+    /// Answers the exact extent.
+    extent: () => local(this, "scrollRange").extent
+    /// Answers the exact page.
+    page: () => local(this, "scrollRange").page
+    /// Answers the exact offset.
+    offset: () => local(this, "scrollRange").offset
+    /// Validates both values, then replaces the range in one assignment with
+    /// the previous offset clamped to the new maximum; answers the receiver.
+    setRange: (extent, page) => {
+        current: local(this, "scrollRange")
+        Domains.nonnegativeInteger(extent)
+        Domains.nonnegativeInteger(page)
+        limit: extent - page
+        if(limit < 0) { limit = 0 }
+        offset: current.offset
+        if(offset > limit) { offset = limit }
+        this.scrollRange = Domains.range(extent, page, offset)
+        this
+    }
+    /// Replaces the offset after validating it against the current range;
+    /// an invalid offset is rejected, never clamped. Answers the receiver.
+    setOffset: (offset) => {
+        current: local(this, "scrollRange")
+        this.scrollRange = Domains.range(current.extent, current.page, offset)
+        this
+    }
 }

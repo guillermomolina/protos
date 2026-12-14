@@ -926,6 +926,50 @@ UI_SCRIPT = {
     "appearance-closed": _restored_step(),
 }
 UI_STAGES = tuple(UI_SCRIPT)
+
+# The same stage/session infrastructure drives the actual reusable desktop.
+# Pointer coordinates are SGR one-based cells, never synthetic guest records.
+DESKTOP_SCRIPT = {
+    "desktop-horizontal": (("wait", b"DESK-horizontal-7Q"), ("drag-profile",), ("send", b"\x1b[17~")),
+    "desktop-vertical": (("wait", b"DESK-vertical-7Q"), ("send", b"\x1b[<0;2;3M")),
+    "desktop-tab-release": (("wait", b"DESK-tab-release-7Q"), ("send", b"\x1b[<0;2;3m")),
+    "desktop-tiles": (("wait", b"DESK-tiles-7Q"), ("send", ESCAPE)),
+    "desktop-menu": (("wait", b"Run"), ("wait", b"DESK-menu-7Q"), ("send", ENTER)),
+    "desktop-cascade": (("wait", b"DESK-cascade-7Q"), ("send", b"\x1bOQ")),
+    "desktop-wheel": (("wait", b"DESK-wheel-7Q"), ("send", b"\x1b[<65;10;6M")),
+    "desktop-thumb": (("visible", b"Line 4"), ("wait", b"DESK-thumb-7Q"), ("send", b"\x1b[<0;80;5M")),
+    "desktop-drag": (("wait", b"DESK-drag-7Q"), ("drag-profile",), ("send", b"\x1b[<32;80;11M")),
+    "desktop-drag-release": (("wait", b"DESK-drag-release-7Q"), ("send", b"\x1b[<0;80;11m")),
+    "desktop-focus": (("wait", b"DESK-focus-7Q"), ("send", b"\x1bOF")),
+    "desktop-tab": (("wait", b"DESK-tab-7Q"), ("send", b"\t")),
+    "desktop-overlay": (("wait", b"DESK-overlay-7Q"), ("size", (2, 12))),
+    "desktop-hidden-enter": (("wait", UI_WARNING), ("send", ENTER)),
+    "desktop-hidden-f2": (("wait", UI_WARNING), ("send", b"\x1bOQ")),
+    "desktop-hidden-f6": (("wait", UI_WARNING), ("send", b"\x1b[17~")),
+    "desktop-hidden-mouse": (("wait", UI_WARNING), ("send", b"\x1b[<0;1;1M")),
+    "desktop-visible-cancel": (("wait", b"Esc Cancel"), ("send", ESCAPE)),
+    "desktop-shrink": (("wait", UI_WARNING), ("size", (1, 4))),
+    "desktop-no-cancel": (("wait", b"! Te"), ("send", ESCAPE)),
+    "desktop-tiny": (("wait", b"! Te"), ("size", (1, 2))),
+    "desktop-restore": (("size", INITIAL_SIZE),),
+    "desktop-restored": (("wait", b"DESK-restored-7Q"), ("send", ENTER)),
+    "desktop-capture": (("wait", b"DESK-capture-7Q"), ("send", b"\x1b[<0;6;3M")),
+    "desktop-capture-resize": (("wait", b"DESK-capture-resize-7Q"), ("size", (20, 70))),
+    "desktop-late": (("wait", b"DESK-late-7Q"), ("send", b"\x1b[<0;68;3m")),
+    "desktop-normal-close": (("wait", b"DESK-normal-close-7Q"), ("send", b"g")),
+    "desktop-normal-closed": _restored_step(),
+    "desktop-error": (("wait", b"DESK-error-7Q"), ("drag-profile",), ("send", ENTER)),
+    "desktop-error-closed": _restored_step(),
+}
+
+
+def run_desktop(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
+                timeout: float = 240) -> Result:
+    """Reuse the existing PTY runner for desktop input, modal safety and cleanup."""
+    return run_ui(launcher, program, cwd, env, timeout, script=DESKTOP_SCRIPT,
+                  marker="TERMINAL-DESKTOP-PASS")
+
+
 # Generated decoration glyphs of the modern families, as UTF-8.
 UI_BOX_GLYPHS = tuple(glyph.encode("utf-8") for glyph in "┌┐└┘─│")
 UI_BAR_GLYPHS = tuple(glyph.encode("utf-8") for glyph in "█░")
@@ -979,8 +1023,10 @@ class UiStepFailure(Exception):
 class _UiSession(_Session):
     """Observation-gated keyboard driver of the std:ui acceptance program."""
 
-    def __init__(self, result: Result, timeout: float) -> None:
-        super().__init__(result, timeout, marker=UI_PASS_MARKER)
+    def __init__(self, result: Result, timeout: float, *, script: dict | None = None,
+                 marker: str = UI_PASS_MARKER) -> None:
+        super().__init__(result, timeout, marker=marker)
+        self.script = UI_SCRIPT if script is None else script
         self.offset = 0
         # Raw output offset from which decoded-cell checks of a stage start.
         self.mark = 0
@@ -997,7 +1043,7 @@ class _UiSession(_Session):
                       if offset >= self.mark), len(text))
         return text[start:], styles[start:]
 
-    def styled(self, marker: bytes, rendition: tuple[int, int, bool]) -> None:
+    def styled(self, marker: bytes, rendition: tuple[int, int, bool] | None) -> None:
         """Block until marker is emitted with exactly (foreground, background, reverse).
 
         The marker may be split across output operations: controls between
@@ -1007,7 +1053,7 @@ class _UiSession(_Session):
             text, styles = self.decoded_since()
             found = text.find(marker)
             while found >= 0:
-                if all(style == rendition for style in styles[found:found + len(marker)]):
+                if rendition is None or all(style == rendition for style in styles[found:found + len(marker)]):
                     return
                 found = text.find(marker, found + 1)
             if self.expired() or self.exited():
@@ -1062,7 +1108,7 @@ class _UiSession(_Session):
             self.pump(0)
             self.editor_start = len(self.result.screen)
         self.mark = self.offset
-        steps = UI_SCRIPT.get(name)
+        steps = self.script.get(name)
         if steps is None:
             self.problem("unexpected stage " + name)
             raise UiStepFailure(name)
@@ -1088,6 +1134,8 @@ class _UiSession(_Session):
                 self.mark = len(self.result.screen)
             elif kind == "styled":
                 self.styled(step[1], step[2])
+            elif kind == "visible":
+                self.styled(step[1], None)
             elif kind == "absent":
                 text, _ = self.decoded_since()
                 if step[1] in text:
@@ -1096,20 +1144,35 @@ class _UiSession(_Session):
                 text, _ = self.decoded_since()
                 for problem in decoration_problems(text):
                     self.problem(problem)
+            elif kind == "drag-profile":
+                self.pump(0)
+                if mouse_modes(self.result.screen) != (1002, True):
+                    self.problem(f"drag profile not effective after desktop redraw at {name}")
+                if forbidden_modes(self.result.screen):
+                    self.problem(f"unselected mouse modes at {name}")
             elif kind == "restored":
                 after = attributes(self.slave)
                 if not restored(self.before, after):
                     self.problem(f"terminal attributes not restored at {name}: {self.before} -> {after}")
+                if name.startswith("desktop-"):
+                    self.pump(0)
+                    if mouse_modes(self.result.screen) != (None, False):
+                        self.problem(f"desktop mouse reporting still enabled at {name}")
+                    entered = self.result.screen.rfind(ALTERNATE_SCREEN_ENTER)
+                    left = self.result.screen.rfind(ALTERNATE_SCREEN_EXIT)
+                    if entered < 0 or left <= entered:
+                        self.problem(f"desktop alternate screen not restored at {name}")
                 self.acknowledge(b"restored\n")
             else:
                 raise ValueError("unknown UI step " + kind)
 
 
 def run_ui(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
-           timeout: float = 240) -> Result:
+           timeout: float = 240, *, script: dict | None = None,
+           marker: str = UI_PASS_MARKER) -> Result:
     """Run the real std:ui acceptance program under an isolated controlling pseudoterminal."""
     result = Result()
-    session = _UiSession(result, timeout)
+    session = _UiSession(result, timeout, script=script, marker=marker)
     try:
         session.start([*launcher, *grant_options(), str(program)], cwd, env)
         session.run()
@@ -1123,10 +1186,11 @@ def run_ui(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
         result.problems.append("terminal control output reached standard output")
     if result.returncode != 0:
         result.problems.append(f"exit {result.returncode}")
-    if UI_PASS_MARKER not in result.stdout.decode("utf-8", "replace").splitlines():
-        result.problems.append("missing " + UI_PASS_MARKER)
-    if tuple(result.stages) != UI_STAGES:
-        result.problems.append(f"stages {result.stages} != {list(UI_STAGES)}")
+    if marker not in result.stdout.decode("utf-8", "replace").splitlines():
+        result.problems.append("missing " + marker)
+    expected = UI_STAGES if script is None else tuple(script)
+    if tuple(result.stages) != expected:
+        result.problems.append(f"stages {result.stages} != {list(expected)}")
     return result
 
 
@@ -1982,8 +2046,8 @@ def main() -> int:
     parser.add_argument("launcher", nargs="+",
                         help="launcher command and its options, before the grants")
     arguments = parser.parse_args()
-    result = run_screen(arguments.launcher, arguments.program.resolve(), Path.cwd(),
-                        dict(os.environ))
+    run = run_desktop if arguments.program.name == "terminal-desktop.protos" else run_screen
+    result = run(arguments.launcher, arguments.program.resolve(), Path.cwd(), dict(os.environ))
     sys.stdout.write(result.diagnostics())
     return 0 if result.ok else 1
 

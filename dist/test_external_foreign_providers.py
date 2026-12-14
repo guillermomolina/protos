@@ -259,6 +259,7 @@ RESULT_KEYS = (
     "LIB034_SCREEN_IGNORED_WINCH",
     "LIB034_SCREEN_HOST_HANDLER",
     "I201_UI_PTY",
+    "I213_DESKTOP_PTY",
     *I202_KEYS,
     *I211_KEYS,
     "I205_CLIPBOARD_DENIED",
@@ -866,7 +867,7 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     if terminal_screen_pty.system_ncursesw() is None:
         for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY", "LIB032_SCREEN_MOUSE_UNSUPPORTED",
                     "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER",
-                    "I201_UI_PTY", *I202_KEYS, *I211_TERMINAL_KEYS):
+                    "I201_UI_PTY", "I213_DESKTOP_PTY", *I202_KEYS, *I211_TERMINAL_KEYS):
             runner.record(key, UNSUPPORTED,
                           f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
         return
@@ -899,6 +900,9 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     plan.append(("I201_UI_PTY", lambda: screen_case("I201_UI_PTY",
                   lambda: terminal_screen_pty.run_ui(
                       launcher, CASES / "terminal/terminal-ui.protos", CASES / "terminal", runner.environment()))))
+    plan.append(("I213_DESKTOP_PTY", lambda: screen_case("I213_DESKTOP_PTY",
+                  lambda: terminal_screen_pty.run_desktop(
+                      launcher, CASES / "terminal/terminal-desktop.protos", CASES / "terminal", runner.environment()))))
     # protos test --tui: the provider path precedes "test"; no --allow-library.
     for scenario in terminal_screen_pty.TEST_TOOL_SCENARIOS:
         plan.append(("I202_TEST_TOOL_TUI_" + scenario.upper().replace("-", "_"), lambda scenario=scenario: screen_case(
@@ -1315,6 +1319,7 @@ FOREIGN_PARTITIONS = {
         "LIB032_SCREEN_PTY",
         "LIB032_SCREEN_MOUSE_UNSUPPORTED",
         "I201_UI_PTY",
+        "I213_DESKTOP_PTY",
         *I211_TERMINAL_KEYS,
         "LIB034_SCREEN_IGNORED_WINCH",
         "LIB034_SCREEN_HOST_HANDLER",

@@ -1,0 +1,3 @@
+### D300-C1-R2 — Reusable borrowed terminal desktop
+
+- Extend `spec/ui/WIDGETS.md` with additive semantic menus, windows, exact scrollbar ranges and EditorView admission, and the exact desktopOn operations, identity, geometry, event/capture, independent scrolling, keyboard focus and modal no-fit safety contracts. Preserve legacy role sets and public presentation behavior; Screen input remains owned by TERMINAL.

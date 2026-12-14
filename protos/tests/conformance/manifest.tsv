@@ -372,6 +372,10 @@ library/ui/ModalTest.protos	suite-native	-
 library/ui/PresentationTest.protos	suite-native	-
 library/ui/EditorTest.protos	suite-native	-
 library/ui/EditorPresentationTest.protos	suite-native	-
+library/ui/DesktopWidgetsTest.protos	suite-native	-
+library/ui/DesktopLayoutTest.protos	suite-native	-
+library/ui/DesktopInteractionTest.protos	suite-native	-
+library/ui/DesktopEditorTest.protos	suite-native	-
 library/observable/ImportContractTest.protos	suite-native	-
 library/observable/ObservableTest.protos	suite-native	-
 library/observable/SubscriptionTest.protos	suite-native	-

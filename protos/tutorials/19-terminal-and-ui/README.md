@@ -246,3 +246,32 @@ CPU-bound code has no implicit checkpoint. Repeated Ctrl+C does not pierce
 cleanup. External interruption differs from normal Quit confirmation and can
 abandon unsaved in-memory data; it does not roll back committed operations,
 autosave or guarantee restoration under forced termination.
+
+
+## Borrowed desktop and independent scrolling
+
+[10-terminal-desktop.protos](10-terminal-desktop.protos) runs the complete
+[desktop example](../../examples/terminal/desktop.protos): independent models,
+menus, horizontal/vertical tabs, overlapping windows, tiling/cascade and explicit
+close requests. [11-scrollable-content.protos](11-scrollable-content.protos)
+runs the [generic log viewer](../../examples/ui/log-viewer.protos) without an
+Editor. Use the same ncursesw/libc grants as lessons 02–09 (and the JVM FFM
+provider when applicable). Pass `--keyboard-only` after the lesson path to choose
+mouse:none/keys:basic explicitly; otherwise drag/desktop is requested and
+unsupported admission fails without downgrade.
+
+Escape opens menus, arrows and Enter choose commands. Window/Next and Previous
+reach every member independently of strip overflow. View/Scroll Vertically or
+Horizontally requests `focus(view,part:)` outside the guard; arrows/page/Home/End
+then change viewport only. Escape or Tab returns to editing; the next editing
+Tab inserts HT. A compact editor hides tracks but shows V/H focus in status.
+Horizontal extent covers visible logical lines only, and explicit scrolling
+changes neither selection nor history. Modal shrink retains exclusive input:
+hidden Enter/F2/F6/click cannot affect background, and Escape cancels only with
+actually drawn `Esc Cancel`. Enlarge to restore the same overlay.
+
+The application owns the Screen and its loop/close, and processes recorded menu
+requests after handle. No widget publishes or closes implicitly. These lessons
+are manual terminal exercises, not print-based regression fixtures. No emulator
+compatibility or benchmark result is inferred; record actual terminal/profile
+and JVM/Native acceptance separately as described above.

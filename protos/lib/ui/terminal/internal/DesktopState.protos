@@ -1,0 +1,407 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private membership, fixed structural identity and gesture state of one desktop.
+Arrays: import("std:collections/array")
+Domains: import("../../internal/Domains.protos")
+Structure: import("./Structure.protos")
+Interaction: import("./Interaction.protos")
+Editors: import("./EditorPresentation.protos")
+Geometry: import("./DesktopLayout.protos")
+
+fail: () => {
+    Error().signal()
+}
+
+larger: (left, right) => {
+    result: left
+    if(right > left) { result = right }
+    result
+}
+
+smaller: (left, right) => {
+    result: left
+    if(right < left) { result = right }
+    result
+}
+
+clamp: (value, low, high) => smaller(larger(value, low), high)
+
+isOne: (value, names) => {
+    found: false
+    for(name in names) {
+        if(value == name) { found = true }
+    }
+    found
+}
+
+// A presentation-local owner of one content: a membership or the overlay.
+owner: (d, view) => {
+    interaction: Interaction.create(regional: true)
+    interaction.desktop: d.painter
+    Interaction.sync(interaction, view)
+    result: {
+        window: null
+        established: view
+        view: view
+        interaction: interaction
+        // A non-focused rendering view of the same local control state.
+        // Legacy presentations allocate neither this nor desktop leaf state.
+        passive: { focus: null; edits: interaction.edits; enabled: interaction.enabled
+            styles: interaction.styles; desktop: d.painter }
+        viewports: IdentityMap()
+        preferred: null
+        accept: null
+        cancel: null
+        prior: null
+    }
+    if(view.hasSlot("window")) { result.window = view.window }
+    result
+}
+
+windowList: (d) => Arrays.map(d.members, (member) => member.window)
+
+overlayContent: (d) => {
+    result: null
+    if(d.overlay !== null) { result = d.overlay.established.body.widget }
+    result
+}
+
+// Reads a candidate composition with one shared identity set: menu bar,
+// passive status, every registered window and content, and the overlay.
+readAll: (d, list, content) => {
+    context: Structure.desktopContext()
+    menu: null
+    if(d.menuBar !== null) { menu = Structure.readMenuBar(d.menuBar, context) }
+    passive: null
+    if(d.status !== null) { passive = Structure.readPart(d.status, context, passive: true) }
+    read: Arrays.map(list, (window) => Structure.readWindow(window, context))
+    overlay: null
+    if(content !== null) { overlay = Structure.readPart(content, context) }
+    views: { menu: menu; status: passive; windows: read; overlay: overlay }
+    views
+}
+
+// Verifies the registered parts of `views` against their established views.
+requireAll: (d, views, count) => {
+    if(d.menuView !== null) { Structure.require(d.menuView, views.menu) }
+    if(d.statusView !== null) { Structure.require(d.statusView, views.status) }
+    index: 0
+    while(index < count) {
+        Structure.require(d.members[index].established, views.windows[index])
+        index = index + 1
+    }
+    null
+}
+
+/// Re-reads and verifies the complete current composition and synchronizes
+/// every owner's presentation-local interaction state.
+current: (d) => {
+    views: readAll(d, windowList(d), overlayContent(d))
+    requireAll(d, views, d.members.size())
+    if(d.overlay !== null) { Structure.require(d.overlay.established, views.overlay) }
+    index: 0
+    while(index < d.members.size()) {
+        member: d.members[index]
+        member.view = views.windows[index]
+        Interaction.sync(member.interaction, member.view)
+        index = index + 1
+    }
+    if(d.overlay !== null) {
+        d.overlay.view = views.overlay
+        Interaction.sync(d.overlay.interaction, views.overlay)
+    }
+    views
+}
+
+/// Whether one owner's queried body still matches its successful visible
+/// geometry. Membership may have changed since that draw; match identities,
+/// never the old membership index. This performs no replacement layout.
+holderCompatible: (d, holder) => {
+    frame: d.frame
+    before: null
+    if((holder === d.overlay) && (frame.overlay !== null)) {
+        before = frame.views.overlay
+    } else {
+        for(view in frame.views.windows) {
+            if(view.window === holder.window) { before = view }
+        }
+    }
+    (before !== null) && Structure.compatible(before.body, holder.view.body)
+}
+
+memberIndex: (d, window) => {
+    result: null
+    index: 0
+    while(index < d.members.size()) {
+        if(d.members[index].window === window) { result = index }
+        index = index + 1
+    }
+    result
+}
+
+/// The membership of exact `window`, or an ordinary Error.
+memberOf: (d, window) => {
+    index: memberIndex(d, window)
+    if(index === null) { fail() }
+    d.members[index]
+}
+
+activeMember: (d) => {
+    result: null
+    if(d.active !== null) { result = d.members[memberIndex(d, d.active)] }
+    result
+}
+
+/// Makes `window` active and raises it without changing membership order;
+/// the tab strip follows the newly active item at the next draw.
+raise: (d, window) => {
+    d.active = window
+    d.follow = true
+    rest: Array()
+    for(other in d.stacking) {
+        if(other !== window) { rest = Arrays.append(rest, other) }
+    }
+    d.stacking = Arrays.append(rest, window)
+    null
+}
+
+// The viewport record of an EditorView target of `holder`, created lazily
+// without projection.
+viewport: (holder, target) => {
+    widget: target.widget
+    if(!holder.viewports.containsKey(widget)) {
+        holder.viewports[widget] = Editors.view(widget, target.node.editor)
+    }
+    v: holder.viewports[widget]
+    (v.editor === target.node.editor).ifFalse(() => fail())
+    v
+}
+
+targetIndex: (view, widget) => {
+    result: null
+    index: 0
+    while(index < view.targets.size()) {
+        if(view.targets[index].widget === widget) { result = index }
+        index = index + 1
+    }
+    result
+}
+
+// The holder and target of a registered exact EditorView, or an Error.
+findView: (d, widget) => {
+    current(d)
+    found: null
+    holders: d.members
+    if(d.overlay !== null) { holders = Arrays.append(holders, d.overlay) }
+    for(holder in holders) {
+        index: targetIndex(holder.view, widget)
+        if(index !== null) {
+            target: holder.view.targets[index]
+            if(target.kind == "editorView") {
+                found = { holder: holder; target: target; index: index }
+            }
+        }
+    }
+    if(found === null) { fail() }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// Capture
+
+/// Restores the pre-gesture requested layout of surviving windows.
+rollback: (d) => {
+    saved: d.provisional
+    if(saved !== null) {
+        d.arrangement = saved.arrangement
+        d.mode = saved.mode
+        d.maximized = saved.maximized
+        for(member in d.members) {
+            if(saved.preferred.containsKey(member.window)) {
+                member.preferred = saved.preferred[member.window]
+            }
+        }
+        d.provisional = null
+    }
+    null
+}
+
+/// Cancels pointer or keyboard capture; provisional window geometry rolls
+/// back, while already applied selection and scroll effects remain.
+cancelCapture: (d) => {
+    d.capture = null
+    rollback(d)
+    null
+}
+
+// Snapshots the requested layout and provisionally selects free geometry,
+// keeping every effective rectangle of the last frame.
+provisional: (d) => {
+    if(d.provisional === null) {
+        saved: IdentityMap()
+        for(member in d.members) { saved[member.window] = member.preferred }
+        d.provisional = {
+            arrangement: d.arrangement
+            mode: d.mode
+            maximized: d.maximized
+            preferred: saved
+        }
+        if(d.arrangement != "free") {
+            frame: d.frame
+            for(member in d.members) {
+                if(frame.effective.containsKey(member.window)) {
+                    member.preferred = Geometry.relative(frame.effective[member.window],
+                        frame.workspace)
+                }
+            }
+        }
+        d.arrangement = "free"
+        d.mode = "windows"
+    }
+    null
+}
+
+// Applies a move or resize gesture of (dRow, dColumn) cells from the
+// original rectangle, within the workspace and the window minimum.
+gesture: (d, capture, dRow, dColumn) => {
+    frame: d.frame
+    workspace: frame.workspace
+    original: capture.original
+    minimum: frame.minima[capture.window]
+    provisional(d)
+    area: null
+    if(capture.kind == "move") {
+        row: clamp(original.row + dRow, workspace.row,
+            workspace.row + workspace.height - original.height)
+        column: clamp(original.column + dColumn, workspace.column,
+            workspace.column + workspace.width - original.width)
+        area = Geometry.rect(row, column, original.height, original.width)
+    } else {
+        height: clamp(original.height + dRow, minimum.height,
+            workspace.row + workspace.height - original.row)
+        width: clamp(original.width + dColumn, minimum.width,
+            workspace.column + workspace.width - original.column)
+        area = Geometry.rect(original.row, original.column, height, width)
+    }
+    moved: memberOf(d, capture.window)
+    moved.preferred = Geometry.relative(area, workspace)
+    if(capture.kind == "move") {
+        capture.dRow = area.row - original.row
+        capture.dColumn = area.column - original.column
+    } else {
+        capture.dRow = area.height - original.height
+        capture.dColumn = area.width - original.width
+    }
+    null
+}
+
+// Whether two regions denote the same visible target.
+same: (left, right) => {
+    (left.kind == right.kind) && (left.ref === right.ref) &&
+        (left.level == right.level) && (left.index == right.index) && (left.axis == right.axis) &&
+        (left.area.row == right.area.row) && (left.area.column == right.area.column) &&
+        (left.area.height == right.area.height) && (left.area.width == right.area.width)
+}
+
+regionAt: (frame, row, column) => {
+    found: null
+    index: 0
+    while((found === null) && (index < frame.regions.size())) {
+        region: frame.regions[index]
+        if(Geometry.contains(region.area, row, column)) { found = region }
+        index = index + 1
+    }
+    found
+}
+
+// Whether the capture remains compatible with a newly drawn plan.
+compatibleCapture: (capture, plan) => {
+    kind: capture.kind
+    result: false
+    if(kind == "arm") {
+        for(region in plan.regions) {
+            if(same(region, capture.region)) { result = true }
+        }
+    }
+    if((kind == "move") || (kind == "resize")) {
+        result = plan.effective.containsKey(capture.window) && plan.movable &&
+            (plan.active === capture.window)
+        before: capture.workspace
+        now: plan.workspace
+        result = result && (now !== null) && (now.row == before.row) &&
+            (now.column == before.column) && (now.height == before.height) &&
+            (now.width == before.width)
+    }
+    if(kind == "select") {
+        if(plan.plans.containsKey(capture.widget)) {
+            leaf: plan.plans[capture.widget]
+            before: capture.frame
+            now: leaf.plan
+            result = (leaf.viewport.data.revision == capture.revision) &&
+                now.focused &&
+                (now.row == before.row) && (now.column == before.column) &&
+                (now.rows == before.rows) && (now.columns == before.columns) &&
+                (now.top == before.top) && (now.left == before.left) && (now.gutter == before.gutter)
+        }
+    }
+    if(kind == "thumb") {
+        if(plan.plans.containsKey(capture.widget)) {
+            leaf: plan.plans[capture.widget]
+            range: capture.range
+            now: null
+            if(leaf.kind == "editor") {
+                now = leaf.plan.vertical
+                if(capture.axis == "horizontal") { now = leaf.plan.horizontal }
+            } else {
+                now = leaf.range
+            }
+            result = (now.extent == range.extent) && (now.page == range.page)
+            if(leaf.kind == "editor") {
+                result = result && leaf.plan.focused
+            } else {
+                result = result && leaf.focused
+            }
+            length: null
+            if(leaf.kind == "editor") {
+                length = leaf.plan.rows
+                if(capture.axis == "horizontal") { length = leaf.plan.columns }
+            } else {
+                length = leaf.node.rect.height
+                if(leaf.node.orientation == "horizontal") { length = leaf.node.rect.width }
+            }
+            result = result && (length == capture.length)
+            visible: false
+            for(region in plan.regions) {
+                if(same(region, capture.target)) { visible = true }
+            }
+            result = result && visible
+        }
+    }
+    result
+}
+
+setFocus: (holder, target) => {
+    index: targetIndex(holder.view, target.widget)
+    if(index !== null) { holder.interaction.focus = index }
+    null
+}
+
+// Invokes the exact MenuItem once; its normal result is ignored.
+activateItem: (item) => {
+    if(item !== null) { item.activate() }
+    null
+}
+

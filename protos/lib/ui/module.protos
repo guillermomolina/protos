@@ -15,7 +15,8 @@
 
 //! Minimal semantic widgets: ordinary prototypes for static text, commands,
 //! single-line text, Boolean choices, horizontal and vertical composition,
-//! titled panels, bounded progress and modal dialogs. Importing this module grants no authority and depends on no
+//! titled panels, bounded progress, modal dialogs, menus, windows and scroll
+//! ranges. Importing this module grants no authority and depends on no
 //! presentation backend; `std:ui/terminal` presents these widgets on a
 //! terminal Screen. Constructors are ordinary prototype invocation:
 //! `UI: import("std:ui")`, `Label: UI.Label`, `label: Label("Hello")`.
@@ -66,3 +67,32 @@ this.Panel: Widgets.Panel
 /// Answers role "progressBar", value(), maximum() and setValue(value).
 /// Zero maximum represents completed empty work.
 this.ProgressBar: Widgets.ProgressBar
+
+/// MenuBar(menus): a frozen shallow snapshot of Menu children. Answers role
+/// "menuBar" and menus(). Cycles, repeated identities, duplicate sibling
+/// mnemonics and duplicate function keys anywhere in the composition signal
+/// an ordinary Error.
+this.MenuBar: Widgets.MenuBar
+
+/// Menu(label, items, mnemonic: null): a nonempty label, a frozen shallow
+/// snapshot of Menu or MenuItem children and an optional ASCII letter or
+/// digit mnemonic. Answers role "menu", label(), items() and mnemonic().
+this.Menu: Widgets.Menu
+
+/// MenuItem(label, action, mnemonic: null, key: null, enabled: true): a
+/// command stored by exact reference. key is null or "f1".."f12" except the
+/// reserved "f6" and "f10". activate() answers null when disabled, otherwise
+/// the exact normal result of invoking action with no arguments.
+this.MenuItem: Widgets.MenuItem
+
+/// Window(title, content, close: null): a nonempty title, the exact content
+/// and an optional close callback. requestClose() invokes the callback once
+/// and answers its exact result, or null when absent; closable() answers
+/// whether one is present. Nothing is removed implicitly.
+this.Window: Widgets.Window
+
+/// ScrollBar(orientation, extent: 0, page: 0, offset: 0): an immutable
+/// "horizontal" or "vertical" orientation and an exact Integer range with
+/// offset <= max(0, extent - page). setRange(extent, page) clamps the current
+/// offset; setOffset(offset) rejects an offset outside the range.
+this.ScrollBar: Widgets.ScrollBar

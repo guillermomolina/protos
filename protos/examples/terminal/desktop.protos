@@ -1,0 +1,143 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// In-memory desktop. Escape opens the menu; arrows/Enter select commands.
+// Pass --keyboard-only after this file to request mouse:none and keys:basic.
+// Otherwise explicitly request drag/desktop; unsupported input never downgrades.
+// Run with ncursesw/libc grants (and the portable JVM FFM provider if needed).
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+Screen: import("std:terminal/screen")
+JSON: import("std:json/json")
+Window: UI.Window
+Label: UI.Label
+Button: UI.Button
+Column: UI.Column
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+Editor: Models.Editor
+EditorView: Models.EditorView
+
+decimal: (value) => JSON.encode(JSON.number(value, 0))
+keyboard: false
+for(argument in process.args()) {
+    (argument == "--keyboard-only").ifFalse(() => Error().signal())
+    keyboard = true
+}
+app: { pending: null; current: null; done: false; serial: 0 }
+request: (kind) => {
+    // Callback reads application state, never reenters the guarded desktop.
+    app.pending = { kind: kind; window: app.current }
+    null
+}
+command: (caption, kind, mnemonic: null, key: null) =>
+    MenuItem(caption, () => request(kind), mnemonic: mnemonic, key: key)
+bar: MenuBar(Array(
+    Menu("File", Array(command("New", "new", mnemonic: "n"),
+        command("Close", "close", mnemonic: "c"), command("Quit", "quit", mnemonic: "q")), mnemonic: "f"),
+    Menu("View", Array(command("Horizontal tabs", "horizontal", mnemonic: "h"),
+        command("Vertical tabs", "vertical", mnemonic: "v"),
+        command("Scroll vertically", "scrollV"), command("Scroll horizontally", "scrollH"),
+        command("Return to editing", "edit")), mnemonic: "v"),
+    Menu("Window", Array(command("Next", "next", mnemonic: "n"),
+        command("Previous", "previous", mnemonic: "p"), command("Windows", "windows"),
+        command("Tile horizontally", "tileHorizontal"), command("Tile vertically", "tileVertical"),
+        command("Tile grid", "tileGrid"), command("Cascade", "cascade"),
+        command("Maximize", "maximize"), command("Restore", "restore"),
+        command("Move with arrows", "move"), command("Resize with arrows", "resize")), mnemonic: "w"),
+    Menu("Help", Array(command("About", "about", key: "f1")), mnemonic: "h")
+))
+status: Label("Escape: menu; Enter: choose; move/resize: arrows, Enter or Escape")
+mouse: "drag"
+keys: "desktop"
+if(keyboard) { mouse = "none"; keys = "basic" }
+screen: Screen.openControlling(mouse: mouse, keys: keys)
+(() => {
+    desktop: Terminal.desktopOn(screen, menuBar: bar, status: status)
+    add: () => {
+        app.serial = app.serial + 1
+        editor: Editor("// Independent document " + decimal(app.serial) + "\n" +
+            "value: 42\n\tWide text: 界 e\u{301}\n" +
+            "A long line: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n" +
+            "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n")
+        window: null
+        window = Window("Document " + decimal(app.serial), EditorView(editor), close: () => {
+            app.pending = { kind: "close"; window: window }
+            null
+        })
+        desktop.add(window)
+        null
+    }
+    add(); add(); add()
+    while(!app.done) {
+        app.current = desktop.active()
+        size: screen.size()
+        screen.clear()
+        desktop.draw(0, 0, size.rows, size.columns)
+        screen.present()
+        event: screen.nextEvent(100)
+        if(event !== null) { desktop.handle(event) }
+        // Every structural/focus/layout request runs after handle released guard.
+        pending: app.pending
+        app.pending = null
+        if(pending !== null) {
+            kind: pending.kind
+            target: pending.window
+            if(kind == "new") { add() }
+            if(kind == "quit") { app.done = true }
+            members: desktop.windows()
+            known: false
+            index: 0
+            at: 0
+            for(member in members) {
+                if(member === target) { known = true; index = at }
+                at = at + 1
+            }
+            if((kind == "close") && known) { desktop.remove(target) }
+            if((kind == "next") || (kind == "previous")) {
+                if(members.size() > 0) {
+                    delta: 1
+                    if(kind == "previous") { delta = members.size() - 1 }
+                    desktop.activate(members[(index + delta) % members.size()])
+                }
+            }
+            if((kind == "horizontal") || (kind == "vertical")) {
+                desktop.setMode("tabs").setTabs(kind)
+            }
+            if(kind == "windows") { desktop.setMode("windows") }
+            for(arrangement in Array("tileHorizontal", "tileVertical", "tileGrid", "cascade")) {
+                if(kind == arrangement) { desktop.arrange(kind) }
+            }
+            if(kind == "maximize") { desktop.maximize() }
+            if(kind == "restore") { desktop.restore() }
+            if(kind == "move") { desktop.beginMove() }
+            if(kind == "resize") { desktop.beginResize() }
+            if(known) {
+                view: target.content()
+                if(kind == "scrollV") { desktop.focus(view, part: "vertical") }
+                if(kind == "scrollH") { desktop.focus(view, part: "horizontal") }
+                if(kind == "edit") { desktop.focus(view) }
+            }
+            if(kind == "about") {
+                desktop.setOverlay(Column(Array(Label("In-memory desktop; no persistence"),
+                    Button("OK", () => request("dismiss")))), cancel: () => request("dismiss"))
+            }
+            if(kind == "dismiss") { desktop.clearOverlay() }
+        }
+        // An empty desktop keeps File/New and File/Quit available.
+    }
+}).ensure(() => screen.close().value())

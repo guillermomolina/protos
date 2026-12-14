@@ -1,0 +1,455 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Desktop membership, tab strips, window arrangements, free geometry,
+//! adaptive projections and composition through the public desktopOn API,
+//! asserted on the recorded logical Screen image. The plain appearance keeps
+//! every border ASCII: "+", "-" and "|".
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+EditorModule: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+S: import("./DesktopScreenSupport.protos")
+
+Window: UI.Window
+Label: UI.Label
+Menu: UI.Menu
+MenuBar: UI.MenuBar
+MenuItem: UI.MenuItem
+Editor: EditorModule.Editor
+EditorView: EditorModule.EditorView
+
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+noop: () => null
+
+desk: (screen, menuBar: null, status: null, mode: "tabs", tabs: "horizontal") =>
+    Terminal.desktopOn(screen, menuBar: menuBar, status: status, appearance: "plain",
+        mode: mode, tabs: tabs)
+
+win: (title, text: "x") => Window(title, Label(text))
+
+dashes: (count) => {
+    result: ""
+    index: 0
+    while(index < count) {
+        result = result + "-"
+        index = index + 1
+    }
+    result
+}
+
+// Draws the whole Screen, handles one event and redraws.
+step: (screen, desktop, event) => {
+    require(desktop.draw(0, 0, screen.rows, screen.columns))
+    consumed: desktop.handle(event)
+    require(desktop.draw(0, 0, screen.rows, screen.columns))
+    consumed
+}
+
+frameTop: (marker, title, width) => "+" + marker + title + dashes(width - 6 - title.size()) + "[^]+"
+
+tests: [
+    Test("empty desktop draws menu and status without window targets", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        bar: MenuBar(Array(Menu("File", Array(MenuItem("Quit", noop)))))
+        desktop: desk(screen, menuBar: bar, status: Label("ready"))
+        require(desktop.draw(0, 0, 10, 40))
+        require(S.showsAt(screen, 0, 0, " File "))
+        require(S.showsAt(screen, 9, 0, "ready"))
+        require(desktop.windows().size() == 0)
+        require(desktop.active() === null)
+        require(desktop.arrange("tileGrid") === false)
+        require(desktop.beginMove() === false)
+        require(desktop.beginResize() === false)
+        require(desktop.maximize() === desktop)
+        require(desktop.restore() === desktop)
+        S.untouched(screen)
+    }),
+    Test("one window in horizontal tabs shows exactly the active content", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen)
+        one: win("One", text: "hello")
+        require(desktop.add(one) === desktop)
+        require(desktop.draw(0, 0, 10, 40))
+        require(S.showsAt(screen, 0, 0, "*One  |"))
+        require(S.showsAt(screen, 1, 0, "hello"))
+        require(desktop.active() === one)
+    }),
+    Test("membership snapshots, activation, stacking and removal", () => {
+        desktop: desk(S.screen())
+        a: win("A")
+        b: win("B")
+        c: win("C")
+        desktop.add(a).add(b).add(c)
+        snapshot: desktop.windows()
+        require((snapshot[0] === a) && (snapshot[1] === b) && (snapshot[2] === c))
+        require(desktop.windows() !== snapshot)
+        rejects(() => { snapshot[0] = c })
+        require(desktop.active() === c)
+        desktop.activate(a)
+        require(desktop.active() === a)
+        require(desktop.windows()[0] === a)
+        // Removing the active member selects the next one.
+        desktop.remove(a)
+        require(desktop.active() === b)
+        // Removing an inactive member preserves the active one.
+        desktop.remove(c)
+        require(desktop.active() === b)
+        desktop.add(c)
+        desktop.activate(c)
+        // The last member falls back to the previous one.
+        desktop.remove(c)
+        require(desktop.active() === b)
+        desktop.remove(b)
+        require(desktop.active() === null)
+        rejects(() => desktop.remove(b))
+        rejects(() => desktop.activate(a))
+        desktop.add(a)
+        rejects(() => desktop.add(a))
+        require(desktop.windows().size() == 1)
+    }),
+    Test("repeated widget identities and Editor models are rejected before mutation", () => {
+        desktop: desk(S.screen())
+        model: Editor("text")
+        desktop.add(Window("A", EditorView(model)))
+        rejects(() => desktop.add(Window("B", EditorView(model))))
+        shared: Label("shared")
+        desktop.add(Window("C", shared))
+        rejects(() => desktop.add(Window("D", shared)))
+        rejects(() => desktop.add(Window("E", Window("F", Label("x")))))
+        rejects(() => desktop.add(Label("not a window")))
+        require(desktop.windows().size() == 2)
+        rejects(() => desktop.setOverlay(EditorView(model)))
+        rejects(() => desktop.setMode("free"))
+        rejects(() => desktop.setTabs("diagonal"))
+        rejects(() => desktop.arrange("free"))
+    }),
+    Test("tileVertical and tileHorizontal partition the workspace exactly", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("One")).add(win("Two"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.arrange("tileVertical"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.line(screen, 0) == (frameTop(" ", "One", 40) + frameTop("*", "Two", 40)))
+        require(S.line(screen, 23) == ("+" + dashes(38) + "++" + dashes(38) + "+"))
+        desktop.add(win("Three"))
+        require(desktop.arrange("tileHorizontal"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.showsAt(screen, 0, 0, "+ One-"))
+        require(S.showsAt(screen, 8, 0, "+ Two-"))
+        require(S.showsAt(screen, 16, 0, "+*Three-"))
+        require(S.cell(screen, 7, 0) == "+")
+        require(S.cell(screen, 15, 79) == "+")
+    }),
+    Test("tileGrid uses cumulative quotients and an incomplete last row", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        for(name in Array("W1", "W2", "W3", "W4", "W5")) { desktop.add(win(name)) }
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.arrange("tileGrid"))
+        require(desktop.draw(0, 0, 24, 80))
+        // Three columns: widths 26, 27, 27; two rows of height 12.
+        require(S.showsAt(screen, 0, 0, "+ W1-"))
+        require(S.showsAt(screen, 0, 26, "+ W2-"))
+        require(S.showsAt(screen, 0, 53, "+ W3-"))
+        require(S.cell(screen, 1, 25) == "|")
+        require(S.cell(screen, 1, 52) == "|")
+        // The last row holds two windows of width 40.
+        require(S.showsAt(screen, 12, 0, "+ W4-"))
+        require(S.showsAt(screen, 12, 40, "+*W5-"))
+        require(S.cell(screen, 23, 39) == "+")
+    }),
+    Test("sixteen windows tile a four by four grid", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        index: 0
+        while(index < 16) {
+            desktop.add(win("w"))
+            index = index + 1
+        }
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.arrange("tileGrid"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.showsAt(screen, 18, 60, "+*w-"))
+        require(S.showsAt(screen, 6, 20, "+ w-"))
+    }),
+    Test("cascade offsets by membership index with a common size", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A")).add(win("B")).add(win("C"))
+        require(desktop.draw(0, 0, 24, 80))
+        // Common extent 22 x 78; the active window is drawn last.
+        require(S.showsAt(screen, 2, 2, "+*C-"))
+        require(S.cell(screen, 23, 2) == "+")
+        require(S.cell(screen, 23, 79) == "+")
+        require(S.showsAt(screen, 0, 0, "+ A-"))
+        require(S.cell(screen, 21, 0) == "+")
+        require(S.cell(screen, 1, 0) == "|")
+    }),
+    Test("an arrangement that cannot fit answers false and changes nothing", () => {
+        screen: S.screen(rows: 10, columns: 80)
+        desktop: desk(screen)
+        long: "0123456789012345678901234567890123456789012345678901234567890123456789"
+        desktop.add(win("A", text: long)).add(win("B", text: long))
+        require(desktop.draw(0, 0, 10, 80))
+        require(desktop.arrange("tileVertical") === false)
+        require(desktop.draw(0, 0, 10, 80))
+        // The requested tab mode is kept.
+        require(S.showsAt(screen, 0, 0, " A   |*B   |"))
+        require(desktop.arrange("tileHorizontal"))
+        require(desktop.draw(0, 0, 10, 80))
+        require(S.showsAt(screen, 5, 0, "+*B-"))
+    }),
+    Test("maximize shows the active window alone and restore returns", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A")).add(win("B"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.arrange("tileVertical"))
+        desktop.maximize()
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.line(screen, 0) == ("+*B" + dashes(73) + "[v]+"))
+        desktop.activate(desktop.windows()[0])
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.showsAt(screen, 0, 0, "+*A-"))
+        desktop.restore()
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.showsAt(screen, 0, 40, "+ B-"))
+    }),
+    Test("keyboard resize and move commit free geometry", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.beginResize())
+        index: 0
+        while(index < 10) {
+            require(step(screen, desktop, S.key("left")))
+            index = index + 1
+        }
+        require(step(screen, desktop, S.key("enter")))
+        require(S.cell(screen, 0, 69) == "+")
+        require(desktop.beginMove())
+        require(step(screen, desktop, S.key("right")))
+        require(step(screen, desktop, S.key("right")))
+        require(step(screen, desktop, S.key("right")))
+        require(step(screen, desktop, S.key("enter")))
+        require(S.showsAt(screen, 0, 3, "+*A-"))
+        require(S.cell(screen, 0, 72) == "+")
+        // Moving beyond the workspace is clamped.
+        require(desktop.beginMove())
+        index = 0
+        while(index < 20) {
+            step(screen, desktop, S.key("right"))
+            index = index + 1
+        }
+        step(screen, desktop, S.key("enter"))
+        require(S.cell(screen, 0, 79) == "+")
+    }),
+    Test("Escape cancels a provisional move and restores the arrangement", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A")).add(win("B"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.beginMove())
+        require(step(screen, desktop, S.key("left")))
+        require(S.showsAt(screen, 1, 0, "+*B-"))
+        require(step(screen, desktop, S.key("escape")))
+        require(S.showsAt(screen, 1, 1, "+*B-"))
+        require(S.showsAt(screen, 0, 0, "+ A-"))
+    }),
+    Test("free geometry is clamped on resize and recovered afterwards", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.beginResize())
+        step(screen, desktop, S.key("left"))
+        step(screen, desktop, S.key("left"))
+        step(screen, desktop, S.key("enter"))
+        require(desktop.beginMove())
+        step(screen, desktop, S.key("right"))
+        step(screen, desktop, S.key("right"))
+        step(screen, desktop, S.key("enter"))
+        require(S.showsAt(screen, 0, 2, "+*A-"))
+        require(desktop.handle(S.resize(screen, 20, 50)) === false)
+        require(desktop.draw(0, 0, 20, 50))
+        require(S.showsAt(screen, 0, 0, "+*A-"))
+        require(S.cell(screen, 19, 49) == "+")
+        desktop.handle(S.resize(screen, 24, 80))
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.showsAt(screen, 0, 2, "+*A-"))
+        require(S.cell(screen, 0, 79) == "+")
+    }),
+    Test("a member added in free mode starts at its initial free rectangle", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.beginResize())
+        step(screen, desktop, S.key("left"))
+        step(screen, desktop, S.key("enter"))
+        desktop.add(win("B"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.showsAt(screen, 1, 1, "+*B-"))
+        require(S.cell(screen, 23, 79) == "+")
+        // The surviving preference is unchanged.
+        require(S.showsAt(screen, 0, 0, "+ A-"))
+        require(S.cell(screen, 23, 0) == "+")
+        require(S.cell(screen, 0, 78) == "+")
+    }),
+    Test("horizontal tab overflow, previous control and hidden active item", () => {
+        screen: S.screen(rows: 5, columns: 30)
+        desktop: desk(screen)
+        index: 0
+        while(index < 10) {
+            desktop.add(win("Title" + "0123456789"[index]))
+            index = index + 1
+        }
+        require(desktop.draw(0, 0, 5, 30))
+        require(S.showsAt(screen, 0, 0, "< Title8  |*Title9  |"))
+        require(S.cell(screen, 0, 29) == ">")
+        require(desktop.handle(S.press(0, 0)))
+        require(desktop.draw(0, 0, 5, 30))
+        require(desktop.handle(S.release(0, 0)))
+        require(desktop.draw(0, 0, 5, 30))
+        // Explicit strip scrolling may hide the active item.
+        require(S.showsAt(screen, 0, 0, "< Title7  | Title8  |"))
+        require(desktop.active() === desktop.windows()[9])
+        // Keyboard activation of a hidden member brings it into view.
+        desktop.activate(desktop.windows()[2])
+        require(desktop.draw(0, 0, 5, 30))
+        require(S.showsAt(screen, 0, 0, "<*Title2  | Title3  |"))
+    }),
+    Test("vertical tabs, horizontal fallback and orientation persistence", () => {
+        screen: S.screen(rows: 10, columns: 40)
+        desktop: desk(screen, tabs: "vertical")
+        desktop.add(win("A", text: "alpha")).add(win("B", text: "beta"))
+        require(desktop.draw(0, 0, 10, 40))
+        require(S.showsAt(screen, 0, 0, " A" + "        " + "  |beta"))
+        require(S.showsAt(screen, 1, 0, "*B" + "        " + "  |"))
+        desktop.setMode("windows").setMode("tabs")
+        require(desktop.draw(0, 0, 10, 40))
+        require(S.showsAt(screen, 1, 0, "*B"))
+        desktop.handle(S.resize(screen, 10, 20))
+        require(desktop.draw(0, 0, 10, 20))
+        require(S.showsAt(screen, 0, 0, " A   |*B   |"))
+        desktop.handle(S.resize(screen, 10, 40))
+        require(desktop.draw(0, 0, 10, 40))
+        require(S.showsAt(screen, 1, 0, "*B"))
+    }),
+    Test("captions are clipped by complete graphemes with an ASCII marker", () => {
+        screen: S.screen(rows: 5, columns: 15)
+        desktop: desk(screen)
+        desktop.add(win("界界界界界界"))
+        require(desktop.draw(0, 0, 5, 15))
+        require(S.showsAt(screen, 0, 0, "<*界界界界~  |>"))
+        joined: S.screen(rows: 5, columns: 13)
+        other: desk(joined, mode: "windows")
+        other.add(win("abcde\u{301}fgh"))
+        require(other.draw(0, 0, 5, 13))
+        // The window caption keeps the complete combining grapheme.
+        require(S.contains(S.line(joined, 0), "abcde\u{301}~"))
+    }),
+    Test("opaque overlapping windows clear complete wide glyph footprints", () => {
+        screen: S.screen(rows: 12, columns: 30)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A", text: "界界界界")).add(win("B"))
+        require(desktop.draw(0, 0, 12, 30))
+        require(S.showsAt(screen, 1, 1, "+*B-"))
+        // No continuation cell remains without its leading cell.
+        column: 0
+        while(column < 30) {
+            if(S.cell(screen, 1, column) == "") {
+                require((column > 0) && (S.cell(screen, 1, column - 1) == "界"))
+            }
+            column = column + 1
+        }
+    }),
+    Test("drawing stays inside the borrowed rectangle and publishes nothing", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        bar: MenuBar(Array(Menu("File", Array(MenuItem("Quit", noop)))))
+        desktop: desk(screen, menuBar: bar, status: Label("s"), mode: "windows")
+        desktop.add(win("A")).add(win("B"))
+        require(desktop.draw(2, 5, 10, 30))
+        for(put in screen.puts) {
+            require((put.row >= 2) && (put.row < 12))
+            require((put.column >= 5) && (put.column < 35))
+        }
+        S.untouched(screen)
+        rejects(() => desktop.draw(20, 0, 10, 80))
+        rejects(() => desktop.draw(0, 0, 0, 80))
+    }),
+    Test("one hundred registered windows keep membership without preference loss", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen)
+        index: 0
+        while(index < 100) {
+            desktop.add(win("Doc"))
+            index = index + 1
+        }
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.windows().size() == 100)
+        require(desktop.active() === desktop.windows()[99])
+        require(S.showsAt(screen, 0, 0, "<"))
+        require(desktop.arrange("tileGrid") === false)
+        require(desktop.draw(0, 0, 24, 80))
+    }),
+    Test("no-fit warns, then answers false without writes, then recovers", () => {
+        screen: S.screen(rows: 10, columns: 30)
+        desktop: desk(screen)
+        wide: "01234567890123456789012345678901234567890123456789"
+        desktop.add(win("A", text: wide))
+        require(desktop.draw(0, 0, 10, 30))
+        require(S.showsAt(screen, 0, 0, "! Terminal too small; enlarge"))
+        desktop.handle(S.resize(screen, 10, 2))
+        before: screen.puts.size()
+        require(desktop.draw(0, 0, 10, 2) === false)
+        require(screen.puts.size() == before)
+        require(desktop.handle(S.key("f6")) === false)
+        desktop.handle(S.resize(screen, 10, 60))
+        require(desktop.draw(0, 0, 10, 60))
+        require(S.showsAt(screen, 1, 0, wide))
+        require(desktop.windows().size() == 1)
+    }),
+    Test("compact projection hides the strip without changing preferences", () => {
+        screen: S.screen(rows: 1, columns: 20)
+        desktop: desk(screen, tabs: "vertical")
+        desktop.add(win("A", text: "alpha"))
+        require(desktop.draw(0, 0, 1, 20))
+        require(S.showsAt(screen, 0, 0, "alpha"))
+        desktop.handle(S.resize(screen, 10, 40))
+        require(desktop.draw(0, 0, 10, 40))
+        require(S.showsAt(screen, 0, 0, "*A"))
+    }),
+    Test("four windows tile a two by two grid with exact frame coordinates", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        desktop: desk(screen, mode: "windows")
+        for(name in Array("A", "B", "C", "D")) { desktop.add(win(name)) }
+        require(desktop.draw(0, 0, 24, 80))
+        require(desktop.arrange("tileGrid"))
+        require(desktop.draw(0, 0, 24, 80))
+        require(S.showsAt(screen, 0, 0, "+ A-"))
+        require(S.showsAt(screen, 0, 40, "+ B-"))
+        require(S.showsAt(screen, 12, 0, "+ C-"))
+        require(S.showsAt(screen, 12, 40, "+*D-"))
+        require(S.cell(screen, 11, 39) == "+")
+        require(S.cell(screen, 23, 79) == "+")
+    })
+]
+tests.freeze()

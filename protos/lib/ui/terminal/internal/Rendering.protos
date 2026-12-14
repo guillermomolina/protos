@@ -231,6 +231,11 @@ drawNode: (screen, node, view, state, appearance) => {
     if((role == "row") || (role == "column")) {
         for(child in node.children) { drawNode(screen, child, view, state, appearance) }
     }
+    // Desktop-only leaves are drawn by the desktop's prepared private kernels.
+    if((role == "scrollBar") || (role == "editorView")) {
+        hook: state.desktop
+        hook.drawLeaf(node)
+    }
     null
 }
 

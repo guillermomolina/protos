@@ -1,0 +1,404 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Shared model/history, retained viewports, safe admission and pointer mapping.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+S: import("./DesktopScreenSupport.protos")
+Editor: Models.Editor
+EditorView: Models.EditorView
+Window: UI.Window
+Label: UI.Label
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+Marker: Error {}
+
+setup: (text: "abc", admission: null, rows: 8, columns: 20) => {
+    screen: S.screen(rows: rows, columns: columns)
+    editor: Editor(text)
+    view: EditorView(editor, admitInsertion: admission)
+    desktop: Terminal.desktopOn(screen, appearance: "plain")
+    window: Window("Document", view)
+    desktop.add(window)
+    { screen: screen; editor: editor; view: view; desktop: desktop; window: window }
+}
+draw: (s) => require(s.desktop.draw(0, 0, s.screen.rows, s.screen.columns))
+step: (s, event) => { draw(s); s.desktop.handle(event) }
+selection: (s, anchor, caret) => {
+    require(s.editor.selection().anchor == anchor)
+    require(s.editor.selection().caret == caret)
+}
+lines: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\n"
+
+// Read caret line/column from the existing ASCII status, independent of bars.
+status: (s) => S.line(s.screen, s.screen.rows - 1)
+
+tests: [
+    Test("EditorView edits exact shared model and undo redo history", () => {
+        s: setup()
+        require(step(s, S.text("Z")))
+        require(s.editor.text() == "Zabc")
+        require(s.editor.revision() == 1)
+        selection(s, 1, 1)
+        require(s.editor.undo())
+        require(s.editor.text() == "abc")
+        require(s.editor.redo())
+        draw(s)
+        require(S.shows(s.screen, "Zabc"))
+    }),
+    Test("wheel scroll is independent and ordinary draw does not reveal caret", () => {
+        s: setup(lines)
+        draw(s)
+        before: s.editor.selection()
+        require(s.desktop.handle(S.wheelDown(2, 4)))
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "d")
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "d")
+        selection(s, before.anchor, before.caret)
+        require(s.editor.revision() == 0)
+        s.desktop.reveal(s.view)
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "a")
+    }),
+    Test("vertical focus consumes endpoint no-ops without changing model", () => {
+        s: setup(lines)
+        draw(s)
+        require(s.desktop.focus(s.view, part: "vertical"))
+        require(step(s, S.key("end")))
+        draw(s)
+        require(S.at(status(s), 0, "V "))
+        require(S.cell(s.screen, 1, 3) == "m")
+        require(step(s, S.key("down")))
+        selection(s, 0, 0)
+        require(s.editor.revision() == 0)
+        require(step(s, S.key("home")))
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "a")
+    }),
+    Test("horizontal focus scrolls and Escape and Tab return to content", () => {
+        s: setup("abcdefghijklmnopqrstuvwxyz")
+        draw(s)
+        require(s.desktop.focus(s.view, part: "horizontal"))
+        require(step(s, S.key("end")))
+        draw(s)
+        require(S.at(status(s), 0, "H "))
+        require(S.cell(s.screen, 1, 2) != "a")
+        selection(s, 0, 0)
+        require(step(s, S.key("tab")))
+        require(s.editor.text() == "abcdefghijklmnopqrstuvwxyz")
+        require(step(s, S.key("tab")))
+        require(s.editor.text() == "\tabcdefghijklmnopqrstuvwxyz")
+        draw(s)
+        s.desktop.focus(s.view, part: "vertical")
+        require(step(s, S.key("escape")))
+        require(s.editor.revision() == 1)
+    }),
+    Test("compact editor retains hidden-track navigation and V H status markers", () => {
+        s: setup("abcdefghijkl\nb\nc", rows: 2, columns: 4)
+        draw(s)
+        require(s.desktop.focus(s.view, part: "vertical"))
+        step(s, S.key("end"))
+        draw(s)
+        require(S.cell(s.screen, 1, 0) == "V")
+        selection(s, 0, 0)
+        s.desktop.focus(s.view, part: "horizontal")
+        step(s, S.key("home"))
+        draw(s)
+        require(S.cell(s.screen, 1, 0) == "H")
+        require(step(s, S.key("tab")))
+        require(step(s, S.key("tab")))
+        require(s.editor.text() == "\tabcdefghijkl\nb\nc")
+    }),
+    Test("external selection revision and explicit reveal restore caret visibility", () => {
+        s: setup(lines)
+        step(s, S.wheelDown(2, 4))
+        s.editor.select(2, 2)
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "b")
+        step(s, S.wheelDown(2, 4))
+        s.editor.replaceSelection("Z")
+        draw(s)
+        require(S.shows(s.screen, "Zb"))
+        require(s.editor.revision() == 1)
+    }),
+    Test("offscreen caret is not projected onto the first visible line", () => {
+        s: setup(lines)
+        step(s, S.wheelDown(2, 4))
+        draw(s)
+        require(!S.reversed(s.screen, 1, 3))
+        selection(s, 0, 0)
+    }),
+    Test("viewports persist independently across activation orientation and hidden draws", () => {
+        s: setup(lines)
+        step(s, S.wheelDown(2, 4))
+        draw(s)
+        other: Window("Other", EditorView(Editor("other")))
+        s.desktop.add(other)
+        draw(s)
+        s.desktop.setTabs("vertical").setMode("windows").setMode("tabs")
+        s.desktop.activate(s.window)
+        s.desktop.setTabs("horizontal")
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "d")
+        s.desktop.remove(s.window).add(s.window)
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "a")
+    }),
+    Test("focus refuses hidden views overlay exclusion invalid domains and unknown identity", () => {
+        s: setup()
+        draw(s)
+        s.desktop.add(Window("Other", Label("body")))
+        draw(s)
+        require(s.desktop.focus(s.view) === false)
+        rejects(() => s.desktop.focus(s.view, part: "track"))
+        rejects(() => s.desktop.focus(EditorView(Editor("unknown"))))
+        s.desktop.activate(s.window)
+        draw(s)
+        s.desktop.setOverlay(Label("prompt"))
+        draw(s)
+        require(s.desktop.focus(s.view) === false)
+        s.desktop.clearOverlay()
+        draw(s)
+        require(s.desktop.focus(s.view))
+    }),
+    Test("menus request viewport focus without F keys BackTab or mouse", () => {
+        s: setup(lines)
+        requested: false
+        bar: MenuBar(Array(Menu("View", Array(MenuItem("Scroll", () => { requested = true })))))
+        desktop: Terminal.desktopOn(s.screen, menuBar: bar, appearance: "plain")
+        desktop.add(s.window)
+        require(desktop.draw(0, 0, 8, 20))
+        require(desktop.handle(S.key("escape")))
+        require(desktop.draw(0, 0, 8, 20))
+        require(desktop.handle(S.key("enter")))
+        require(requested)
+        require(desktop.focus(s.view, part: "vertical"))
+        require(desktop.draw(0, 0, 8, 20))
+        require(desktop.handle(S.key("end")))
+        selection(s, 0, 0)
+    }),
+    Test("horizontal extent considers only currently visible logical lines", () => {
+        s: setup("a\nb\nc\nd\ne\nf\nZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ", rows: 6)
+        draw(s)
+        for(call in s.screen.measured) { require(call.text != "Z") }
+        s.desktop.focus(s.view, part: "horizontal")
+        step(s, S.key("end"))
+        draw(s)
+        require(S.cell(s.screen, 1, 2) == "a")
+        s.desktop.focus(s.view, part: "vertical")
+        step(s, S.key("end"))
+        draw(s)
+        require(S.shows(s.screen, "ZZ"))
+        s.desktop.focus(s.view, part: "horizontal")
+        step(s, S.key("end"))
+        s.desktop.focus(s.view, part: "vertical")
+        step(s, S.key("home"))
+        draw(s)
+        require(S.cell(s.screen, 1, 2) == "a")
+    }),
+    Test("hidden editors do no Screen projection including after changed hidden model", () => {
+        s: setup("ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ")
+        hidden: s.editor
+        s.desktop.add(Window("Visible", EditorView(Editor("a"))))
+        draw(s)
+        for(call in s.screen.measured) { require(call.text != "Z") }
+        hidden.replaceSelection("Z")
+        s.screen.measured = Array()
+        draw(s)
+        for(call in s.screen.measured) { require(call.text != "Z") }
+        null
+    }),
+    Test("pointer maps tabs wide graphemes gutter and CRLF to valid boundaries", () => {
+        s: setup("a\t界b\r\nq")
+        // Body row 1; two-column gutter. Visual a=0, HT=1..3, wide=4..5.
+        step(s, S.press(1, 4))
+        selection(s, 1, 1)
+        step(s, S.release(1, 4))
+        step(s, S.press(1, 7))
+        selection(s, 2, 2)
+        step(s, S.release(1, 7))
+        step(s, S.press(1, 15))
+        selection(s, 4, 4)
+        step(s, S.release(1, 15))
+        step(s, S.press(2, 0))
+        selection(s, 6, 6)
+        step(s, S.release(2, 0))
+    }),
+    Test("actual Shift and explicit extend preserve anchor and drag clamps to visible text", () => {
+        s: setup("abcdef\nsecond\nthird")
+        s.editor.select(1, 1)
+        step(s, S.press(1, 6, shift: true))
+        selection(s, 1, 4)
+        step(s, S.drag(1, 0))
+        selection(s, 1, 0)
+        step(s, S.release(1, 0))
+        s.desktop.setExtend(s.view, true)
+        step(s, S.press(1, 7))
+        selection(s, 1, 5)
+        step(s, S.release(1, 7))
+        require(s.editor.revision() == 0)
+    }),
+    Test("status tracks and corner never position a text caret", () => {
+        s: setup()
+        step(s, S.press(7, 5))
+        selection(s, 0, 0)
+        step(s, S.press(6, 19))
+        selection(s, 0, 0)
+        step(s, S.press(2, 19))
+        selection(s, 0, 0)
+    }),
+    Test("final empty line is editable and newline keeps first-terminator policy", () => {
+        c: S.counter(result: true)
+        s: setup("a\r\nb\n", admission: c.action)
+        s.editor.select(5, 5)
+        require(step(s, S.key("enter")))
+        require(s.editor.text() == "a\r\nb\n\r\n")
+        require(c.calls == 1)
+        require(c.arguments[0][0] == "\r\n")
+        require(step(s, S.key("tab")))
+        require(c.arguments[1][0] == "\t")
+        require(step(s, S.text("界")))
+        require(c.arguments[2][0] == "界")
+        require(c.calls == 3)
+    }),
+    Test("admission false consumes without insertion or implicit history", () => {
+        c: S.counter(result: false)
+        s: setup(admission: c.action)
+        require(step(s, S.text("x")))
+        require(s.editor.text() == "abc")
+        selection(s, 0, 0)
+        require(s.editor.revision() == 0)
+        require(s.editor.undo() === false)
+        require(c.calls == 1)
+    }),
+    Test("admission normal non-Boolean including Future is rejected", () => {
+        for(value in Array(null, 0, "true", {})) {
+            s: setup(admission: (text) => value)
+            draw(s)
+            rejects(() => s.desktop.handle(S.text("x")))
+            require(s.editor.text() == "abc")
+        }
+        task: (() => true).future()
+        s: setup(admission: (text) => task)
+        draw(s)
+        rejects(() => s.desktop.handle(S.text("x")))
+        require(task.value() === true)
+        require(s.editor.revision() == 0)
+    }),
+    Test("admission changing selection or revision before true cannot insert", () => {
+        for(change in Array("selection", "text")) {
+            editor: null
+            s: setup(admission: (text) => {
+                if(change == "selection") { editor.select(1, 1) }
+                if(change == "text") { editor.replaceSelection("Z") }
+                true
+            })
+            editor = s.editor
+            draw(s)
+            rejects(() => s.desktop.handle(S.text("x")))
+            if(change == "selection") {
+                require(editor.text() == "abc")
+                selection(s, 1, 1)
+            }
+            if(change == "text") { require(editor.text() == "Zabc") }
+            draw(s)
+        }
+    }),
+    Test("admission Error is exact and draw deletion movement do not invoke callback", () => {
+        failure: Marker {}
+        count: 0
+        s: setup(admission: (text) => { count = count + 1; failure.signal() })
+        draw(s)
+        require(count == 0)
+        require(step(s, S.key("right")))
+        require(step(s, S.key("backspace")))
+        require(count == 0)
+        draw(s)
+        require(Assertions.signals(Marker, () => s.desktop.handle(S.text("x"))) === failure)
+        require(count == 1)
+        require(s.editor.text() == "bc")
+        draw(s)
+    }),
+    Test("only normal null substitutes unsupported clusters and operational Errors propagate", () => {
+        s: setup("a\u{FEFF}b")
+        draw(s)
+        require(S.shows(s.screen, "a?b"))
+        require(s.editor.text() == "a\u{FEFF}b")
+        for(failure in Array(Error(), IOLifecycleError(), ForeignError())) {
+            s: setup("Z")
+            s.screen.failures["Z"] = failure
+            require(rejects(() => draw(s)) === failure)
+            require(s.screen.contributions == 0)
+            require(s.desktop.handle(S.text("x")) === false)
+        }
+    }),
+    Test("highlighting and EOF selection use the same editorOn projection", () => {
+        s: setup("value: 42 // comment\n")
+        draw(s)
+        foundNumber: false
+        foundComment: false
+        for(put in s.screen.puts) {
+            if((put.text == "4") && (put.foreground == "magenta")) { foundNumber = true }
+            if((put.text == "/") && (put.foreground == "cyan")) { foundComment = true }
+        }
+        require(foundNumber && foundComment)
+        s.editor.select(s.editor.text().size(), s.editor.text().size())
+        draw(s)
+        require(S.reversed(s.screen, 2, 2))
+    }),
+    Test("BackTab visits viewport parts and generic targets in depth-first order", () => {
+        s: setup()
+        Button: UI.Button
+        Column: UI.Column
+        calls: S.counter()
+        s.desktop.remove(s.window)
+        s.desktop.add(Window("Composite", Column(Array(s.view, Button("Go", calls.action)),
+            weights: Array(1, 0))))
+        draw(s)
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("enter")))
+        require(calls.calls == 1)
+        require(step(s, S.key("backTab")))
+        draw(s)
+        require(S.shows(s.screen, "H Ln"))
+        selection(s, 0, 0)
+        require(step(s, S.key("tab")))
+        require(step(s, S.key("tab")))
+        require(s.editor.text() == "\tabc")
+    }),
+    Test("overlay viewport Escape returns to content before ordinary cancellation", () => {
+        s: setup()
+        c: S.counter()
+        accepted: S.counter()
+        prompt: EditorView(Editor(lines))
+        s.desktop.setOverlay(prompt, accept: accepted.action, cancel: c.action)
+        draw(s)
+        require(s.desktop.focus(prompt, part: "vertical"))
+        require(step(s, S.key("enter")))
+        require(accepted.calls == 1)
+        require(step(s, S.key("escape")))
+        require(c.calls == 0)
+        require(step(s, S.key("escape")))
+        require(c.calls == 1)
+    })
+]
+tests.freeze()

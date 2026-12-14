@@ -1047,6 +1047,11 @@ def validate_native_terminal(
     if not ui.ok:
         fail("TERMINAL_UI_PTY failed:\n" + ui.diagnostics())
     print("NATIVE_DIST_TERMINAL_UI_PTY_CHECK: PASS")
+    desktop = terminal_screen_pty.run_desktop(
+        [str(launcher)], FFM_CASES / "terminal/terminal-desktop.protos", FFM_CASES / "terminal", env)
+    if not desktop.ok:
+        fail("TERMINAL_DESKTOP_PTY failed:\n" + desktop.diagnostics())
+    print("NATIVE_DIST_TERMINAL_DESKTOP_PTY_CHECK: PASS")
     for scenario in terminal_screen_pty.STANDALONE_TERMINAL:
         standalone = terminal_screen_pty.run_standalone(
             [str(launcher)], scenario, FFM_CASES / "terminal/cooperative-interruption.protos",

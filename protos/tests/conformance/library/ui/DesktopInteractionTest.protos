@@ -1,0 +1,456 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Public desktop event ownership, capture, menus, modal resize and unwind.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Model: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+S: import("./DesktopScreenSupport.protos")
+Window: UI.Window
+Label: UI.Label
+Button: UI.Button
+Menu: UI.Menu
+MenuBar: UI.MenuBar
+MenuItem: UI.MenuItem
+ScrollBar: UI.ScrollBar
+Editor: Model.Editor
+EditorView: Model.EditorView
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+Marker: Error {}
+
+setup: (content: null, bar: null, rows: 12, columns: 40) => {
+    screen: S.screen(rows: rows, columns: columns)
+    desktop: Terminal.desktopOn(screen, menuBar: bar, appearance: "plain")
+    if(content !== null) { desktop.add(Window("Document", content)) }
+    { screen: screen; desktop: desktop }
+}
+draw: (s) => require(s.desktop.draw(0, 0, s.screen.rows, s.screen.columns))
+step: (s, event) => { draw(s); s.desktop.handle(event) }
+
+escapeHome: () => {
+    s: setup(Button("Leave", () => { ^"escaped" }))
+    draw(s)
+    s.desktop.handle(S.key("enter"))
+    "normal"
+}
+
+tests: [
+    Test("events before draw are inert and resize before draw is valid", () => {
+        c: S.counter()
+        s: setup(Button("Go", c.action))
+        require(s.desktop.handle(S.key("enter")) === false)
+        require(s.desktop.handle(S.resize(s.screen, 10, 30)) === false)
+        require(c.calls == 0)
+        require(step(s, S.key("enter")))
+        require(c.calls == 1)
+        require(s.desktop.handle(S.key("enter")) === false)
+        require(c.calls == 1)
+        S.untouched(s.screen)
+    }),
+    Test("malformed recognized events fail and invalidate old frame", () => {
+        s: setup(Label("body"))
+        for(event in Array({}, {kind: 1}, {kind: "key"; key: null},
+                {kind: "text"; text: "ab"}, {kind: "text"; text: "\t"},
+                {kind: "resize"; rows: 0; columns: 2},
+                S.mouse("hover", 1, 1), S.mouse("drag", 1, 1, button: null),
+                S.mouse("scrollUp", 1, 1), S.mouse("press", -1, 1),
+                S.mouse("press", 1, 1, shift: 0))) {
+            draw(s)
+            rejects(() => s.desktop.handle(event))
+            require(s.desktop.handle(S.key("f6")) === false)
+        }
+        draw(s)
+    }),
+    Test("silent Screen resize refuses stale events", () => {
+        c: S.counter()
+        s: setup(Button("Go", c.action))
+        draw(s)
+        s.screen.columns = 39
+        require(s.desktop.handle(S.key("enter")) === false)
+        require(c.calls == 0)
+        require(step(s, S.key("enter")))
+    }),
+    Test("changed visible values refuse old hit geometry", () => {
+        label: Label("short")
+        s: setup(label)
+        draw(s)
+        label.setText("longer")
+        require(s.desktop.handle(S.key("f6")) === false)
+        draw(s)
+        require(s.desktop.handle(S.key("f6")))
+    }),
+    Test("button requires matching identified left press and release", () => {
+        c: S.counter()
+        s: setup(Button("Go", c.action))
+        require(step(s, S.press(1, 2)))
+        require(c.calls == 0)
+        require(step(s, S.release(1, 2)))
+        require(c.calls == 1)
+        require(step(s, S.release(1, 2)) === false)
+        require(step(s, S.press(1, 2, button: "right")) === false)
+        step(s, S.release(1, 2, button: "right"))
+        require(c.calls == 1)
+        step(s, S.press(1, 2))
+        step(s, S.release(1, 2, button: null))
+        require(c.calls == 1)
+    }),
+    Test("unknown release and new press cancel the armed target", () => {
+        c: S.counter()
+        s: setup(Button("Go", c.action))
+        step(s, S.press(1, 2))
+        step(s, S.release(1, 2, button: null))
+        step(s, S.release(1, 2))
+        require(c.calls == 0)
+        step(s, S.press(1, 2))
+        step(s, S.press(8, 30, button: "middle"))
+        step(s, S.release(1, 2))
+        require(c.calls == 0)
+    }),
+    Test("Escape menu uses arrows Enter mnemonics and disabled indication", () => {
+        c: S.counter()
+        disabled: MenuItem("Disabled", c.action, mnemonic: "d", enabled: false)
+        chosen: MenuItem("Run", c.action, mnemonic: "r")
+        bar: MenuBar(Array(Menu("File", Array(disabled,
+            Menu("Sub", Array(chosen), mnemonic: "s")), mnemonic: "f")))
+        s: setup(Label("body"), bar: bar)
+        require(step(s, S.key("escape")))
+        draw(s)
+        require(S.shows(s.screen, "!Disabled"))
+        require(s.desktop.handle(S.text("D")))
+        require(c.calls == 0)
+        require(step(s, S.key("down")))
+        require(step(s, S.key("right")))
+        require(step(s, S.text("R")))
+        require(c.calls == 1)
+        require(c.arguments[0].size() == 0)
+    }),
+    Test("function shortcuts invoke one enabled command and F6 wraps membership", () => {
+        c: S.counter()
+        item: MenuItem("Run", c.action, key: "f2")
+        s: setup(Label("one"), bar: MenuBar(Array(Menu("File", Array(item)))))
+        first: s.desktop.active()
+        second: Window("Second", Label("two"))
+        s.desktop.add(second)
+        require(step(s, S.key("f2")))
+        require(c.calls == 1)
+        item.setEnabled(false)
+        require(step(s, S.key("f2")) === false)
+        require(c.calls == 1)
+        require(step(s, S.key("f6")))
+        require(s.desktop.active() === first)
+        require(step(s, S.key("f6")))
+        require(s.desktop.active() === second)
+    }),
+    Test("outside menu click dismisses without activating background", () => {
+        c: S.counter()
+        s: setup(Button("Go", c.action),
+            bar: MenuBar(Array(Menu("File", Array(MenuItem("Run", c.action))))))
+        step(s, S.key("escape"))
+        require(step(s, S.press(10, 30)))
+        step(s, S.release(10, 30))
+        require(c.calls == 0)
+        draw(s)
+        require(!S.shows(s.screen, "Run"))
+    }),
+    Test("menu pointer command activates exactly on matching release", () => {
+        c: S.counter()
+        s: setup(Label("body"),
+            bar: MenuBar(Array(Menu("File", Array(MenuItem("Run", c.action))))))
+        step(s, S.press(0, 2))
+        step(s, S.press(2, 3))
+        require(c.calls == 0)
+        step(s, S.release(2, 3))
+        require(c.calls == 1)
+    }),
+    Test("collapsed and overflowing menus remain reachable with ordinary keys", () => {
+        c: S.counter()
+        entries: Array()
+        Arrays: import("std:collections/array")
+        index: 0
+        while(index < 20) {
+            entries = Arrays.append(entries, MenuItem("Command", c.action))
+            index = index + 1
+        }
+        bar: MenuBar(Array(Menu("Very long heading", entries)))
+        s: setup(Label("x"), bar: bar, rows: 8, columns: 12)
+        step(s, S.key("escape"))
+        draw(s)
+        require(S.shows(s.screen, "Menu"))
+        step(s, S.key("enter"))
+        step(s, S.key("end"))
+        draw(s)
+        require(S.shows(s.screen, "Command"))
+        step(s, S.key("enter"))
+        require(c.calls == 1)
+    }),
+    Test("undrawn menu lists cannot activate hidden commands", () => {
+        c: S.counter()
+        s: setup(Label("x"), rows: 2, columns: 12,
+            bar: MenuBar(Array(Menu("File", Array(MenuItem("Run", c.action))))))
+        step(s, S.key("escape"))
+        step(s, S.key("enter"))
+        require(c.calls == 0)
+    }),
+    Test("consumed menu event preserves geometry for an application arrangement request", () => {
+        pending: false
+        bar: MenuBar(Array(Menu("Window", Array(MenuItem("Tile", () => { pending = true })))))
+        s: setup(Label("x"), bar: bar)
+        s.desktop.setMode("windows")
+        s.desktop.add(Window("Other", Label("y")))
+        step(s, S.key("escape"))
+        step(s, S.key("enter"))
+        require(pending)
+        require(s.desktop.arrange("tileVertical"))
+        draw(s)
+        require(S.showsAt(s.screen, 1, 20, "+*Other"))
+    }),
+    Test("scrollbar arrows pages wheel and keyboard clamp exact ranges", () => {
+        bar: ScrollBar("vertical", extent: 100, page: 10)
+        s: setup(bar)
+        step(s, S.key("end"))
+        require(bar.offset() == 90)
+        step(s, S.key("down"))
+        require(bar.offset() == 90)
+        step(s, S.key("home"))
+        require(bar.offset() == 0)
+        step(s, S.key("pageDown"))
+        require(bar.offset() == 10)
+        step(s, S.wheelDown(4, 0))
+        require(bar.offset() == 13)
+        step(s, S.press(1, 0))
+        require(bar.offset() == 12)
+    }),
+    Test("thumb drag survives normal redraw and retains grab offset", () => {
+        bar: ScrollBar("vertical", extent: 100, page: 10)
+        s: setup(bar)
+        // Body is rows 1..11: arrows 1/11, nine-cell track, one-cell thumb.
+        step(s, S.press(2, 0))
+        step(s, S.drag(6, 0))
+        require(bar.offset() == 45)
+        step(s, S.release(6, 0))
+        require(bar.offset() == 45)
+    }),
+    Test("tiny huge and full-fit ranges keep keyboard endpoints without division", () => {
+        huge: 100000000000000000000000000000000000000000000000000
+        bar: ScrollBar("horizontal", extent: huge, page: 0)
+        s: setup(bar, rows: 1, columns: 2)
+        step(s, S.key("end"))
+        require(bar.offset() == huge)
+        step(s, S.key("home"))
+        require(bar.offset() == 0)
+        step(s, S.press(0, 0))
+        step(s, S.drag(0, 1))
+        require(bar.offset() == huge)
+        bar.setRange(0, 0)
+        step(s, S.key("end"))
+        require(bar.offset() == 0)
+        draw(s)
+        require(S.showsAt(s.screen, 0, 0, "=="))
+    }),
+    Test("resize removal and failed draw cancel pointer capture and late release", () => {
+        for(reason in Array("resize", "remove", "error")) {
+            c: S.counter()
+            button: Button("Go", c.action)
+            s: setup(button)
+            step(s, S.press(1, 2))
+            if(reason == "resize") { s.desktop.handle(S.resize(s.screen, 12, 40)) }
+            if(reason == "remove") {
+                s.desktop.remove(s.desktop.active())
+                s.desktop.add(Window("Again", button))
+            }
+            if(reason == "error") {
+                failure: Marker {}
+                s.screen.putFailures[" "] = failure
+                // Background is a complete line, so fail an actual button put.
+                s.screen.putFailures[">[ Go ]<"] = failure
+                rejects(() => s.desktop.draw(0, 0, 12, 40))
+                s.screen.putFailures = Map()
+            }
+            step(s, S.release(1, 2))
+            require(c.calls == 0)
+        }
+    }),
+    Test("modal shrink preserves exclusive identity and permits only visible cancellation", () => {
+        save: S.counter()
+        accept: S.counter()
+        cancel: S.counter()
+        bar: MenuBar(Array(Menu("File", Array(MenuItem("Save", save.action, key: "f2")))))
+        s: setup(Label("background"), bar: bar, rows: 24, columns: 80)
+        background: s.desktop.active()
+        promptModel: Editor("Prompt")
+        prompt: EditorView(promptModel)
+        s.desktop.setOverlay(prompt, accept: accept.action, cancel: cancel.action)
+        draw(s)
+        require(step(s, S.key("enter")))
+        require(accept.calls == 1)
+        s.desktop.handle(S.resize(s.screen, 2, 12))
+        draw(s)
+        require(S.shows(s.screen, "Esc Cancel"))
+        for(event in Array(S.key("enter"), S.key("f2"), S.key("f6"), S.press(0, 1))) {
+            require(step(s, event))
+        }
+        require((accept.calls == 1) && (save.calls == 0))
+        require(s.desktop.active() === background)
+        require(step(s, S.key("escape")))
+        require(cancel.calls == 1)
+        s.desktop.handle(S.resize(s.screen, 1, 4))
+        draw(s)
+        require(step(s, S.key("escape")))
+        require(cancel.calls == 1)
+        s.desktop.handle(S.resize(s.screen, 1, 2))
+        before: s.screen.contributions
+        require(s.desktop.draw(0, 0, 1, 2) === false)
+        require(s.screen.contributions == before)
+        require(s.desktop.handle(S.key("escape")) === false)
+        s.desktop.handle(S.resize(s.screen, 24, 80))
+        draw(s)
+        require(s.desktop.focus(prompt))
+        require(step(s, S.text("Z")))
+        require(promptModel.text() == "ZPrompt")
+        require(save.calls == 0)
+    }),
+    Test("overlay replacement cancels stale armed buttons", () => {
+        c: S.counter()
+        s: setup(Label("x"))
+        s.desktop.setOverlay(Button("Go", c.action))
+        draw(s)
+        // Centered 3x14 box at (4,13), body at (5,14).
+        step(s, S.press(5, 15))
+        s.desktop.setOverlay(Button("New", c.action))
+        step(s, S.release(5, 15))
+        require(c.calls == 0)
+        s.desktop.clearOverlay()
+    }),
+    Test("callback Error identity releases guard and invalidates capture", () => {
+        failure: Marker {}
+        s: setup(Button("Fail", () => failure.signal()))
+        draw(s)
+        require(Assertions.signals(Marker, () => s.desktop.handle(S.key("enter"))) === failure)
+        require(s.desktop.handle(S.release(1, 2)) === false)
+        other: Terminal.presentationOn(s.screen, Label("after"))
+        require(other.draw(0, 0, 1, 40))
+    }),
+    Test("non-local callback return releases the shared guard", () => {
+        require(escapeHome() == "escaped")
+        s: setup(Label("after"))
+        draw(s)
+    }),
+    Test("normal Future callback result is ignored without observation", () => {
+        holder: { task: null }
+        s: setup(Button("Future", () => {
+            holder.task = (() => Marker().signal()).future()
+            holder.task
+        }))
+        require(step(s, S.key("enter")))
+        Assertions.signals(Marker, () => holder.task.value())
+        draw(s)
+    }),
+    Test("all public desktop operations and other presenters share the guard", () => {
+        desktop: null
+        s: setup(Button("Nested", () => {
+            rejects(() => desktop.windows())
+            rejects(() => desktop.setMode("windows"))
+            rejects(() => Terminal.editorOn({}, Editor("x")))
+            rejects(() => Terminal.presentationOn({}, Label("x")))
+            null
+        }))
+        desktop = s.desktop
+        require(step(s, S.key("enter")))
+        require(desktop.windows().size() == 1)
+    }),
+    Test("explicit callback suspension retains the guard", () => {
+        rejected: false
+        desktop: null
+        s: setup(Button("Suspend", () => {
+            task: (() => {
+                rejected = Error.handle(() => { desktop.active(); false }, (error) => true)
+            }).future()
+            task.value()
+            null
+        }))
+        desktop = s.desktop
+        require(step(s, S.key("enter")))
+        require(rejected)
+        draw(s)
+    }),
+    Test("cooperative callback cancellation releases guard and capture", () => {
+        entered: false
+        s: setup(Button("Wait", () => {
+            entered = true
+            while(true) { (() => null).future().value() }
+            null
+        }))
+        draw(s)
+        task: (() => s.desktop.handle(S.key("enter"))).future()
+        turns: 0
+        while(!entered && (turns < 1000)) {
+            (() => null).future().value()
+            turns = turns + 1
+        }
+        require(entered)
+        task.cancel()
+        Assertions.signals(Cancelled, () => task.value())
+        draw(s)
+        require(s.desktop.windows().size() == 1)
+    }),
+    Test("one-cell track keeps explicit inactive indication and keyboard endpoints", () => {
+        bar: ScrollBar("horizontal", extent: 100, page: 1)
+        s: setup(bar, rows: 1, columns: 1)
+        require(step(s, S.key("end")))
+        require(bar.offset() == 99)
+        require(step(s, S.press(0, 0)))
+        step(s, S.drag(0, 0))
+        require(bar.offset() == 99)
+        require(step(s, S.key("home")))
+        require(bar.offset() == 0)
+        draw(s)
+        require(S.cell(s.screen, 0, 0) == "=")
+    }),
+    Test("pointer move commit and Escape rollback use original geometry", () => {
+        s: setup(Label("x"))
+        s.desktop.setMode("windows")
+        s.desktop.add(Window("Other", Label("y")))
+        step(s, S.press(1, 4))
+        require(step(s, S.drag(0, 3)))
+        draw(s)
+        require(S.showsAt(s.screen, 0, 0, "+*Other"))
+        require(step(s, S.key("escape")))
+        draw(s)
+        require(S.showsAt(s.screen, 1, 1, "+*Other"))
+        step(s, S.press(1, 4))
+        step(s, S.drag(0, 3))
+        require(step(s, S.key("enter")))
+        require(step(s, S.release(0, 3)) === false)
+        draw(s)
+        require(S.showsAt(s.screen, 0, 0, "+*Other"))
+    }),
+    Test("measurement failure preflights before every contribution and guard recovers", () => {
+        s: setup(Label("body"))
+        failure: Marker {}
+        s.screen.failures["body"] = failure
+        require(rejects(() => draw(s)) === failure)
+        require(s.screen.contributions == 0)
+        s.screen.failures = Map()
+        s.screen.onMeasure = (text) => s.desktop.windows()
+        rejects(() => draw(s))
+        require(s.screen.contributions == 0)
+        s.screen.onMeasure = null
+        draw(s)
+    })
+]
+tests.freeze()

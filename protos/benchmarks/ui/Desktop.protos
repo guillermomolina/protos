@@ -1,0 +1,118 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Run: protos --allow-timing protos/benchmarks/ui/Desktop.protos
+// Counter-only fixture: no full-screen image or per-scalar log. ASCII corpus
+// has exact width text.size(); plain appearance performs no glyph probes.
+// First and unchanged draws, visible long-line width and hidden projection are
+// separate measured phases. No timing threshold or unmeasured result is claimed.
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+Assertions: import("std:test/assertions")
+JSON: import("std:json/json")
+Window: UI.Window
+Editor: Models.Editor
+EditorView: Models.EditorView
+writer: TextWriter(process.stdout(), process.stdoutEncoding())
+decimal: (value) => JSON.encode(JSON.number(value, 0))
+clock: () => { value: 0; if(context.hasSlot("timing")) { value = timing.monotonicNanoseconds() }; value }
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    left: count
+    while(left > 0) {
+        if((left % 2) == 1) { result = result + chunk }
+        left = left.div(2)
+        if(left > 0) { chunk = chunk + chunk }
+    }
+    result
+}
+backend: () => {
+    screen: { measurements: 0; contributions: 0; hidden: 0; checksum: 0 }
+    screen.size: () => { { rows: 24; columns: 80 }.freeze() }
+    screen.textWidth: (text, allowUnsupported: false) => {
+        screen.measurements = screen.measurements + 1
+        if(allowUnsupported && (text == "Z")) { screen.hidden = screen.hidden + 1 }
+        text.size()
+    }
+    screen.put: (row, column, text, foreground: "default", background: "default", reverse: false) => {
+        Assertions.require((row >= 0) && (row < 24) && (column >= 0) &&
+            ((column + text.size()) <= 80))
+        screen.contributions = screen.contributions + 1
+        screen.checksum = (screen.checksum + row * 83 + column * 7 + text.size()) % 1000000007
+        screen
+    }
+    screen
+}
+phase: (name, count, visible, screen, operation) => {
+    writer.writeLine("desktop scenario=" + name + " status=start").value()
+    m: screen.measurements
+    c: screen.contributions
+    before: clock()
+    operation()
+    elapsed: clock() - before
+    writer.writeLine("desktop scenario=" + name + " membership=" + decimal(count) +
+        " visible=" + decimal(visible) + " measurements=" + decimal(screen.measurements - m) +
+        " contributions=" + decimal(screen.contributions - c) + " nanos=" + decimal(elapsed) +
+        " ms=" + decimal(elapsed.div(1000000)) + " checksum=" + decimal(screen.checksum)).value()
+    null
+}
+run: (name, count, mode, text, arranged: null, hidden: false) => {
+    screen: backend()
+    desktop: Terminal.desktopOn(screen, appearance: "plain", mode: mode)
+    index: 0
+    while(index < count) {
+        source: text
+        if(hidden && (index < (count - 1))) { source = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ" }
+        desktop.add(Window("Document", EditorView(Editor(source))))
+        index = index + 1
+    }
+    visible: 1
+    if(mode == "windows") { visible = count }
+    if(arranged !== null) {
+        Assertions.require(desktop.draw(0, 0, 24, 80))
+        Assertions.require(desktop.arrange(arranged))
+    }
+    phase(name + "-draw", count, visible, screen, () => {
+        Assertions.require(desktop.draw(0, 0, 24, 80))
+    })
+    phase(name + "-unchanged", count, visible, screen, () => {
+        index: 0
+        while(index < 5) {
+            Assertions.require(desktop.draw(0, 0, 24, 80))
+            index = index + 1
+        }
+    })
+    if(hidden) { Assertions.require(screen.hidden == 0) }
+    null
+}
+run("one", 1, "tabs", "value: 42\na\nb\n")
+run("four", 4, "windows", "value: 42\na\nb\n", arranged: "tileGrid")
+run("sixteen", 16, "windows", "value: 42\na\nb\n", arranged: "tileGrid")
+run("hundred-hidden", 100, "tabs", "visible", hidden: true)
+run("overlapping", 4, "windows", "value: 42\na\nb\n")
+long: repeat("a", 1048000)
+run("long-visible", 1, "tabs", long)
+screen: backend()
+desktop: Terminal.desktopOn(screen, appearance: "plain")
+view: EditorView(Editor(repeat("x\n", 24) + long))
+desktop.add(Window("Expose long line", view))
+phase("before-long-line", 1, 1, screen, () => Assertions.require(desktop.draw(0, 0, 24, 80)))
+Assertions.require(desktop.focus(view, part: "vertical"))
+Assertions.require(desktop.draw(0, 0, 24, 80))
+Assertions.require(desktop.handle({kind: "key"; key: "end"}.freeze()))
+phase("expose-long-line", 1, 1, screen, () => Assertions.require(desktop.draw(0, 0, 24, 80)))
+true

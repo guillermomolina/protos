@@ -133,6 +133,18 @@ measure: (screen, node, appearance, regional: false) => {
         Appearance.progress(appearance, screen)
         define(node, 8, 24, 1, 1)
     }
+    // Desktop-only leaves; legacy structural reading never produces them.
+    if(role == "scrollBar") {
+        if(node.orientation == "vertical") {
+            define(node, 1, 1, 1, 8)
+        } else {
+            define(node, 1, 16, 1, 1)
+        }
+    }
+    if(role == "editorView") {
+        // The compact editor minimum; the normal layout adds scroll tracks.
+        define(node, 4, 40, 2, 12)
+    }
     if((role == "row") || (role == "column")) {
         horizontal: role == "row"
         mainMin: 0

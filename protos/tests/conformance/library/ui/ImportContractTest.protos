@@ -23,8 +23,8 @@ Test: import("std:test/test")
 Support: import("./Support.protos")
 
 common: Array("Label", "Button", "TextBox", "CheckBox", "Row", "Column",
-    "Dialog", "Panel", "ProgressBar")
-terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn", "editorOn")
+    "Dialog", "Panel", "ProgressBar", "MenuBar", "Menu", "MenuItem", "Window", "ScrollBar")
+terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn", "editorOn", "desktopOn")
 
 exactly: (module, names) => {
     Assertions.require(module.slotNames().size() == names.size())
@@ -36,14 +36,35 @@ exactly: (module, names) => {
 errorOf: (body) => Assertions.signals(Error, body)
 
 tests: [
-    Test("common import is cached and exports exactly the nine widgets", () => {
+    Test("desktop exposes exactly its guarded operations without calling Screen", () => {
+        UI: import("std:ui")
+        Terminal: import("std:ui/terminal")
+        S: import("./DesktopScreenSupport.protos")
+        Window: UI.Window
+        Label: UI.Label
+        desktop: Terminal.desktopOn(S.forbidden())
+        exactly(desktop, Array("draw", "handle", "windows", "active", "add", "remove",
+            "activate", "setMode", "setTabs", "setExtend", "reveal", "maximize", "restore",
+            "setOverlay", "clearOverlay", "arrange", "beginMove", "beginResize", "focus"))
+        window: Window("A", Label("body"))
+        Assertions.require(desktop.add(window) === desktop)
+        Assertions.require(desktop.windows()[0] === window)
+        Assertions.require(desktop.active() === window)
+        desktop.setMode("windows").setTabs("vertical").maximize().restore()
+        desktop.setOverlay(Label("prompt")).clearOverlay()
+        desktop.remove(window)
+        Assertions.require(desktop.active() === null)
+        Assertions.signals(SlotNotFound, () => { desktopOn })
+        Assertions.signals(SlotNotFound, () => { EditorView })
+    }),
+    Test("common import is cached and exports exactly fourteen widgets", () => {
         first: import("std:ui")
         second: import("std:ui")
         Assertions.require(first === second)
         exactly(first, common)
         Assertions.require(first.Label === second.Label)
     }),
-    Test("terminal import is cached and exports exactly six functions", () => {
+    Test("terminal import is cached and exports exactly seven functions", () => {
         first: import("std:ui/terminal")
         second: import("std:ui/terminal")
         Assertions.require(first === second)
@@ -60,7 +81,7 @@ tests: [
         }
         for(name in Array("UI", "Screen", "Structure", "Modal", "presenting", "guarded",
                 "owned", "dialogRoot", "Layout", "Rendering", "Interaction", "Presentation",
-                "Appearance", "Domains", "EditorPresentation")) {
+                "Appearance", "Domains", "EditorPresentation", "Desktop")) {
             Assertions.require(Terminal.hasSlot(name) == false)
         }
         true
@@ -151,7 +172,7 @@ tests: [
         Terminal: import("std:ui/terminal")
         Screen: import("std:terminal/screen")
         exactly(Graphemes, Array("boundaries"))
-        exactly(Editor, Array("Editor"))
+        exactly(Editor, Array("Editor", "EditorView"))
         exactly(Terminal, terminal)
         exactly(Screen, Array("ScreenError", "openControlling"))
         for(name in Array("_terminalFutureFacility", "_terminalUnicodeFacility")) {
