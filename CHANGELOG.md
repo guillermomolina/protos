@@ -16,6 +16,19 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.294
+
+- Construct closures with their complete captured-cell layout and retain immutable capture references for compilation while preserving shared mutable cells, lexical identity, rebinding, and parallel projection semantics.
+
+- PERF080: Extend canonical control-flow inlining to lexical scopes containing bindings captured by genuine nested Closures. Separate physical invocation elimination from cell-to-local promotion, retaining shared cells where their identity must be preserved.
+- Allocate fresh captured cells on each inline region entry, preserving independent iteration bindings, shared mutation, transitive captures, lexical shadowing, suspension and observable Context semantics. Reuse existing Bytecode DSL storage and closure-capture operations, preserve specialized indexed access, and expose guest binding values through debugger scopes.
+- Reduce the physical root count of the nested closure-loop regression from four to two. Validate with 199 JVM unit tests and 208 Protos conformance cases on each of JVM and Native Image, with no failures. All PE, generated BCI and Native runtime compilation guards pass without baseline changes.
+
+- Extend structured bytecode lowering to admit mixed lexical control bodies containing numeric and bitwise initializers, proven conditional values, and standalone indexed assignments while preserving lexical identity, evaluation order, and dynamic protocol selection.
+
+- Keep scalar locals in a contiguous Bytecode DSL reset range when inline control regions also own captured cells, preserving lexical identity, evaluation order, and fresh cell allocation on each entry.
+- Reconcile structural regression tests for inline while, indexed and association iteration, Environment iteration, and Boolean control. Verify that genuine nested Closures retain their own roots and captured cells, while unsupported callback shapes remain excluded from inlining.
+
 ## 0.4.293
 
 - I214: Implement D301-C1-R1 bounded extended terminal Screen colors.
