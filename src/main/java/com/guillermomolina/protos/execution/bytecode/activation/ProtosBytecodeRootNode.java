@@ -568,9 +568,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         return callerNeeds.stability();
     }
 
-    private static final class CallerNeeds {
-        @CompilationFinal private int registered;
-        @CompilationFinal private Assumption stable =
+    static final class CallerNeeds {
+        @CompilationFinal private volatile int registered;
+        @CompilationFinal private volatile Assumption stable =
                 com.oracle.truffle.api.Truffle.getRuntime()
                         .createAssumption("Protos root caller needs");
 

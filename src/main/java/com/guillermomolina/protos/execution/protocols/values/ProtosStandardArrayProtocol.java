@@ -25,11 +25,13 @@ import com.guillermomolina.protos.runtime.ProtosIndexedSnapshot;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import java.util.List;
 import java.util.Objects;
 
@@ -130,75 +132,95 @@ public final class ProtosStandardArrayProtocol {
     }
 
     private static Object at(ProtosActivation activation, List<?> supplied) {
-        return at(activation, supplied.size(), supplied.isEmpty() ? null : supplied.get(0));
+        int count = supplied.size();
+        return at(activation.receiver(), activation.preludeOrNullForRuntime(),
+                count, count == 1 ? supplied.get(0) : null);
     }
 
     private static Object atPut(ProtosActivation activation, List<?> supplied) {
         int count = supplied.size();
-        return atPut(activation, count,
-                count > 0 ? supplied.get(0) : null, count > 1 ? supplied.get(1) : null);
+        return atPut(activation.receiver(), activation.preludeOrNullForRuntime(),
+                count,
+                count == 2 ? supplied.get(0) : null,
+                count == 2 ? supplied.get(1) : null);
     }
 
     private static Object size(ProtosActivation activation, List<?> supplied) {
-        return size(activation, supplied.size());
+        return size(activation.receiver(), activation.preludeOrNullForRuntime(),
+                supplied.size());
     }
 
-    /* The standard indexed behaviors over positional arguments, shared by bodies and kernels. */
-    static Object at(ProtosActivation activation, int suppliedCount, Object index) {
-        ProtosArrayValue array = requireArrayReceiver(activation);
+    private static Object at(
+            Object candidate, ProtosPrelude prelude,
+            int suppliedCount, Object index) {
+        ProtosArrayValue array = requireArrayReceiver(candidate, prelude);
         if (suppliedCount != 1) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         return array.indexedAtNormalized(
-                requireExistingIndex(activation, index, array.indexedSize()));
+                requireExistingIndex(prelude, index, array.indexedSize()));
     }
 
-    static Object atPut(ProtosActivation activation, int suppliedCount, Object index, Object value) {
-        ProtosArrayValue array = requireArrayReceiver(activation);
+    private static Object atPut(
+            Object candidate, ProtosPrelude prelude,
+            int suppliedCount, Object index, Object value) {
+        ProtosArrayValue array = requireArrayReceiver(candidate, prelude);
         if (array.isFrozen()) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         if (suppliedCount != 2) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         return array.indexedPutNormalized(
-                requireExistingIndex(activation, index, array.indexedSize()), value);
+                requireExistingIndex(prelude, index, array.indexedSize()), value);
     }
 
-    static Object size(ProtosActivation activation, int suppliedCount) {
-        ProtosArrayValue array = requireArrayReceiver(activation);
+    private static Object size(
+            Object candidate, ProtosPrelude prelude, int suppliedCount) {
+        ProtosArrayValue array = requireArrayReceiver(candidate, prelude);
         if (suppliedCount != 0) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         return ProtosNumericValueSupport.integer(array.indexedSize());
     }
 
-    /* Concrete kernels of the standard Array indexed builtins. */
     @GenerateNodeFactory
     abstract static class AtNode extends ProtosBuiltinKernelNode {
         @Specialization
-        static Object doAt(ProtosNativeClosureBody body, ProtosActivation activation) {
-            int count = activation.suppliedArgumentCountForRuntime();
-            return at(activation, count, count == 1 ? activation.suppliedArgumentForRuntime(0) : null);
+        static Object doAt(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            int count = argumentCount(arguments);
+            return at(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    count, count == 1 ? argument(arguments, 0) : null);
         }
     }
 
     @GenerateNodeFactory
     abstract static class AtPutNode extends ProtosBuiltinKernelNode {
         @Specialization
-        static Object doAtPut(ProtosNativeClosureBody body, ProtosActivation activation) {
-            int count = activation.suppliedArgumentCountForRuntime();
-            return atPut(activation, count,
-                    count == 2 ? activation.suppliedArgumentForRuntime(0) : null,
-                    count == 2 ? activation.suppliedArgumentForRuntime(1) : null);
+        static Object doAtPut(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            int count = argumentCount(arguments);
+            return atPut(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    count,
+                    count == 2 ? argument(arguments, 0) : null,
+                    count == 2 ? argument(arguments, 1) : null);
         }
     }
 
     @GenerateNodeFactory
     abstract static class SizeNode extends ProtosBuiltinKernelNode {
         @Specialization
-        static Object doSize(ProtosNativeClosureBody body, ProtosActivation activation) {
-            return size(activation, activation.suppliedArgumentCountForRuntime());
+        static Object doSize(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            return size(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    argumentCount(arguments));
         }
     }
 
@@ -249,14 +271,9 @@ public final class ProtosStandardArrayProtocol {
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
                         ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_RECOGNIZES,
-                        (activation, supplied) -> {
-                            if (activation.receiver() != arrayPrototype
-                                    || supplied.size() != 1) {
-                                throw invalid(activation);
-                            }
-                            return Boolean.valueOf(
-                                    supplied.get(0) instanceof ProtosArrayValue);
-                        }));
+                        ProtosStandardRecognition.body(
+                                arrayPrototype,
+                                value -> value instanceof ProtosArrayValue)));
 
         if (arrayPrototype.hasLocalSlot("construct")) {
             throw new IllegalStateException("Core Array already defines a local construct slot");
@@ -386,23 +403,27 @@ public final class ProtosStandardArrayProtocol {
     }
 
     private static int requireExistingIndex(
-            ProtosActivation activation,
-            Object value,
-            int size) {
+            ProtosPrelude prelude, Object value, int size) {
         if (!ProtosNumericValueSupport.isIntegerInIntRange(value)) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         int index = ProtosNumericValueSupport.exactInt(value);
         if (index < 0 || index >= size) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         return index;
     }
 
     private static ProtosArrayValue requireArrayReceiver(
             ProtosActivation activation) {
-        if (!(activation.receiver() instanceof ProtosArrayValue array)) {
-            throw invalid(activation);
+        return requireArrayReceiver(
+                activation.receiver(), activation.preludeOrNullForRuntime());
+    }
+
+    private static ProtosArrayValue requireArrayReceiver(
+            Object candidate, ProtosPrelude prelude) {
+        if (!(candidate instanceof ProtosArrayValue array)) {
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         return array;
     }

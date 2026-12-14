@@ -25,6 +25,7 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.callables.ProtosSuspensionCapableNativeClosureBody;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
+import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
@@ -69,12 +70,37 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     static final int PUBLISHED_ENTRY_LENGTH = 2;
 
     private final ProtosBuiltinDeclaration declaration;
+    private final ProtosBytecodeRootNode.CallerNeeds callerNeeds;
     @Child private ProtosBuiltinKernelNode kernel;
     @Child private StructuredCallNode structuredCall;
 
     ProtosBuiltinCallRootNode(ProtosLanguage language, ProtosBuiltinDeclaration declaration) {
         super(language);
         this.declaration = Objects.requireNonNull(declaration, "declaration");
+        this.callerNeeds = declaration.kernelFactoryOrNull() == null
+                ? null
+                : new ProtosBytecodeRootNode.CallerNeeds();
+    }
+
+    /**
+     * A concrete kernel can enter with compact caller transport.
+     * Any operation requiring an activation resolves the exact
+     * caller before observing invocation-owned state.
+     */
+    final boolean admitsDeferredCaller() {
+        return callerNeeds != null
+                && callerNeeds.lacks(
+                        ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
+    }
+
+    final void requestCallerNeed(int need) {
+        if (callerNeeds != null) {
+            callerNeeds.request(need);
+        }
+    }
+
+    final Assumption callerNeedsStability() {
+        return callerNeeds == null ? null : callerNeeds.stability();
     }
 
     ProtosBuiltinDeclaration declarationForTesting() {
@@ -89,10 +115,8 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     public Object execute(VirtualFrame frame) {
         Object[] arguments = frame.getArguments();
         ProtosClosureValue closure;
-        ProtosActivation activation;
         if (arguments.length == PUBLISHED_ENTRY_LENGTH) {
             // Host entry without a caller: (activation, closure).
-            activation = (ProtosActivation) arguments[0];
             closure = (ProtosClosureValue) arguments[1];
         } else {
             closure = ProtosFrameArguments.compactClosure(arguments);
@@ -105,33 +129,19 @@ final class ProtosBuiltinCallRootNode extends RootNode {
                     return executeInteger(arguments, operation, prelude);
                 }
             }
-            try {
-                activation = ProtosFrameArguments.activation(arguments);
-            } catch (RuntimeException | Error failure) {
-                ProtosReturnHome owned = ProtosFrameArguments.ownedReturnHomeOrNull(arguments);
-                if (owned != null) {
-                    owned.closeOwned();
-                }
-                throw failure;
-            }
         }
         Object result;
         try {
-            result = executeBody(closure, activation);
+            result = executeBody(closure, frame);
         } catch (ControlFlowException transfer) {
             return ProtosFunctionCallDispatchers.completeOwnedTransfer(
-                    activation.ownsReturnHome()
-                            ? activation.returnHomeOrNullForRuntime() : null,
-                    transfer);
+                    ownedHome(arguments), transfer);
         } catch (RuntimeException | Error failure) {
-            closeOwnedHome(activation);
+            closeOwnedHome(arguments);
             throw failure;
         }
         if (ProtosTailCallContinuation.isSuspended(result)) {
-            ProtosReturnHome ownedHome =
-                    activation.ownsReturnHome()
-                            ? activation.returnHomeOrNullForRuntime()
-                            : null;
+            ProtosReturnHome ownedHome = ownedHome(arguments);
 
             if (ownedHome != null && ownedHome.isMaterialized()) {
                 return ProtosTailCallContinuation.deferOwned(
@@ -143,7 +153,7 @@ final class ProtosBuiltinCallRootNode extends RootNode {
                     : ProtosTailCallContinuation.defer(result);
         }
 
-        closeOwnedHome(activation);
+        closeOwnedHome(arguments);
         return result;
     }
 
@@ -172,9 +182,20 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         }
     }
 
-    private Object executeBody(ProtosClosureValue closure, ProtosActivation activation) {
+    private Object executeBody(ProtosClosureValue closure, VirtualFrame frame) {
         // The actual body of this invocation; the shared wrapper never retains one.
         ProtosNativeClosureBody body = closure.nativeBodyOrNullForRuntime();
+
+        if (declaration.kernelFactoryOrNull() != null
+                && !ProtosPreparedCalls.StructuredNativeInvocation.isStructuredBody(closure, body)) {
+            if (kernel == null) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                kernel = insert(initializeKernel());
+            }
+            return kernel.execute(frame, body);
+        }
+
+        ProtosActivation activation = ProtosFrameArguments.activation(frame);
         ProtosPreparedCalls.StructuredNativeInvocation structured =
                 ProtosPreparedCalls.StructuredNativeInvocation.forBodyOrNull(
                         closure,
@@ -187,13 +208,6 @@ final class ProtosBuiltinCallRootNode extends RootNode {
             return structuredCall.execute(
                     ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(structured.declaration()),
                     new Object[] {activation, structured});
-        }
-        if (declaration.kernelFactoryOrNull() != null) {
-            if (kernel == null) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                kernel = insert(initializeKernel());
-            }
-            return kernel.execute(body, activation);
         }
         List<?> supplied = activation.suppliedArgumentsForRuntime();
         if (body instanceof ProtosSuspensionCapableNativeClosureBody suspensionCapable
@@ -264,12 +278,21 @@ final class ProtosBuiltinCallRootNode extends RootNode {
                 || ProtosActorBootstrapSuspension.admitsNativeContinuation(activation);
     }
 
-    private static void closeOwnedHome(ProtosActivation activation) {
-        if (activation.ownsReturnHome()) {
-            ProtosReturnHome owned = activation.returnHomeOrNullForRuntime();
-            if (owned != null) {
-                owned.closeOwned();
-            }
+    private static ProtosReturnHome ownedHome(Object[] arguments) {
+        if (ProtosFrameArguments.hasPublishedActivation(arguments)) {
+            ProtosActivation activation =
+                    ProtosFrameArguments.publishedActivation(arguments);
+            return activation.ownsReturnHome()
+                    ? activation.returnHomeOrNullForRuntime()
+                    : null;
+        }
+        return ProtosFrameArguments.ownedReturnHomeOrNull(arguments);
+    }
+
+    private static void closeOwnedHome(Object[] arguments) {
+        ProtosReturnHome owned = ownedHome(arguments);
+        if (owned != null) {
+            owned.closeOwned();
         }
     }
 

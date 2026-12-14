@@ -579,7 +579,437 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     ProtosPrelude.class,
                     ProtosLanguageContext.class);
         }
-        assertEquals(10, kernels, "String, Encoding and ordinary Array kernels");
+        assertEquals(18, kernels, "String, Encoding, Array and Core recognition kernels");
+    }
+
+    private static Object invokeCompactKernel(
+            ProtosActivation caller, Object receiver,
+            String selector, Object... supplied) {
+        ProtosPrelude prelude = caller.prelude().orElseThrow();
+        var selected = ProtosValueLookup.lookup(receiver, selector, prelude)
+                .orElseThrow();
+        var closure = (ProtosClosureValue) selected.value();
+        var target = ProtosLanguageContext.current().builtinCallTarget(closure);
+        var home = new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+
+        Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+                closure, receiver, selected.home(), caller, home, supplied);
+
+        // Only the owning Core is transported. No exact caller is required.
+        arguments[3] = prelude;
+
+        try {
+            return target.call(arguments);
+        } finally {
+            assertSame(closure, arguments[0],
+                    selector + " must keep the invocation compact");
+            assertSame(prelude, arguments[3]);
+            assertFalse(home.isActive(),
+                    selector + " must close its owning return home");
+        }
+    }
+
+    @Test
+    void standardRecognitionFamiliesShareCompactExecutionWithoutSharingAuthority() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+
+            context.enter();
+            try {
+                ProtosPrelude prelude =
+                        ProtosLanguageContext.current().numericFactoryPreludeForRuntime();
+                ProtosActivation caller = prelude.newModuleActivation();
+
+                var owners = List.of(
+                        prelude.stringPrototype(),
+                        prelude.integerPrototype(),
+                        prelude.smallIntegerPrototype(),
+                        prelude.bigIntegerPrototype(),
+                        prelude.fractionPrototype(),
+                        prelude.floatPrototype(),
+                        prelude.complexPrototype(),
+                        prelude.arrayPrototype());
+
+                Object largeInteger =
+                        com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerFromHost(
+                                java.math.BigInteger.ONE.shiftLeft(63),
+                                prelude);
+
+                Object fraction =
+                        com.guillermomolina.protos.runtime.ProtosNumericValueSupport.divideIntegersExactly(
+                                1L, 2L, prelude);
+
+                Object complex =
+                        com.guillermomolina.protos.runtime.ProtosComplexNumericSupport.normalize(
+                                1L, 2L, prelude);
+
+                Object[] candidates = {
+                        new com.guillermomolina.protos.runtime.ProtosStringValue("abc"),
+                        7L,
+                        largeInteger,
+                        fraction,
+                        1.5d,
+                        complex,
+                        prelude.newArray(List.of(1L)),
+                        prelude.newFrozenArray(List.of(1L))
+                };
+
+                boolean[][] expected = {
+                        {true,  false, false, false, false, false, false, false},
+                        {false, true,  true,  false, false, false, false, false},
+                        {false, true,  false, false, false, false, false, false},
+                        {false, false, true,  false, false, false, false, false},
+                        {false, false, false, true,  false, false, false, false},
+                        {false, false, false, false, true,  false, false, false},
+                        {false, false, false, false, false, true,  false, false},
+                        {false, false, false, false, false, false, true,  true}
+                };
+
+                var targets = new java.util.HashSet<RootCallTarget>();
+
+                for (int family = 0; family < owners.size(); family++) {
+                    ProtosObjectValue owner = owners.get(family);
+
+                    ProtosClosureValue closure =
+                            (ProtosClosureValue) owner.readLocalSlot("recognizes")
+                                    .orElseThrow();
+
+                    var declaration = closure.builtinDeclarationOrNullForRuntime();
+
+                    assertSame(
+                            ProtosStandardRecognitionFactory.RecognizesNodeFactory.getInstance(),
+                            declaration.kernelFactoryOrNull());
+
+                    var target =
+                            ProtosLanguageContext.current().builtinCallTarget(closure);
+
+                    assertTrue(targets.add(target),
+                            "each declaration owns a distinct executable");
+
+                    for (int candidate = 0; candidate < candidates.length; candidate++) {
+                        assertEquals(
+                                expected[family][candidate],
+                                invokeCompactKernel(
+                                        caller, owner, "recognizes", candidates[candidate]),
+                                "family=" + family + ", candidate=" + candidate);
+                    }
+
+                    // Canonical owner prototypes are not family members.
+                    for (ProtosObjectValue otherOwner : owners) {
+                        assertEquals(Boolean.FALSE,
+                                invokeCompactKernel(
+                                        caller, owner, "recognizes", otherOwner));
+                    }
+
+                    // Mere delegation does not confer family membership.
+                    ProtosObjectValue descendant = new ProtosObjectValue(owner);
+
+                    assertEquals(Boolean.FALSE,
+                            invokeCompactKernel(
+                                    caller, owner, "recognizes", descendant));
+
+                    // The exact canonical receiver remains mandatory.
+                    assertThrows(ProtosSignalException.class,
+                            () -> invokeCompactKernel(
+                                    caller, descendant, "recognizes", candidates[0]));
+
+                    var missing = assertThrows(ProtosSignalException.class,
+                            () -> invokeCompactKernel(
+                                    caller, owner, "recognizes"));
+
+                    var excess = assertThrows(ProtosSignalException.class,
+                            () -> invokeCompactKernel(
+                                    caller, owner, "recognizes",
+                                    candidates[0], candidates[1]));
+
+                    assertSame(prelude.errorPrototype(),
+                            missing.error().parent().orElseThrow());
+
+                    assertSame(prelude.errorPrototype(),
+                            excess.error().parent().orElseThrow());
+
+                    assertNotSame(missing.error(), excess.error());
+
+                    var root = (ProtosBuiltinCallRootNode) target.getRootNode();
+
+                    assertTrue(root.admitsDeferredCaller());
+                    assertNotNull(root.kernelForTesting());
+                }
+
+                assertEquals(8, targets.size());
+
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    @Test
+    void positionalKernelsConsumeCompactOperandsOnSuccessAndError() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            context.enter();
+            try {
+                ProtosPrelude prelude =
+                        ProtosLanguageContext.current().numericFactoryPreludeForRuntime();
+                ProtosActivation caller = prelude.newModuleActivation();
+
+                var text = new com.guillermomolina.protos.runtime.ProtosStringValue("ab");
+                var suffix = new com.guillermomolina.protos.runtime.ProtosStringValue("c");
+
+                assertEquals(2L,
+                        invokeCompactKernel(caller, text, "size"));
+
+                var first = (com.guillermomolina.protos.runtime.ProtosStringValue)
+                        invokeCompactKernel(caller, text, "at", 0L);
+                assertEquals("a", first.value());
+
+                var joined = (com.guillermomolina.protos.runtime.ProtosStringValue)
+                        invokeCompactKernel(caller, text, "+", suffix);
+                assertEquals("abc", joined.value());
+
+                var aggregate = (com.guillermomolina.protos.runtime.ProtosStringValue)
+                        invokeCompactKernel(caller, text, "concat", suffix, text);
+                assertEquals("abcab", aggregate.value());
+
+                assertEquals(ProtosStandardHashSupport.stringHash(text),
+                        invokeCompactKernel(caller, text, "hash"));
+
+                assertEquals(Boolean.TRUE,
+                        invokeCompactKernel(caller, prelude.stringPrototype(), "recognizes", text));
+
+                assertEquals(Boolean.FALSE,
+                        invokeCompactKernel(caller, prelude.stringPrototype(), "recognizes", 1L));
+
+                var array = prelude.newArray(List.of(10L, 20L));
+
+                assertEquals(2L,
+                        invokeCompactKernel(caller, array, "size"));
+                assertEquals(10L,
+                        invokeCompactKernel(caller, array, "at", 0L));
+                assertEquals(30L,
+                        invokeCompactKernel(caller, array, "atPut", 0L, 30L));
+                assertEquals(30L, array.indexedAt(0));
+
+                Object utf8 = prelude.encodingPrototype()
+                        .readLocalSlot("UTF8").orElseThrow();
+
+                var bytes = (com.guillermomolina.protos.runtime.ProtosBytesValue)
+                        invokeCompactKernel(caller, utf8, "encode", text);
+
+                assertSame(prelude.bytesPrototypeForRuntime(),
+                        bytes.parent().orElseThrow());
+                assertEquals(2, bytes.indexedSize());
+                assertEquals(97L, bytes.indexedLongAt(0));
+
+                var decoded = (com.guillermomolina.protos.runtime.ProtosStringValue)
+                        invokeCompactKernel(caller, utf8, "decode", bytes);
+                assertEquals("ab", decoded.value());
+
+                var firstError = assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "size", 1L));
+
+                var secondError = assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "at", 99L));
+
+                assertSame(prelude.errorPrototype(),
+                        firstError.error().parent().orElseThrow());
+                assertSame(prelude.errorPrototype(),
+                        secondError.error().parent().orElseThrow());
+                assertNotSame(firstError.error(), secondError.error());
+
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "+", 1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "concat", 1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "hash", 1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, array, "at", -1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, utf8, "encode", 1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, utf8, "decode", text));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(
+                                caller, prelude.stringPrototype(), "recognizes"));
+
+                array.freeze();
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(
+                                caller, array, "atPut", 0L, 99L));
+                assertEquals(30L, array.indexedAt(0));
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    @Test
+    void builtinCallerDemandIsMonotonicAndIndependentAcrossClones() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+
+            ProtosClosureValue closure =
+                    preludeOperation(context, ProtosPrelude::stringPrototype, "recognizes");
+
+            ProtosBuiltinCallRootNode original =
+                    (ProtosBuiltinCallRootNode) builtinTarget(context, closure).getRootNode();
+
+            ProtosBuiltinCallRootNode first =
+                    (ProtosBuiltinCallRootNode) original.cloneUninitialized();
+
+            ProtosBuiltinCallRootNode second =
+                    (ProtosBuiltinCallRootNode) original.cloneUninitialized();
+
+            assertTrue(first.admitsDeferredCaller());
+            assertTrue(second.admitsDeferredCaller());
+
+            var originalBefore = original.callerNeedsStability();
+            var firstBefore = first.callerNeedsStability();
+            var secondBefore = second.callerNeedsStability();
+
+            assertNotNull(firstBefore);
+            assertNotNull(secondBefore);
+            assertNotSame(firstBefore, secondBefore);
+
+            int need = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+
+            first.requestCallerNeed(need);
+
+            assertFalse(firstBefore.isValid());
+            assertFalse(first.admitsDeferredCaller());
+
+            assertTrue(secondBefore.isValid());
+            assertTrue(second.admitsDeferredCaller());
+
+            assertSame(originalBefore, original.callerNeedsStability());
+            assertTrue(originalBefore.isValid());
+
+            var settled = first.callerNeedsStability();
+
+            for (int round = 0; round < 12; round++) {
+                first.requestCallerNeed(need);
+                assertSame(settled, first.callerNeedsStability());
+                assertTrue(settled.isValid());
+                assertFalse(first.admitsDeferredCaller());
+            }
+
+            ProtosBuiltinCallRootNode fresh =
+                    (ProtosBuiltinCallRootNode) first.cloneUninitialized();
+
+            assertTrue(fresh.admitsDeferredCaller());
+            assertNotSame(settled, fresh.callerNeedsStability());
+        }
+    }
+
+    @Test
+    void stringRecognitionKernelDoesNotRequireMaterializedActivation() throws Exception {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+
+            ProtosClosureValue closure =
+                    preludeOperation(context, ProtosPrelude::stringPrototype, "recognizes");
+            RootCallTarget target = builtinTarget(context, closure);
+
+            ProtosBuiltinCallRootNode root =
+                    (ProtosBuiltinCallRootNode) target.getRootNode();
+            ProtosBuiltinCallRootNode clone =
+                    (ProtosBuiltinCallRootNode) root.cloneUninitialized();
+
+            context.enter();
+            try {
+                ProtosPrelude prelude =
+                        ProtosLanguageContext.current().numericFactoryPreludeForRuntime();
+                ProtosObjectValue prototype = prelude.stringPrototype();
+
+                ProtosClosureValue bound = closure.bindMethod(prototype, prototype);
+                ProtosActivation caller = ProtosActivation.forClosureInvocation(
+                        bound, List.of(), prelude);
+
+                Object string =
+                        new com.guillermomolina.protos.runtime.ProtosStringValue("abc");
+
+                for (RootCallTarget executable :
+                        List.of(target, clone.getCallTarget())) {
+
+                    // Ordinary compact invocations with an exact explicit caller.
+                    for (Object value : List.of(string, 1L, prototype)) {
+                        var home = new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+
+                        Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+                                closure, prototype, prototype, caller, home,
+                                new Object[] {value});
+
+                        assertEquals(value == string, executable.call(arguments));
+                        assertSame(closure, arguments[0],
+                                "ordinary kernel execution must keep its activation compact");
+                        assertSame(caller, arguments[3],
+                                "the explicit caller must remain authoritative");
+                        assertFalse(home.isActive(),
+                                "the owning invocation must close its return home");
+                    }
+
+                    // A valid predicate does not need to recover a missing caller.
+                    var noCallerHome =
+                            new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+                    Object[] noCaller = ProtosFrameArguments.compactImmediateMethodCall(
+                            closure, prototype, prototype, caller, noCallerHome,
+                            new Object[] {string});
+                    noCaller[3] = null;
+
+                    assertEquals(true, executable.call(noCaller));
+                    assertSame(closure, noCaller[0]);
+                    assertNull(noCaller[3]);
+                    assertFalse(noCallerHome.isActive());
+
+                    // Published host entry uses the same adopted kernel.
+                    var published = ProtosActivation.forClosureInvocation(
+                            bound, List.of(string), prelude);
+                    assertEquals(true, executable.call(published, bound));
+
+                    // Invalid arity retains the existing fresh guest Error path.
+                    for (Object[] supplied :
+                            List.<Object[]>of(new Object[0], new Object[] {string, string})) {
+                        var errorHome =
+                                new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+                        Object[] invalid = ProtosFrameArguments.compactImmediateMethodCall(
+                                closure, prototype, prototype, caller, errorHome, supplied);
+
+                        assertThrows(ProtosSignalException.class,
+                                () -> executable.call(invalid));
+                        assertSame(closure, invalid[0],
+                                "ordinary argument Errors do not require an activation");
+                        assertFalse(errorHome.isActive());
+                    }
+
+                    // Merely using the selected body does not authorize another receiver.
+                    var receiverHome =
+                            new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+                    Object[] wrongReceiver = ProtosFrameArguments.compactImmediateMethodCall(
+                            closure, string, prototype, caller, receiverHome,
+                            new Object[] {string});
+
+                    assertThrows(ProtosSignalException.class,
+                            () -> executable.call(wrongReceiver));
+                    assertSame(closure, wrongReceiver[0],
+                            "receiver validation does not require an activation");
+                    assertFalse(receiverHome.isActive());
+                }
+
+                assertNotNull(root.kernelForTesting());
+                assertNotNull(clone.kernelForTesting());
+                assertNotSame(root.kernelForTesting(), clone.kernelForTesting());
+                assertNull(structuredChild(root));
+                assertNull(structuredChild(clone));
+            } finally {
+                context.leave();
+            }
+        }
     }
 
     @Test

@@ -3394,6 +3394,68 @@ final class ProtosI115BDeferredCallerTest {
      * exact Task identity, across rounds that pass every cache limit.
      */
     @Test
+    void builtinRecognitionPreservesTaskAcrossSuccessAndHandledFailure() throws Exception {
+        withCore(module -> {
+            List<ProtosTask> observed = new ArrayList<>();
+
+            module.context().createLocalSlot(
+                    "observeRecognitionTask",
+                    ProtosClosureValue.externalClosure((activation, supplied) -> {
+                        observed.add(activation.taskForRuntime());
+                        return ProtosNullValue.INSTANCE;
+                    }));
+
+            evaluate("""
+                    recognize: (value) => { String.recognizes(value) }
+                    guardedRecognition: () => {
+                        Error.handle(
+                            () => { String.recognizes() },
+                            (caught) => {
+                                observeRecognitionTask()
+                                true
+                            })
+                    }
+                    recognizeUnderTask: () => {
+                        observeRecognitionTask()
+                        accepted: recognize("abc")
+                        rejected: recognize(1)
+                        handled: guardedRecognition()
+                        observeRecognitionTask()
+                        accepted && (rejected == false) && handled
+                    }
+                    """, "builtin-recognition-task.protos", module);
+
+            ProtosClosureValue entry = closure("recognizeUnderTask", module);
+
+            for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
+                observed.clear();
+
+                ProtosTask task = module.executionDomain().createTask(
+                        null, current -> ProtosBytecodeTaskExecution.executeRequest(
+                                current,
+                                ProtosCallRequest.taskEntry(
+                                        entry, current, new Object[0], module)));
+
+                assertTrue(module.executionDomain().dispatchOne());
+                assertEquals(ProtosTask.State.COMPLETED, task.state());
+                assertEquals(Boolean.TRUE, task.result().orElseThrow());
+
+                assertEquals(3, observed.size());
+
+                for (ProtosTask actual : observed) {
+                    assertSame(task, actual);
+                }
+            }
+
+            assertEquals(Boolean.TRUE,
+                    evaluate("recognize(\"abc\")", "recognition-ordinary.protos", module));
+
+            assertEquals(Boolean.FALSE,
+                    evaluate("recognize(1)", "recognition-ordinary.protos", module));
+        });
+    }
+
+    @Test
     void taskDemandingCalleesKeepTheExactTaskAroundTaskFreeCallees() throws Exception {
         withCore(module -> {
             ProtosPrelude prelude = module.prelude().orElseThrow();

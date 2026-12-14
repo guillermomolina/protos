@@ -363,7 +363,7 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         assertEquals(1, occurrences(body, invocationBody));
         assertTrue(body.indexOf(invocationBody) < body.indexOf(classification));
 
-        // The structured branch returns before either ordinary native execution path.
+        // Structured bodies retain their dispatch path and never enter a concrete kernel.
         assertTrue(body.contains(
                 "if (structured != null) { if (structuredCall == null) { "
                         + "CompilerDirectives.transferToInterpreterAndInvalidate(); "
@@ -375,10 +375,14 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         assertEquals(1, occurrences(body, "structuredCall.execute("));
         assertTrue(body.contains("StructuredNativeInvocation.forBodyOrNull( closure, activation)"));
 
-        // Structured admission precedes lazy concrete-kernel execution, which precedes
-        // collection materialization and both generic native invocation conventions.
-        String kernelBranch = "if (declaration.kernelFactoryOrNull() != null)";
-        String kernelCall = "return kernel.execute(body, activation)";
+        // The kernel guard excludes structured bodies before requesting an activation.
+        // Structured and generic native bodies retain their invocation context.
+        String kernelBranch =
+                "if (declaration.kernelFactoryOrNull() != null"
+                        + " && !ProtosPreparedCalls.StructuredNativeInvocation.isStructuredBody(closure, body))";
+        String kernelCall = "return kernel.execute(frame, body)";
+        String activationRequest =
+                "ProtosActivation activation = ProtosFrameArguments.activation(frame)";
         String suppliedArguments =
                 "List<?> supplied = activation.suppliedArgumentsForRuntime()";
         String continuationCall =
@@ -387,9 +391,12 @@ final class ProtosI109ASharedLocalEachLoweringTest {
                 kernelBranch, kernelCall, suppliedArguments, continuationCall}) {
             assertEquals(1, occurrences(body, operation), operation);
         }
-        assertTrue(body.indexOf(dispatch) < body.indexOf(kernelBranch));
+        assertEquals(1, occurrences(body, activationRequest));
+        assertTrue(body.indexOf(invocationBody) < body.indexOf(kernelBranch));
         assertTrue(body.indexOf(kernelBranch) < body.indexOf(kernelCall));
-        assertTrue(body.indexOf(kernelCall) < body.indexOf(suppliedArguments));
+        assertTrue(body.indexOf(kernelCall) < body.indexOf(activationRequest));
+        assertTrue(body.indexOf(activationRequest) < body.indexOf(classification));
+        assertTrue(body.indexOf(dispatch) < body.indexOf(suppliedArguments));
         assertTrue(body.indexOf(suppliedArguments) < body.indexOf(continuationCall));
         assertTrue(body.indexOf(continuationCall) < body.indexOf(nativeCall));
         assertTrue(body.endsWith("return " + nativeCall + ";"));
