@@ -11,14 +11,14 @@ policy in `AGENTS.work/IMPLEMENTATION.md` for the exact candidate revision.
 Implementation publication and user-facing release publication are separate
 operations.
 
-A Maven implementation version ending in `-SNAPSHOT` names a development cycle
-shared by many source revisions (GITHUB028); the exact development identity is
-the source revision. It is not an instruction to create a Git tag, GitHub Release, release
+A Maven implementation version ending in `-SNAPSHOT` names one integrated
+Pull Request on `main` (GITHUB034 per-integration versioning); the exact
+development identity remains the source revision. It is not an instruction to create a Git tag, GitHub Release, release
 asset, compatibility promise, or support window. Agents MUST NOT publish a
-release merely because a development cycle was opened, tests passed, an
-implementation slice closed, or `main` was successfully pushed.
+release merely because a version was incremented, tests passed, an
+implementation slice closed, or a Pull Request was integrated into `main`.
 
-Public releases are selected milestone revisions of a development cycle. Creating a tag or GitHub Release requires an
+Public releases are selected integrated revisions of `main`. Creating a tag or GitHub Release requires an
 explicit release decision for the exact candidate revision; ordinary permission
 to commit/push implementation work does not imply permission to release it.
 
@@ -49,41 +49,49 @@ requirements in the DIST001 record.
 Release automation MUST preserve exact source-revision identity, required
 validation, license/notices, runtime requirements, release metadata, and artifact
 checksums. It MUST NOT automatically turn every successful `main` revision or
-development-cycle opening into a public release.
+per-integration version increment into a public release.
 
-## Release cycle and changelog consolidation
+## Release baseline, versioning and changelogs
 
-GITHUB028 release-cycle versioning applies (`AGENTS.work/IMPLEMENTATION.md`
-and `spec/AGENTS.md`). For each explicitly authorized release of the current
-`V-SNAPSHOT` cycle:
+GITHUB034 per-integration versioning applies (`AGENTS.work/IMPLEMENTATION.md`
+and `spec/AGENTS.md`); it supersedes the GITHUB028 release-cycle procedure.
+Every integrated revision of `main` already carries its own `V-SNAPSHOT`
+version, its consolidated `CHANGELOG.md` section and, when applicable, its
+consolidated specification revision. Releases therefore require no
+pre-release consolidation and no post-release cycle opening. For each
+explicitly authorized release:
 
-1. Before selecting the release baseline, the human runs the consolidation
-   previews and then applies them, committing the result as an ordinary
-   repository change:
-
-   ```sh
-   python3 dist/consolidate_changelog.py implementation
-   python3 dist/consolidate_changelog.py specification
-   python3 dist/consolidate_changelog.py implementation --apply
-   python3 dist/consolidate_changelog.py specification --apply
-   ```
-
-   Each command is independent; with no pending fragments it changes nothing.
-2. Select as release baseline an integrated revision that contains every
-   change intended for the release together with its consolidated entries,
-   and therefore no pending fragments. If other changes integrate fragments
-   before selection, consolidate again first or select the already validated,
-   explicitly intended consolidated revision. Public-prerelease builds reject a
-   baseline that still carries pending fragments.
-3. The existing candidate procedure is unchanged: the candidate differs from
+1. Select as release baseline an exact integrated revision of `main`. It
+   already contains its integrated version and consolidated changelogs and
+   no pending fragments; public-prerelease builds still reject a baseline
+   that carries pending fragments.
+2. The existing candidate procedure is unchanged: the candidate differs from
    the selected baseline only by the authorized root `V-SNAPSHOT` → `V`
    transition, and the selected baseline and candidate remain immutable.
-4. After the release, open the next development cycle with an explicit
-   ordinary change to the next `-SNAPSHOT` version. Changes integrated after
-   baseline selection belong to the next consolidation.
+   The next integration into `main` continues from the baseline's
+   `V-SNAPSHOT` with the ordinary PATCH increment.
+3. Release acceptance may rely on either verified FULL PR evidence bound to
+   the exact integrated tree, checked read-only with
+   `python3 tools/merge_metadata/evidence.py pr --pr N --run-id R --attempt A`,
+   or FULL validation executed on the exact selected integrated revision
+   (`evidence.py recovery --pr N --revision SHA --run-id R --attempt A`).
+   A release baseline is a versioned integration endpoint: the
+   `merge_commit_sha` of a merged Pull Request, never an intermediate commit
+   that a rebase merge placed into `main` history. The PR evidence must have
+   passed before the merge, its synthetic commit identity is verified
+   independently through GitHub, local `main` must equal the canonical remote
+   `main`, and legitimate partial reruns of the same run are accepted. The
+   validated synthetic candidate SHA and the integrated SHA remain distinct
+   identities; CI binaries of the validated candidate are never relabeled as
+   built from the integrated SHA, and release artifacts are built from the
+   selected candidate as before.
+4. Release notes consider every change since the preceding public release,
+   that is every consolidated section between the two releases, not only the
+   newest per-integration section.
 
-Consolidation, cycle opening and release publication never happen
-automatically in builds, tests, CI or merges.
+Version increments, consolidation and release publication never happen in
+builds or tests; per-integration finalization happens only in the guarded
+Pull Request finalization step, and releases only by explicit authorization.
 
 The complete non-normative release policy and DIST001 slice boundaries are in
 `guillermomolina/protos-project-docs:docs/project/work/DIST001/DIST001_RELEASE_POLICY.md`.

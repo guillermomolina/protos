@@ -507,7 +507,7 @@ Every ordinary integration into `main` goes through a Pull Request. The same
 boundary applies to maintainers, AI-assisted work, and external contributors:
 
 ```text
-Issue → branch/fork → local validation → Pull Request → exhaustive remote CI/review → merge
+Issue → branch/fork → local validation → Pull Request → finalization → exhaustive remote CI/review → merge
 ```
 
 Do not assume that being able to open an Issue grants authority to publish
@@ -546,14 +546,82 @@ For every Pull Request that is opened, link Issues deliberately:
   open; and
 - never close a parent merely because one child/slice was implemented.
 
+### Versions, changelog fragments and finalization
+
 Do not change the version in `pom.xml` or edit `CHANGELOG.md` or
-`spec/PROTOS_SPEC_CHANGELOG.md` directly. When a change needs a changelog
-entry, add a uniquely named Markdown fragment under `changelog/pending/`
-(implementation) or `spec/changelog/pending/` (normative specification); the
-README in each directory explains the format. Fragments from independent Pull
-Requests never conflict, and maintainers consolidate them during release
-preparation. Explicit release-maintenance changes remain governed by their
-applicable release procedures.
+`spec/PROTOS_SPEC_CHANGELOG.md` directly, and never reserve a version. Every
+Pull Request, including documentation, governance, specification, test and
+infrastructure-only Pull Requests, adds at least one uniquely named Markdown
+implementation fragment under `changelog/pending/`; a normative specification
+change also adds one under `spec/changelog/pending/`. The README in each
+directory explains the format. Fragments from independent Pull Requests never
+conflict during development.
+
+Immediately before integration, each Pull Request is finalized by one
+separate metadata commit appended after its substantive commits: the root
+Maven PATCH version is incremented exactly once, all pending implementation
+fragments become one new `CHANGELOG.md` section for that version, pending
+specification fragments (only when present) become one new specification
+revision, every completed hundred-revision specification block is moved into
+a newly created archive under `spec/changelog/` (without assigning a
+revision; the first finalization catches up `0.1.400`–`0.1.499`), and the
+consumed fragments are deleted. Ordinary Pull Requests never edit changelog
+archives. The calculation is
+deterministic and reads only immutable Git objects:
+
+```sh
+python3 tools/merge_metadata/finalize.py preview --base <main SHA> --head <PR head SHA>
+python3 tools/merge_metadata/finalize.py apply --base <main SHA> --head <PR head SHA>
+```
+
+- Maintainer Pull Requests eligible for the automatic queue (below) are
+  finalized automatically.
+- External and fork Pull Requests are finalized by a maintainer or the
+  contributor with the human-executed `apply` on a checkout of the exact
+  unfinalized head that is current with `main`, followed by an ordinary
+  commit and push. `apply` never stages, commits, pushes or contacts GitHub,
+  and preserves unrelated working-tree changes.
+- The first step of the required `protos-pr-exhaustive` validation is
+  `finalize.py verify-pr`: an unfinalized, stale or incorrectly finalized
+  candidate fails within minutes, before any Maven, Native Image or
+  functional execution.
+- Integration into `main` runs no further test suite. Manual
+  (`workflow_dispatch`, exhaustive by default) and weekly scheduled FULL
+  validation remain available.
+- Public releases remain independent, explicitly authorized operations
+  (`AGENTS.work/RELEASE.md`).
+
+Stale finalization recovery (for example after `main` moved past a finalized
+Pull Request), without force-push or history rewriting: revert only the
+generated finalization commit with an ordinary `git revert`, which restores
+the consumed fragments without losing substantive changes; incorporate
+current `main` with an ordinary history-preserving update when replaying the
+old generated commit would conflict; push; then finalize again and obtain
+fresh exhaustive PR validation.
+
+Exact validation evidence of an integrated revision is verified read-only
+with:
+
+```sh
+python3 tools/merge_metadata/evidence.py pr --pr <N> --run-id <RUN> --attempt <ATTEMPT>
+python3 tools/merge_metadata/evidence.py recovery --pr <N> --revision <SHA> --run-id <RUN> --attempt <ATTEMPT>
+```
+
+The first binds the FULL `protos-pr-exhaustive` evidence of a merged Pull
+Request to the integrated revision by tree equality. The aggregate must have
+completed before the merge, its dependency inventory must be the exact
+mandatory lane set, and the synthetic commit's tree and parents and the PR
+head's tree are verified independently through GitHub's Git commit API (or an
+exact local object), not taken from the artifact. The validated (synthetic),
+PR head and integrated SHAs stay distinct. A legitimate partial rerun, whose
+aggregate reuses successful producers of an earlier attempt of the same run,
+is accepted. The second accepts only a FULL manual or scheduled run that
+tested exactly the named PR's integration endpoint (its `merge_commit_sha`);
+an intermediate commit that a rebase merge placed into `main` history is not a
+versioned integration endpoint. Run `git fetch origin` first: the local
+`--main-ref` (default `origin/main`) must equal the canonical remote `main`.
+Missing evidence or Git objects fail closed; evidence produced before GITHUB034
+is never upgraded retroactively.
 
 A useful Pull Request description normally contains:
 
@@ -581,17 +649,44 @@ Contributions are evaluated on correctness, coherence, reviewability, evidence,
 and maintainability, not on whether the author is a maintainer or an external
 contributor.
 
-### Automatic PR rebase
+### Automatic PR rebase and finalization queue
 
 When enabled, `.github/workflows/auto-rebase.yml` runs after every push to
-`main` (and on manual dispatch):
+`main`, on manual dispatch, and on `pull_request_target` Auto-merge enablement or
+disablement, synchronization, reopening, ready-for-review, conversion to draft
+and closing of same-repository maintainer PRs, so the queue moves on when its
+selected or finalized PR leaves it. One job-level concurrency group, after the
+eligibility condition, serializes coordination. It checks out only trusted
+`main` code with credential persistence disabled and stops without mutation if
+`main` has moved past that checkout. Authenticated fetches of exact OIDs pass
+the token only through per-process Git environment configuration, never in
+arguments, configuration or logs. It reads candidate Git objects as data, never executes
+candidate code, and performs at most one branch mutation per execution
+(`tools/merge_metadata/coordinate.py`):
 
-- the earliest non-conflicting eligible maintainer PR with active Auto-merge
-  (ordered by Auto-merge activation time, then PR number) is considered;
-- if it is already current with `main`, nothing is updated;
-- otherwise it is rebased through GitHub's native expected-head-guarded branch
-  update; the exhaustive PR CI and native Auto-merge remain unchanged and do
-  the rest;
+- eligible maintainer PRs with active Auto-merge are ordered by Auto-merge
+  activation time, then PR number; one effective selection, also repeated
+  immediately before any mutation, skips conflicting, stale-finalized and
+  unfinalizable PRs and picks the earliest remaining one;
+- an already finalized PR that is current with `main` is never preempted; it
+  waits for the required check and native Auto-merge, and repeated events are
+  no-ops;
+- a stale unfinalized queue head is rebased through GitHub's native
+  expected-head-guarded branch update; the resulting synchronize event
+  resumes coordination;
+- a current unfinalized queue head receives exactly one finalization commit
+  through GitHub's expected-head-guarded `createCommitOnBranch`, limited to the
+  root POM, the two consolidated changelogs, consumed fragments and the
+  creation of exactly the calculated new completed-block specification
+  archive; no version is reserved for other queued PRs;
+- if `main`, the PR head, its eligibility, the effective selection or its
+  operation changes during preparation, the execution stops without
+  mutation; rebase permission and mergeability are read only from the
+  coherent re-read of the selected PR;
+- a PR carrying stale finalization metadata, or one that cannot be finalized
+  (for example without an implementation fragment), is reported and skipped
+  for human recovery; the exhaustive PR CI and native Auto-merge remain
+  unchanged and decide integration;
 - conflicting PRs are reported and temporarily skipped without modifying
   their branches or Auto-merge settings;
 - other blocked queue heads still require maintainer intervention;
@@ -616,7 +711,18 @@ permissions are ever granted):
 
 If GitHub rejects rebasing a PR that modifies workflows because additional
 permissions are required, stop and report it instead of broadening the App's
-permissions.
+permissions. The App's write authority is never extended to external
+repositories or forks.
+
+Bootstrap: the coordinator cannot finalize the Pull Request that introduces
+it, because only trusted `main` code runs. That first Pull Request is
+finalized by the human: substantive commit after complete local validation,
+synchronization with current `main`, `finalize.py apply` against the exact
+base and head, a separate metadata commit, then the required exhaustive
+remote validation. After integration the owner verifies that the `main`
+ruleset requires a Pull Request and the strict `protos-pr-exhaustive` check
+with no acceptance bypass, and exercises two sequential automatic
+integrations, including a non-executable-only Pull Request.
 
 ## Licensing
 

@@ -1,8 +1,10 @@
 # Pending implementation changelog fragments
 
-Each change that requires an implementation changelog entry adds one ordinary
-Markdown file here, in the same commit as the change. Independent changes add
-independently named files, so they never conflict over shared metadata.
+Every ordinary Pull Request, including documentation, governance,
+specification, test and infrastructure-only Pull Requests, adds at least one
+ordinary Markdown file here, normally in the commit that introduces the
+change. Independent changes add independently named files, so they never
+conflict over shared metadata.
 
 - Use a meaningful, unique file name ending in `.md`, such as `PERF059.md`,
   `LIB034-A.md` or `PERF059-followup.md`. A work identifier is convenient but
@@ -12,12 +14,18 @@ independently named files, so they never conflict over shared metadata.
 - Do not use `#` or `##` headings; `###` and deeper are fine.
 - Do not edit `CHANGELOG.md` or `pom.xml` in ordinary changes.
 
-Fragments are moved into `CHANGELOG.md` only by an explicit release-maintenance
-consolidation, normally during release preparation:
+Fragments are moved into `CHANGELOG.md` only by integration finalization,
+one separate metadata commit appended to each Pull Request immediately before
+its required exhaustive remote validation. It increments the root Maven PATCH
+version once and consolidates every pending fragment, in bytewise file-name
+order, into one new section named after that version. Eligible maintainer
+Pull Requests are finalized automatically; otherwise the human runs:
 
 ```sh
-python3 dist/consolidate_changelog.py implementation           # preview
-python3 dist/consolidate_changelog.py implementation --apply   # consolidate
+python3 tools/merge_metadata/finalize.py preview --base <main SHA> --head <PR head SHA>
+python3 tools/merge_metadata/finalize.py apply --base <main SHA> --head <PR head SHA>
 ```
+
+This README is never consumed.
 
 See `AGENTS.work/IMPLEMENTATION.md` for the complete policy.

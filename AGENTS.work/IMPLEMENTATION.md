@@ -196,6 +196,10 @@ candidate; and
 - integration acceptance is the complete remote `FULL` validation of the Pull
 Request candidate by the required `protos-pr-exhaustive` check before merge.
 
+Under GITHUB034 the remote candidate is the finalized Pull Request (substantive
+commits plus the single metadata finalization commit), validated exactly once
+before integration; integration into `main` triggers no further test suite.
+
 Do not request local `make test` or `make test-all` merely to duplicate that
 mandatory remote gate. Those targets keep their definitions and remain available
 for explicit diagnostics, controlled investigations, and other authorized uses.
@@ -336,8 +340,8 @@ Unrestricted `mvn test` is not the canonical integrated command. Existing Java
 parallel/serial, Native Image and compilerability obligations remain independent;
 `check-truffle-compilation` remains an explicit audit, never an implicit functional gate.
 
-The adaptive selector continues to govern local and non-PR callers (for example
-post-merge push validation). Its impact-aware profiles never weaken the mandatory
+The adaptive selector continues to govern local and non-PR callers (manual and
+scheduled runs; GITHUB034 removed ordinary post-merge push validation). Its impact-aware profiles never weaken the mandatory
 exhaustive remote PR gate: every `pull_request` execution selects `FULL`, and the
 aggregate independently rejects non-`FULL` evidence for Pull Requests. For
 ordinary PR development, the integrated validation an impact profile would
@@ -526,30 +530,31 @@ than narrate implementation syntax.
 
 ## Implementation versioning and changelog 
 
-GITHUB028 release-cycle versioning supersedes the former per-commit policy that
-required every implementation commit to increment the Maven version in
-`pom.xml` and add a matching section to the root `CHANGELOG.md`. Historical
-entries written under that policy remain unchanged.
+GITHUB034 per-integration versioning supersedes the GITHUB028 release-cycle
+versioning, which itself superseded the former per-commit policy. Historical
+entries written under earlier policies remain unchanged, and the
+consolidated changelog may lack sections for versions opened under GITHUB028.
 
-The Maven project version stays at one canonical `MAJOR.MINOR.PATCH-SNAPSHOT`
-throughout a development cycle. Every implementation change in that cycle
-shares it; the exact identity of a development build is its source revision
-(plus its dirty-source marker and artifact checksums in distribution
-metadata), never a reserved version. The version changes only through:
+The Maven project version on `main` is always one canonical
+`MAJOR.MINOR.PATCH-SNAPSHOT`. Every successfully integrated ordinary Pull
+Request increments the root PATCH component exactly once and adds exactly one
+matching `## MAJOR.MINOR.PATCH` section to the root `CHANGELOG.md`. The
+version changes only through:
 
+- that per-integration finalization (`tools/merge_metadata/finalize.py`);
 - the existing release-candidate transition `V-SNAPSHOT` → `V`, applied to the
 candidate only (`AGENTS.work/RELEASE.md`); and
-- an explicit ordinary repository change that opens the next development
-cycle after a release, or an explicitly approved major/minor transition.
+- an explicitly owner-approved major/minor transition migration.
 
-Ordinary changes MUST NOT modify `pom.xml` to advance the version, MUST NOT
-reserve or predict future versions, and MUST NOT edit the root `CHANGELOG.md`.
+Ordinary development MUST NOT modify `pom.xml` to advance the version, MUST
+NOT reserve or predict future versions, and MUST NOT edit the root
+`CHANGELOG.md`. Failed, stale, conflicting, cancelled or abandoned Pull
+Requests consume no version on `main`.
 
-Every committed change that modifies executable implementation source under 
-`src/` or distributable Protos library source under `protos/lib/` MUST add, in
-that same commit, an independent Markdown fragment under `changelog/pending/`
-describing the notable implementation changes in English (see
-`changelog/pending/README.md`):
+Every ordinary Pull Request, including documentation, governance,
+specification, test and infrastructure-only Pull Requests, MUST add at least
+one independent Markdown fragment under `changelog/pending/` describing its
+notable changes in English (see `changelog/pending/README.md`):
 
 - use a meaningful, unique file name ending in `.md`; a work identifier such
 as `PERF059.md` or `LIB034-A.md` is convenient but not required, and
@@ -558,34 +563,45 @@ familyless changes choose any descriptive name;
 SHAs or other metadata, and no `#`/`##` headings;
 - one change may add one or several fragments; it never edits another
 change's fragment or any shared index; and
-- other commits (documentation, tests, tooling, governance) add a fragment
-only when an entry is otherwise warranted, as before.
+- add the fragment together with the substantive change, normally in the
+commit that introduces it.
 
-Specification revisions remain separate: specification-only or
-documentation-only commits never require an implementation fragment merely
-because `spec/` or `docs/` changed, and normative specification changes use
-`spec/changelog/pending/` (`spec/AGENTS.md`).
+Normative specification changes additionally use `spec/changelog/pending/`
+(`spec/AGENTS.md`); the global specification revision stays independent.
 
-Consolidation is an explicit, human-executed release-maintenance operation,
-normally performed during release preparation before the release baseline is
-selected:
+Local development and local validation (complete applicable focal checks,
+then `make check-all`) precede integration finalization. Finalization is one
+separate metadata commit appended after the substantive commits, immediately
+before the required exhaustive remote PR validation:
 
 ```sh
-python3 dist/consolidate_changelog.py implementation           # preview
-python3 dist/consolidate_changelog.py implementation --apply   # consolidate
+python3 tools/merge_metadata/finalize.py preview --base <main SHA> --head <PR head SHA>
+python3 tools/merge_metadata/finalize.py apply --base <main SHA> --head <PR head SHA>
 ```
 
-It moves all pending fragments, in bytewise file-name order and verbatim, into
-one `## MAJOR.MINOR.PATCH` section of `CHANGELOG.md` for the public version of
-the current `V-SNAPSHOT` (extending that section when it is already the newest
-one), and deletes only the fragments it included. It never runs during builds,
-tests, CI or merges.
+It calculates, from immutable Git objects only, the PATCH increment (every
+other POM byte preserved), one new `CHANGELOG.md` section containing every
+pending implementation fragment in bytewise file-name order, a new
+specification revision only when normative fragments are pending, the
+deterministic archiving of every completed hundred-revision specification
+block (`spec/AGENTS.md`; archiving alone assigns no revision), and the
+deletion of exactly the consumed fragments. Ordinary Pull Requests MUST NOT
+modify, remove or create changelog archives under `changelog/` or
+`spec/changelog/`; only the calculated archive addition of finalization may
+create a new one. For eligible maintainer Pull
+Requests the trusted coordinator in `.github/workflows/auto-rebase.yml`
+appends this commit automatically; external and bootstrap Pull Requests are
+finalized by the human with `apply` and an ordinary commit. The required
+`protos-pr-exhaustive` gate starts with `finalize.py verify-pr`, so an
+unfinalized, stale or incorrectly finalized candidate fails before any
+expensive validation. No metadata commit is ever created on `main`, and
+integration into `main` runs no further test suite.
 
 ### Implementation changelog archive discipline
 
 The root `CHANGELOG.md` is the only live consolidated implementation
-changelog. Consolidated sections are added there only by the consolidation
-command above, never directly to archive files under `changelog/`. The
+changelog. Consolidated sections are added there only by integration
+finalization, never directly to archive files under `changelog/`. The
 `changelog/pending/` directory holds transient fragments, not archives.
 
 The `CHANGELOG-X.Y.md` files under `changelog/` are historical archives. They
@@ -605,8 +621,10 @@ current series, archive that closed series as a whole under
 for the new series. Do not move or rewrite historical entries as part of
 unrelated work.
 
-Because fragments are independent files, concurrent changes need no late
-metadata finalization: a change adds its fragment together with its
-substantive delta, and an update from a newer `main` does not require
-changelog reconciliation unless the substantive changes themselves overlap.
-The rules on unrelated dirty work and explicit staging still apply.
+Because fragments are independent files, concurrent changes need no
+changelog reconciliation during development: a change adds its fragment
+together with its substantive delta, and only the single finalization commit
+immediately before integration assigns the version and consolidates. An
+update from a newer `main` after finalization requires recovery and a fresh
+finalization (`CONTRIBUTING.md`). The rules on unrelated dirty work and
+explicit staging still apply.

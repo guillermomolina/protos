@@ -35,7 +35,7 @@ Every Pull Request must pass the exhaustive remote validation check
 published until it is merged into `main`.
 
 - [ ] `protos-pr-exhaustive` is green, or is still pending and this PR is not being merged yet.
-- [ ] The branch is current with `main` and the green check belongs to that current-base candidate; a stale branch was updated and revalidated.
+- [ ] The branch is current with `main`, its last commit is the finalization commit, and the green check belongs to that finalized current-base candidate; a stale branch was updated, refinalized and revalidated.
 - [ ] Review conversations that block merge are resolved.
 
 ## Review
@@ -67,6 +67,8 @@ List anything deliberately left out, or write `None`.
 - [ ] I referenced parents/related work without accidentally closing them.
 - [ ] I ran and reported the applicable focal checks and `make check-all`.
 - [ ] I updated documentation/specification owners when the change requires it.
-- [ ] When an entry is required, I added a changelog fragment under `changelog/pending/` and/or `spec/changelog/pending/` instead of editing `pom.xml` or the consolidated changelogs.
+- [ ] I added at least one implementation changelog fragment under `changelog/pending/` (required for every ordinary PR, including documentation, governance, specification, test and infrastructure-only changes).
+- [ ] When the change is normative, I added a specification fragment under `spec/changelog/pending/`.
+- [ ] I did not edit `pom.xml` versions or the consolidated changelogs; one separate finalization commit performs the version increment and consolidation immediately before integration (automatically for eligible maintainer PRs, otherwise with `tools/merge_metadata/finalize.py apply`).
 - [ ] I understand that opening this PR is not publication; merge into `main` is the publication event.
 - [ ] I have the right to contribute the submitted material.

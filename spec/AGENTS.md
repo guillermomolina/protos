@@ -342,9 +342,10 @@ documents self-contained.
 
 ## Specification revision discipline
 
-GITHUB028 supersedes the former requirement to assign a new global
+GITHUB028 superseded the former requirement to assign a new global
 specification revision, and edit `spec/PROTOS_SPEC_CHANGELOG.md`, in every
-normative commit. Historical revisions remain unchanged.
+normative commit; GITHUB034 moves consolidation from release preparation to
+Pull Request finalization. Historical revisions remain unchanged.
 
 `spec/PROTOS_SPEC_CHANGELOG.md` owns the single global consolidated
 specification revision, independent of the implementation version. Its newest
@@ -370,23 +371,21 @@ Fragments are non-normative historical descriptions of approved normative
 changes; they never introduce specification authority.
 
 A consolidated revision describes all accepted normative changes since the
-preceding consolidation. Consolidation is an explicit, human-executed
-operation, normally during release preparation before the release baseline is
-selected, or independently when explicitly requested:
-
-```sh
-python3 dist/consolidate_changelog.py specification           # preview
-python3 dist/consolidate_changelog.py specification --apply   # consolidate
-```
-
-It adds one `## [0.1.N+1] - DATE` entry containing all pending fragments in
-bytewise file-name order and deletes only the fragments it included. With no
-pending fragments it changes nothing and assigns no revision.
+preceding consolidation. Consolidation happens during Pull Request integration
+finalization (`tools/merge_metadata/finalize.py`, `AGENTS.work/IMPLEMENTATION.md`),
+immediately before the required exhaustive remote PR validation: when the Pull
+Request carries pending normative fragments, they are consolidated in bytewise
+file-name order into exactly one new `## [0.1.N+1] - DATE` entry and deleted.
+`DATE` is the UTC calendar date of the committer timestamp of the unfinalized
+Pull Request head, so the result is deterministic. A Pull Request without
+normative fragments assigns no revision; non-normative governance or
+documentation changes never advance the global specification revision.
 
 ### Specification changelog archive discipline
 
 `spec/PROTOS_SPEC_CHANGELOG.md` is the only live specification changelog. Every
-new global specification revision MUST be added there by consolidation, never
+new global specification revision MUST be added there by integration
+finalization, never
 directly to an archive file under `spec/changelog/`. The
 `spec/changelog/pending/` directory holds transient fragments, not archives.
 
@@ -412,6 +411,18 @@ the just-completed block (`0.1.400` through `0.1.499`) under
 `spec/changelog/` in the same archive naming convention, update the live
 changelog's historical index, and keep the new revision in
 `spec/PROTOS_SPEC_CHANGELOG.md`.
+
+Under GITHUB034 this archiving is performed deterministically by Pull Request
+integration finalization (`tools/merge_metadata/finalize.py`), never by hand:
+every complete hundred-revision block strictly older than the active block is
+moved byte for byte, in its existing descending order, into a newly created
+archive file with the existing header, and its index link is added once. An
+incomplete, duplicated or malformed block is rejected rather than partially
+archived, and an existing archive is never overwritten. Archiving alone
+assigns no revision. The first finalization after GITHUB034 catches up any
+block left unarchived (`0.1.400` through `0.1.499`) even without normative
+fragments. Ordinary Pull Requests do not edit the live changelog or modify,
+remove or create archives.
 
 Archiving is structural maintenance only: preserve the archived entry text and
 ordering exactly. Do not rewrite, renumber, or redistribute historical entries
