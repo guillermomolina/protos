@@ -16,6 +16,36 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.292
+
+- PLAT084: Execute adopted String, Array, Encoding and String hash kernels directly on invocation-frame operands, without eagerly publishing the native activation. Unify the eight exact-owner Core `recognizes` implementations while preserving distinct declaration-owned call targets and installation authority.
+- Register exact caller demand adaptively for adopted builtin roots and preserve the existing invocation, Task, return-home and error-transfer contracts. Reconcile the proven generated `STRUCTURED_FINISH` BCI topology and extend compact execution, shared-executable ownership and control-transfer regression coverage.
+- In the interpreted URI parser diagnostic, activation publications decreased from 169,716 to 80,084; the migrated recognition and Encoding kernels published no own activations. Repeated deoptimization and the eventual code-installation size failure of the URI parser remain under investigation.
+
+### Changed
+
+- Generic compact lexical reads now follow the existing live captured-scope and
+  receiver selection when the executing frame layout proves current-local absence
+  and the invoked Closure has its own Prelude, avoiding unnecessary activation
+  publication for successful reads. Later publication restores current-local
+  priority; missing proofs and missing bindings retain exact-activation resolution.
+  Regression coverage includes live mutation, guest null, receiver binding,
+  independent environments, publication and real Bytecode reads of `Encoding`.
+
+- Reading a name outside the executing Closure's physical lexical layout no
+  longer installs unrelated frame-local authority prematurely. Existing
+  lexical selection, dynamic shadowing and frame retention remain authoritative.
+
+Converge ordinary invocation operand lowering on the Bytecode DSL operand stack, eliminating unnecessary per-site physical invocation locals. Preserve left-to-right argument evaluation, late method selection, existing continuation composition, and named and spread argument semantics. Add structural frame-size regressions and functional coverage for suspension, operand identity, selection, and exceptional lexical capture retention.
+
+### Changed
+
+- An Error transfer whose handler has already been selected no longer publishes
+  the exact activation of compact source-call frames it crosses. Handler
+  selection, Error identity and frame headers are preserved; a transfer whose
+  selection is withdrawn by a foreign callback boundary resumes ordinary
+  selection and activation materialization on later propagation.
+
 ## 0.4.291
 
 - GITHUB034: Correct the publication order of per-integration metadata. The
