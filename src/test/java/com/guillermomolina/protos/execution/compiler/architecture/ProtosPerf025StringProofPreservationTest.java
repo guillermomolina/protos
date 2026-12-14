@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -52,7 +53,7 @@ final class ProtosPerf025StringProofPreservationTest {
         Path main = Path.of("src/main/java/com/guillermomolina/protos");
         String root = Files.readString(main.resolve("execution/bytecode/activation/ProtosBuiltinCallRootNode.java"));
         int body = root.indexOf("private Object executeBody(");
-        int kernel = root.indexOf("return kernel.execute(body, activation);", body);
+        int kernel = root.indexOf("return kernel.execute(frame, body);", body);
         int collectionView = root.indexOf("List<?> supplied = activation.suppliedArgumentsForRuntime()", body);
         assertTrue(kernel > body && collectionView > kernel);
         assertTrue(root.contains("kernel = insert(initializeKernel())"));
@@ -65,9 +66,13 @@ final class ProtosPerf025StringProofPreservationTest {
                 "class ConcatenationNode", "class AggregateNode")) {
             assertTrue(kernels.contains(primitive), primitive);
         }
-        assertTrue(kernels.contains("activation.suppliedArgumentCountForRuntime()"));
-        assertTrue(kernels.contains("activation.suppliedArgumentForRuntime(0)"));
-        assertTrue(kernels.contains("activation.suppliedArgumentArrayForRuntime()"));
+        assertTrue(kernels.contains("argumentCount(arguments)"));
+        assertTrue(kernels.contains("argument(arguments, 0)"));
+        assertTrue(kernels.contains("argumentArray(arguments)"));
+        assertFalse(kernels.contains("ProtosFrameArguments.activation("));
+        assertTrue(kernels.contains("ProtosFrameArguments.currentReceiver(arguments)"));
+        assertTrue(kernels.contains(
+                "ProtosFrameArguments.preludeOrNull(arguments)"));
         assertTrue(kernels.contains("@Cached TruffleString.CodePointLengthNode"));
         assertTrue(kernels.contains("@Cached TruffleString.SubstringNode"));
         assertTrue(kernels.contains("@Cached TruffleString.ConcatNode"));
@@ -86,6 +91,39 @@ final class ProtosPerf025StringProofPreservationTest {
         assertFalse(aggregate.contains("List"));
         assertFalse(aggregate.contains(".iterator()"));
         assertFalse(aggregate.contains(".toArray()"));
+    }
+
+    @Test
+    void standardRecognitionUsesOneAdoptedOperandKernel() throws Exception {
+        Path main = Path.of("src/main/java/com/guillermomolina/protos");
+
+        String recognition = Files.readString(main.resolve(
+                "execution/protocols/values/ProtosStandardRecognition.java"));
+
+        int kernel = recognition.indexOf("abstract static class RecognizesNode");
+        assertTrue(kernel >= 0);
+        String executable = recognition.substring(kernel);
+
+        assertTrue(executable.contains("@Specialization"));
+        assertTrue(executable.contains("VirtualFrame frame"));
+        assertTrue(executable.contains("argumentCount(arguments)"));
+        assertTrue(executable.contains("argument(arguments, 0)"));
+        assertTrue(executable.contains("ProtosFrameArguments.currentReceiver(arguments)"));
+        assertFalse(executable.contains("ProtosFrameArguments.activation("));
+        assertFalse(executable.contains("body.execute("));
+        assertFalse(executable.contains("getUncached()"));
+
+        String declaration = Files.readString(main.resolve(
+                "execution/bytecode/activation/ProtosBuiltinDeclaration.java"));
+
+        String factory =
+                "ProtosStandardRecognitionFactory.RecognizesNodeFactory.getInstance()";
+
+        long count = declaration.lines()
+                .filter(line -> line.contains(factory))
+                .count();
+
+        assertEquals(8L, count);
     }
 
     @Test
@@ -161,7 +199,7 @@ final class ProtosPerf025StringProofPreservationTest {
         assertFalse(root.contains("@Child private TruffleString."));
         assertTrue(root.contains("@Child private ProtosBuiltinKernelNode kernel"));
         assertTrue(root.contains("kernel = insert(initializeKernel())"));
-        assertTrue(root.contains("return kernel.execute(body, activation)"));
+        assertTrue(root.contains("return kernel.execute(frame, body)"));
         assertTrue(root.contains("declaration.kernelFactoryOrNull().createNode()"));
         String protocol = Files.readString(main.resolve("execution/protocols/io/ProtosStandardEncodingProtocol.java"));
         String kernels = protocol.substring(protocol.indexOf("@GenerateNodeFactory"),
@@ -179,8 +217,11 @@ final class ProtosPerf025StringProofPreservationTest {
         assertTrue(decode.contains("@Cached TruffleString.IsValidNode"));
         assertTrue(decode.contains("@Cached TruffleString.SwitchEncodingNode"));
         assertFalse(decode.contains("CopyToByteArrayNode"));
-        assertTrue(encode.contains("return encode(body, activation, count,"));
-        assertTrue(decode.contains("return decode(activation, count,"));
+        assertTrue(encode.contains("return encode(body,"));
+        assertTrue(decode.contains("return decode("));
+        assertTrue(kernels.contains("argumentCount(arguments)"));
+        assertTrue(kernels.contains("argument(arguments, 0)"));
+        assertFalse(kernels.contains("ProtosFrameArguments.activation("));
         assertFalse(kernels.contains("executeNative("));
         assertFalse(kernels.contains("body.execute("));
         assertFalse(kernels.contains("getUncached()"));

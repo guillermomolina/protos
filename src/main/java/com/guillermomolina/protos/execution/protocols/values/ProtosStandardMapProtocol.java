@@ -519,7 +519,7 @@ public final class ProtosStandardMapProtocol {
    selectedValues.add(subjectSnapshot[subjectIndex].value());
   }
 
-  List<Object> captures = new ArrayList<>();
+  ProtosCaptureArrayBuilder captures = null;
 
   for (int index = 0; index < childMatchers.size(); index++) {
    Object outcome =
@@ -538,29 +538,34 @@ public final class ProtosStandardMapProtocol {
    }
 
    if (outcome instanceof ProtosArrayValue childCaptures) {
-    List<Object> observedCaptures = childCaptures.indexedSnapshot();
-    if (observedCaptures.isEmpty()) {
+    ProtosIndexedSnapshot observedCaptures = childCaptures.indexedGenerationSnapshot();
+    if (observedCaptures.length() == 0) {
      throw err(a);
     }
-    for (int captureIndex = 0; captureIndex < observedCaptures.size(); captureIndex++) {
-                    captures.add(observedCaptures.get(captureIndex));
-                }
+    if (captures == null) {
+     captures = new ProtosCaptureArrayBuilder();
+    }
+    for (int captureIndex = 0; captureIndex < observedCaptures.length(); captureIndex++) {
+     captures.add(observedCaptures.at(captureIndex));
+    }
     continue;
    }
 
    throw err(a);
   }
 
-  if (captures.isEmpty()) {
+  if (captures == null || captures.isEmpty()) {
    return Boolean.TRUE;
   }
 
-  return a.prelude()
-          .orElseThrow(
-                  () ->
-                          new IllegalStateException(
-                                  "standard Map.match requires an owning Core prelude"))
-          .newArray(captures);
+  return ProtosArrayValue.FromArrayNode.getUncached().execute(
+          a.prelude()
+                  .orElseThrow(
+                          () ->
+                                  new IllegalStateException(
+                                          "standard Map.match requires an owning Core prelude"))
+                  .arrayPrototype(),
+          captures.toObjectArray());
  }
  private static ProtosMapValue.Entry find(ProtosMapValue m,Object k,ProtosActivation a){
   return find(m,k,hash(m,k,a),a);

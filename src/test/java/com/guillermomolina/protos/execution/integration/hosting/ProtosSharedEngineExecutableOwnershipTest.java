@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
@@ -578,7 +579,437 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     ProtosPrelude.class,
                     ProtosLanguageContext.class);
         }
-        assertEquals(10, kernels, "String, Encoding and ordinary Array kernels");
+        assertEquals(18, kernels, "String, Encoding, Array and Core recognition kernels");
+    }
+
+    private static Object invokeCompactKernel(
+            ProtosActivation caller, Object receiver,
+            String selector, Object... supplied) {
+        ProtosPrelude prelude = caller.prelude().orElseThrow();
+        var selected = ProtosValueLookup.lookup(receiver, selector, prelude)
+                .orElseThrow();
+        var closure = (ProtosClosureValue) selected.value();
+        var target = ProtosLanguageContext.current().builtinCallTarget(closure);
+        var home = new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+
+        Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+                closure, receiver, selected.home(), caller, home, supplied);
+
+        // Only the owning Core is transported. No exact caller is required.
+        arguments[3] = prelude;
+
+        try {
+            return target.call(arguments);
+        } finally {
+            assertSame(closure, arguments[0],
+                    selector + " must keep the invocation compact");
+            assertSame(prelude, arguments[3]);
+            assertFalse(home.isActive(),
+                    selector + " must close its owning return home");
+        }
+    }
+
+    @Test
+    void standardRecognitionFamiliesShareCompactExecutionWithoutSharingAuthority() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+
+            context.enter();
+            try {
+                ProtosPrelude prelude =
+                        ProtosLanguageContext.current().numericFactoryPreludeForRuntime();
+                ProtosActivation caller = prelude.newModuleActivation();
+
+                var owners = List.of(
+                        prelude.stringPrototype(),
+                        prelude.integerPrototype(),
+                        prelude.smallIntegerPrototype(),
+                        prelude.bigIntegerPrototype(),
+                        prelude.fractionPrototype(),
+                        prelude.floatPrototype(),
+                        prelude.complexPrototype(),
+                        prelude.arrayPrototype());
+
+                Object largeInteger =
+                        com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerFromHost(
+                                java.math.BigInteger.ONE.shiftLeft(63),
+                                prelude);
+
+                Object fraction =
+                        com.guillermomolina.protos.runtime.ProtosNumericValueSupport.divideIntegersExactly(
+                                1L, 2L, prelude);
+
+                Object complex =
+                        com.guillermomolina.protos.runtime.ProtosComplexNumericSupport.normalize(
+                                1L, 2L, prelude);
+
+                Object[] candidates = {
+                        new com.guillermomolina.protos.runtime.ProtosStringValue("abc"),
+                        7L,
+                        largeInteger,
+                        fraction,
+                        1.5d,
+                        complex,
+                        prelude.newArray(List.of(1L)),
+                        prelude.newFrozenArray(List.of(1L))
+                };
+
+                boolean[][] expected = {
+                        {true,  false, false, false, false, false, false, false},
+                        {false, true,  true,  false, false, false, false, false},
+                        {false, true,  false, false, false, false, false, false},
+                        {false, false, true,  false, false, false, false, false},
+                        {false, false, false, true,  false, false, false, false},
+                        {false, false, false, false, true,  false, false, false},
+                        {false, false, false, false, false, true,  false, false},
+                        {false, false, false, false, false, false, true,  true}
+                };
+
+                var targets = new java.util.HashSet<RootCallTarget>();
+
+                for (int family = 0; family < owners.size(); family++) {
+                    ProtosObjectValue owner = owners.get(family);
+
+                    ProtosClosureValue closure =
+                            (ProtosClosureValue) owner.readLocalSlot("recognizes")
+                                    .orElseThrow();
+
+                    var declaration = closure.builtinDeclarationOrNullForRuntime();
+
+                    assertSame(
+                            ProtosStandardRecognitionFactory.RecognizesNodeFactory.getInstance(),
+                            declaration.kernelFactoryOrNull());
+
+                    var target =
+                            ProtosLanguageContext.current().builtinCallTarget(closure);
+
+                    assertTrue(targets.add(target),
+                            "each declaration owns a distinct executable");
+
+                    for (int candidate = 0; candidate < candidates.length; candidate++) {
+                        assertEquals(
+                                expected[family][candidate],
+                                invokeCompactKernel(
+                                        caller, owner, "recognizes", candidates[candidate]),
+                                "family=" + family + ", candidate=" + candidate);
+                    }
+
+                    // Canonical owner prototypes are not family members.
+                    for (ProtosObjectValue otherOwner : owners) {
+                        assertEquals(Boolean.FALSE,
+                                invokeCompactKernel(
+                                        caller, owner, "recognizes", otherOwner));
+                    }
+
+                    // Mere delegation does not confer family membership.
+                    ProtosObjectValue descendant = new ProtosObjectValue(owner);
+
+                    assertEquals(Boolean.FALSE,
+                            invokeCompactKernel(
+                                    caller, owner, "recognizes", descendant));
+
+                    // The exact canonical receiver remains mandatory.
+                    assertThrows(ProtosSignalException.class,
+                            () -> invokeCompactKernel(
+                                    caller, descendant, "recognizes", candidates[0]));
+
+                    var missing = assertThrows(ProtosSignalException.class,
+                            () -> invokeCompactKernel(
+                                    caller, owner, "recognizes"));
+
+                    var excess = assertThrows(ProtosSignalException.class,
+                            () -> invokeCompactKernel(
+                                    caller, owner, "recognizes",
+                                    candidates[0], candidates[1]));
+
+                    assertSame(prelude.errorPrototype(),
+                            missing.error().parent().orElseThrow());
+
+                    assertSame(prelude.errorPrototype(),
+                            excess.error().parent().orElseThrow());
+
+                    assertNotSame(missing.error(), excess.error());
+
+                    var root = (ProtosBuiltinCallRootNode) target.getRootNode();
+
+                    assertTrue(root.admitsDeferredCaller());
+                    assertNotNull(root.kernelForTesting());
+                }
+
+                assertEquals(8, targets.size());
+
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    @Test
+    void positionalKernelsConsumeCompactOperandsOnSuccessAndError() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            context.enter();
+            try {
+                ProtosPrelude prelude =
+                        ProtosLanguageContext.current().numericFactoryPreludeForRuntime();
+                ProtosActivation caller = prelude.newModuleActivation();
+
+                var text = new com.guillermomolina.protos.runtime.ProtosStringValue("ab");
+                var suffix = new com.guillermomolina.protos.runtime.ProtosStringValue("c");
+
+                assertEquals(2L,
+                        invokeCompactKernel(caller, text, "size"));
+
+                var first = (com.guillermomolina.protos.runtime.ProtosStringValue)
+                        invokeCompactKernel(caller, text, "at", 0L);
+                assertEquals("a", first.value());
+
+                var joined = (com.guillermomolina.protos.runtime.ProtosStringValue)
+                        invokeCompactKernel(caller, text, "+", suffix);
+                assertEquals("abc", joined.value());
+
+                var aggregate = (com.guillermomolina.protos.runtime.ProtosStringValue)
+                        invokeCompactKernel(caller, text, "concat", suffix, text);
+                assertEquals("abcab", aggregate.value());
+
+                assertEquals(ProtosStandardHashSupport.stringHash(text),
+                        invokeCompactKernel(caller, text, "hash"));
+
+                assertEquals(Boolean.TRUE,
+                        invokeCompactKernel(caller, prelude.stringPrototype(), "recognizes", text));
+
+                assertEquals(Boolean.FALSE,
+                        invokeCompactKernel(caller, prelude.stringPrototype(), "recognizes", 1L));
+
+                var array = prelude.newArray(List.of(10L, 20L));
+
+                assertEquals(2L,
+                        invokeCompactKernel(caller, array, "size"));
+                assertEquals(10L,
+                        invokeCompactKernel(caller, array, "at", 0L));
+                assertEquals(30L,
+                        invokeCompactKernel(caller, array, "atPut", 0L, 30L));
+                assertEquals(30L, array.indexedAt(0));
+
+                Object utf8 = prelude.encodingPrototype()
+                        .readLocalSlot("UTF8").orElseThrow();
+
+                var bytes = (com.guillermomolina.protos.runtime.ProtosBytesValue)
+                        invokeCompactKernel(caller, utf8, "encode", text);
+
+                assertSame(prelude.bytesPrototypeForRuntime(),
+                        bytes.parent().orElseThrow());
+                assertEquals(2, bytes.indexedSize());
+                assertEquals(97L, bytes.indexedLongAt(0));
+
+                var decoded = (com.guillermomolina.protos.runtime.ProtosStringValue)
+                        invokeCompactKernel(caller, utf8, "decode", bytes);
+                assertEquals("ab", decoded.value());
+
+                var firstError = assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "size", 1L));
+
+                var secondError = assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "at", 99L));
+
+                assertSame(prelude.errorPrototype(),
+                        firstError.error().parent().orElseThrow());
+                assertSame(prelude.errorPrototype(),
+                        secondError.error().parent().orElseThrow());
+                assertNotSame(firstError.error(), secondError.error());
+
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "+", 1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "concat", 1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "hash", 1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, array, "at", -1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, utf8, "encode", 1L));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, utf8, "decode", text));
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(
+                                caller, prelude.stringPrototype(), "recognizes"));
+
+                array.freeze();
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(
+                                caller, array, "atPut", 0L, 99L));
+                assertEquals(30L, array.indexedAt(0));
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    @Test
+    void builtinCallerDemandIsMonotonicAndIndependentAcrossClones() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+
+            ProtosClosureValue closure =
+                    preludeOperation(context, ProtosPrelude::stringPrototype, "recognizes");
+
+            ProtosBuiltinCallRootNode original =
+                    (ProtosBuiltinCallRootNode) builtinTarget(context, closure).getRootNode();
+
+            ProtosBuiltinCallRootNode first =
+                    (ProtosBuiltinCallRootNode) original.cloneUninitialized();
+
+            ProtosBuiltinCallRootNode second =
+                    (ProtosBuiltinCallRootNode) original.cloneUninitialized();
+
+            assertTrue(first.admitsDeferredCaller());
+            assertTrue(second.admitsDeferredCaller());
+
+            var originalBefore = original.callerNeedsStability();
+            var firstBefore = first.callerNeedsStability();
+            var secondBefore = second.callerNeedsStability();
+
+            assertNotNull(firstBefore);
+            assertNotNull(secondBefore);
+            assertNotSame(firstBefore, secondBefore);
+
+            int need = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+
+            first.requestCallerNeed(need);
+
+            assertFalse(firstBefore.isValid());
+            assertFalse(first.admitsDeferredCaller());
+
+            assertTrue(secondBefore.isValid());
+            assertTrue(second.admitsDeferredCaller());
+
+            assertSame(originalBefore, original.callerNeedsStability());
+            assertTrue(originalBefore.isValid());
+
+            var settled = first.callerNeedsStability();
+
+            for (int round = 0; round < 12; round++) {
+                first.requestCallerNeed(need);
+                assertSame(settled, first.callerNeedsStability());
+                assertTrue(settled.isValid());
+                assertFalse(first.admitsDeferredCaller());
+            }
+
+            ProtosBuiltinCallRootNode fresh =
+                    (ProtosBuiltinCallRootNode) first.cloneUninitialized();
+
+            assertTrue(fresh.admitsDeferredCaller());
+            assertNotSame(settled, fresh.callerNeedsStability());
+        }
+    }
+
+    @Test
+    void stringRecognitionKernelDoesNotRequireMaterializedActivation() throws Exception {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+
+            ProtosClosureValue closure =
+                    preludeOperation(context, ProtosPrelude::stringPrototype, "recognizes");
+            RootCallTarget target = builtinTarget(context, closure);
+
+            ProtosBuiltinCallRootNode root =
+                    (ProtosBuiltinCallRootNode) target.getRootNode();
+            ProtosBuiltinCallRootNode clone =
+                    (ProtosBuiltinCallRootNode) root.cloneUninitialized();
+
+            context.enter();
+            try {
+                ProtosPrelude prelude =
+                        ProtosLanguageContext.current().numericFactoryPreludeForRuntime();
+                ProtosObjectValue prototype = prelude.stringPrototype();
+
+                ProtosClosureValue bound = closure.bindMethod(prototype, prototype);
+                ProtosActivation caller = ProtosActivation.forClosureInvocation(
+                        bound, List.of(), prelude);
+
+                Object string =
+                        new com.guillermomolina.protos.runtime.ProtosStringValue("abc");
+
+                for (RootCallTarget executable :
+                        List.of(target, clone.getCallTarget())) {
+
+                    // Ordinary compact invocations with an exact explicit caller.
+                    for (Object value : List.of(string, 1L, prototype)) {
+                        var home = new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+
+                        Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+                                closure, prototype, prototype, caller, home,
+                                new Object[] {value});
+
+                        assertEquals(value == string, executable.call(arguments));
+                        assertSame(closure, arguments[0],
+                                "ordinary kernel execution must keep its activation compact");
+                        assertSame(caller, arguments[3],
+                                "the explicit caller must remain authoritative");
+                        assertFalse(home.isActive(),
+                                "the owning invocation must close its return home");
+                    }
+
+                    // A valid predicate does not need to recover a missing caller.
+                    var noCallerHome =
+                            new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+                    Object[] noCaller = ProtosFrameArguments.compactImmediateMethodCall(
+                            closure, prototype, prototype, caller, noCallerHome,
+                            new Object[] {string});
+                    noCaller[3] = null;
+
+                    assertEquals(true, executable.call(noCaller));
+                    assertSame(closure, noCaller[0]);
+                    assertNull(noCaller[3]);
+                    assertFalse(noCallerHome.isActive());
+
+                    // Published host entry uses the same adopted kernel.
+                    var published = ProtosActivation.forClosureInvocation(
+                            bound, List.of(string), prelude);
+                    assertEquals(true, executable.call(published, bound));
+
+                    // Invalid arity retains the existing fresh guest Error path.
+                    for (Object[] supplied :
+                            List.<Object[]>of(new Object[0], new Object[] {string, string})) {
+                        var errorHome =
+                                new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+                        Object[] invalid = ProtosFrameArguments.compactImmediateMethodCall(
+                                closure, prototype, prototype, caller, errorHome, supplied);
+
+                        assertThrows(ProtosSignalException.class,
+                                () -> executable.call(invalid));
+                        assertSame(closure, invalid[0],
+                                "ordinary argument Errors do not require an activation");
+                        assertFalse(errorHome.isActive());
+                    }
+
+                    // Merely using the selected body does not authorize another receiver.
+                    var receiverHome =
+                            new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
+                    Object[] wrongReceiver = ProtosFrameArguments.compactImmediateMethodCall(
+                            closure, string, prototype, caller, receiverHome,
+                            new Object[] {string});
+
+                    assertThrows(ProtosSignalException.class,
+                            () -> executable.call(wrongReceiver));
+                    assertSame(closure, wrongReceiver[0],
+                            "receiver validation does not require an activation");
+                    assertFalse(receiverHome.isActive());
+                }
+
+                assertNotNull(root.kernelForTesting());
+                assertNotNull(clone.kernelForTesting());
+                assertNotSame(root.kernelForTesting(), clone.kernelForTesting());
+                assertNull(structuredChild(root));
+                assertNull(structuredChild(clone));
+            } finally {
+                context.leave();
+            }
+        }
     }
 
     @Test
@@ -900,6 +1331,228 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                         assertSame(result, task.result().orElseThrow());
                     }
                     assertFalse(domain.dispatchOne(), "terminal invocation retains no runnable waiter");
+                }
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    /* Comma-separated guest expressions {@code base + n + from} .. {@code base + n + (to - 1)}. */
+    private static String shiftedElements(int from, int to) {
+        StringBuilder elements = new StringBuilder();
+        for (int index = from; index < to; index++) {
+            if (index > from) {
+                elements.append(", ");
+            }
+            elements.append("base + n + ").append(index);
+        }
+        return elements.toString();
+    }
+
+    /* Comma-separated guest Integer literals {@code from} .. {@code to - 1}. */
+    private static String integerElements(int from, int to) {
+        StringBuilder elements = new StringBuilder();
+        for (int index = from; index < to; index++) {
+            if (index > from) {
+                elements.append(", ");
+            }
+            elements.append(index);
+        }
+        return elements.toString();
+    }
+
+    /**
+     * Reused Array.match and Map.match sites building more than thirty-two captures from
+     * Context-local state, alternating homogeneous and heterogeneous capture representations.
+     */
+    private static final String STRUCTURAL_MATCH_PROGRAM =
+            """
+            base: 0
+            setBase: (n) => {
+                base = n
+                base
+            }
+            Pass: { match: (subject) => subject }
+            arrayMany: (n) => [Pass, Pass].match([[FIRST], [SECOND]])
+            mapMany: (n) => %{ "x": Pass; "y": Pass }.match(%{ "y": [SECOND]; "x": [FIRST] })
+            arrayMixed: (n) => [Pass, Pass].match([[base + n, 2.5, true], [null]])
+            mapMixed: (n) => %{ "x": Pass; "y": Pass }.match(%{ "y": [null]; "x": [base + n, 2.5, true] })
+            many: (m, expected, offset) => {
+                (m.size() == 40) && (m[0] == expected + offset) &&
+                    (m[17] == expected + offset + 17) && (m[39] == expected + offset + 39)
+            }
+            mixed: (h, expected, offset) => {
+                (h.size() == 4) && (h[0] == expected + offset) && (h[1] == 2.5) &&
+                    (h[2] == true) && (h[3] == null)
+            }
+            verifyWith: (build, mix, expected, offset) => {
+                m: build(offset)
+                h: mix(offset)
+                n: build(offset)
+                m[0] = 0
+                (m !== n) && (m[0] == 0) && many(n, expected, offset) &&
+                    mixed(h, expected, offset) && (h !== m)
+            }
+            verify: (expected, offset) => {
+                verifyWith(arrayMany, arrayMixed, expected, offset) &&
+                    verifyWith(mapMany, mapMixed, expected, offset)
+            }
+            0
+            """
+                    .replace("FIRST", shiftedElements(0, 20))
+                    .replace("SECOND", shiftedElements(20, 40));
+
+    @Test
+    void structuralMatchCapturesAreSharedButBuildContextLocalArrays() {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            assertSame(language(first), language(second));
+            assertNotSame(languageContext(first), languageContext(second));
+
+            first.eval(ProtosLanguage.ID, STRUCTURAL_MATCH_PROGRAM);
+            second.eval(ProtosLanguage.ID, STRUCTURAL_MATCH_PROGRAM);
+
+            var firstBindings = first.getBindings(ProtosLanguage.ID);
+            var secondBindings = second.getBindings(ProtosLanguage.ID);
+
+            assertEquals(100L, firstBindings.getMember("setBase").execute(100L).asLong());
+            assertEquals(200L, secondBindings.getMember("setBase").execute(200L).asLong());
+
+            for (int round = 1; round <= 10; round++) {
+                assertTrue(firstBindings.getMember("verify")
+                        .execute(100L, (long) round).asBoolean());
+                assertTrue(secondBindings.getMember("verify")
+                        .execute(200L, (long) round).asBoolean());
+            }
+
+            first.close();
+            for (int round = 11; round <= 15; round++) {
+                assertTrue(secondBindings.getMember("verify")
+                        .execute(200L, (long) round).asBoolean());
+            }
+        }
+    }
+
+    /*
+     * A first matcher probes and contributes seventeen captures, a second waits on the gate, and
+     * a third probes again and contributes one capture; ensure observes cleanup.
+     */
+    private static final String ARRAY_MATCH_SUSPENSION_PROGRAM =
+            """
+            First: {
+                match: (subject) => {
+                    probe()
+                    subject
+                }
+            }
+            Gated: { match: (subject) => gate.value() }
+            Third: {
+                match: (subject) => {
+                    after()
+                    [subject]
+                }
+            }
+            (() => {
+                [First, Gated, Third].match([[CAPTURES], 0, 7])
+            }).ensure(() => { cleanup() })
+            """
+                    .replace("CAPTURES", integerElements(0, 17));
+
+    private static final String MAP_MATCH_SUSPENSION_PROGRAM =
+            """
+            First: {
+                match: (subject) => {
+                    probe()
+                    subject
+                }
+            }
+            Gated: { match: (subject) => gate.value() }
+            Third: {
+                match: (subject) => {
+                    after()
+                    [subject]
+                }
+            }
+            (() => {
+                %{ "a": First; "b": Gated; "c": Third }.match(%{ "c": 7; "b": 0; "a": [CAPTURES] })
+            }).ensure(() => { cleanup() })
+            """
+                    .replace("CAPTURES", integerElements(0, 17));
+
+    @Test
+    void structuralMatchSuspendsResumesAndCancelsWithoutReplayingMatchers() throws Exception {
+        try (Engine engine = Engine.create(); Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            context.enter();
+            try {
+                ProtosLanguageContext state = ProtosLanguageContext.current();
+                ProtosPrelude prelude = state.numericFactoryPreludeForRuntime();
+                String[][] programs = {
+                    {ARRAY_MATCH_SUSPENSION_PROGRAM, "array-match-suspension"},
+                    {MAP_MATCH_SUSPENSION_PROGRAM, "map-match-suspension"},
+                };
+                for (String[] program : programs) {
+                    var target = state.compileAdmittedSource(source(
+                            program[0], program[1] + ".protos", "protos-test:/" + program[1]));
+                    for (boolean cancel : new boolean[] {false, true, false}) {
+                        ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+                        ProtosActivation module = prelude.newModuleActivation(
+                                new ProtosActorModuleState(), null, prelude.newExecutionContext(), domain);
+                        ProtosFutureValue gate = new ProtosFutureValue(prelude.futurePrototype(), domain);
+                        ProtosFutureValue completion = new ProtosFutureValue(prelude.futurePrototype(), domain);
+                        AtomicInteger probes = new AtomicInteger();
+                        AtomicInteger afters = new AtomicInteger();
+                        AtomicInteger cleanups = new AtomicInteger();
+                        module.context().createLocalSlot("gate", gate);
+                        module.context().createLocalSlot("probe", ProtosClosureValue.externalClosure(
+                                (activation, supplied) -> (long) probes.incrementAndGet()));
+                        module.context().createLocalSlot("after", ProtosClosureValue.externalClosure(
+                                (activation, supplied) -> (long) afters.incrementAndGet()));
+                        module.context().createLocalSlot("cleanup", ProtosClosureValue.externalClosure(
+                                (activation, supplied) -> (long) cleanups.incrementAndGet()));
+                        ProtosTask task = domain.createTask(null, completion,
+                                current -> ProtosBytecodeTaskExecution.execute(current, target, module));
+                        completion.attachProducerTask(task, module);
+                        assertTrue(domain.dispatchOne());
+                        assertEquals(ProtosTask.State.SUSPENDED, task.state());
+                        assertEquals(1, probes.get());
+                        assertEquals(0, afters.get());
+                        assertEquals(0, cleanups.get());
+                        ProtosArrayValue gated = prelude.newArray(List.of(99L));
+                        if (cancel) {
+                            assertTrue(completion.cancelRequest());
+                        } else {
+                            assertTrue(gate.resolve(gated, module));
+                        }
+                        assertTrue(domain.dispatchOne());
+                        assertEquals(cancel ? ProtosTask.State.CANCELLED : ProtosTask.State.COMPLETED, task.state());
+                        assertEquals(1, probes.get(), "the completed matcher prefix must not replay");
+                        assertEquals(1, cleanups.get(), "cleanup runs once on terminal exit");
+                        if (cancel) {
+                            assertEquals(0, afters.get());
+                            assertEquals(ProtosFutureValue.State.CANCELLED, completion.state());
+                            assertEquals(ProtosFutureValue.State.PENDING, gate.state());
+                            assertTrue(gate.resolve(gated, module));
+                            assertEquals(0, afters.get(), "a cancelled invocation is not reactivated");
+                        } else {
+                            assertEquals(1, afters.get());
+                            ProtosArrayValue captures =
+                                    (ProtosArrayValue) task.result().orElseThrow();
+                            assertEquals(19, captures.indexedSize());
+                            for (int index = 0; index < 17; index++) {
+                                assertEquals((long) index, captures.indexedAt(index));
+                            }
+                            assertEquals(99L, captures.indexedAt(17));
+                            assertEquals(7L, captures.indexedAt(18));
+                            assertSame(prelude.arrayPrototype(), captures.parent().orElseThrow());
+                        }
+                        assertFalse(domain.dispatchOne(), "terminal invocation retains no runnable waiter");
+                        assertEquals(1, probes.get());
+                        assertEquals(cancel ? 0 : 1, afters.get());
+                        assertEquals(1, cleanups.get());
+                    }
                 }
             } finally {
                 context.leave();

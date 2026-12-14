@@ -48,6 +48,62 @@ final class ProtosPerf006B6A3ASuperSendCanonicalCoverageTest {
             LanguageReference.create(ProtosLanguage.class);
 
     @Test
+    void generalSuperSelectsAfterArgumentEffectsWithPhysicalHomeAndOriginalReceiver() throws Exception {
+        try (LanguageScope scope = languageScope()) {
+            ProtosPrelude prelude = core();
+            ProtosActivation module = activation(prelude, new ProtosActorExecutionDomain());
+            ProtosObjectValue base = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            ProtosObjectValue home = new ProtosObjectValue(base);
+            ProtosObjectValue receiver = new ProtosObjectValue(home);
+            Object a = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            Object b = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            java.util.ArrayList<String> order = new java.util.ArrayList<>();
+            base.createLocalSlot("pick", nativeClosure((activation, supplied) -> {
+                throw new AssertionError("Selected super before argument effects");
+            }));
+            ProtosClosureValue selected = nativeClosure((activation, supplied) -> {
+                order.add("selected");
+                assertSame(receiver, activation.receiver());
+                assertSame(base, activation.methodHome().orElseThrow());
+                assertSame(a, supplied.get(0));
+                assertSame(b, supplied.get(1));
+                return b;
+            });
+            module.context().createLocalSlot("first", nativeClosure((activation, supplied) -> {
+                order.add("first");
+                return a;
+            }));
+            module.context().createLocalSlot("replace", nativeClosure((activation, supplied) -> {
+                order.add("replace");
+                base.assignLocalSlot("pick", selected);
+                return b;
+            }));
+            home.createLocalSlot("pick", sourceClosure(scope.language(), module,
+                    "() => super.pick(first(), replace())", "general-super-home.protos"));
+            module.context().createLocalSlot("obj", receiver);
+            assertSame(b, executeBytecode(scope.language(), module,
+                    "obj.pick()", "general-super-effects.protos"));
+            assertEquals(List.of("first", "replace", "selected"), order);
+        }
+    }
+
+    @Test
+    void generalSuperArgumentErrorPrecedesInvalidSuperSelection() throws Exception {
+        try (LanguageScope scope = languageScope()) {
+            ProtosPrelude prelude = core();
+            ProtosActivation module = activation(prelude, new ProtosActorExecutionDomain());
+            assertSame(Boolean.TRUE, executeBytecode(scope.language(), module, """
+                    expected: Error()
+                    state: { effects: 0 }
+                    first: () => { state.effects = state.effects + 1; {} }
+                    later: () => { state.effects = state.effects + 1; expected.signal() }
+                    caught: Error.handle(() => { super.missing(first(), later()); null }, (e) => e)
+                    (caught === expected) && (state.effects == 2)
+                    """, "general-super-argument-error.protos"));
+        }
+    }
+
+    @Test
     void superSendStartsAtPhysicalMethodHomeParentAndPreservesDynamicReceiver() throws Exception {
         try (LanguageScope scope = languageScope()) {
             ProtosPrelude prelude = core();

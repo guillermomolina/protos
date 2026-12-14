@@ -24,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.parser.ProtosParser;
+import com.guillermomolina.protos.runtime.ProtosArrayValue;
+import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
@@ -269,6 +271,97 @@ final class ProtosPerf044MatchingInlineTest {
                 "five parameters exceed the fixed invocations");
         assertTrue(count(names, "CallVarargsMethod") >= 1);
         assertEquals(15L, run(source));
+    }
+
+    /* Guest Array literal of the consecutive Integers from {@code from} (inclusive) to {@code to} (exclusive). */
+    private static String integers(int from, int to) {
+        StringBuilder literal = new StringBuilder("[");
+        for (int value = from; value < to; value++) {
+            if (value > from) {
+                literal.append(", ");
+            }
+            literal.append(value);
+        }
+        return literal.append(']').toString();
+    }
+
+    private static void assertCaptures(Object actual, Object... expected) {
+        ProtosArrayValue captures = (ProtosArrayValue) actual;
+        assertEquals(expected.length, captures.indexedSize());
+        for (int index = 0; index < expected.length; index++) {
+            assertEquals(expected[index], captures.indexedAt(index), "capture " + index);
+        }
+    }
+
+    private static Object[] orderedIntegers(int from, int to) {
+        Object[] values = new Object[to - from];
+        for (int index = 0; index < values.length; index++) {
+            values[index] = (long) (from + index);
+        }
+        return values;
+    }
+
+    /*
+     * The same Array.match and Map.match sites alternate zero, Integer, Float, Boolean,
+     * heterogeneous and more than thirty-two captures, a mismatch, and homogeneous captures
+     * again, in two rounds; every result is exact.
+     */
+    @Test
+    void repeatedCompositeMatchSitesKeepEveryCaptureRepresentation() throws Exception {
+        String many = integers(0, 20) + ", " + integers(20, 40);
+        String source = """
+                Pass: { match: (subject) => subject }
+                arrayRun: (first, second) => [Pass, Pass].match([first, second])
+                mapRun: (first, second) => %{ "x": Pass; "y": Pass }.match(%{ "y": second; "x": first })
+                round: (run) => [
+                    run(true, true),
+                    run([1, 2], [3]),
+                    run([1.5], [2.5]),
+                    run([true], [false, true]),
+                    run([1, 2.5], [true, null]),
+                    run(MANY),
+                    run([1], false),
+                    run([4], [5, 6])
+                ]
+                [round(arrayRun), round(mapRun), round(arrayRun), round(mapRun)]
+                """.replace("MANY", many);
+        ProtosArrayValue rounds = (ProtosArrayValue) run(source);
+        assertEquals(4, rounds.indexedSize());
+        for (int roundIndex = 0; roundIndex < 4; roundIndex++) {
+            ProtosArrayValue round = (ProtosArrayValue) rounds.indexedAt(roundIndex);
+            assertEquals(8, round.indexedSize());
+            assertSame(Boolean.TRUE, round.indexedAt(0));
+            assertCaptures(round.indexedAt(1), 1L, 2L, 3L);
+            assertCaptures(round.indexedAt(2), 1.5d, 2.5d);
+            assertCaptures(round.indexedAt(3), true, false, true);
+            assertCaptures(round.indexedAt(4), 1L, 2.5d, true, ProtosNullValue.INSTANCE);
+            assertCaptures(round.indexedAt(5), orderedIntegers(0, 40));
+            assertSame(Boolean.FALSE, round.indexedAt(6));
+            assertCaptures(round.indexedAt(7), 4L, 5L, 6L);
+        }
+    }
+
+    @Test
+    void caseOfWithMoreThanThirtyTwoCompositeCapturesKeepsArityAndOrder() throws Exception {
+        StringBuilder parameters = new StringBuilder();
+        StringBuilder arguments = new StringBuilder();
+        for (int index = 0; index < 40; index++) {
+            if (index > 0) {
+                parameters.append(", ");
+                arguments.append(", ");
+            }
+            parameters.append('a').append(index);
+            arguments.append('a').append(index);
+        }
+        String source = "Pass: { match: (subject) => subject }\n"
+                + "[" + integers(0, 20) + ", " + integers(20, 40) + "].caseOf(%{\n"
+                + "    [Pass, Pass]: (" + parameters + ") => [" + arguments + "]\n"
+                + "})\n";
+        List<String> names = names(source);
+        assertEquals(0, count(names, "IsInlineCaseAction"),
+                "forty parameters exceed the fixed invocations");
+        assertTrue(count(names, "CallVarargsMethod") >= 1);
+        assertCaptures(run(source), orderedIntegers(0, 40));
     }
 
     @Test

@@ -65,7 +65,7 @@ final class ProtosReadCallerFrameNode {
 
     private record LocatedCaller(
             Frame frame,
-            ProtosBytecodeRootNode calleeRoot) {}
+            RootNode calleeRoot) {}
 
     /** Walk outcome for a callee found under a resumed continuation root. */
     private static final LocatedCaller RESUMED_CALLEE = new LocatedCaller(null, null);
@@ -93,7 +93,7 @@ final class ProtosReadCallerFrameNode {
         LocatedCaller located = Truffle.getRuntime().iterateFrames(
                 new FrameInstanceVisitor<LocatedCaller>() {
                     private boolean foundCallee;
-                    private ProtosBytecodeRootNode calleeRoot;
+                    private RootNode calleeRoot;
 
                     @Override
                     public LocatedCaller visitFrame(
@@ -116,7 +116,9 @@ final class ProtosReadCallerFrameNode {
                                         semantic
                                         && semantic.isSemanticActivationRoot()) {
                                     calleeRoot = semantic;
-                                } else if (!(root instanceof ProtosBuiltinCallRootNode)) {
+                                } else if (root instanceof ProtosBuiltinCallRootNode) {
+                                    calleeRoot = root;
+                                } else {
                                     // Resumed continuation: outer frames are
                                     // its resumer, never its caller.
                                     return RESUMED_CALLEE;
@@ -170,9 +172,14 @@ final class ProtosReadCallerFrameNode {
          * register the missing caller dependency and invalidate
          * incoming direct-call assumptions for subsequent calls.
          */
-        if (registerCallerDemand && located.calleeRoot() != null) {
-            located.calleeRoot().requestCallerNeed(
-                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
+        if (registerCallerDemand) {
+            if (located.calleeRoot() instanceof ProtosBytecodeRootNode source) {
+                source.requestCallerNeed(
+                        ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
+            } else if (located.calleeRoot() instanceof ProtosBuiltinCallRootNode builtin) {
+                builtin.requestCallerNeed(
+                        ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
+            }
         }
 
         return caller;

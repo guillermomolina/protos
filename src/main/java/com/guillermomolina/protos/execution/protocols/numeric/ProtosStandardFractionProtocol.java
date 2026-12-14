@@ -99,13 +99,9 @@ public final class ProtosStandardFractionProtocol {
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
                         ProtosBuiltinDeclaration.STANDARD_FRACTION_PROTOCOL_RECOGNIZES,
-                        (activation, supplied) -> {
-                            if (activation.receiver() != prototype || supplied.size() != 1) {
-                                throw invalid(activation);
-                            }
-                            return Boolean.valueOf(
-                                    ProtosNumericValueSupport.isFraction(supplied.get(0)));
-                        }));
+                        ProtosStandardRecognition.body(
+                                prototype,
+                                ProtosNumericValueSupport::isFraction)));
 
         if (!kernel.isOpen()
                 || kernel.parent().orElse(null) != ProtosObjectValue.rootObject()

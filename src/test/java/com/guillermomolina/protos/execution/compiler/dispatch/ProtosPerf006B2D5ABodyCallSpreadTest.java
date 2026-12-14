@@ -20,6 +20,7 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.guillermomolina.protos.parser.ProtosParser;
@@ -49,6 +50,65 @@ import org.junit.jupiter.api.Test;
 final class ProtosPerf006B2D5ABodyCallSpreadTest {
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF =
             LanguageReference.create(ProtosLanguage.class);
+
+    @Test
+    void spreadAndLaterArgumentSuspendInOrder() throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                ProtosLanguage language = LANGUAGE_REF.get(null);
+                ProtosActivation module = moduleActivation();
+                List<String> order = new ArrayList<>();
+                Object firstValue = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                Object spreadValue = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                Object tailValue = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                ProtosClosureValue selected = ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("invoke");
+                    assertEquals(3, supplied.size());
+                    assertSame(firstValue, supplied.get(0));
+                    assertSame(spreadValue, supplied.get(1));
+                    assertSame(tailValue, supplied.get(2));
+                    return tailValue;
+                });
+
+                ProtosObjectValue recorder = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                recorder.createLocalSlot("first", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("first");
+                    return firstValue;
+                }));
+                recorder.createLocalSlot("spread", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("spread");
+                    return ProtosNullValue.INSTANCE;
+                }));
+                recorder.createLocalSlot("tail", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("tail");
+                    return ProtosNullValue.INSTANCE;
+                }));
+                module.context().createLocalSlot("recorder", recorder);
+                module.context().createLocalSlot("maker", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("callable");
+                    return selected;
+                }));
+                module.context().createLocalSlot("itemsPause", yieldingClosure(language, module,
+                        module.prelude().orElseThrow().newArray(List.of(spreadValue)), "spread-pause.protos"));
+                module.context().createLocalSlot("tailPause", yieldingClosure(language, module,
+                        tailValue, "tail-pause.protos"));
+                Object pending = execute(language, module,
+                        "maker()(recorder.first(), ...(() => { recorder.spread(); itemsPause() })(), (() => { recorder.tail(); tailPause() })())", "spread-multiple-pauses.protos");
+                assertTrue(ProtosTailCallContinuation.isSuspended(pending));
+                assertEquals(List.of("callable", "first", "spread"), order);
+                pending = ProtosTailCallContinuation.resume(pending, ProtosNullValue.INSTANCE);
+                assertTrue(ProtosTailCallContinuation.isSuspended(pending));
+                assertEquals(List.of("callable", "first", "spread", "tail"), order);
+                assertSame(tailValue, ProtosTailCallContinuation.resume(pending, ProtosNullValue.INSTANCE));
+                assertEquals(List.of("callable", "first", "spread", "tail", "invoke"), order);
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
 
     @Test
     void ordinaryAndSpreadItemsFlattenInSourceOrder()

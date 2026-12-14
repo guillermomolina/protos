@@ -296,6 +296,14 @@ final class ProtosPreparedCalls {
                     nativeBody, supplied, activation, structured, declaration);
         }
 
+        @TruffleBoundary
+        static boolean isStructuredBody(
+                ProtosClosureValue closure,
+                ProtosNativeClosureBody body) {
+            return structuredDeclarationOrNull(
+                    body, capabilitiesOf(closure)) != null;
+        }
+
         private static StructuredCallCapabilities capabilitiesOf(ProtosClosureValue closure) {
             return StructuredCallCapabilities.of(
                     ProtosStandardObjectProtocol.isStandardEnsureImplementation(closure),
