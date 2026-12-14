@@ -120,8 +120,6 @@ final class ProtosNumericOperationSupport {
 
     /** Signals the guest Error of an unsupported numeric operand pair. */
     static ProtosSignalException unsupported(ProtosBytecodeRootNode root, VirtualFrame frame) {
-        root.requestCallerNeed(
-                ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
         return unsupported(root, ProtosFrameArguments.activation(frame));
     }
 

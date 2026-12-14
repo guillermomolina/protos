@@ -1,0 +1,3 @@
+- Introduce a six-slot compact invocation header with a per-invocation reference, replacing caller recovery based on argument-array identity.
+- Separate reference, Prelude and caller-provenance transport from exact activation publication, and restrict writable caller-frame access to the selected frame when publication is required.
+- Extend regression coverage for invocation identity, copied arguments, provenance, caller-demand convergence and continuation recovery.

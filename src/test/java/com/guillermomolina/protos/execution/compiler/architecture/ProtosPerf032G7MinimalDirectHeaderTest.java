@@ -370,7 +370,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             DirectEntry prepared =
                     fastDirect(identity, module, seven);
             Object[] direct = prepared.targetArguments();
-            assertEquals(6, direct.length);
+            assertEquals(7, direct.length);
             assertSame(module, direct[3]);
             assertEquals(1, ProtosFrameArguments.compactSuppliedArgumentCount(direct));
             assertSame(seven, ProtosFrameArguments.compactSuppliedArgument(direct, 0));
@@ -436,10 +436,11 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
 
             // D203/I105: excess arguments enter the ordinary body root.
             assertSame(target, one.target());
-            assertEquals(6, one.targetArguments().length);
+            assertEquals(7, one.targetArguments().length);
             assertSame(literal, one.targetArguments()[0]);
             assertSame(module, one.targetArguments()[3]);
-            assertSame(value, one.targetArguments()[5]);
+            assertSame(value, one.targetArguments()[
+                    ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
             assertEquals(
                     1,
                     ProtosFrameArguments.compactSuppliedArgumentCount(
@@ -475,7 +476,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             RootCallTarget normal = fastDirect(literal, module).target();
             DirectEntry excess =
                     fastDirect(literal, module, integer(1));
-            assertEquals(6, excess.targetArguments().length);
+            assertEquals(7, excess.targetArguments().length);
             // D203/I105: no arity-rejection root exists; the B5 header is unchanged.
             assertSame(normal, excess.target());
         });

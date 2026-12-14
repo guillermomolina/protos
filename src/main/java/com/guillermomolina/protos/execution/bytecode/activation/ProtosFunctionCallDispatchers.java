@@ -1128,12 +1128,28 @@ final class ProtosFunctionCallDispatchers {
 
         if (callee.hasCallerNeed(
                 ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION)) {
-            return ProtosFrameArguments.activation(frame);
+            return ProtosFrameArguments.exactCallerPayload(
+                    frame.getArguments());
         }
 
         if (callee.hasCallerNeed(
-                ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE)
-                || inheritsCallerPrelude(closure)) {
+                ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE)) {
+            return ProtosFrameArguments.provenanceCallerPayload(
+                    frame.getArguments());
+        }
+
+        boolean needsPrelude =
+                callee.hasCallerNeed(
+                        ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE)
+                || inheritsCallerPrelude(closure);
+
+        if (callee.hasCallerNeed(
+                ProtosBytecodeRootNode.NEEDS_FRAME_REFERENCE)) {
+            return ProtosFrameArguments.referenceCallerPayload(
+                    frame.getArguments(), needsPrelude);
+        }
+
+        if (needsPrelude) {
             return ProtosFrameArguments.admittedPreludeOrNull(
                     frame.getArguments());
         }
@@ -1159,6 +1175,7 @@ final class ProtosFunctionCallDispatchers {
     private static Object prepareCallerForBuiltin(
             VirtualFrame frame,
             Node inliningTarget,
+            ProtosBuiltinCallRootNode builtin,
             ProtosClosureValue closure,
             Object explicitCaller,
             boolean methodInvocation,
@@ -1168,7 +1185,24 @@ final class ProtosFunctionCallDispatchers {
         }
 
         if (deferredCaller) {
-            if (!inheritsCallerPrelude(closure)) {
+            if (builtin.hasCallerNeed(
+                    ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE)) {
+                return ProtosFrameArguments.provenanceCallerPayload(
+                        frame.getArguments());
+            }
+
+            boolean needsPrelude =
+                    builtin.hasCallerNeed(
+                            ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE)
+                    || inheritsCallerPrelude(closure);
+
+            if (builtin.hasCallerNeed(
+                    ProtosBytecodeRootNode.NEEDS_FRAME_REFERENCE)) {
+                return ProtosFrameArguments.referenceCallerPayload(
+                        frame.getArguments(), needsPrelude);
+            }
+
+            if (!needsPrelude) {
                 return null;
             }
             ProtosBytecodeRootNode callerRoot =
@@ -1180,7 +1214,8 @@ final class ProtosFunctionCallDispatchers {
             }
 
             // Missing admitted provenance requires the exact caller.
-            return ProtosFrameArguments.activation(frame);
+            return ProtosFrameArguments.exactCallerPayload(
+                    frame.getArguments());
         }
 
         if (methodInvocation
@@ -1188,7 +1223,8 @@ final class ProtosFunctionCallDispatchers {
             return ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments());
         }
 
-        return ProtosFrameArguments.activation(frame);
+        return ProtosFrameArguments.exactCallerPayload(
+                    frame.getArguments());
     }
 
     /** The selected Closure owns no Prelude, so it inherits its caller's. */
@@ -1546,13 +1582,16 @@ final class ProtosFunctionCallDispatchers {
                 && !ProtosFrameArguments.isFunctionCall(arguments)) {
             // Methods use slot 2 for methodHome. An invocation requiring
             // eager Task provenance retains the exact caller in slot 3.
-            if (!(arguments[3] instanceof ProtosActivation caller)
-                    || caller.taskForRuntime() != task) {
+            ProtosTask transported =
+                    ProtosFrameArguments.transportedCallerTask(
+                            arguments[3]);
+            if (transported != task) {
                 arguments[3] =
                         explicitCaller instanceof ProtosActivation
                                 ? explicitCaller
                                 : frame != null
-                                        ? ProtosFrameArguments.activation(frame)
+                                        ? ProtosFrameArguments.taskCallerPayload(
+                                                frame.getArguments(), task)
                                         : explicitCaller;
             }
         }
@@ -1657,7 +1696,7 @@ final class ProtosFunctionCallDispatchers {
             Object caller = builtin == null
                     ? prepareCallerForCallee(frame, effectiveCallee, closure, explicitCaller)
                     : prepareCallerForBuiltin(
-                            frame, inliningTarget, closure, explicitCaller,
+                            frame, inliningTarget, builtin, closure, explicitCaller,
                             methodInvocation, deferredCaller);
             ProtosReturnHome home = invocationHome(closure, callee, methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
@@ -1727,7 +1766,7 @@ final class ProtosFunctionCallDispatchers {
             Object caller = builtin == null
                     ? prepareCallerForCallee(frame, callee, closure, explicitCaller)
                     : prepareCallerForBuiltin(
-                            frame, inliningTarget, closure, explicitCaller,
+                            frame, inliningTarget, builtin, closure, explicitCaller,
                             methodInvocation, deferredCaller);
             ProtosReturnHome home = invocationHome(closure, calleeRootOrNull(target), methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
@@ -1944,10 +1983,6 @@ final class ProtosFunctionCallDispatchers {
         if (caller instanceof ProtosActivation activation) {
             return activation;
         }
-        if (root != null) {
-            root.requestCallerNeed(
-                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
-        }
         if (caller instanceof Object[] currentFrameArguments) {
             return ProtosFrameArguments.activation(currentFrameArguments);
         }
@@ -1966,7 +2001,13 @@ final class ProtosFunctionCallDispatchers {
         if (caller instanceof ProtosPrelude prelude) {
             return prelude;
         }
-        if (caller instanceof ProtosActivation activation) {
+        if (caller instanceof ProtosActivation.Reference reference) {
+            return reference.getPrelude();
+        }
+
+        ProtosActivation activation =
+                ProtosFrameArguments.transportedCallerActivation(caller);
+        if (activation != null) {
             return activation.preludeOrNullForRuntime();
         }
         if (caller instanceof Object[] currentFrameArguments) {
@@ -1987,7 +2028,13 @@ final class ProtosFunctionCallDispatchers {
         if (caller instanceof ProtosPrelude prelude) {
             return prelude;
         }
-        if (caller instanceof ProtosActivation activation) {
+        if (caller instanceof ProtosActivation.Reference reference) {
+            return reference.getPrelude();
+        }
+
+        ProtosActivation activation =
+                ProtosFrameArguments.transportedCallerActivation(caller);
+        if (activation != null) {
             return activation.preludeOrNullForRuntime();
         }
         return caller instanceof Object[] currentFrameArguments

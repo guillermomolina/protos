@@ -45,7 +45,7 @@ import java.util.Objects;
 
 /**
  * The Truffle root of one statically declared builtin implementation, or of
- * the external-callable wrapper. Entered with the same B5 header as a source
+ * the external-callable wrapper. Entered with the same B6 header as a source
  * function: Closure, receiver or function marker, methodHome, caller and
  * ReturnHome, then the supplied arguments. Each language owns one root per
  * declaration, indexed by the declaration
@@ -55,7 +55,7 @@ import java.util.Objects;
  * actual body of the invocation's current Closure, with that body's own
  * authority.
  *
- * <p>Standard Integer arithmetic consumes the B5 operands directly. Other native
+ * <p>Standard Integer arithmetic consumes the B6 operands directly. Other native
  * bodies materialize their activation only when their body requires one. A suspension-capable body running under a Task, a
  * deferred I/O operation or a suspendible host entry may return a
  * suspension leaf; the leaf is returned in a terminal transport so the
@@ -66,7 +66,7 @@ import java.util.Objects;
  * implemented here: callbacks re-enter {@link ProtosFunctionCallDispatchers}.
  */
 final class ProtosBuiltinCallRootNode extends RootNode {
-    /** The host entry convention {@code (activation, closure)}; never a B5 header. */
+    /** The host entry convention {@code (activation, closure)}; never a B6 header. */
     static final int PUBLISHED_ENTRY_LENGTH = 2;
 
     private final ProtosBuiltinDeclaration declaration;
@@ -91,6 +91,10 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         return callerNeeds != null
                 && callerNeeds.lacks(
                         ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
+    }
+
+    final boolean hasCallerNeed(int need) {
+        return callerNeeds != null && callerNeeds.has(need);
     }
 
     final void requestCallerNeed(int need) {
@@ -119,6 +123,7 @@ final class ProtosBuiltinCallRootNode extends RootNode {
             // Host entry without a caller: (activation, closure).
             closure = (ProtosClosureValue) arguments[1];
         } else {
+            ProtosFrameArguments.enterCalleeContext(arguments, this);
             closure = ProtosFrameArguments.compactClosure(arguments);
             if (!ProtosFrameArguments.isFunctionCall(arguments)
                     && ProtosStandardIntegerProtocol.isCanonicalArithmetic(closure)) {
@@ -157,7 +162,7 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         return result;
     }
 
-    /** A proven native numeric body needs only its B5 operands and owning Core. */
+    /** A proven native numeric body needs only its B6 operands and owning Core. */
     private static Object executeInteger(Object[] arguments,
             ProtosStandardIntegerProtocol.CanonicalIntegerOperation operation,
             ProtosPrelude prelude) {

@@ -18,7 +18,10 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosTask;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -26,6 +29,7 @@ import com.oracle.truffle.api.bytecode.ContinuationRootNode;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.frame.FrameInstanceVisitor;
+import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.nodes.RootNode;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,12 +41,12 @@ import java.util.Optional;
  * The ordinary dispatcher leaves the caller slot empty until the
  * effective callee requests it. On first demand, a Truffle stack walk
  * recovers the active caller and registers the callee's caller need.
- * Subsequent calls use the existing demand-driven B5 transport.
+ * Subsequent calls use the existing demand-driven B6 transport.
  *
  * FrameInstance observations and the temporary Frame remain confined to
  * this cold recovery operation while the caller is on the active stack.
  * Only the returned exact ProtosActivation may be retained by the invocation;
- * no frame or wrapper escapes into a B5 caller slot. Escaping captures resolve
+ * no frame or wrapper escapes into a B6 caller slot. Escaping captures resolve
  * their owner before returning; this fallback cannot recover a completed frame.
  * The ordinary direct-call
  * path gains no persistent frame, wrapper, or allocation.
@@ -50,7 +54,7 @@ import java.util.Optional;
  * <p>The active stack is not a source of caller identity after continuation
  * resumption: the original caller frame has returned, and whatever frames
  * now surround the resumed continuation are its resumer, not its caller. A
- * suspended invocation's exact caller is sealed into its B5[3] at the
+ * suspended invocation's exact caller is sealed into its B6[3] at the
  * original suspension boundary
  * ({@link ProtosFrameArguments#sealSuspendedCaller}). When this walk finds
  * the invocation executing under a non-semantic (continuation) root, it
@@ -69,14 +73,17 @@ final class ProtosReadCallerFrameNode {
 
     private record LocatedCaller(
             Frame frame,
-            RootNode calleeRoot) {}
+            RootNode calleeRoot,
+            ProtosActivation activation,
+            ProtosActivation.Reference callerReference) {}
 
     /** Walk outcome for a callee found under a resumed continuation root. */
-    private static final LocatedCaller RESUMED_CALLEE = new LocatedCaller(null, null);
+    private static final LocatedCaller RESUMED_CALLEE =
+            new LocatedCaller(null, null, null, null);
 
     /** Walk outcome for a continuation caller without a valid saved source frame. */
     private static final LocatedCaller INVALID_CONTINUATION_CALLER =
-            new LocatedCaller(null, null);
+            new LocatedCaller(null, null, null, null);
 
     private ProtosReadCallerFrameNode() {}
 
@@ -87,6 +94,13 @@ final class ProtosReadCallerFrameNode {
      */
     @TruffleBoundary
     static ProtosPrelude resolvePrelude(Object[] currentArguments) {
+        ProtosActivation.Reference currentReference =
+                ProtosFrameArguments.getCurrentFrameInfo(currentArguments);
+
+        if (currentReference == null) {
+            return null;
+        }
+
         List<RootNode> missing = new ArrayList<>();
 
         Optional<ProtosPrelude> located = Truffle.getRuntime().iterateFrames(
@@ -103,24 +117,28 @@ final class ProtosReadCallerFrameNode {
 
                         RootNode root = target.getRootNode();
 
-                        /*
-                         * Locate the requesting invocation by its actual
-                         * argument identity. The fallback runtime copies the
-                         * arguments exposed by a read-only frame.
-                         */
+                        boolean semantic =
+                                (root instanceof ProtosBytecodeRootNode source
+                                        && source.isSemanticActivationRoot())
+                                || root instanceof ProtosBuiltinCallRootNode;
+
+                        if (!semantic
+                                && !(root instanceof ContinuationRootNode)) {
+                            return null;
+                        }
+
                         Frame frame = instance.getFrame(
-                                foundCurrent
-                                        ? FrameInstance.FrameAccess.READ_ONLY
-                                        : FrameInstance.FrameAccess.READ_WRITE);
+                                FrameInstance.FrameAccess.READ_ONLY);
 
                         if (root instanceof ContinuationRootNode continuation) {
-                            Frame saved = savedSourceFrame(frame, continuation);
+                            MaterializedFrame saved =
+                                    savedSourceFrame(frame, continuation);
 
                             if (!foundCurrent) {
-                                if (frame.getArguments() == currentArguments
-                                        || (saved != null
-                                                && saved.getArguments()
-                                                        == currentArguments)) {
+                                if (saved != null
+                                        && ProtosFrameArguments.getCurrentFrameInfo(
+                                                saved.getArguments())
+                                                        == currentReference) {
                                     // A resumer is not the original caller.
                                     return Optional.empty();
                                 }
@@ -135,15 +153,11 @@ final class ProtosReadCallerFrameNode {
                                                     saved.getArguments()));
                         }
 
-                        boolean semantic =
-                                (root instanceof ProtosBytecodeRootNode source
-                                        && source.isSemanticActivationRoot())
-                                || root instanceof ProtosBuiltinCallRootNode;
-
                         Object[] arguments = frame.getArguments();
 
                         if (!foundCurrent) {
-                            if (arguments != currentArguments) {
+                            if (ProtosFrameArguments.getCurrentFrameInfo(
+                                    arguments) != currentReference) {
                                 return null;
                             }
 
@@ -206,7 +220,9 @@ final class ProtosReadCallerFrameNode {
             }
         }
 
-        return located.get();
+        ProtosPrelude prelude = located.get();
+        currentReference.setPrelude(prelude);
+        return prelude;
     }
 
     @TruffleBoundary
@@ -223,27 +239,128 @@ final class ProtosReadCallerFrameNode {
     @TruffleBoundary
     static ProtosActivation resolve(
             Object[] calleeArguments, boolean registerCallerDemand) {
+        ProtosActivation.Reference calleeReference =
+                ProtosFrameArguments.getCurrentFrameInfo(calleeArguments);
+
+        if (calleeReference == null) {
+            throw new IllegalStateException(
+                    "caller recovery requires an active invocation reference");
+        }
+
+        ProtosActivation.Reference knownCaller =
+                calleeReference.getCallerInfo();
+
+        if (knownCaller != null && knownCaller.getActivation() != null) {
+            if (registerCallerDemand) {
+                registerExactCallerNeed(calleeReference.getRootNode());
+            }
+            return knownCaller.getActivation();
+        }
+
+        LocatedCaller located =
+                locateCaller(calleeReference, true);
+
+        ProtosActivation caller = located.activation();
+
+        if (caller == null) {
+            caller = ProtosFrameArguments.activation(
+                    located.frame().getArguments(),
+                    registerCallerDemand);
+        }
+
+        /*
+         * PRootNode.updateCallerFlags / ReadFrameNode:
+         * register the missing caller dependency and invalidate
+         * incoming direct-call assumptions for subsequent calls.
+         */
+        if (located.callerReference() != null) {
+            calleeReference.setCallerInfo(located.callerReference());
+        }
+
+        if (registerCallerDemand) {
+            registerExactCallerNeed(located.calleeRoot());
+        }
+
+        return caller;
+    }
+
+    /**
+     * Recover the caller identity without requesting writable
+     * access or publishing an activation.
+     */
+    @TruffleBoundary
+    static ProtosActivation.Reference resolveCallerReference(
+            ProtosActivation.Reference calleeReference,
+            boolean registerCallerDemand) {
+
+        ProtosActivation.Reference caller =
+                calleeReference.getCallerInfo();
+
+        if (caller == null) {
+            LocatedCaller located =
+                    locateCaller(calleeReference, false);
+            caller = located.callerReference();
+
+            if (caller != null) {
+                calleeReference.setCallerInfo(caller);
+            }
+        }
+
+        if (caller != null && registerCallerDemand) {
+            registerCallerNeed(
+                    calleeReference.getRootNode(),
+                    ProtosBytecodeRootNode.NEEDS_FRAME_REFERENCE);
+        }
+
+        return caller;
+    }
+
+    private static LocatedCaller locateCaller(
+            ProtosActivation.Reference calleeReference,
+            boolean needsActivation) {
+
+        ProtosActivation.Reference knownCaller =
+                calleeReference.getCallerInfo();
+
         LocatedCaller located = Truffle.getRuntime().iterateFrames(
                 new FrameInstanceVisitor<LocatedCaller>() {
-                    private boolean foundCallee;
-                    private RootNode calleeRoot;
+                    private boolean foundCallee = knownCaller != null;
+                    private RootNode calleeRoot = knownCaller != null
+                            ? calleeReference.getRootNode()
+                            : null;
 
                     @Override
                     public LocatedCaller visitFrame(
                             FrameInstance instance) {
-                        /*
-                         * The fallback runtime's READ_ONLY frame wraps getArguments()
-                         * with a clone. Caller recovery requires identity with the
-                         * original callee B5 array, not a read-only copy.
-                         * This cold @TruffleBoundary walk does not mutate frame locals.
-                         */
-                        Frame frame = instance.getFrame(
-                                FrameInstance.FrameAccess.READ_WRITE);
                         RootNode root = ((RootCallTarget)
                                 instance.getCallTarget()).getRootNode();
 
                         if (!foundCallee) {
-                            if (frame.getArguments() == calleeArguments) {
+                            if (root instanceof ContinuationRootNode continuation) {
+                                MaterializedFrame saved = savedSourceFrame(
+                                        instance.getFrame(
+                                                FrameInstance.FrameAccess.READ_ONLY),
+                                        continuation);
+                                if (saved != null
+                                        && ProtosFrameArguments.getCurrentFrameInfo(
+                                                saved.getArguments())
+                                                        == calleeReference) {
+                                    return RESUMED_CALLEE;
+                                }
+                                return null;
+                            }
+
+                            if (!(root instanceof ProtosBytecodeRootNode semanticRoot
+                                            && semanticRoot.isSemanticActivationRoot())
+                                    && !(root instanceof ProtosBuiltinCallRootNode)) {
+                                return null;
+                            }
+
+                            Frame frame = instance.getFrame(
+                                    FrameInstance.FrameAccess.READ_ONLY);
+
+                            if (ProtosFrameArguments.getCurrentFrameInfo(
+                                    frame.getArguments()) == calleeReference) {
                                 foundCallee = true;
                                 if (root instanceof ProtosBytecodeRootNode
                                         semantic
@@ -261,10 +378,44 @@ final class ProtosReadCallerFrameNode {
                         }
 
                         if (root instanceof ContinuationRootNode continuation) {
-                            Frame saved = savedSourceFrame(frame, continuation);
-                            return saved != null
-                                    ? new LocatedCaller(saved, calleeRoot)
-                                    : INVALID_CONTINUATION_CALLER;
+                            Frame frame = instance.getFrame(
+                                    FrameInstance.FrameAccess.READ_ONLY);
+                            MaterializedFrame saved =
+                                    savedSourceFrame(frame, continuation);
+                            if (saved == null) {
+                                return knownCaller != null
+                                        ? null
+                                        : INVALID_CONTINUATION_CALLER;
+                            }
+
+                            Object[] arguments = saved.getArguments();
+
+                            ProtosActivation.Reference reference =
+                                    ProtosFrameArguments.getCurrentFrameInfo(
+                                            arguments);
+
+                            if (knownCaller != null
+                                    && reference != knownCaller) {
+                                return null;
+                            }
+
+                            if (!needsActivation) {
+                                return new LocatedCaller(
+                                        null, calleeRoot, null, reference);
+                            }
+                            if (ProtosFrameArguments.hasPublishedActivation(arguments)) {
+                                return new LocatedCaller(
+                                        null,
+                                        calleeRoot,
+                                        ProtosFrameArguments.publishedActivation(arguments),
+                                    ProtosFrameArguments.getCurrentFrameInfo(arguments));
+                            }
+
+                            return new LocatedCaller(
+                                    saved,
+                                    calleeRoot,
+                                    null,
+                                    ProtosFrameArguments.getCurrentFrameInfo(arguments));
                         }
 
                         boolean sourceRoot =
@@ -273,12 +424,44 @@ final class ProtosReadCallerFrameNode {
                         boolean builtinRoot =
                                 root instanceof ProtosBuiltinCallRootNode;
 
-                        if ((sourceRoot || builtinRoot)
-                                && ProtosFrameArguments.hasActivation(frame)) {
-                            return new LocatedCaller(frame, calleeRoot);
+                        if (!sourceRoot && !builtinRoot) {
+                            return null;
                         }
 
-                        return null;
+                        Frame frame = instance.getFrame(
+                                FrameInstance.FrameAccess.READ_ONLY);
+                        Object[] arguments = frame.getArguments();
+
+                        if (!ProtosFrameArguments.hasActivation(arguments)) {
+                            return null;
+                        }
+
+                        ProtosActivation.Reference reference =
+                                ProtosFrameArguments.getCurrentFrameInfo(arguments);
+
+                        if (knownCaller != null && reference != knownCaller) {
+                            return null;
+                        }
+
+                        if (!needsActivation) {
+                            return new LocatedCaller(
+                                    null, calleeRoot, null, reference);
+                        }
+
+                        if (ProtosFrameArguments.hasPublishedActivation(arguments)) {
+                            return new LocatedCaller(
+                                    null,
+                                    calleeRoot,
+                                    ProtosFrameArguments.publishedActivation(arguments),
+                                    ProtosFrameArguments.getCurrentFrameInfo(arguments));
+                        }
+
+                        return new LocatedCaller(
+                                instance.getFrame(
+                                        FrameInstance.FrameAccess.READ_WRITE),
+                                calleeRoot,
+                                null,
+                                ProtosFrameArguments.getCurrentFrameInfo(arguments));
                     }
                 });
 
@@ -297,25 +480,232 @@ final class ProtosReadCallerFrameNode {
                     "I115: caller frame unavailable for stack recovery");
         }
 
-        ProtosActivation caller =
-                ProtosFrameArguments.activation(located.frame());
+        return located;
+    }
 
-        /*
-         * PRootNode.updateCallerFlags / ReadFrameNode:
-         * register the missing caller dependency and invalidate
-         * incoming direct-call assumptions for subsequent calls.
-         */
-        if (registerCallerDemand) {
-            if (located.calleeRoot() instanceof ProtosBytecodeRootNode source) {
-                source.requestCallerNeed(
-                        ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
-            } else if (located.calleeRoot() instanceof ProtosBuiltinCallRootNode builtin) {
-                builtin.requestCallerNeed(
-                        ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
-            }
+    /**
+     * Recover inherited invocation state without publishing the
+     * intermediate activations. Only the requested invocation
+     * receives a newly materialized activation.
+     */
+    @TruffleBoundary
+    static ProtosActivation.Reference resolveCallerProvenance(
+            Object[] currentArguments,
+            boolean registerCallerDemand) {
+
+        ProtosActivation.Reference current =
+                ProtosFrameArguments.getCurrentFrameInfo(
+                        currentArguments);
+
+        if (current == null) {
+            throw new IllegalStateException(
+                    "provenance recovery requires an active invocation reference");
         }
 
-        return caller;
+        List<RootNode> missing = new ArrayList<>();
+
+        var visitor = new FrameInstanceVisitor<ProtosActivation>() {
+            private ProtosActivation.Reference previous = current;
+            private ProtosActivation.Reference expected =
+                    current.getCallerInfo();
+
+            private boolean foundCurrent = expected != null;
+
+            private ProtosPrelude inheritedPrelude;
+            private ProtosModuleKey inheritedModuleKey;
+            private ProtosTask inheritedTask;
+
+            @Override
+            public ProtosActivation visitFrame(FrameInstance instance) {
+                if (!(instance.getCallTarget()
+                        instanceof RootCallTarget target)) {
+                    return null;
+                }
+
+                RootNode root = target.getRootNode();
+                Frame frame;
+                boolean resumed = root instanceof ContinuationRootNode;
+
+                if (root instanceof ContinuationRootNode continuation) {
+                    frame = savedSourceFrame(
+                            instance.getFrame(
+                                    FrameInstance.FrameAccess.READ_ONLY),
+                            continuation);
+
+                    if (frame == null) {
+                        if (foundCurrent && expected == null) {
+                            throw new IllegalStateException(
+                                    "continuation has no saved semantic provenance");
+                        }
+                        return null;
+                    }
+                } else if ((root instanceof ProtosBytecodeRootNode source
+                                && source.isSemanticActivationRoot())
+                        || root instanceof ProtosBuiltinCallRootNode) {
+
+                    frame = instance.getFrame(
+                            FrameInstance.FrameAccess.READ_ONLY);
+                } else {
+                    return null;
+                }
+
+                Object[] arguments = frame.getArguments();
+
+                if (!ProtosFrameArguments.hasActivation(arguments)) {
+                    return null;
+                }
+
+                ProtosActivation.Reference reference =
+                        ProtosFrameArguments.getCurrentFrameInfo(arguments);
+
+                if (!foundCurrent) {
+                    if (reference != current) {
+                        return null;
+                    }
+
+                    if (resumed) {
+                        throw new IllegalStateException(
+                                "resumed invocation has no sealed provenance");
+                    }
+
+                    foundCurrent = true;
+                    return null;
+                }
+
+                if (expected != null && reference != expected) {
+                    return null;
+                }
+
+                if (previous != null) {
+                    if (reference != null
+                            && previous.getCallerInfo() == null) {
+                        previous.setCallerInfo(reference);
+                    }
+
+                    if (registerCallerDemand) {
+                        missing.add(previous.getRootNode());
+                    }
+                }
+
+                if (ProtosFrameArguments.hasPublishedActivation(arguments)) {
+                    return ProtosFrameArguments.publishedActivation(arguments);
+                }
+
+                if (reference == null) {
+                    throw new IllegalStateException(
+                            "compact caller has no invocation reference");
+                }
+
+                ProtosClosureValue closure =
+                        ProtosFrameArguments.compactClosure(arguments);
+
+                if (inheritedPrelude == null) {
+                    inheritedPrelude =
+                            ProtosFrameArguments.preludeOrNull(arguments);
+                }
+
+                if (inheritedModuleKey == null) {
+                    inheritedModuleKey =
+                            closure.definingModuleKeyOrNullForRuntime();
+                }
+
+                if (inheritedTask == null) {
+                    inheritedTask =
+                            ProtosFrameArguments.compactTask(arguments);
+                }
+
+                ProtosActivation authority =
+                        ProtosFrameArguments.transportedCallerActivation(
+                                ProtosFrameArguments.getCallerFrameInfo(arguments));
+
+                if (authority != null) {
+                    return authority;
+                }
+
+                ProtosActivation knownAuthority =
+                        reference.getProvenanceAuthority();
+
+                if (knownAuthority != null) {
+                    if (inheritedPrelude == null) {
+                        inheritedPrelude = reference.getPrelude();
+                    }
+
+                    if (inheritedModuleKey == null) {
+                        inheritedModuleKey = reference.getModuleKey();
+                    }
+
+                    if (inheritedTask == null) {
+                        inheritedTask = reference.getTask();
+                    }
+
+                    return knownAuthority;
+                }
+
+                expected = reference.getCallerInfo();
+
+                if (expected != null
+                        && expected.getProvenanceAuthority() != null) {
+                    if (inheritedPrelude == null) {
+                        inheritedPrelude = expected.getPrelude();
+                    }
+
+                    if (inheritedModuleKey == null) {
+                        inheritedModuleKey = expected.getModuleKey();
+                    }
+
+                    if (inheritedTask == null) {
+                        inheritedTask = expected.getTask();
+                    }
+
+                    return expected.getProvenanceAuthority();
+                }
+
+                if (resumed) {
+                    throw new IllegalStateException(
+                            "resumed caller has no sealed provenance");
+                }
+
+                previous = reference;
+                return null;
+            }
+        };
+
+        ProtosActivation authority =
+                Truffle.getRuntime().iterateFrames(visitor);
+
+        if (authority == null) {
+            throw new IllegalStateException(
+                    "caller provenance unavailable for stack recovery");
+        }
+
+        ProtosActivation.Reference provenance =
+                ProtosFrameArguments.recordProvenance(
+                        currentArguments,
+                        authority,
+                        visitor.inheritedPrelude,
+                        visitor.inheritedModuleKey,
+                        visitor.inheritedTask);
+
+        for (RootNode root : missing) {
+            registerCallerNeed(
+                    root,
+                    ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE);
+        }
+
+        return provenance;
+    }
+
+    private static void registerExactCallerNeed(RootNode root) {
+        registerCallerNeed(
+                root, ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
+    }
+
+    private static void registerCallerNeed(RootNode root, int need) {
+        if (root instanceof ProtosBytecodeRootNode source) {
+            source.requestCallerNeed(need);
+        } else if (root instanceof ProtosBuiltinCallRootNode builtin) {
+            builtin.requestCallerNeed(need);
+        }
     }
 
     /**
@@ -324,14 +714,14 @@ final class ProtosReadCallerFrameNode {
      * frame is the source invocation's frame. Returns null unless both are
      * genuine semantic activation state.
      */
-    private static Frame savedSourceFrame(
+    private static MaterializedFrame savedSourceFrame(
             Frame continuationFrame, ContinuationRootNode continuation) {
         if (!(continuation.getSourceRootNode() instanceof ProtosBytecodeRootNode semantic)
                 || !semantic.isSemanticActivationRoot()) {
             return null;
         }
         for (Object argument : continuationFrame.getArguments()) {
-            if (argument instanceof Frame candidate
+            if (argument instanceof MaterializedFrame candidate
                     && candidate.getFrameDescriptor() == semantic.getFrameDescriptor()) {
                 return ProtosFrameArguments.hasActivation(candidate) ? candidate : null;
             }

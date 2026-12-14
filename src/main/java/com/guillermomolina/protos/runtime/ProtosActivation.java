@@ -19,6 +19,7 @@ package com.guillermomolina.protos.runtime;
 
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
+import com.oracle.truffle.api.nodes.RootNode;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,6 +27,96 @@ import java.util.Objects;
 import java.util.Optional;
 
 public final class ProtosActivation {
+
+    /**
+     * Identity of an invocation independently of its physical frame
+     * and its lazily published activation.
+     */
+    public static final class Reference {
+        private ProtosActivation activation;
+        private final RootNode rootNode;
+        private Reference callerInfo;
+        private ProtosActivation provenanceAuthority;
+        private ProtosPrelude prelude;
+        private ProtosModuleKey moduleKey;
+        private ProtosTask task;
+
+        public Reference(RootNode rootNode, Reference callerInfo) {
+            this.rootNode = rootNode;
+            this.callerInfo = callerInfo;
+        }
+
+        public RootNode getRootNode() {
+            return rootNode;
+        }
+
+        public Reference getCallerInfo() {
+            return callerInfo;
+        }
+
+        public void setCallerInfo(Reference callerInfo) {
+            this.callerInfo = callerInfo;
+        }
+
+        public ProtosActivation getActivation() {
+            return activation;
+        }
+
+        public ProtosActivation getProvenanceAuthority() {
+            return activation != null
+                    ? activation
+                    : provenanceAuthority;
+        }
+
+        public ProtosPrelude getPrelude() {
+            return activation != null
+                    ? activation.preludeOrNullForRuntime()
+                    : prelude;
+        }
+
+        public ProtosModuleKey getModuleKey() {
+            return activation != null
+                    ? activation.currentModuleKey().orElse(null)
+                    : moduleKey;
+        }
+
+        public ProtosTask getTask() {
+            return activation != null
+                    ? activation.taskForRuntime()
+                    : task;
+        }
+
+        public void setPrelude(ProtosPrelude prelude) {
+            assert this.prelude == null
+                    || this.prelude == prelude;
+            this.prelude = prelude;
+        }
+
+        public void setTask(ProtosTask task) {
+            assert this.task == null || this.task == task;
+            this.task = task;
+        }
+
+        public void setProvenance(
+                ProtosActivation authority,
+                ProtosPrelude prelude,
+                ProtosModuleKey moduleKey,
+                ProtosTask task) {
+            this.provenanceAuthority =
+                    Objects.requireNonNull(authority, "authority");
+            this.prelude = prelude;
+            this.moduleKey = moduleKey;
+            this.task = task;
+        }
+
+        public void setActivation(ProtosActivation activation) {
+            assert this.activation == null
+                    || this.activation == activation
+                    : "cannot replace the published activation";
+            this.activation = activation;
+        }
+    }
+
     private ProtosObjectValue context;
     /*
      * The frame-backed lexical authority of a genuine Closure

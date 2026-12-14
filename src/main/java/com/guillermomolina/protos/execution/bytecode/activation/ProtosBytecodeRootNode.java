@@ -543,10 +543,12 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     /* demand-driven caller transport. An effective callee root
      * requests an optional direct caller payload (null, Prelude or
      * Activation), and its Assumption invalidates compiled consumers whenever
-     * the monotonic needs change. No ancestral B5 array is retained.
+     * the monotonic needs change. No ancestral B6 array is retained.
      */
     static final int NEEDS_EXACT_ACTIVATION = 1;
     static final int NEEDS_CALLER_PRELUDE = 2;
+    static final int NEEDS_FRAME_REFERENCE = 4;
+    static final int NEEDS_CALLER_PROVENANCE = 8;
 
     @CompilationFinal private transient CallerNeeds callerNeeds = new CallerNeeds();
 
@@ -682,7 +684,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 && provablyNonSuspendingBody
                 && returnHomeProvenUnobservable
                 && !needsTraceAndProfileInstrumentation()
-                && callerNeeds.lacks(NEEDS_EXACT_ACTIVATION);
+                && callerNeeds.lacks(
+                        NEEDS_EXACT_ACTIVATION | NEEDS_CALLER_PROVENANCE);
     }
 
     /*
@@ -868,16 +871,20 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      *
      * Keeping the Prolog preserves the Bytecode DSL root shape.
      *
-     * (EnterCalleeContext): every source root is entered with
-     * the same B5 invocation header and runs the same empty prologue. No
-     * ProtosActivation is materialized and no Object.call, ReturnHome, Task
-     * or suspension check runs.
+     * Ordinary semantic entries initialize their invocation reference
+     * without publishing an activation or materializing the frame.
+     * Auxiliary execution roots do not establish guest invocation identity.
      */
     @Prolog(storeBytecodeIndex = false)
     public static final class EnterRoot {
         @Specialization
-        public static void perform() {
-            // No eager activation or compilation-profile state.
+        public static void perform(
+                VirtualFrame frame,
+                @Bind ProtosBytecodeRootNode root) {
+            if (root.isSemanticActivationRoot()) {
+                ProtosFrameArguments.enterCalleeContext(
+                        frame.getArguments(), root);
+            }
         }
     }
 
@@ -984,7 +991,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          * return exactly what ProtosFrameArguments.activation returns.
          *
          * a resumed continuation frame reads the caller its
-         * dispatcher sealed into B5[3] at suspension; it never relies on
+         * dispatcher sealed into B6[3] at suspension; it never relies on
          * active-stack recovery of a returned caller frame.
          */
         @Specialization(guards = "hasPublishedActivation(frame)")
@@ -1009,8 +1016,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 }
                 return arguments;
             }
-            // publishing this root's own activation is a caller need.
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
             return ProtosFrameArguments.activation(frame);
         }
 
@@ -1023,7 +1028,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     // ---- Closure parameter binding -------------------------------------------------
 
     /*
-     * parameter operations. Supplied positional values keep their B5
+     * parameter operations. Supplied positional values keep their B6
      * offsets after publication, so a parameter is read from the frame
      * arguments in every state and stored immediately in its local or cell by
      * the lowering; no activation is materialized to bind a parameter. D203:
@@ -1045,7 +1050,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     /**
      * experimental grouped positional parameter initialization.
      *
-     * The supplied B5 argument suffix is copied directly into the
+     * The supplied B6 argument suffix is copied directly into the
      * consecutively allocated parameter locals. Missing arguments
      * retain the canonical Protos null value. No activation or
      * lexical context is materialized by this operation.
@@ -1240,7 +1245,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         if (ProtosFrameArguments.hasPublishedActivation(arguments)) {
             return ProtosFrameArguments.publishedActivation(arguments);
         }
-        root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
         return ProtosFrameArguments.activation(frame);
     }
 
@@ -4013,7 +4017,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * Integers; and the SmallInteger {@code ==} and the {@code <}, {@code >},
      * {@code <=} and {@code >=} selections of the start bound's family are
      * the standard ones. Any other factory, bound or selection invokes the
-     * selected factory here with the same evaluated operands, in the B5
+     * selected factory here with the same evaluated operands, in the B6
      * packet of CallBinaryMethod, which produces its own result or Error in
      * source order.
      *
@@ -5807,7 +5811,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         /*
          * The ordinary call of any other selected factory with the supplied
-         * positional arguments, in the B5 packet of CallVarargsMethod, its
+         * positional arguments, in the B6 packet of CallVarargsMethod, its
          * result stored in outcome and classified as every producer's.
          */
         static boolean invokeFactory(
@@ -6253,10 +6257,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object value,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root) {
-            Object[] arguments = frame.getArguments();
-            if (!ProtosFrameArguments.hasPublishedActivation(arguments)) {
-                root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
-            }
             ProtosActivation activation =
                     ProtosFrameArguments.activation(frame);
             CreateCurrentLocalSlot.perform(activation, name, value);
@@ -10509,7 +10509,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object value,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root) {
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
             ProtosActivation activation = ProtosFrameArguments.activation(frame);
             throw ProtosCoreErrors.signal(
                     activation, ProtosCoreErrors.newError(activation));
@@ -10576,7 +10575,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object value,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root) {
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
             ProtosActivation activation = ProtosFrameArguments.activation(frame);
             throw ProtosCoreErrors.signal(
                     activation, ProtosCoreErrors.newError(activation));
@@ -10605,7 +10603,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object value,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root) {
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
             ProtosActivation activation = ProtosFrameArguments.activation(frame);
             throw ProtosCoreErrors.signal(
                     activation, ProtosCoreErrors.newError(activation));
@@ -10865,7 +10862,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     /**
      * performs a {@link ProtosCallRequest} produced by a structured
      * protocol, Task or I/O state through the shared dispatcher. The request
-     * already carries its callable, B5 arguments and calling activation.
+     * already carries its callable, B6 arguments and calling activation.
      */
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = boolean.class, name = "terminal")
@@ -11038,7 +11035,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 String selector,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root) {
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
             return ProtosExperimentalGetMethodNode.selectSuper(
                     selector, root, ProtosFrameArguments.activation(frame));
         }

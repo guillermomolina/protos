@@ -277,7 +277,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
     }
 
     @Test
-    void inheritedPreludeFallbackStillRequestsExactCaller() throws Exception {
+    void inheritedPreludeUsesExplicitProvenanceWithoutExactCallerDemand() throws Exception {
         withCore(module -> {
             ProtosObjectValue receiver = newObject();
             Object expected = newObject();
@@ -291,7 +291,11 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             assertSame(expected, target(reader).call(arguments));
             assertInstanceOf(ProtosActivation.class, arguments[0]);
             ProtosBytecodeRootNode root = (ProtosBytecodeRootNode) target(reader).getRootNode();
-            assertTrue(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
+            assertFalse(root.hasCallerNeed(
+                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
+
+            assertFalse(root.hasCallerNeed(
+                    ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE));
         });
     }
 

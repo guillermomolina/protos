@@ -167,10 +167,12 @@ final class ProtosI115HStaticClosureCallTest {
                     ProtosFrameArguments.compactAdmittedTerminalClosureCallOneNoHome(
                             closure, module, supplied);
 
-            assertEquals(5, ProtosFrameArguments.HEADER_LENGTH);
-            assertEquals(5, ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
+            assertEquals(6, ProtosFrameArguments.HEADER_LENGTH);
+            assertEquals(6, ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
             assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, arguments.length);
-            assertSame(supplied, arguments[5]);
+            assertSame(null, ProtosFrameArguments.getCurrentFrameInfo(arguments));
+            assertSame(supplied,
+                    arguments[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
             assertSame(supplied, ProtosFrameArguments.compactSuppliedArgumentOrNull(arguments, 0));
             assertSame(ProtosNullValue.INSTANCE,
                     ProtosFrameArguments.compactSuppliedArgumentOrNull(arguments, 1));

@@ -201,21 +201,38 @@ final class ProtosI115BDeferredCallerTest {
     // ---- Legal B5 payloads and publication ----------------------------------------
 
     @Test
-    void b5LayoutAcceptsExactlyTheThreeCallerPayloadForms() throws Exception {
+    void b6LayoutAcceptsExactlyTheFourCallerPayloadForms() throws Exception {
         withCore(module -> {
             ProtosClosureValue callee = closure("(value) => { value }\n", module);
-            Object[] payloads = {module, module.prelude().orElseThrow(), null};
+            Object[] callerHeader =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) module, SUPPLIED);
+
+            ProtosFrameArguments.enterCalleeContext(
+                    callerHeader, directTarget(callee).getRootNode());
+
+            ProtosActivation.Reference reference =
+                    ProtosFrameArguments.getCurrentFrameInfo(callerHeader);
+
+            assertNotNull(reference);
+            assertNull(reference.getActivation());
+
+            Object[] payloads = {
+                    module, module.prelude().orElseThrow(), null, reference
+            };
             for (Object payload : payloads) {
                 Object[] header = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
                         callee, payload, SUPPLIED);
-                assertEquals(6, header.length);
+                assertEquals(7, header.length);
                 assertSame(callee, header[0]);
                 assertSame(ProtosFrameArguments.compactDirectClosureCallOne(
                         callee, module, null, SUPPLIED)[1], header[1]);
                 assertSame(null, header[2]);
                 assertSame(payload, header[3]);
                 assertSame(ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(), header[4]);
-                assertSame(SUPPLIED, header[5]);
+                assertNull(ProtosFrameArguments.getCurrentFrameInfo(header));
+                assertSame(SUPPLIED,
+                        header[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
                 assertTrue(ProtosFrameArguments.acceptsPrimitiveResult(header));
                 assertUnpublished(header);
             }
@@ -232,6 +249,244 @@ final class ProtosI115BDeferredCallerTest {
                         () -> ProtosFrameArguments.resolveExactCaller(unavailable));
             }
             assertUnpublished(valid);
+        });
+    }
+
+    @Test
+    void b6InvocationIdentitySurvivesCopiedArguments() throws Exception {
+        withCore(module -> {
+            ProtosClosureValue callee =
+                    closure("(value) => { value }", module);
+
+            RootCallTarget target = directTarget(callee);
+
+            Object[] first =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) module, SUPPLIED);
+
+            Object[] second =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) module, SUPPLIED);
+
+            assertNull(ProtosFrameArguments.getCurrentFrameInfo(first));
+            assertNull(ProtosFrameArguments.getCurrentFrameInfo(second));
+
+            assertSame(SUPPLIED, target.call(first));
+            assertSame(SUPPLIED, target.call(second));
+
+            ProtosActivation.Reference firstReference =
+                    ProtosFrameArguments.getCurrentFrameInfo(first);
+
+            ProtosActivation.Reference secondReference =
+                    ProtosFrameArguments.getCurrentFrameInfo(second);
+
+            assertNotNull(firstReference);
+            assertNotNull(secondReference);
+            assertNotSame(firstReference, secondReference);
+
+            assertSame(firstReference,
+                    ProtosFrameArguments.getCurrentFrameInfo(first.clone()));
+
+            assertSame(secondReference,
+                    ProtosFrameArguments.getCurrentFrameInfo(second.clone()));
+
+            assertSame(target.getRootNode(), firstReference.getRootNode());
+            assertSame(target.getRootNode(), secondReference.getRootNode());
+
+            assertNull(firstReference.getActivation());
+            assertNull(secondReference.getActivation());
+            assertUnpublished(first);
+            assertUnpublished(second);
+        });
+    }
+
+    @Test
+    void b6PublishedInvocationReferenceSurvivesArgumentCopies()
+            throws Exception {
+        withCore(module -> {
+            ProtosClosureValue callee =
+                    closure("(value) => { context.hasSlot(\"value\"); value }", module);
+
+            RootCallTarget target = directTarget(callee);
+
+            Object[] arguments =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) module, SUPPLIED);
+
+            assertSame(SUPPLIED, target.call(arguments));
+
+            ProtosActivation activation =
+                    assertInstanceOf(ProtosActivation.class, arguments[0]);
+
+            ProtosActivation.Reference reference =
+                    ProtosFrameArguments.getCurrentFrameInfo(arguments);
+
+            assertNotNull(reference);
+            assertSame(activation, reference.getActivation());
+
+            Object[] copied = arguments.clone();
+
+            assertNotSame(arguments, copied);
+
+            assertSame(reference,
+                    ProtosFrameArguments.getCurrentFrameInfo(copied));
+
+            assertSame(activation,
+                    ProtosFrameArguments.activation(copied));
+
+            assertSame(activation,
+                    ProtosFrameArguments.activation(arguments));
+
+            assertSameProvenance(module, activation);
+        });
+    }
+
+    @Test
+    void b6ReferenceOnlyTransportDoesNotPublishCaller() throws Exception {
+        withCore(module -> {
+            ProtosClosureValue callee =
+                    closure("(value) => { value }", module);
+
+            RootCallTarget target = directTarget(callee);
+
+            Object[] caller =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) module, SUPPLIED);
+
+            ProtosFrameArguments.enterCalleeContext(
+                    caller, target.getRootNode());
+
+            ProtosActivation.Reference callerReference =
+                    ProtosFrameArguments.getCurrentFrameInfo(caller);
+
+            assertSame(callerReference,
+                    ProtosFrameArguments.referenceCallerPayload(caller));
+
+            assertNull(callerReference.getActivation());
+
+            Object[] child =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) callerReference, SUPPLIED);
+
+            ProtosFrameArguments.enterCalleeContext(
+                    child, target.getRootNode());
+
+            ProtosActivation.Reference childReference =
+                    ProtosFrameArguments.getCurrentFrameInfo(child);
+
+            assertNotSame(callerReference, childReference);
+            assertSame(callerReference, childReference.getCallerInfo());
+
+            assertNull(callerReference.getActivation());
+            assertNull(childReference.getActivation());
+            assertUnpublished(caller);
+            assertUnpublished(child);
+        });
+    }
+
+    @Test
+    void b6ProvenanceTransportPublishesOnlyRequestedActivation()
+            throws Exception {
+        withCore(module -> {
+            ProtosClosureValue callee =
+                    closure("(value) => { value }", module);
+
+            RootCallTarget target = directTarget(callee);
+
+            Object[] caller =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) module, SUPPLIED);
+
+            ProtosFrameArguments.enterCalleeContext(
+                    caller, target.getRootNode());
+
+            ProtosActivation.Reference callerReference =
+                    ProtosFrameArguments.getCurrentFrameInfo(caller);
+
+            assertSame(callerReference,
+                    ProtosFrameArguments.provenanceCallerPayload(caller));
+
+            assertSame(callerReference,
+                    ProtosFrameArguments.provenanceCallerPayload(caller));
+
+            assertSame(module, callerReference.getProvenanceAuthority());
+            assertNull(callerReference.getActivation());
+            assertUnpublished(caller);
+
+            Object[] child =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) callerReference, SUPPLIED);
+
+            ProtosFrameArguments.enterCalleeContext(
+                    child, target.getRootNode());
+
+            ProtosActivation.Reference childReference =
+                    ProtosFrameArguments.getCurrentFrameInfo(child);
+
+            ProtosActivation published =
+                    ProtosFrameArguments.activation(child);
+
+            assertSame(published, childReference.getActivation());
+            assertSame(published, child[0]);
+            assertSame(published, ProtosFrameArguments.activation(child));
+
+            assertSame(callerReference, childReference.getCallerInfo());
+            assertSame(module.actorModuleState(), published.actorModuleState());
+            assertSame(module.executionDomain(), published.executionDomain());
+
+            assertNull(callerReference.getActivation());
+            assertUnpublished(caller);
+        });
+    }
+
+    @Test
+    void b6CombinedReferenceAndPreludeRetainsEffectivePrelude()
+            throws Exception {
+        withCore(module -> {
+            ProtosClosureValue template =
+                    closure("(value) => { value }", module);
+
+            ProtosClosureValue callee = executablePreludeFree(template);
+            RootCallTarget target = directTarget(callee);
+
+            ProtosPrelude expected =
+                    otherPreludeModule().prelude().orElseThrow();
+
+            Object[] caller =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) expected, SUPPLIED);
+
+            ProtosFrameArguments.enterCalleeContext(
+                    caller, target.getRootNode());
+
+            ProtosActivation.Reference reference =
+                    ProtosFrameArguments.getCurrentFrameInfo(caller);
+
+            assertSame(reference,
+                    ProtosFrameArguments.referenceCallerPayload(caller, true));
+
+            assertSame(expected, reference.getPrelude());
+            assertNull(reference.getActivation());
+
+            Object[] child =
+                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            callee, (Object) reference, SUPPLIED);
+
+            ProtosFrameArguments.enterCalleeContext(
+                    child, target.getRootNode());
+
+            assertSame(expected,
+                    ProtosFrameArguments.preludeOrNull(child));
+
+            assertSame(expected,
+                    ProtosFrameArguments.admittedPreludeOrNull(child));
+
+            assertFalse(
+                    ProtosFrameArguments.inheritsUntransportedCallerPrelude(child));
+
+            assertNull(reference.getActivation());
+            assertUnpublished(caller);
+            assertUnpublished(child);
         });
     }
 
@@ -542,7 +797,7 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     @Test
-    void realGuestCallRegistersExactCallerNeedOnlyOnce() throws Exception {
+    void realGuestCallRegistersCallerProvenanceNeedOnlyOnce() throws Exception {
         withCore(module -> {
             evaluate("""
                     callee: (value) => { context.hasSlot("value"); value }
@@ -551,11 +806,13 @@ final class ProtosI115BDeferredCallerTest {
             ProtosBytecodeRootNode root = functionRoot("callee", module);
             enterCachedTier("caller", module);
             root.getBytecodeNode().setUncachedThreshold(0);
-            int need = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+            int need = ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE;
             boolean alreadyNeeded = root.hasCallerNeed(need);
             var before = root.callerNeedsStability();
             assertInteger(9, evaluate("caller(9)\n", "i115-exact.protos", module));
             assertTrue(root.hasCallerNeed(need));
+            assertFalse(root.hasCallerNeed(
+                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
             var registered = root.callerNeedsStability();
             if (!alreadyNeeded) {
                 assertFalse(before.isValid());
@@ -1753,7 +2010,7 @@ final class ProtosI115BDeferredCallerTest {
      * same root do not invalidate again.
      */
     @Test
-    void realPublicationRegistersTheExactActivationNeedOnce() throws Exception {
+    void publicationWithExplicitProvenanceKeepsCallerNeedsStable() throws Exception {
         withCore(module -> {
             evaluate("""
                     publishing: () => { (value) => {
@@ -1774,16 +2031,28 @@ final class ProtosI115BDeferredCallerTest {
             target.call(first);
             ProtosActivation published = assertInstanceOf(ProtosActivation.class, first[0]);
             assertSameProvenance(module, published);
-            assertTrue(root.hasCallerNeed(need));
-            assertFalse(before.isValid(), "the first need invalidates once");
-            com.oracle.truffle.api.Assumption registered = root.callerNeedsStability();
-            assertTrue(registered.isValid());
+            assertFalse(root.hasCallerNeed(need));
+            assertFalse(root.hasCallerNeed(
+                    ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE));
+
+            assertSame(before, root.callerNeedsStability());
+            assertTrue(before.isValid());
+
+            com.oracle.truffle.api.Assumption registered =
+                    root.callerNeedsStability();
 
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 Object[] next = ProtosFrameArguments.compactDirectClosureCallOne(
                         callee, module, null, SUPPLIED);
                 target.call(next);
-                assertInstanceOf(ProtosActivation.class, next[0]);
+                ProtosActivation nextActivation =
+                        assertInstanceOf(ProtosActivation.class, next[0]);
+
+                assertSameProvenance(module, nextActivation);
+                assertNotSame(published, nextActivation);
+                assertFalse(root.hasCallerNeed(need));
+                assertFalse(root.hasCallerNeed(
+                        ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE));
             }
             assertSame(registered, root.callerNeedsStability(), "no repeated invalidation");
             assertTrue(registered.isValid());
@@ -1867,7 +2136,15 @@ final class ProtosI115BDeferredCallerTest {
             assertFalse(preludeStable.isValid());
             assertInteger(11, evaluate("caller(11)\n", "i115-exact-need.protos", module));
             assertInteger(13, evaluate("observe(13)\n", "i115-exact-observe.protos", module));
-            assertTrue(functionRoot("observer", module).hasCallerNeed(exactNeed));
+            ProtosBytecodeRootNode observer =
+                    functionRoot("observer", module);
+
+            assertTrue(observer.hasCallerNeed(
+                    ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE));
+
+            assertFalse(observer.hasCallerNeed(exactNeed),
+                    "observing the current context must not require"
+                            + " publishing the caller activation");
             var stable = callee.callerNeedsStability();
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 assertInteger(11, evaluate("caller(11)\n", "i115-needs-repeat.protos", module));
@@ -2842,7 +3119,7 @@ final class ProtosI115BDeferredCallerTest {
      * transport the same authority, and nothing is published.
      */
     @Test
-    void realExactCallerChainLearnsWithoutManualRequests() throws Exception {
+    void realCallerProvenanceChainLearnsWithoutManualRequests() throws Exception {
         withCore(module -> {
             evaluate("""
                     makeB: () => { (k) => {
@@ -2878,6 +3155,7 @@ final class ProtosI115BDeferredCallerTest {
                     functionRoot("d", module));
 
             int exact = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+            int provenance = ProtosBytecodeRootNode.NEEDS_CALLER_PROVENANCE;
             int prelude = ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE;
 
             List<com.oracle.truffle.api.Assumption> initial =
@@ -2886,6 +3164,7 @@ final class ProtosI115BDeferredCallerTest {
             for (ProtosBytecodeRootNode root : roots) {
                 root.getBytecodeNode().setUncachedThreshold(0);
                 assertFalse(root.hasCallerNeed(exact));
+                assertFalse(root.hasCallerNeed(provenance));
                 assertFalse(root.hasCallerNeed(prelude));
                 initial.add(root.callerNeedsStability());
             }
@@ -2895,8 +3174,11 @@ final class ProtosI115BDeferredCallerTest {
                     "plat084-exact-chain-call.protos", module));
 
             for (int i = 1; i < roots.size(); i++) {
-                assertTrue(roots.get(i).hasCallerNeed(exact),
-                        "missing exact caller demand at root " + i);
+                assertTrue(roots.get(i).hasCallerNeed(provenance),
+                        "missing caller provenance demand at root " + i);
+
+                assertFalse(roots.get(i).hasCallerNeed(exact),
+                        "provenance must not require exact caller publication at root " + i);
                 assertFalse(initial.get(i).isValid(),
                         "new demand must invalidate root " + i);
             }
@@ -2922,6 +3204,11 @@ final class ProtosI115BDeferredCallerTest {
 
                     assertTrue(settled.get(i).isValid());
                     assertFalse(roots.get(i).hasCallerNeed(prelude));
+                    assertFalse(roots.get(i).hasCallerNeed(exact));
+
+                    if (i > 0) {
+                        assertTrue(roots.get(i).hasCallerNeed(provenance));
+                    }
                 }
             }
         });
@@ -4843,20 +5130,28 @@ final class ProtosI115BDeferredCallerTest {
     private static ProtosActivation innermostSourceActivation() {
         ProtosActivation found = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(
                 instance -> {
-                    var frame = instance.getFrame(
-                            com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_ONLY);
-                    var root = ((RootCallTarget) instance.getCallTarget()).getRootNode();
+                    var root =
+                            ((RootCallTarget) instance.getCallTarget()).getRootNode();
+
+                    boolean resumed = root instanceof
+                            com.oracle.truffle.api.bytecode.ContinuationRootNode;
+
                     if (root instanceof com.oracle.truffle.api.bytecode.ContinuationRootNode
                             continuation) {
-                        root = ((ProtosBytecodeRootNode) continuation.getSourceRootNode());
+                        root = (ProtosBytecodeRootNode) continuation.getSourceRootNode();
                     }
                     if (!(root instanceof ProtosBytecodeRootNode semantic)
                             || !semantic.isSemanticActivationRoot()) {
                         return null;
                     }
-                    if (frame.getFrameDescriptor() != semantic.getFrameDescriptor()) {
+                    var frame = instance.getFrame(
+                            resumed
+                                    ? com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_ONLY
+                                    : com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_WRITE);
+
+                    if (resumed) {
                         for (Object argument : frame.getArguments()) {
-                            if (argument instanceof com.oracle.truffle.api.frame.Frame candidate
+                            if (argument instanceof com.oracle.truffle.api.frame.MaterializedFrame candidate
                                     && candidate.getFrameDescriptor()
                                             == semantic.getFrameDescriptor()) {
                                 return ProtosFrameArguments.activation(candidate);
