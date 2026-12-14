@@ -894,16 +894,16 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     plan.append(("LIB032_SCREEN_PTY", lambda: screen_case("LIB032_SCREEN_PTY",
                   lambda: terminal_screen_pty.run_screen(
                       launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal", runner.environment()))))
+    plan.append(("LIB032_SCREEN_MOUSE_UNSUPPORTED", lambda: screen_case("LIB032_SCREEN_MOUSE_UNSUPPORTED",
+                  lambda: terminal_screen_pty.run_unsupported(
+                      launcher, CASES / "terminal/terminal-screen-unsupported.protos",
+                      CASES / "terminal", runner.environment()))))
     # Extended colors: the same public program under every terminfo profile.
     for term, key in zip(terminal_screen_pty.COLOR_PROFILES, I214_KEYS):
         plan.append((key, lambda term=term, key=key: screen_case(key,
                       lambda: terminal_screen_pty.run_screen_colors(
                           launcher, CASES / "terminal/terminal-screen-colors.protos",
                           CASES / "terminal", runner.environment(), term))))
-    plan.append(("LIB032_SCREEN_MOUSE_UNSUPPORTED", lambda: screen_case("LIB032_SCREEN_MOUSE_UNSUPPORTED",
-                  lambda: terminal_screen_pty.run_unsupported(
-                      launcher, CASES / "terminal/terminal-screen-unsupported.protos",
-                      CASES / "terminal", runner.environment()))))
     # The shared real-PTY program also covers borrowed Editor redraw/projection,
     # editing input, resize and restoration; both distribution planes reuse it.
     plan.append(("I201_UI_PTY", lambda: screen_case("I201_UI_PTY",
