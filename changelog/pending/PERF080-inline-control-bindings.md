@@ -1,0 +1,1 @@
+- Extend structured bytecode lowering to admit mixed lexical control bodies containing numeric and bitwise initializers, proven conditional values, and standalone indexed assignments while preserving lexical identity, evaluation order, and dynamic protocol selection.

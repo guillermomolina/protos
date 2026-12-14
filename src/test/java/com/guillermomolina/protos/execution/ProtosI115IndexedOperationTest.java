@@ -792,6 +792,87 @@ final class ProtosI115IndexedOperationTest {
                 + "}, (caught) => null)\ntrace.value"));
     }
 
+    /**
+     * A standalone indexed assignment inside a while body that also creates
+     * a local binding keeps receiver, index, value and the selected atPut
+     * in order, each exactly once, including when the mutation fails.
+     */
+    @Test
+    void indexedAssignmentInsideMixedWhileBodyKeepsOrderAndFailures() {
+        assertEquals(1234L, evalLong(TRACE + """
+                run: () => {
+                    box: { atPut: (index, value) => { step(4, 999) } }
+                    i: 0
+                    while(i < 1) {
+                        local: i + 0
+                        step(1, box)[step(2, local)] = step(3, 7)
+                        i = i + 1
+                    }
+                    trace.value
+                }
+                run()
+                """));
+        assertEquals(1230L, evalLong(TRACE + """
+                run: () => {
+                    a: [1, 2]
+                    i: 0
+                    Error.handle(() => {
+                        while(i < 3) {
+                            local: i + 5
+                            step(1, a)[step(2, local)] = step(3, 7)
+                            i = i + 1
+                        }
+                    }, (caught) => null)
+                    trace.value * 10 + i
+                }
+                run()
+                """));
+        assertEquals(1230L, evalLong(TRACE + """
+                run: () => {
+                    a: [1, 2]
+                    a.freeze()
+                    i: 0
+                    Error.handle(() => {
+                        while(i < 3) {
+                            local: i + 0
+                            step(1, a)[step(2, local)] = step(3, 7)
+                            i = i + 1
+                        }
+                    }, (caught) => null)
+                    trace.value * 10 + i
+                }
+                run()
+                """));
+    }
+
+    /**
+     * A selected atPut that suspends inside a mixed while body runs once per
+     * iteration and resumes; the assignment still answers its RHS.
+     */
+    @Test
+    void suspendingSelectedAtPutInsideMixedWhileBodyRunsOnceAndResumes() {
+        assertEquals(309L, evalLong(TRACE + """
+                Lazy: Array {
+                    atPut: (index, value) => {
+                        trace.value = trace.value + 1
+                        (() => { 42 }).future().value()
+                    }
+                }
+                run: () => {
+                    l: Lazy(1, 2, 3)
+                    i: 0
+                    while(i < 2) {
+                        index: i & 1
+                        l[index] = 5
+                        i = i + 1
+                    }
+                    r: (l[2] = 9)
+                    trace.value * 100 + r
+                }
+                (() => { run() }).future().value()
+                """));
+    }
+
     @Test
     void consumedAndDiscardedIndexedAssignmentsYieldTheRhs() {
         assertEquals(5L, evalLong("m: Map()\nm[\"a\"] = 1\nr: (m[\"b\"] = 2)\nr + m[\"a\"] + m.size()"));

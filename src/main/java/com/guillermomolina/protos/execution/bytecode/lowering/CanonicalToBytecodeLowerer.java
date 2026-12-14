@@ -11027,7 +11027,7 @@ final class CanonicalToBytecodeLowerer {
         for (CanonicalExpression expression : body.expressions()) {
             if (expression instanceof CanonicalCreate create) {
                 if (create.target().isPresent()
-                        || !admittedInlineCreationValue(create.value())
+                        || !admittedInlineCreationValue(create.value(), policy)
                         || analysis.identityOf(create)
                                 .map(identity -> identity.owner() != scope
                                         || !identity.name().equals(create.name()))
@@ -11044,7 +11044,7 @@ final class CanonicalToBytecodeLowerer {
                 if (scope.observesContext()
                         || identities == null
                         || identities.size() != create.names().size()
-                        || !admittedInlineCreationValue(create.value())) {
+                        || !admittedInlineCreationValue(create.value(), policy)) {
                     return false;
                 }
                 for (int index = 0; index < identities.size(); index++) {
@@ -11071,6 +11071,14 @@ final class CanonicalToBytecodeLowerer {
                 }
                 continue;
             }
+            if (expression instanceof CanonicalIndexedAssign indexed) {
+                if (containsMutationInMixedInlineOperand(indexed.receiver(), policy)
+                        || containsMutationInMixedInlineOperand(indexed.index(), policy)
+                        || containsMutationInMixedInlineOperand(indexed.value(), policy)) {
+                    return false;
+                }
+                continue;
+            }
             if (containsMutationInMixedInlineOperand(expression, policy)) {
                 return false;
             }
@@ -11084,35 +11092,51 @@ final class CanonicalToBytecodeLowerer {
      * Values using existing local, identity, numeric and indexed-read
      * operations without nested bindings. An indexed read is the
      * non-contextual one-argument {@code at} form; {@code atPut} is never an
-     * initializer read.
+     * initializer read. A non-loop contextual control send is admitted only
+     * when its selection is proven standard, its callbacks are literal
+     * Closures and {@code policy} keeps them inline without materialization.
      */
-    private static boolean admittedInlineCreationValue(CanonicalExpression expression) {
+    private static boolean admittedInlineCreationValue(
+            CanonicalExpression expression, CanonicalInlineStoragePlan.InlinePolicy policy) {
         return switch (expression) {
             case CanonicalLiteral ignored -> true;
             case CanonicalLookup ignored -> true;
             case CanonicalIntrinsic intrinsic -> intrinsic.kind() == CanonicalIntrinsic.Kind.THIS;
-            case CanonicalIdentity identity -> admittedInlineCreationValue(identity.left())
-                    && admittedInlineCreationValue(identity.right());
-            case CanonicalNotIdentity identity -> admittedInlineCreationValue(identity.left())
-                    && admittedInlineCreationValue(identity.right());
-            case CanonicalSend send -> caseOfSend(send)
-                    ? send.arguments().get(0) instanceof CanonicalMapConstruction table
-                            && admittedInlineCreationValue(send.receiver())
-                            && admittedInlineCreationValue(table.factory())
+            case CanonicalIdentity identity -> admittedInlineCreationValue(identity.left(), policy)
+                    && admittedInlineCreationValue(identity.right(), policy);
+            case CanonicalNotIdentity identity -> admittedInlineCreationValue(identity.left(), policy)
+                    && admittedInlineCreationValue(identity.right(), policy);
+            case CanonicalSend send -> {
+                if (caseOfSend(send)) {
+                    yield send.arguments().get(0) instanceof CanonicalMapConstruction table
+                            && admittedInlineCreationValue(send.receiver(), policy)
+                            && admittedInlineCreationValue(table.factory(), policy)
                             && table.entries().stream().allMatch(entry ->
-                                    admittedInlineCreationValue(entry.key())
+                                    admittedInlineCreationValue(entry.key(), policy)
                                     && entry.value() instanceof CanonicalClosure action
                                     && action.parameters().isEmpty()
                                     && action.body().expressions().size() == 1
-                                    && action.body().expressions().get(0) instanceof CanonicalLiteral)
-                    : !send.contextual()
-                            && send.arguments().size() == 1
-                            && !hasVectorArgument(send.arguments())
-                            && (java.util.Set.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")
-                                            .contains(send.message())
-                                    || (indexedProtocolSend(send) && "at".equals(send.message())))
-                            && admittedInlineCreationValue(send.receiver())
-                            && admittedInlineCreationValue(send.arguments().get(0));
+                                    && action.body().expressions().get(0) instanceof CanonicalLiteral);
+                }
+                if (send.contextual()) {
+                    ControlSelector control = !hasNamedArgument(send.arguments())
+                            ? ControlSelector.of(send.message(), send.arguments())
+                            : null;
+                    yield control != null
+                            && !control.loop()
+                            && withoutCustomSelection(control, send.receiver())
+                            && send.arguments().stream()
+                                    .allMatch(CanonicalClosure.class::isInstance)
+                            && admittedInlineCreationValue(send.receiver(), policy)
+                            && !containsMutationInMixedInlineSend(send, policy);
+                }
+                yield send.arguments().size() == 1
+                        && !hasVectorArgument(send.arguments())
+                        && (primitiveNumericSelector(send.message())
+                                || (indexedProtocolSend(send) && "at".equals(send.message())))
+                        && admittedInlineCreationValue(send.receiver(), policy)
+                        && admittedInlineCreationValue(send.arguments().get(0), policy);
+            }
             default -> false;
         };
     }
