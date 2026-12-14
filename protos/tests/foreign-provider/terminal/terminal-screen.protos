@@ -372,6 +372,24 @@ acknowledgement: TextReader(process.stdin(), process.stdinEncoding())
     stage("editing-closed")
     check("editing terminal restored", acknowledgement.readLine().value() == "restored")
 
+    // Desktop keys use the same native recognition route as editing keys.
+    desktop: Screen.openControlling(keys: "desktop")
+    (() => {
+        stage("desktop-keys")
+        for(name in Array("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11",
+                "f12", "backTab", "home", "pageDown")) {
+            event: desktop.nextEvent(2000)
+            check("desktop key " + name, (event !== null) &&
+                (event.kind == "key") && (event.key == name) && (event.slotNames().size() == 2))
+        }
+        stage("desktop-unsupported")
+        skipped: desktop.nextEvent(2000)
+        check("unsupported native function key skipped", (skipped !== null) &&
+            (skipped.kind == "text") && (skipped.text == "k"))
+    }).ensure(() => desktop.close().value())
+    stage("desktop-closed")
+    check("desktop terminal restored", acknowledgement.readLine().value() == "restored")
+
     // Mouse mode uses the same independent worker and diagnostic channel.
     stage("mouse-open")
     check("mouse acquisition authorized", acknowledgement.readLine().value() == "mouse-open")
@@ -483,6 +501,117 @@ acknowledgement: TextReader(process.stdin(), process.stdinEncoding())
         check("default input after mouse close", (event.kind == "text") && (event.text == "z"))
     }).ensure(() => again.close().value())
     check("reopened Screen closed", caught(IOLifecycleError, () => again.size()) !== null)
+
+    // ---- explicit button-motion reporting beside desktop keys. The harness
+    // sends reports only after observing the effective physical 1002 + 1006.
+    stage("drag-open")
+    check("drag acquisition authorized", acknowledgement.readLine().value() == "drag-open")
+    dragScreen: Screen.openControlling(mouse: "drag", keys: "desktop")
+    (() => {
+        expectDrag: (action, button, row: 5, column: 12, shift: false, alt: false, ctrl: false) => {
+            event: dragScreen.nextEvent(2000)
+            check("drag event exists", event !== null)
+            check("drag event shape", (event.kind == "mouse") && (event.slotNames().size() == 8))
+            check("drag action and button", (event.action == action) && (event.button === button))
+            check("drag coordinates", (event.row == row) && (event.column == column))
+            check("drag modifiers", (event.shift === shift) && (event.alt === alt) && (event.ctrl === ctrl))
+            check("drag event is frozen", caught(Error, () => { event.extra: true }) !== null)
+            echoed: worker.request("echo", event).value()
+            check("drag transfers as ordinary data", (echoed !== event) && (echoed.action == action))
+            event
+        }
+        stage("drag-before-present")
+        expectDrag("press", "left")
+        firstDrag: expectDrag("drag", "left", 5, 13)
+        check("identical drag reports are fresh", expectDrag("drag", "left", 5, 13) !== firstDrag)
+        expectDrag("release", "left", 5, 13)
+        presentation(dragScreen, "drag-render", () => dragScreen.put(0, 0, "DRAG-VISIBLE-3M"))
+        stage("drag-after-render")
+        expectDrag("drag", "middle")
+        presentation(dragScreen, "drag-redraw", () => dragScreen.put(1, 0, "DRAG-REDRAW-4N"))
+        stage("drag-after-redraw")
+        expectDrag("drag", "middle")
+        presentation(dragScreen, "drag-forced", () => null, forceRedraw: true)
+        stage("drag-after-forced")
+        expectDrag("drag", "middle")
+        stage("drag-resize")
+        resizedDrag: dragScreen.nextEvent(5000)
+        check("drag resize event", (resizedDrag !== null) && (resizedDrag.kind == "resize") &&
+            (resizedDrag.rows == 34) && (resizedDrag.columns == 120))
+        presentation(dragScreen, "drag-resized", () => dragScreen.put(33, 0, "DRAG-RESIZED-34x120"))
+        stage("drag-after-resize")
+        expectDrag("drag", "left", 33, 119)
+        expectDrag("drag", "right", 0, 0)
+
+        for(budgetEntry in Array(Array(100, "100"), Array(0, "0"))) {
+            for(cut in Array("0", "2", "7")) {
+                label: "drag-fragment-" + budgetEntry[1] + "-" + cut
+                stage(label)
+                check("drag fragment queued", acknowledgement.readLine().value() == "queued")
+                check("partial drag returns within budget", dragScreen.nextEvent(budgetEntry[0]) === null)
+                stage(label + "-done")
+                expectDrag("drag", "left")
+            }
+        }
+
+        stage("drag-events")
+        expectDrag("press", "left")
+        expectDrag("drag", "left", 5, 13)
+        expectDrag("drag", "left", 6, 14)
+        expectDrag("release", "left", 6, 14)
+        expectDrag("press", "middle")
+        expectDrag("drag", "middle", 5, 13)
+        expectDrag("release", "middle", 5, 13)
+        expectDrag("press", "right")
+        expectDrag("drag", "right", 5, 13)
+        expectDrag("release", "right", 5, 13)
+        expectDrag("drag", "left", 5, 12, true)
+        expectDrag("drag", "middle", 5, 12, false, true)
+        expectDrag("drag", "right", 5, 12, false, false, true)
+        expectDrag("drag", "left", 5, 12, true, true, true)
+        text: dragScreen.nextEvent(2000)
+        check("interleaved drag text", (text !== null) && (text.kind == "text") && (text.text == "x"))
+        expectDrag("drag", "left")
+        check("drag payload never leaks", dragScreen.nextEvent(0) === null)
+
+        // Hover, motion release, wheel motion and code 3 press are discarded.
+        stage("drag-invalid")
+        expectDrag("drag", "middle")
+        check("invalid motion produced nothing else", dragScreen.nextEvent(0) === null)
+
+        stage("drag-interrupt")
+        key: dragScreen.nextEvent(2000)
+        check("desktop key interrupts drag", (key !== null) && (key.kind == "key") && (key.key == "f1"))
+        expectDrag("drag", "right")
+        check("no leaked drag bytes", dragScreen.nextEvent(0) === null)
+    }).ensure(() => dragScreen.close().value())
+    check("drag close repeated Future", dragScreen.close() !== dragScreen.close())
+    check("drag close observes receiver", dragScreen.close().value() === dragScreen)
+    stage("drag-closed")
+    check("drag terminal restored", acknowledgement.readLine().value() == "restored")
+
+    // Error unwind through ensure retires drag reporting too.
+    unwind: Screen.openControlling(mouse: "drag")
+    unwound: caught(CheckFailure, () => {
+        (() => {
+            stage("drag-unwind-open")
+            check("drag unwind observed", acknowledgement.readLine().value() == "unwind")
+            CheckFailure { label: "deliberate drag unwind" }.signal()
+        }).ensure(() => unwind.close().value())
+    })
+    check("drag error unwind", (unwound !== null) && (unwound.label == "deliberate drag unwind"))
+    check("drag unwind closed", caught(IOLifecycleError, () => unwind.size()) !== null)
+    stage("drag-unwind-closed")
+    check("drag unwind restored", acknowledgement.readLine().value() == "restored")
+
+    plain: Screen.openControlling()
+    (() => {
+        check("fresh Screen after drag", (plain !== dragScreen) && (plain !== unwind))
+        stage("drag-default-input")
+        event: plain.nextEvent(2000)
+        check("default input after drag close", (event !== null) && (event.kind == "text") &&
+            (event.text == "y"))
+    }).ensure(() => plain.close().value())
 }).ensure(() => acknowledgement.close().value())
 
 // Standard output still works after all Screens closed.

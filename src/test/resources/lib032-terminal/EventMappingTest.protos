@@ -42,6 +42,21 @@ scripted: (...inputs) => {
     Array(screen, double)
 }
 
+// A fresh Screen with the given key profile whose input answers inputs in order.
+profiled: (mode, inputs) => {
+    double: Support.abi()
+    (screen, ignored, counts): Support.open(double, keys: mode)
+    double.state.inputs = inputs
+    Support.reset(double)
+    Array(screen, double)
+}
+
+// Native F1..F12 (KEY_F0 + n) and BackTab with their exact desktop names.
+DESKTOP_CODES: Array(265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 353)
+DESKTOP_NAMES: Array("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11",
+    "f12", "backTab")
+native: (codes) => Arrays.map(codes, (code) => Array(KEY_CODE_YES, code))
+
 frozen: (event) => {
     Assertions.signals(Error, () => { event.extra: 1 })
     null
@@ -448,5 +463,102 @@ tests: [
             }
             screen.close()
         }
+    }),
+    Test("desktop recognizes every native function key and BackTab exactly", () => {
+        (screen, double): profiled("desktop", native(DESKTOP_CODES))
+        for(name in DESKTOP_NAMES) { key(screen.nextEvent(0), name) }
+        require(screen.nextEvent(0) === null)
+        (again, againDouble): profiled("desktop", native(Array(353, 353, 265)))
+        first: again.nextEvent(0)
+        second: again.nextEvent(0)
+        require((first !== second) && (first.key == "backTab") && (second.key == "backTab"))
+        require((first.key != "backtab") && (first.key != "BackTab"))
+        key(again.nextEvent(0), "f1")
+    }),
+    Test("desktop retains every editing and basic native key", () => {
+        codes: Array(262, 360, 330, 339, 338, 259, 258, 260, 261, 343, 263)
+        names: Array("home", "end", "delete", "pageUp", "pageDown", "up", "down", "left",
+            "right", "enter", "backspace")
+        (screen, double): profiled("desktop", native(codes))
+        for(name in names) { key(screen.nextEvent(0), name) }
+        require(screen.nextEvent(0) === null)
+    }),
+    Test("basic and editing skip every desktop key", () => {
+        for(mode in Array("basic", "editing")) {
+            (screen, double): profiled(mode, Arrays.append(native(DESKTOP_CODES), Array(OK, 66)))
+            text(screen.nextEvent(0), "B")
+            require(Support.entries(double, "getWideChar").size() == DESKTOP_CODES.size() + 1)
+            require(screen.nextEvent(0) === null)
+        }
+        (editing, editingDouble): profiled("editing", native(Array(262, 265, 353, 360)))
+        key(editing.nextEvent(0), "home")
+        key(editing.nextEvent(0), "end")
+    }),
+    Test("F0 F13 through F63 and unrelated native codes stay unrecognized on desktop", () => {
+        codes: Array(264)
+        code: 277
+        while(code <= 327) {
+            codes = Arrays.append(codes, code)
+            code = code + 1
+        }
+        codes = Arrays.concat(codes, Array(257, 352, 354, 400, 409, 999, 1024))
+        (screen, double): profiled("desktop", Arrays.append(native(codes), Array(OK, 66)))
+        text(screen.nextEvent(100), "B")
+        require(Support.entries(double, "getWideChar").size() == codes.size() + 1)
+        require(Support.entries(double, "poll").size() == 0)
+        require(double.state.now == 0)
+    }),
+    Test("character values equal to native key codes remain text on desktop", () => {
+        (screen, double): profiled("desktop", Array(Array(OK, 264), Array(OK, 265),
+            Array(OK, 276), Array(OK, 353)))
+        text(screen.nextEvent(0), "\u{108}")
+        text(screen.nextEvent(0), "\u{109}")
+        text(screen.nextEvent(0), "\u{114}")
+        text(screen.nextEvent(0), "\u{161}")
+    }),
+    Test("desktop keys interleave with text and resize in recognition order", () => {
+        (screen, double): profiled("desktop", Array(Array(OK, 65), Array(KEY_CODE_YES, 265),
+            Array(KEY_CODE_YES, 410), Array(KEY_CODE_YES, 353), Array(OK, 9), Array(OK, 1),
+            Array(KEY_CODE_YES, 276), Array(OK, 66)))
+        double.state.rows = 5
+        text(screen.nextEvent(0), "A")
+        key(screen.nextEvent(0), "f1")
+        resized(screen, 5, 4)
+        key(screen.nextEvent(0), "backTab")
+        key(screen.nextEvent(0), "tab")
+        key(screen.nextEvent(0), "f12")
+        text(screen.nextEvent(0), "B")
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "refresh").size() == 0)
+    }),
+    Test("skipped desktop keys keep the existing timeout budget", () => {
+        (screen, double): profiled("basic", native(DESKTOP_CODES))
+        double.state.tick = 2
+        require(screen.nextEvent(10) === null)
+        require(double.state.now == 10)
+        require(Support.entries(double, "getWideChar").size() == 5)
+        require(Support.same(values(double, "escdelay")[0], 10))
+        require(last(values(double, "escdelay")) == 1000)
+        endless: Array()
+        index: 0
+        while(index < 100) {
+            endless = Arrays.append(endless, Array(KEY_CODE_YES, 265))
+            index = index + 1
+        }
+        (zero, zeroDouble): profiled("editing", endless)
+        require(zero.nextEvent(0) === null)
+        require(Support.entries(zeroDouble, "getWideChar").size() == 64)
+        require(Support.entries(zeroDouble, "poll").size() == 0)
+    }),
+    Test("ordinary Tab Escape Backspace Enter and controls are unchanged on desktop", () => {
+        (screen, double): profiled("desktop", Array(Array(OK, 9), Array(OK, 1), Array(OK, 27),
+            Array(OK, 127), Array(OK, 8), Array(OK, 13), Array(OK, 31), Array(OK, 3)))
+        key(screen.nextEvent(0), "tab")
+        key(screen.nextEvent(0), "escape")
+        key(screen.nextEvent(0), "backspace")
+        key(screen.nextEvent(0), "backspace")
+        key(screen.nextEvent(0), "enter")
+        require(screen.nextEvent(0) === null)
+        require(double.state.inputIndex == 8)
     })
 ]

@@ -33,7 +33,8 @@ tests: [
         Assertions.require(Arrays.contains(names, "ScreenError"))
         for(name in Array("_terminalFutureFacility", "_terminalUnicodeFacility", "terminal",
                 "unicodeData", "unicode", "active", "Resources", "UnicodeSource", "ABI",
-                "Mouse", "MouseAbi", "mouseAdapter")) {
+                "Mouse", "MouseAbi", "mouseAdapter", "FUNCTION_KEYS", "DRAG_ENABLE",
+                "DRAG_DISABLE", "newDragReporting", "dragReporting", "fputs", "fflush")) {
             Assertions.require(Screen.hasSlot(name) === false)
         }
         // Importing granted no native authority.
@@ -53,14 +54,46 @@ tests: [
     }),
     Test("invalid mouse modes fail as ordinary errors before native authorization", () => {
         Screen: import("std:terminal/screen")
-        for(mode in Array("", "all", "BUTTONS", null, true, false, 0, 1, 1.0, {}, Array())) {
+        for(mode in Array("", "all", "BUTTONS", "Drag", "DRAG", "motion", "hover", null, true,
+                false, 0, 1, 1.0, {}, Array())) {
             error: Assertions.signals(Error, () => Screen.openControlling(mouse: mode))
             Assertions.require(error.parent() === Error)
         }
-        for(mode in Array("none", "buttons")) {
+        for(mode in Array("none", "buttons", "drag")) {
             error: Assertions.signals(Error, () => Screen.openControlling(mouse: mode))
             Assertions.require(error.parent() !== Screen.ScreenError)
         }
+        null
+    }),
+    Test("invalid key profiles fail as ordinary errors before native authorization", () => {
+        Screen: import("std:terminal/screen")
+        for(mode in Array("", "all", "BASIC", "Editing", "DESKTOP", "function", null, true,
+                false, 0, 1, 1.0, {}, Array())) {
+            error: Assertions.signals(Error, () => Screen.openControlling(keys: mode))
+            Assertions.require(error.parent() === Error)
+        }
+        for(mode in Array("basic", "editing", "desktop")) {
+            error: Assertions.signals(Error, () => Screen.openControlling(keys: mode))
+            Assertions.require(error.parent() !== Screen.ScreenError)
+        }
+        null
+    }),
+    Test("independent profiles validate both arguments before native authorization", () => {
+        Screen: import("std:terminal/screen")
+        for(pair in Array(Array("drag", "Desktop"), Array("Drag", "desktop"), Array("drag", null),
+                Array(null, "desktop"), Array("desktop", "drag"), Array("buttons", "buttons"))) {
+            error: Assertions.signals(Error, () => Screen.openControlling(mouse: pair[0], keys: pair[1]))
+            Assertions.require(error.parent() === Error)
+        }
+        for(mouse in Array("none", "buttons", "drag")) {
+            for(keys in Array("basic", "editing", "desktop")) {
+                error: Assertions.signals(Error, () => Screen.openControlling(mouse: mouse, keys: keys))
+                Assertions.require(error.parent() !== Screen.ScreenError)
+            }
+        }
+        // Failed acquisitions never leave the Screen busy.
+        last: Assertions.signals(Error, () => Screen.openControlling(mouse: "drag", keys: "desktop"))
+        Assertions.require(last.parent() !== Screen.ScreenError)
         null
     }),
     Test("mouse sources are private and cannot be imported as public modules", () => {

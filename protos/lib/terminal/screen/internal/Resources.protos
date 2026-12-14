@@ -92,7 +92,12 @@ characterEvent: (value) => {
     answer
 }
 
+/// Exact desktop function-key names; index n - 1 names native KEY_F(n).
+FUNCTION_KEYS: Array("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10",
+    "f11", "f12").freeze()
+
 /// The event of a native key code other than resize, or null when unsupported.
+/// Desktop includes editing; only the exact native codes below are recognized.
 nativeKeyEvent: (abi, code, keys: "basic") => {
     answer: null
     if(code == abi.KEY_UP) { answer = keyEvent("up") }
@@ -101,12 +106,17 @@ nativeKeyEvent: (abi, code, keys: "basic") => {
     if(code == abi.KEY_RIGHT) { answer = keyEvent("right") }
     if(code == abi.KEY_ENTER) { answer = keyEvent("enter") }
     if(code == abi.KEY_BACKSPACE) { answer = keyEvent("backspace") }
-    if(keys == "editing") {
+    if((keys == "editing") || (keys == "desktop")) {
         if(code == abi.KEY_HOME) { answer = keyEvent("home") }
         if(code == abi.KEY_END) { answer = keyEvent("end") }
         if(code == abi.KEY_DC) { answer = keyEvent("delete") }
         if(code == abi.KEY_PPAGE) { answer = keyEvent("pageUp") }
         if(code == abi.KEY_NPAGE) { answer = keyEvent("pageDown") }
+    }
+    if(keys == "desktop") {
+        number: code - abi.KEY_F0
+        if((number >= 1) && (number <= 12)) { answer = keyEvent(FUNCTION_KEYS[number - 1]) }
+        if(code == abi.KEY_BTAB) { answer = keyEvent("backTab") }
     }
     answer
 }
@@ -121,7 +131,10 @@ localeKind: (operation) => {
 }
 
 /// Acquires the controlling terminal transactionally and answers a Screen.
-open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic") => {
+/// With a mouse adapter, pointer selects "buttons" (elementary reporting) or
+/// "drag" (elementary reporting plus identified button-motion reports).
+open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic",
+        pointer: "buttons") => {
     failure: (operation, kind) => ScreenError {
         operation: operation
         kind: kind
@@ -156,6 +169,22 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
     previousDefinition: 0
     definitionAttempted: false
     mouseUncertain: false
+    // Button-motion reporting: requested, its private operation, whether an
+    // explicit activation was attempted (deactivation is then owed once) and
+    // whether the requested physical mode is currently established.
+    drag: (mouse !== null) && (pointer == "drag")
+    dragReporting: null
+    dragAttempted: false
+    dragEstablished: false
+
+    // Selects button-motion reporting; the cleanup obligation precedes the write.
+    activateDrag: (operation, kind) => {
+        dragEstablished = false
+        dragAttempted = true
+        if(!dragReporting.enable()) { failure(operation, kind).signal() }
+        dragEstablished = true
+        null
+    }
 
     acquireMouse: () => {
         unsupported: () => failure("openControlling", "unsupported").signal()
@@ -181,7 +210,11 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
         if(mouse.definition(mouse.SGR_PREFIX) != mouse.PRIVATE_MOUSE_PREFIX) { unsupported() }
         if(mouse.hasKey(mouse.KEY_MOUSE)) { unsupported() }
         Mouse: import("./Mouse.protos")
-        mouseParser = Mouse.create()
+        mouseParser = Mouse.create(drag)
+        if(drag) {
+            dragReporting = abi.newDragReporting(output)
+            activateDrag("openControlling", "unsupported")
+        }
         null
     }
 
@@ -316,6 +349,18 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
             }
         }
         if(mouseParser !== null) { mouseParser.reset() }
+        // Button-motion deactivation precedes the native mouse retirement,
+        // while the output stream is still owned; it is attempted once.
+        if(dragAttempted) {
+            dragAttempted = false
+            dragEstablished = false
+            Error.handle(() => {
+                if(!dragReporting.disable()) { failure(operation, "restore").signal() }
+            }, (error) => {
+                mouseUncertain = true
+                record(error)
+            })
+        }
         if(maskAttempted || definitionAttempted) {
             Error.handle(() => withLocale(operation, () => {
                 // Restore the key first so mousemask can retire its normal route.
@@ -497,7 +542,11 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                     if(forceRedraw) {
                         check(abi.clearok(window, true))
                     }
+                    // Native refresh may reselect elementary tracking; the
+                    // requested button-motion mode is established again.
+                    if(drag) { dragEstablished = false }
                     check(abi.refresh(window))
+                    if(drag) { activateDrag("present", "render") }
                 })
                 completed = true
             }).ensure(() => {
@@ -537,6 +586,9 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
         nextEvent: (timeoutMs) => {
             requireOpen()
             requireInteger(timeoutMs, 0, 2147483647)
+            // Input is never reported as drag input once presentation left
+            // the requested reporting mode uncertain.
+            if(drag && !dragEstablished) { failure("nextEvent", "input").signal() }
             deadline: null
             if(timeoutMs > 0) { deadline = now() + timeoutMs }
             remaining: () => {

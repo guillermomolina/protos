@@ -1,0 +1,6 @@
+### D300-C1-R2 — Terminal Screen drag input and desktop keys
+
+- `io/TERMINAL.md` §2.2: `openControlling` additionally admits `mouse: "drag"` (elementary mouse input plus identified button-motion reports) and `keys: "desktop"` (editing keys plus native function keys and BackTab); the two arguments are independent and validated before native acquisition or authorization; unsupported drag capture signals `"unsupported"` and is never silently downgraded.
+- `io/TERMINAL.md` §7.2: desktop key names `f1` through `f12` and `backTab` for exactly the native-recognized keys; no other function key, modified identity, raw decoding or modifier inference.
+- `io/TERMINAL.md` §7.5: `"drag"` mouse action in the existing frozen eight-slot record, only for identified left, middle and right buttons and without inferred gesture state; SGR backend removes only modifier bits 4, 8 and 16 and admits M-final motion codes 32, 33 and 34 only under the drag profile, rejecting code 35, m-final motion, wheel motion and unknown combinations.
+- `io/TERMINAL.md` §4.3, §9: close and failed-acquisition cleanup deactivate the explicitly selected button-motion profile once before the remaining restoration; an uncertain deactivation is a terminal-restoration failure; a presentation that leaves drag reporting uncertain makes later `nextEvent` signal `"input"`.

@@ -132,6 +132,7 @@ does.
 - [Wayland clipboard guide](../../../docs/guide/library/clipboard/README.md)
 - Cookbook: [interactive screen](../../examples/terminal/screen.protos),
   [elementary mouse input](../../examples/terminal/mouse-events.protos),
+  [drag reports and desktop keys](../../examples/terminal/desktop-input.protos),
   [confirmation](../../examples/ui/confirmation.protos),
   [server configuration](../../examples/ui/server-configuration.protos) and
   [a dialog on a borrowed Screen](../../examples/ui/borrowed-screen.protos)
@@ -168,6 +169,57 @@ editing keys. The caller owns focus, event dispatch, clear/present and `ensure`
 close. Editor and editorOn acquire no Screen and own no loop. Tab and unsupported
 text are projected without changing the model; Escape exits the example. There
 is no persistence, clipboard or application menu in these lessons.
+
+## Drag reports and desktop keys
+
+The [desktop input example](../../examples/terminal/desktop-input.protos)
+explicitly opens `Screen.openControlling(mouse: "drag", keys: "desktop")`:
+
+```sh
+protos --allow-library ncursesw=libncursesw.so.6 \
+       --allow-library libc=libc.so.6 \
+       protos/examples/terminal/desktop-input.protos
+```
+
+On the portable JVM:
+
+```sh
+bin/protos --foreign-provider-path target/ffm-provider/protos-ffm-provider.jar \
+           --allow-library ncursesw=libncursesw.so.6 \
+           --allow-library libc=libc.so.6 \
+           protos/examples/terminal/desktop-input.protos
+```
+
+It shows `f1` … `f12`, `backTab`, and every press, `drag` and release with its
+zero-based coordinates and modifiers. A terminal that cannot provide drag
+reporting refuses acquisition with `ScreenError` kind `"unsupported"`; the
+library never downgrades. You may request `mouse: "buttons"` or `"none"`
+instead, but only explicitly.
+
+### Manual acceptance
+
+These steps have not been recorded as passing for any emulator; run them on
+KDE Plasma Wayland with Konsole and on at least one other emulator whose
+actual terminfo entry is admitted by the SGR backend (for example xterm).
+Do not override TERM or install a replacement terminfo entry.
+For each run, record:
+
+1. The terminal emulator and its version, the desktop session, `echo $TERM`,
+   and the Protos runtime version (`protos --version`).
+2. The actual `Km` and `XM` capabilities: `infocmp -1x | grep -E 'kmous|XM'`.
+3. The terminal attributes before the run: `mkdir -p target/i212-manual` followed by `stty -g > target/i212-manual/before.txt`.
+4. Each of F1–F12 and Shift+Tab: whether the example shows `f1` … `f12` and
+   `backTab`, or whether the emulator or desktop kept the key.
+5. Press, drag and release with the left, middle and right buttons: whether
+   each `drag` shows the correct button, cell and modifiers. Note any button
+   the emulator does not deliver (for example plain dragging kept for text
+   selection).
+6. Resize the window, then drag again; resize back and check that the
+   redrawn Screen still reports drags.
+7. Exit with Escape, then record `stty -g > target/i212-manual/after.txt` and compare `target/i212-manual/before.txt` with `target/i212-manual/after.txt`, and move
+   the pointer to check that no mouse reports appear as typed text.
+8. Repeat with `protos --cooperative-interrupt` (plus the same grants) and
+   Ctrl+C instead of Escape; expect exit status 130 and the same restoration.
 
 ## Cooperative interruption exercise
 

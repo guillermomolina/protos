@@ -148,7 +148,7 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void mouseEvents() throws Exception {
-        verify("MouseEventsTest.protos", 41L);
+        verify("MouseEventsTest.protos", 66L);
     }
 
     @Test
@@ -158,6 +158,6 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void eventMapping() throws Exception {
-        verify("EventMappingTest.protos", 26L);
+        verify("EventMappingTest.protos", 34L);
     }
 }

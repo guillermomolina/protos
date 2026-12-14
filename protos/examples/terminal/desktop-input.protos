@@ -1,0 +1,137 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Button-motion (drag) reports and desktop keys with std:terminal/screen. Run
+// it in a real terminal with the host-authorized system libraries:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 protos/examples/terminal/desktop-input.protos
+//
+// Press F1..F12 or Shift+Tab (backTab), press a mouse button, move the pointer
+// while holding it and release it, optionally holding Shift, Alt or Ctrl, and
+// resize the window. The latest event is drawn on the Screen itself; Escape
+// exits and ensure restores the terminal, including its mouse reporting. With
+// --cooperative-interrupt, Ctrl+C also cancels the program through ensure.
+//
+// Both profiles are requested explicitly. When the terminal or its terminfo
+// description cannot provide drag reporting, acquisition signals ScreenError
+// kind "unsupported"; this program reports that on standard error and stops.
+// It deliberately never reopens with mouse: "buttons" or "none": choose one of
+// those yourself if your application can work without dragging. Hover, click
+// synthesis and inferred gestures do not exist; some emulators keep certain
+// function keys or plain dragging for themselves and never deliver them.
+
+Screen: import("std:terminal/screen")
+
+digitText: Array("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
+// Decimal text of a nonnegative Integer, for display on the Screen.
+decimal: (value) => {
+    text: digitText[value.mod(10)]
+    rest: value.div(10)
+    while(rest > 0) {
+        text = digitText[rest.mod(10)] + text
+        rest = rest.div(10)
+    }
+    text
+}
+
+describe: (event) => {
+    answer: null
+    if(event.kind == "key") { answer = Array("key:       " + event.key) }
+    if(event.kind == "text") { answer = Array("text:      " + event.text) }
+    if(event.kind == "resize") {
+        answer = Array("Resized to " + decimal(event.rows) + " rows and " +
+            decimal(event.columns) + " columns")
+    }
+    if(event.kind == "mouse") {
+        // button is null only for scrolling or an unidentified release.
+        button: "none"
+        if(event.button !== null) { button = event.button }
+        modifiers: ""
+        if(event.shift) { modifiers = modifiers + " shift" }
+        if(event.alt) { modifiers = modifiers + " alt" }
+        if(event.ctrl) { modifiers = modifiers + " ctrl" }
+        if(modifiers == "") { modifiers = " none" }
+        answer = Array(
+            "action:    " + event.action,
+            "row:       " + decimal(event.row),
+            "column:    " + decimal(event.column),
+            "button:    " + button,
+            "modifiers:" + modifiers
+        )
+    }
+    answer
+}
+
+run: (screen) => {
+    compose: (lines, marker) => {
+        size: screen.size()
+        show: (row, column, text, foreground: "default", reverse: false) => {
+            if((row < size.rows) && (column < size.columns)) {
+                screen.put(row, column, text, foreground, reverse: reverse)
+            }
+        }
+        screen.clear()
+        show(0, 0, "F1-F12, Shift+Tab, press/drag/release; Escape exits", "cyan")
+        row: 2
+        for(line in lines) {
+            show(row, 2, line)
+            row = row + 1
+        }
+        // Mark the cell of the latest mouse report; coordinates are zero-based.
+        if(marker !== null) {
+            show(marker.row, marker.column, "+", "yellow", reverse: true)
+        }
+        screen.present()
+    }
+    lines: Array("No event yet")
+    marker: null
+    compose(lines, marker)
+    running: true
+    while(running) {
+        // Bounded synchronous input: at most 500 ms per call. Observing it
+        // through a same-Actor Future gives --cooperative-interrupt a
+        // suspension point; ensure still closes the Screen.
+        event: (() => screen.nextEvent(500)).future().value()
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) {
+                running = false
+            } else {
+                lines = describe(event)
+                if(event.kind == "mouse") { marker = event }
+                // The previous position may lie outside the new geometry.
+                if(event.kind == "resize") { marker = null }
+                compose(lines, marker)
+            }
+        }
+    }
+    null
+}
+
+screen: null
+refusal: null
+Screen.ScreenError.handle(() => {
+    screen = Screen.openControlling(mouse: "drag", keys: "desktop")
+}, (error) => {
+    refusal = error
+    null
+})
+if(refusal !== null) {
+    // No Screen is active here, so standard error is safe to use.
+    errors: TextWriter(process.stderr(), process.stderrEncoding())
+    errors.writeLine("desktop input unavailable: " + refusal.operation + " " + refusal.kind).value()
+} else {
+    (() => run(screen)).ensure(() => { screen.close().value() })
+}

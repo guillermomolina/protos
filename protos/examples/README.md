@@ -123,6 +123,7 @@ instead.
 | Draw text, colors and keyboard input on an interactive terminal Screen (`std:terminal/screen`, manual terminal) | [`terminal/screen.protos`](terminal/screen.protos) |
 | Place Unicode text by measured display width and apply styles (`textWidth()`, manual terminal) | [`terminal/screen.protos`](terminal/screen.protos) |
 | Read elementary mouse presses, releases and scrolling (`mouse: "buttons"`, manual terminal) | [`terminal/mouse-events.protos`](terminal/mouse-events.protos) |
+| Read button-motion drags, F1–F12 and BackTab (`mouse: "drag"`, `keys: "desktop"`, manual terminal) | [`terminal/desktop-input.protos`](terminal/desktop-input.protos) |
 | Read, publish and serve CLIPBOARD text on a Wayland seat (`std:clipboard`, manual compositor) | [`clipboard/clipboard.protos`](clipboard/clipboard.protos) |
 | Copy and paste from a terminal Screen with one loop serving the Clipboard (`std:clipboard` with `std:terminal/screen`, manual terminal and compositor) | [`clipboard/terminal-clipboard.protos`](clipboard/terminal-clipboard.protos) |
 | Ask a yes/no question in an owned modal dialog (`std:ui/terminal`, manual terminal) | [`ui/confirmation.protos`](ui/confirmation.protos) |
@@ -318,7 +319,19 @@ current `main` (newer than the 0.4.252 distribution).
   [terminal and UI tutorials](../tutorials/19-terminal-and-ui/README.md).
   `terminal/mouse-events.protos` explicitly requests mouse reporting; a
   terminal that cannot provide it fails with `ScreenError` kind
-  `"unsupported"`. Every example exits with Escape and restores the terminal.
+  `"unsupported"`. `terminal/desktop-input.protos` explicitly requests
+  `mouse: "drag"` and `keys: "desktop"`:
+
+  ```sh
+  bin/protos --allow-library ncursesw=libncursesw.so.6 \
+             --allow-library libc=libc.so.6 \
+             protos/examples/terminal/desktop-input.protos
+  ```
+
+  When drag reporting is refused it reports the `ScreenError` on standard
+  error and stops; the library never substitutes `"buttons"` or `"none"`, so
+  request one of them yourself if dragging is optional for your program.
+  Every example exits with Escape and restores the terminal.
 - The `clipboard/` examples run manually against a Wayland compositor that
   exposes `ext_data_control_manager_v1`; the compositor socket and the seat
   are explicit arguments, and only the `libc` grant is needed

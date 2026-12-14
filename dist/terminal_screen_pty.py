@@ -130,6 +130,10 @@ PRESENTATIONS = {
     "mouse-render": (b"MOUSE-VISIBLE-8W",),
     "forced-initial": (b"FORCED-REDRAW-6T",),
     "forced-redraw": (b"FORCED-REDRAW-6T",),
+    "drag-render": (b"DRAG-VISIBLE-3M",),
+    "drag-redraw": (b"DRAG-REDRAW-4N",),
+    "drag-forced": (b"DRAG-VISIBLE-3M", b"DRAG-REDRAW-4N"),
+    "drag-resized": (b"DRAG-RESIZED-34x120",),
 }
 # Out-of-band physical output written to the terminal between the two forced
 # presentations; it erases the display without changing the pending image.
@@ -147,6 +151,7 @@ EXPECTED_STAGES = (
     "resize", "before resized", "after resized", "physical-wait",
     "resize-unchanged", "resize-unchanged-done", "before physical-resized", "after physical-resized",
     "return-wait", "before returned", "after returned", "closed", "editing-keys", "editing-closed",
+    "desktop-keys", "desktop-unsupported", "desktop-closed",
     "mouse-open", "mouse-events", "mouse-events-done",
     *(f"mouse-fragment-{budget}-{cut}{edge}" for budget in (100, 0)
       for cut in (0, 1, 2, 6) for edge in ("", "-done")),
@@ -154,6 +159,15 @@ EXPECTED_STAGES = (
     "before mouse-render", "after mouse-render", "mouse-after-render",
     "mouse-resize-prefix", "mouse-resize", "mouse-resize-done", "mouse-after-resize",
     "mouse-closed", "mouse-default-input",
+    "drag-open", "drag-before-present",
+    "before drag-render", "after drag-render", "drag-after-render",
+    "before drag-redraw", "after drag-redraw", "drag-after-redraw",
+    "before drag-forced", "after drag-forced", "drag-after-forced",
+    "drag-resize", "before drag-resized", "after drag-resized", "drag-after-resize",
+    *(f"drag-fragment-{budget}-{cut}{edge}" for budget in (100, 0)
+      for cut in (0, 2, 7) for edge in ("", "-done")),
+    "drag-events", "drag-invalid", "drag-interrupt", "drag-closed",
+    "drag-unwind-open", "drag-unwind-closed", "drag-default-input",
 )
 # xterm-256color observations only: (foreground, background, reverse), where
 # -1 denotes the respective terminal default and 0..7 the basic ANSI colors.
@@ -256,6 +270,23 @@ def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[int, int, bool]], 
 # (application) mode spells F1 ESC O P (unrecognized, skipped) and up ESC O A.
 EDITING_KEYS = (b"\x1bOH", b"\x1bOF", b"\x1b[3~", b"\x1b[5~", b"\x1b[6~")
 KEYS = (*EDITING_KEYS, b"a", b"\x1bOP", b"\x1bOA", b"\r", b"\x1b", b"\t", b"\x7f", "é".encode("utf-8"))
+# xterm-256color F1..F12 (kf1..kf12) and BackTab (kcbt), then editing Home and
+# PageDown; desktop mode recognizes these through native terminfo decoding.
+DESKTOP_KEYS = (b"\x1bOP", b"\x1bOQ", b"\x1bOR", b"\x1bOS", b"\x1b[15~", b"\x1b[17~",
+                b"\x1b[18~", b"\x1b[19~", b"\x1b[20~", b"\x1b[21~", b"\x1b[23~", b"\x1b[24~",
+                b"\x1b[Z", b"\x1bOH", b"\x1b[6~")
+# kf13 (Shift+F1) is native-recognized but unsupported; the text after it is not.
+DESKTOP_UNSUPPORTED = (b"\x1b[1;2P", b"k")
+# Drag reports after each presentation stage, and the complete event matrix.
+DRAG_PROBE = b"\x1b[<33;13;6M"
+DRAG_EVENTS = (b"0;13;6M", b"32;14;6M", b"32;15;7M", b"0;15;7m",
+               b"1;13;6M", b"33;14;6M", b"1;14;6m",
+               b"2;13;6M", b"34;14;6M", b"2;14;6m",
+               b"36;13;6M", b"41;13;6M", b"50;13;6M", b"60;13;6M")
+# Hover (35), motion release, wheel motion and an M-final code 3 are discarded.
+DRAG_INVALID = (b"35;13;6M", b"32;13;6m", b"96;13;6M", b"97;13;6M", b"3;13;6M")
+# Private modes the drag profile must never select.
+FORBIDDEN_MODES = (1003, 1004, 1016)
 # An idle nextEvent(1000) and an Escape answered within nextEvent(1500).
 DEADLINE_BOUNDS = (0.6, 5.0)
 ESCAPE_BOUND = 3.0
@@ -363,9 +394,40 @@ def attributes(fd: int) -> list:
 
 
 def mouse_enabled(output: bytes) -> bool:
-    """Whether physical output ever enabled either requested reporting mode."""
-    return any({b"1000", b"1006"}.intersection(match[1].split(b";"))
+    """Whether physical output ever enabled any mouse tracking mode or SGR encoding."""
+    return any({b"1000", b"1002", b"1003", b"1006"}.intersection(match[1].split(b";"))
                for match in re.finditer(rb"\x1b\[\?([0-9;]+)h", output))
+
+
+def mouse_modes(output: bytes) -> tuple[int | None, bool]:
+    """Effective (tracking, sgr) after interpreting every private-mode sequence.
+
+    Tracking modes 1000, 1002 and 1003 select one exclusive tracking mode, as
+    in xterm: setting one replaces the previous selection and resetting any of
+    them disables tracking. SGR encoding 1006 is independent of the tracking
+    selection. Combined sequences such as 1006;1000 are applied in order, so a
+    historical 1002 enable never survives a later native 1000 selection.
+    """
+    tracking: int | None = None
+    sgr = False
+    for match in re.finditer(rb"\x1b\[\?([0-9;]+)([hl])", output):
+        enable = match[2] == b"h"
+        for value in match[1].split(b";"):
+            if value in (b"1000", b"1002", b"1003"):
+                tracking = int(value) if enable else None
+            elif value == b"1006":
+                sgr = enable
+    return tracking, sgr
+
+
+def forbidden_modes(output: bytes) -> set[int]:
+    """Private modes outside every Screen profile that physical output enabled."""
+    found: set[int] = set()
+    for match in re.finditer(rb"\x1b\[\?([0-9;]+)h", output):
+        for value in match[1].split(b";"):
+            if value and int(value) in FORBIDDEN_MODES:
+                found.add(int(value))
+    return found
 
 
 def restored(before: list, after: list) -> bool:
@@ -391,6 +453,8 @@ class _Session:
         self.ignore_winch = ignore_winch
         self.mouse_deadline: float | None = None
         self.mouse_close_offset: int | None = None
+        self.drag_open_offset: int | None = None
+        self.drag_unwind_offset: int | None = None
         # Whether close() had to kill a child that had not exited by itself.
         self.forced_kill = False
 
@@ -486,20 +550,24 @@ class _Session:
         self.process.stdin.write(text)
         self.process.stdin.flush()
 
-    def reporting(self) -> dict[int, bool]:
-        """Interpret physical private-mode output, including combined 1006;1000."""
-        states: dict[int, bool] = {}
-        for match in re.finditer(rb"\x1b\[\?([0-9;]+)([hl])", self.result.screen):
-            for value in match[1].split(b";"):
-                if value in (b"1000", b"1006"):
-                    states[int(value)] = match[2] == b"h"
-        return states
+    def reporting(self) -> tuple[int | None, bool]:
+        """Effective physical (tracking, sgr) of all terminal output so far."""
+        return mouse_modes(self.result.screen)
 
-    def require_reporting(self, enabled: bool) -> None:
+    def require_reporting(self, tracking: int | None) -> None:
+        """Wait until the effective tracking mode is exactly tracking.
+
+        buttons requires 1000 + 1006, drag requires 1002 + 1006, and a closed
+        profile (None) requires neither tracking nor SGR encoding to remain.
+        Already readable output is drained first, so a mode selected before
+        the guest's stage line was written is never missed.
+        """
+        self.pump(0)
+        expected = (tracking, tracking is not None)
         end = min(self.deadline, time.monotonic() + 3.0)
-        while any(self.reporting().get(mode) is not enabled for mode in (1000, 1006)):
+        while self.reporting() != expected:
             if time.monotonic() >= end or self.exited():
-                self.problem(f"physical mouse reporting is not {enabled}: {self.reporting()}")
+                self.problem(f"physical mouse reporting is not {expected}: {self.reporting()}")
                 return
             self.pump(0.05)
 
@@ -528,11 +596,11 @@ class _Session:
 
     def stage(self, name: str) -> None:
         self.timestamps[name] = time.monotonic()
-        if name.startswith("mouse-fragment-"):
+        if name.startswith(("mouse-fragment-", "drag-fragment-")):
             completed = name.endswith("-done")
             start = name[:-5] if completed else name
             cut = int(start.rsplit("-", 1)[1])
-            payload = b"0;13;6M"
+            payload = b"32;13;6M" if name.startswith("drag-") else b"0;13;6M"
             if completed:
                 elapsed = self.timestamps[name] - self.timestamps.get(start, 0.0)
                 if elapsed > 5.0:
@@ -551,7 +619,7 @@ class _Session:
                 self.problem("default acquisition enabled mouse reporting")
             self.acknowledge(b"mouse-open\n")
         elif name == "mouse-events":
-            self.require_reporting(True)
+            self.require_reporting(1000)
             reports = (b"0;13;6M", b"0;13;6M", b"0;13;6m", b"1;13;6M", b"1;13;6m",
                        b"2;13;6M", b"2;13;6m", b"3;13;6m", b"64;13;6M", b"65;13;6M",
                        b"4;13;6M", b"8;13;6M", b"16;13;6M", b"28;13;6M", b"92;13;6M")
@@ -571,7 +639,7 @@ class _Session:
             self.mouse_deadline = None
             self.send(b"\x1b[<0;13;6M")
         elif name == "mouse-after-render":
-            self.require_reporting(True)
+            self.require_reporting(1000)
             self.send(b"\x1b[<0;13;6M")
         elif name == "mouse-resize-prefix":
             self.send(b"\x1b[<0;110;")
@@ -580,12 +648,12 @@ class _Session:
             if self.wait_for_input_poll():
                 set_size(self.master, 32, 110)
         elif name == "mouse-resize-done":
-            self.require_reporting(True)
+            self.require_reporting(1000)
             self.send(b"32M")
         elif name == "mouse-after-resize":
             self.send(b"\x1b[<0;110;32m")
         elif name == "mouse-closed":
-            self.require_reporting(False)
+            self.require_reporting(None)
             after = attributes(self.slave)
             if not restored(self.before, after):
                 self.problem(f"terminal attributes not restored after mouse close: {after}")
@@ -593,6 +661,61 @@ class _Session:
             self.acknowledge(b"restored\n")
         elif name == "mouse-default-input":
             self.send(b"z")
+        elif name == "drag-open":
+            self.require_reporting(None)
+            self.drag_open_offset = len(self.result.screen)
+            self.acknowledge(b"drag-open\n")
+        elif name == "drag-before-present":
+            self.require_reporting(1002)
+            self.send(b"".join(b"\x1b[<" + report for report in
+                               (b"0;13;6M", b"32;14;6M", b"32;14;6M", b"0;14;6m")))
+        elif name in ("drag-after-render", "drag-after-redraw", "drag-after-forced"):
+            # The final mode after native refresh, never a historical enable.
+            self.require_reporting(1002)
+            self.send(DRAG_PROBE)
+        elif name == "drag-resize":
+            if self.wait_for_input_poll():
+                set_size(self.master, 34, 120)
+        elif name == "drag-after-resize":
+            self.require_reporting(1002)
+            self.send(b"\x1b[<32;120;34M\x1b[<34;1;1M")
+        elif name == "drag-events":
+            self.require_reporting(1002)
+            self.send(b"".join(b"\x1b[<" + report for report in DRAG_EVENTS)
+                      + b"x\x1b[<32;13;6M")
+        elif name == "drag-invalid":
+            self.require_reporting(1002)
+            self.send(b"".join(b"\x1b[<" + report for report in DRAG_INVALID) + DRAG_PROBE)
+        elif name == "drag-interrupt":
+            self.send(b"\x1b[<32;13;\x1bOP\x1b[<34;13;6M")
+        elif name in ("drag-closed", "drag-unwind-closed"):
+            self.require_reporting(None)
+            after = attributes(self.slave)
+            if not restored(self.before, after):
+                self.problem(f"terminal attributes not restored after {name}: {after}")
+            self.drag_unwind_offset = len(self.result.screen)
+            self.acknowledge(b"restored\n")
+        elif name == "drag-unwind-open":
+            self.require_reporting(1002)
+            self.acknowledge(b"unwind\n")
+        elif name == "drag-default-input":
+            self.pump(0)
+            if mouse_enabled(self.result.screen[self.drag_unwind_offset or 0:]):
+                self.problem("default acquisition after drag enabled mouse reporting")
+            self.send(b"y")
+        elif name == "desktop-keys":
+            for key in DESKTOP_KEYS:
+                self.send(key)
+                self.settle(0.2)
+        elif name == "desktop-unsupported":
+            for key in DESKTOP_UNSUPPORTED:
+                self.send(key)
+                self.settle(0.2)
+        elif name == "desktop-closed":
+            after = attributes(self.slave)
+            if not restored(self.before, after):
+                self.problem("terminal attributes not restored after desktop keys")
+            self.acknowledge(b"restored\n")
         elif name == "mouse-unsupported-closed":
             self.pump(0)
             if mouse_enabled(self.result.screen):
@@ -1054,8 +1177,15 @@ def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str
     if b"MOUSE-HIDDEN-6V" in result.screen:
         result.problems.append("mouse input published pending content")
     if session.mouse_close_offset is not None:
-        if mouse_enabled(result.screen[session.mouse_close_offset:]):
+        if mouse_enabled(result.screen[session.mouse_close_offset:session.drag_open_offset]):
             result.problems.append("subsequent default acquisition enabled mouse reporting")
+    if session.drag_unwind_offset is not None:
+        if mouse_enabled(result.screen[session.drag_unwind_offset:]):
+            result.problems.append("default acquisition after drag enabled mouse reporting")
+    if mouse_modes(result.screen) != (None, False):
+        result.problems.append(f"mouse reporting remained enabled: {mouse_modes(result.screen)}")
+    if forbidden_modes(result.screen):
+        result.problems.append(f"forbidden private modes enabled: {sorted(forbidden_modes(result.screen))}")
     if result.returncode != 0:
         result.problems.append(f"exit {result.returncode}")
     if term == "vt100" and mouse_enabled(result.screen):
@@ -1873,6 +2003,7 @@ STANDALONE_SCENARIOS = {
     "cleanup-failure": ("source", "failure", "signal", 1, True),
     "normal-cleanup": ("source", "normal-cleanup", "signal", 130, True),
     "normal": ("source", "normal", None, 0, True),
+    "drag-signal": ("source", "drag", "signal", 130, True),
     "unselected": ("source", "normal", None, 0, False),
     "no-tty": ("source", "no-tty", "signal", 130, True),
     "unselected-signal": ("source", "no-tty", "signal", None, False),
@@ -1990,6 +2121,28 @@ def standalone_problems(session: _StandaloneSession, result: Result,
             problems.append("alternate screen was never acquired")
         if left <= acquired or left < (session.interrupt_offset or 0):
             problems.append("no alternate-screen exit after interruption/completion")
+    if mode == "drag":
+        offset = session.interrupt_offset
+        if offset is None:
+            problems.append("missing drag interruption offset")
+        else:
+            before = mouse_modes(result.screen[:offset])
+            if before != (1002, True):
+                problems.append(
+                    f"drag reporting at interruption was {before}")
+            retirement = result.screen[offset:]
+            if retirement.count(bytes((27,)) + b"[?1002l") != 1:
+                problems.append(
+                    "drag interruption did not explicitly disable "
+                    "button-motion reporting exactly once")
+        if mouse_modes(result.screen) != (None, False):
+            problems.append(
+                f"drag interruption left mouse reporting "
+                f"{mouse_modes(result.screen)}")
+        if forbidden_modes(result.screen):
+            problems.append(
+                f"drag interruption enabled "
+                f"{sorted(forbidden_modes(result.screen))}")
     if mode == "failure" and b"standalone cleanup failure" not in result.stderr:
         problems.append("cleanup failure diagnostic was lost")
     if mode == "unrelated":
