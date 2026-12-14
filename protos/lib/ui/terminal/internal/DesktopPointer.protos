@@ -42,7 +42,7 @@ activateRegion: (d, target) => {
         d.leading = clamp(d.leading + target.index, 0, larger(d.members.size() - 1, 0))
         d.follow = false
     }
-    if(kind == "close") { target.ref.requestClose() }
+    if((kind == "tabClose") || (kind == "windowClose")) { target.ref.requestClose() }
     if(kind == "maximize") {
         d.maximized = !d.maximized
         raise(d, target.ref)
@@ -57,12 +57,9 @@ activateRegion: (d, target) => {
         if(node.kind == "checkBox") { node.widget.toggle() }
     }
     if(kind == "menuItem") {
-        nodes: Menu.items(d.frame.menuBar, d.menu.path, target.level)
-        node: nodes[target.index]
+        item: target.ref
         Menu.close(d.menu)
-        if(node.role == "menuItem") {
-            if(Domains.boolean(node.widget.enabled())) { activateItem(node.widget) }
-        }
+        if(Domains.boolean(item.enabled())) { activateItem(item) }
     }
     null
 }
@@ -102,19 +99,19 @@ scrollTarget: (d, target, row, column) => {
 // A left press on a scroll target: arrows and track move; the thumb starts
 // a drag retaining its grab offset.
 pressScroll: (d, target, event) => {
-    axis: scrollTarget(d, target, event.row, event.column)
-    part: ScrollBar.hit(axis.shape, axis.position)
+    scroll: scrollTarget(d, target, event.row, event.column)
+    part: ScrollBar.hit(scroll.shape, scroll.position)
     if(part == "thumb") {
         d.capture = {
             kind: "thumb"; button: event.button; widget: target.ref; target: target
-            axis: target.axis; range: axis.range; row: event.row; column: event.column
-            length: axis.shape.length
-            grab: axis.position - axis.shape.first - axis.shape.thumbStart }
+            axis: target.axis; range: scroll.range; row: event.row; column: event.column
+            length: scroll.shape.length
+            grab: scroll.position - scroll.shape.first - scroll.shape.thumbStart }
     } else {
-        range: axis.range
+        range: scroll.range
         offset: ScrollBar.partOffset(part, range.extent, range.page, range.offset)
         if(offset !== null) {
-            action: axis.apply
+            action: scroll.apply
             action(offset)
         }
     }
@@ -146,18 +143,18 @@ pressRegion: (d, target, event) => {
     kind: target.kind
     consumed: true
     window: target.ref
-    if(isOne(kind, Array("close", "maximize", "grip", "title", "frame"))) { raise(d, window) }
+    if(isOne(kind, Array("windowClose", "maximize", "grip", "title", "frame"))) { raise(d, window) }
     holder: target.holder
-    if((holder !== null) && (holder !== d.overlay)) {
+    if((holder !== null) && (holder !== d.overlay) && (kind != "tabClose") && (kind != "tab")) {
         if(holder.window !== d.active) { raise(d, holder.window) }
     }
-    if(isOne(kind, Array("tab", "tabScroll", "close", "maximize"))) {
+    if(isOne(kind, Array("tab", "tabScroll", "tabClose", "windowClose", "maximize"))) {
         d.capture = { kind: "arm"; button: event.button; region: target }
     }
     if((kind == "title") || (kind == "grip")) {
         gestureKind: "move"
         if(kind == "grip") { gestureKind = "resize" }
-        d.capture = { kind: gestureKind; button: event.button; window: window
+        d.capture = { kind: gestureKind; button: event.button; window: window; holder: holder
             original: d.frame.effective[window]; row: event.row; column: event.column
             workspace: d.frame.workspace
             dRow: 0; dColumn: 0; keyboard: false }
@@ -269,7 +266,7 @@ mouse: (d, event) => {
     if(!handled) {
         if((action == "release") || (action == "drag")) {
             // A late release or an uncaptured drag never arms or activates.
-            consumed = false
+            consumed = (d.overlay !== null) || d.menu.open
         } else {
             if(d.overlay !== null) {
                 if((target !== null) && (target.holder === d.overlay)) {
@@ -324,4 +321,3 @@ pointer: (d, target, event) => {
     }
     consumed
 }
-

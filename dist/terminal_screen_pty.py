@@ -949,8 +949,8 @@ DESKTOP_SCRIPT = {
     "desktop-hidden-mouse": (("wait", UI_WARNING), ("send", b"\x1b[<0;1;1M")),
     "desktop-visible-cancel": (("wait", b"Esc Cancel"), ("send", ESCAPE)),
     "desktop-shrink": (("wait", UI_WARNING), ("size", (1, 4))),
-    "desktop-no-cancel": (("wait", b"! Te"), ("send", ESCAPE)),
-    "desktop-tiny": (("wait", b"! Te"), ("size", (1, 2))),
+    "desktop-no-cancel": (("wait-printable", b"! Te"), ("send", ESCAPE)),
+    "desktop-tiny": (("wait-printable", b"! Te"), ("size", (1, 2))),
     "desktop-restore": (("size", INITIAL_SIZE),),
     "desktop-restored": (("wait", b"DESK-restored-7Q"), ("send", ENTER)),
     "desktop-capture": (("wait", b"DESK-capture-7Q"), ("send", b"\x1b[<0;6;3M")),
@@ -1061,13 +1061,23 @@ class _UiSession(_Session):
                 raise UiStepFailure(marker)
             self.pump(0.1)
 
-    def wait_for(self, marker: bytes) -> None:
-        """Block until marker appears past the offset, then move the offset past it."""
+    def wait_for(self, marker: bytes, *, printable: bool = False) -> None:
+        """Observe a fresh marker, optionally across terminal control sequences."""
         while True:
-            found = self.result.screen.find(marker, self.offset)
-            if found >= 0:
-                self.offset = found + len(marker)
-                return
+            if printable:
+                text, _, offsets = rendition_bytes(self.result.screen)
+                start = next(
+                    (index for index, offset in enumerate(offsets)
+                     if offset >= self.offset), len(text))
+                found = text.find(marker, start)
+                if found >= 0:
+                    self.offset = offsets[found + len(marker) - 1] + 1
+                    return
+            else:
+                found = self.result.screen.find(marker, self.offset)
+                if found >= 0:
+                    self.offset = found + len(marker)
+                    return
             if self.expired() or self.exited():
                 self.problem(f"marker {marker!r} never appeared")
                 raise UiStepFailure(marker)
@@ -1118,6 +1128,8 @@ class _UiSession(_Session):
                 self.wait_for(step[1])
                 if name == "editor-draw":
                     self.editor_projection()
+            elif kind == "wait-printable":
+                self.wait_for(step[1], printable=True)
             elif kind == "send":
                 self.send(step[1])
                 self.settle(UI_ESCAPE_SETTLE if step[1] == ESCAPE else 0.05)

@@ -43,6 +43,8 @@ viewport: State.viewport
 findView: State.findView
 holderCompatible: State.holderCompatible
 cancelCapture: State.cancelCapture
+invalidateTargets: State.invalidateTargets
+layoutChange: State.layoutChange
 
 Composition: import("./DesktopComposition.protos")
 drawDesktop: Composition.drawDesktop
@@ -118,6 +120,7 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
             requireAll(d, views, d.members.size())
             if(d.overlay !== null) { Structure.require(d.overlay.established, views.overlay) }
             member: owner(d, views.windows[d.members.size()])
+            layoutChange(d)
             d.members = Arrays.append(d.members, member)
             raise(d, window)
             d.eligible = false
@@ -128,8 +131,12 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         remove: (window) => guarded(() => {
             index: memberIndex(d, window)
             if(index === null) { fail() }
+            if(d.overlay !== null) {
+                if(d.overlay.prior === d.members[index]) { d.overlay.prior = null }
+            }
             capture: d.capture
             if(capture !== null) { cancelCapture(d) }
+            invalidateTargets(d)
             wasActive: d.active === window
             rest: Array()
             for(member in d.members) {
@@ -156,19 +163,33 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         /// Activates and raises exact registered `window`.
         activate: (window) => guarded(() => {
             memberOf(d, window)
+            if(d.active !== window) {
+                layoutChange(d)
+            }
             raise(d, window)
             d.eligible = false
             desktop
         })
         /// Selects "tabs" or "windows".
         setMode: (value) => guarded(() => {
-            d.mode = Domains.desktopMode(value)
+            admitted: Domains.desktopMode(value)
+            if(d.mode != admitted) {
+                layoutChange(d)
+                d.mode = admitted
+            }
             d.eligible = false
             desktop
         })
         /// Selects "horizontal" or "vertical" tabs.
         setTabs: (orientation) => guarded(() => {
-            d.tabs = Domains.orientation(orientation)
+            admitted: Domains.orientation(orientation)
+            if(d.tabs != admitted) {
+                // Orientation also affects an adaptive tab projection.
+                if((d.mode == "tabs") || ((d.frame !== null) && (d.frame.strip !== null))) {
+                    layoutChange(d)
+                }
+                d.tabs = admitted
+            }
             d.follow = true
             d.eligible = false
             desktop
@@ -177,7 +198,14 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         setExtend: (view, value) => guarded(() => {
             admitted: Domains.boolean(value)
             found: findView(d, view)
-            viewport(found.holder, found.target).extend = admitted
+            v: viewport(found.holder, found.target)
+            if(v.extend != admitted) {
+                capture: d.capture
+                if(capture !== null) {
+                    if((capture.kind == "select") && (capture.viewport === v)) { cancelCapture(d) }
+                }
+                v.extend = admitted
+            }
             desktop
         })
         /// Requests that the next draw reveals the caret of a registered view.
@@ -189,7 +217,8 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         })
         /// Shows the active window alone; requested arrangement is kept.
         maximize: () => guarded(() => {
-            if(d.members.size() > 0) {
+            if((d.mode == "windows") && (d.members.size() > 0) && !d.maximized) {
+                layoutChange(d)
                 d.maximized = true
                 d.eligible = false
             }
@@ -197,7 +226,8 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         })
         /// Clears maximization.
         restore: () => guarded(() => {
-            if(d.members.size() > 0) {
+            if((d.mode == "windows") && (d.members.size() > 0) && d.maximized) {
+                layoutChange(d)
                 d.maximized = false
                 d.eligible = false
             }
@@ -209,13 +239,15 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
             Domains.optionalInvokable(cancel)
             views: readAll(d, windowList(d), content)
             requireAll(d, views, d.members.size())
-            prior: d.active
+            prior: null
+            if(d.active !== null) { prior = memberOf(d, d.active) }
             if(d.overlay !== null) { prior = d.overlay.prior }
             holder: owner(d, views.overlay)
             holder.accept = accept
             holder.cancel = cancel
             holder.prior = prior
             cancelCapture(d)
+            invalidateTargets(d)
             Menu.close(d.menu)
             d.overlay = holder
             d.eligible = false
@@ -225,10 +257,16 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
         clearOverlay: () => guarded(() => {
             if(d.overlay !== null) {
                 prior: d.overlay.prior
-                d.overlay = null
                 cancelCapture(d)
+                d.overlay = null
+                invalidateTargets(d)
                 if(prior !== null) {
-                    if(memberIndex(d, prior) !== null) { d.active = prior }
+                    index: memberIndex(d, prior.window)
+                    if(index !== null) {
+                        if((d.members[index] === prior) && (d.active !== prior.window)) {
+                            raise(d, prior.window)
+                        }
+                    }
                 }
                 d.eligible = false
             }
@@ -239,8 +277,8 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
             Domains.arrangement(kind)
             arranged: false
             if((d.members.size() > 0) && compatibleFrame(d) &&
-                    (d.frame.projection != "warning")) {
-                workspace: d.frame.workspace
+                    (d.frame.outer !== null)) {
+                workspace: Geometry.rows(d.frame.outer, d.menuBar !== null, d.status !== null).workspace
                 if(workspace !== null) {
                     current(d)
                     rectangles: Geometry.tiles(kind, workspace, d.members.size())
@@ -252,7 +290,7 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
                         index = index + 1
                     }
                     if(fits) {
-                        cancelCapture(d)
+                        layoutChange(d)
                         d.mode = "windows"
                         d.maximized = false
                         d.arrangement = kind
@@ -275,12 +313,25 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded) => {
             focused: false
             if(compatibleFrame(d)) {
                 visible: d.frame.plans.containsKey(view)
+                if(visible) { visible = d.frame.plans[view].holder === holder }
                 excluded: (d.overlay !== null) && (holder !== d.overlay)
                 inactive: (d.overlay === null) && (holder.window !== d.active)
                 if(visible && !excluded && !inactive && holderCompatible(d, holder)) {
+                    capture: d.capture
+                    if(capture !== null) {
+                        incompatible: false
+                        if(capture.kind == "select") {
+                            incompatible = (capture.viewport !== viewport(holder, found.target)) ||
+                                (part != "content")
+                        }
+                        if(capture.kind == "thumb") {
+                            incompatible = (capture.widget !== view) || (capture.axis != part)
+                        }
+                        if(capture.kind == "arm") { incompatible = true }
+                        if(incompatible) { cancelCapture(d) }
+                    }
                     holder.interaction.focus = found.index
                     viewport(holder, found.target).part = part
-                    cancelCapture(d)
                     d.eligible = false
                     focused = true
                 }
@@ -298,10 +349,10 @@ begin: (d, kind) => {
         current(d)
         frame: d.frame
         holder: memberOf(d, d.active)
-        if(frame.movable && frame.effective.containsKey(d.active) &&
+        if(frame.movable && frame.effective.containsKey(d.active) && (frame.active === d.active) &&
                 holderCompatible(d, holder) && (d.overlay === null)) {
             cancelCapture(d)
-            d.capture = { kind: kind; button: null; window: d.active
+            d.capture = { kind: kind; button: null; window: d.active; holder: holder
                 original: frame.effective[d.active]; row: 0; column: 0
                 workspace: frame.workspace
                 dRow: 0; dColumn: 0; keyboard: true }

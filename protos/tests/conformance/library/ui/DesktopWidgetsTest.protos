@@ -125,7 +125,8 @@ tests: [
         }
         rejects(() => MenuItem("A", null))
         rejects(() => MenuItem("A", noop, enabled: 1))
-        rejects(() => Window("T", Label("x"), close: 3))
+        nonInvokable: { call: 1 }
+        rejects(() => Window("T", Label("x"), close: nonInvokable))
         require(MenuItem("A", noop, mnemonic: "z", key: "f12").key() == "f12")
         require(MenuItem("A", noop, mnemonic: "7").mnemonic() == "7")
     }),
@@ -222,7 +223,9 @@ tests: [
         require(bar.offset() == huge)
         full: ScrollBar("vertical", extent: 4, page: 9)
         require(full.offset() == 0)
-        full.setOffset(0)
+        require(full.setOffset(0) === full)
+        require(full.offset() == 0)
+        true
     }),
     Test("EditorView keeps exact identities and admits insertions", () => {
         editor: Editor("abc")
@@ -241,7 +244,8 @@ tests: [
         rejects(() => EditorView(null))
         rejects(() => EditorView({ text: () => 3; revision: () => 0
             selection: () => { { anchor: 0; caret: 0 }.freeze() } }))
-        rejects(() => EditorView(Editor("ab"), admitInsertion: 5))
+        nonInvokable: { call: 1 }
+        rejects(() => EditorView(Editor("ab"), admitInsertion: nonInvokable))
         bad: EditorView(Editor(""), admitInsertion: (text) => "yes")
         escape: () => {
             view: EditorView(Editor(""), admitInsertion: (text) => { ^"escaped" })

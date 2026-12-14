@@ -322,6 +322,7 @@ tests: [
             if(change == "text") { require(editor.text() == "Zabc") }
             draw(s)
         }
+        true
     }),
     Test("admission Error is exact and draw deletion movement do not invoke callback", () => {
         failure: Marker {}
@@ -350,6 +351,7 @@ tests: [
             require(s.screen.contributions == 0)
             require(s.desktop.handle(S.text("x")) === false)
         }
+        true
     }),
     Test("highlighting and EOF selection use the same editorOn projection", () => {
         s: setup("value: 42 // comment\n")
@@ -394,11 +396,175 @@ tests: [
         draw(s)
         require(s.desktop.focus(prompt, part: "vertical"))
         require(step(s, S.key("enter")))
-        require(accepted.calls == 1)
+        require(accepted.calls == 0)
         require(step(s, S.key("escape")))
         require(c.calls == 0)
         require(step(s, S.key("escape")))
         require(c.calls == 1)
+    }),
+    Test("readded EditorView requires fresh membership geometry before focus", () => {
+        s: setup()
+        draw(s)
+        s.desktop.remove(s.window).add(s.window)
+        require(s.desktop.focus(s.view) === false)
+        require(s.desktop.focus(s.view, part: "vertical") === false)
+        draw(s)
+        require(s.desktop.focus(s.view))
+        require(S.showsAt(s.screen, 1, 2, "abc"))
+    }),
+    Test("replacement overlay cannot inherit focus geometry even for the same view", () => {
+        s: setup()
+        prompt: EditorView(Editor("prompt"))
+        s.desktop.setOverlay(prompt)
+        draw(s)
+        require(s.desktop.focus(prompt))
+        s.desktop.setOverlay(prompt)
+        require(s.desktop.focus(prompt) === false)
+        draw(s)
+        require(s.desktop.focus(prompt))
+    }),
+    Test("overlay Enter accepts only content focus and never inserts newline", () => {
+        s: setup()
+        accepted: S.counter()
+        model: Editor(lines)
+        prompt: EditorView(model)
+        s.desktop.setOverlay(prompt, accept: accepted.action)
+        draw(s)
+        for(part in Array("vertical", "horizontal")) {
+            require(s.desktop.focus(prompt, part: part))
+            require(step(s, S.key("enter")))
+            require(accepted.calls == 0)
+            require(model.text() == lines)
+        }
+        require(step(s, S.key("escape")))
+        require(step(s, S.key("enter")))
+        require(accepted.calls == 1)
+        require(model.revision() == 0)
+    }),
+    Test("insertion admission cannot reuse geometry after silent Screen resize", () => {
+        screen: null
+        calls: 0
+        s: setup(admission: (text) => {
+            calls = calls + 1
+            screen.columns = screen.columns - 1
+            true
+        })
+        screen = s.screen
+        draw(s)
+        rejects(() => s.desktop.handle(S.text("x")))
+        require(calls == 1)
+        require(s.editor.text() == "abc")
+        require(s.editor.revision() == 0)
+        require(s.desktop.focus(s.view) === false)
+        draw(s)
+    }),
+    Test("extend policy cancels only the selection gesture whose interpretation changes", () => {
+        s: setup("abcdef\nsecond")
+        hidden: EditorView(Editor("hidden"))
+        s.desktop.add(Window("Hidden", hidden)).activate(s.window)
+        step(s, S.press(1, 3))
+        selection(s, 1, 1)
+        s.desktop.setExtend(s.view, true)
+        require(step(s, S.drag(1, 6)) === false)
+        selection(s, 1, 1)
+        s.desktop.setExtend(s.view, false)
+        step(s, S.press(1, 4))
+        selection(s, 2, 2)
+        s.desktop.setExtend(hidden, true)
+        require(step(s, S.drag(1, 7)))
+        selection(s, 2, 5)
+        step(s, S.release(1, 7))
+    }),
+    Test("hidden structural model changes are queried and validated on every draw", () => {
+        state: { text: "ZZ"; revision: 0; anchor: 0; caret: 0; reads: 0 }
+        model: {
+            text: () => { state.reads = state.reads + 1; state.text }
+            revision: () => state.revision
+            selection: () => { { anchor: state.anchor; caret: state.caret }.freeze() }
+            select: (anchor, caret) => null
+            replaceSelection: (text) => null
+            undo: () => false
+            redo: () => false
+        }
+        screen: S.screen()
+        desktop: Terminal.desktopOn(screen, appearance: "plain")
+        desktop.add(Window("Hidden", EditorView(model)))
+        desktop.add(Window("Visible", EditorView(Editor("a"))))
+        require(desktop.draw(0, 0, 24, 80))
+        reads: state.reads
+        require(desktop.draw(0, 0, 24, 80))
+        require(state.reads > reads)
+        for(call in screen.measured) { require(call.text != "Z") }
+        state.text = "Z\u{301}"
+        state.revision = 1
+        state.caret = 1
+        rejects(() => desktop.draw(0, 0, 24, 80))
+        state.caret = 2
+        require(desktop.draw(0, 0, 24, 80))
+        state.revision = -1
+        rejects(() => desktop.draw(0, 0, 24, 80))
+        state.revision = 1
+        state.text = 7
+        rejects(() => desktop.draw(0, 0, 24, 80))
+        for(call in screen.measured) { require(call.text != "Z") }
+        true
+    }),
+    Test("failed paint does not commit a prospective viewport clamp", () => {
+        s: setup(lines)
+        draw(s)
+        s.desktop.focus(s.view, part: "vertical")
+        step(s, S.key("end"))
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "m")
+        S.resize(s.screen, 30, 20)
+        failure: Marker {}
+        s.screen.putFailures["a"] = failure
+        require(rejects(() => draw(s)) === failure)
+        require(s.desktop.focus(s.view) === false)
+        s.screen.putFailures = Map()
+        S.resize(s.screen, 8, 20)
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "m")
+        selection(s, 0, 0)
+    }),
+    Test("failed preflight keeps explicit scroll and pending reveal for retry", () => {
+        s: setup(lines)
+        draw(s)
+        s.desktop.focus(s.view, part: "vertical")
+        step(s, S.key("end"))
+        draw(s)
+        s.desktop.reveal(s.view)
+        failure: Marker {}
+        s.screen.failures["Document"] = failure
+        require(rejects(() => draw(s)) === failure)
+        s.screen.failures = Map()
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "a")
+        selection(s, 0, 0)
+    }),
+    Test("unchanged offscreen long-line caret reuses exact status and viewport", () => {
+        long: ""
+        index: 0
+        while(index < 2048) { long = long + "x"; index = index + 1 }
+        s: setup(long + "\n" + lines)
+        s.editor.select(2048, 2048)
+        draw(s)
+        require(S.contains(status(s), "Col 2049"))
+        s.desktop.focus(s.view, part: "vertical")
+        step(s, S.key("end"))
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "m")
+        measured: s.screen.measurements
+        draw(s)
+        draw(s)
+        require((s.screen.measurements - measured) < 100)
+        require(S.contains(status(s), "Col 2049"))
+        require(S.cell(s.screen, 1, 3) == "m")
+        selection(s, 2048, 2048)
+        s.desktop.reveal(s.view)
+        draw(s)
+        require(S.cell(s.screen, 1, 3) == "x")
+        require(S.contains(status(s), "Col 2049"))
     })
 ]
 tests.freeze()

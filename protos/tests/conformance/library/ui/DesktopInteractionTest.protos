@@ -284,6 +284,7 @@ tests: [
             step(s, S.release(1, 2))
             require(c.calls == 0)
         }
+        true
     }),
     Test("modal shrink preserves exclusive identity and permits only visible cancellation", () => {
         save: S.counter()
@@ -334,7 +335,8 @@ tests: [
         s.desktop.setOverlay(Button("New", c.action))
         step(s, S.release(5, 15))
         require(c.calls == 0)
-        s.desktop.clearOverlay()
+        require(s.desktop.clearOverlay() === s.desktop)
+        true
     }),
     Test("callback Error identity releases guard and invalidates capture", () => {
         failure: Marker {}
@@ -438,6 +440,207 @@ tests: [
         require(step(s, S.release(0, 3)) === false)
         draw(s)
         require(S.showsAt(s.screen, 0, 0, "+*Other"))
+    }),
+    Test("keyboard and pointer resize share exact one-cell geometry", () => {
+        s: setup(Label("x"))
+        s.desktop.setMode("windows")
+        draw(s)
+        require(s.desktop.beginResize())
+        require(step(s, S.key("left")))
+        require(step(s, S.key("up")))
+        require(step(s, S.key("enter")))
+        draw(s)
+        require(S.cell(s.screen, 10, 38) == "+")
+        require(step(s, S.press(10, 38)))
+        require(step(s, S.drag(11, 39)))
+        require(step(s, S.release(11, 39)))
+        draw(s)
+        require(S.cell(s.screen, 11, 39) == "+")
+        require(s.desktop.beginMove())
+        step(s, S.key("enter"))
+    }),
+    Test("submenu near bottom shifts upward and deep commands stay keyboard reachable", () => {
+        c: S.counter()
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("A", () => null), MenuItem("B", () => null),
+            MenuItem("C", () => null), MenuItem("D", () => null),
+            Menu("Sub", Array(Menu("Deep", Array(MenuItem("Run", c.action)))))))))
+        s: setup(Label("x"), bar: bar, rows: 8)
+        step(s, S.key("escape"))
+        step(s, S.key("end"))
+        step(s, S.key("right"))
+        draw(s)
+        require(S.showsAt(s.screen, 6, 9, "> Deep"))
+        require(S.cell(s.screen, 7, 8) == "+")
+        step(s, S.key("right"))
+        draw(s)
+        require(S.shows(s.screen, "Run"))
+        step(s, S.key("enter"))
+        require(c.calls == 1)
+    }),
+    Test("one usable menu item row remains navigable without optional scroll controls", () => {
+        a: S.counter()
+        b: S.counter()
+        bar: MenuBar(Array(Menu("File", Array(MenuItem("One", a.action),
+            MenuItem("Two", b.action)))))
+        s: setup(Label("x"), bar: bar, rows: 4, columns: 20)
+        step(s, S.key("escape"))
+        draw(s)
+        require(S.showsAt(s.screen, 2, 1, "> One"))
+        step(s, S.key("down"))
+        draw(s)
+        require(S.showsAt(s.screen, 2, 1, "> Two"))
+        step(s, S.key("enter"))
+        require((a.calls == 0) && (b.calls == 1))
+    }),
+    Test("genuinely undrawable submenu cannot execute an invisible command", () => {
+        c: S.counter()
+        s: setup(Label("x"), rows: 3, columns: 20,
+            bar: MenuBar(Array(Menu("File", Array(Menu("Sub", Array(MenuItem("Run", c.action))))))))
+        step(s, S.key("escape"))
+        step(s, S.key("right"))
+        step(s, S.key("enter"))
+        require(c.calls == 0)
+        require(!S.shows(s.screen, "Run"))
+        step(s, S.key("escape"))
+    }),
+    Test("menu pointer arm survives compatible draw but cannot follow keyboard selection", () => {
+        a: S.counter()
+        b: S.counter()
+        first: MenuItem("One", a.action)
+        second: MenuItem("Two", b.action)
+        s: setup(Label("x"), bar: MenuBar(Array(Menu("File", Array(first, second)))))
+        step(s, S.key("escape"))
+        step(s, S.press(2, 3))
+        draw(s)
+        step(s, S.release(2, 3))
+        require((a.calls == 1) && (b.calls == 0))
+        step(s, S.key("escape"))
+        step(s, S.press(2, 3))
+        step(s, S.key("down"))
+        step(s, S.release(3, 3))
+        require((a.calls == 1) && (b.calls == 0))
+        step(s, S.press(3, 3))
+        second.setEnabled(false)
+        step(s, S.release(3, 3))
+        require((a.calls == 1) && (b.calls == 0))
+    }),
+    Test("inactive tab close arms exact Window without activation or removal", () => {
+        closed: null
+        calls: 0
+        first: null
+        first = Window("A", Label("alpha"), close: () => {
+            closed = first
+            calls = calls + 1
+            "ordinary result"
+        })
+        second: Window("B", Label("beta"))
+        s: setup()
+        s.desktop.add(first).add(second)
+        draw(s)
+        require(S.showsAt(s.screen, 0, 4, "x"))
+        require(step(s, S.press(0, 4)))
+        require(s.desktop.active() === second)
+        require(step(s, S.release(0, 4)))
+        require((calls == 1) && (closed === first))
+        require(s.desktop.active() === second)
+        require(s.desktop.windows().size() == 2)
+        draw(s)
+        require(S.showsAt(s.screen, 1, 0, "beta"))
+        require(step(s, S.release(0, 4)) === false)
+        step(s, S.press(0, 4))
+        step(s, S.release(0, 4, button: null))
+        step(s, S.release(0, 4))
+        step(s, S.press(0, 4))
+        step(s, S.release(0, 4, button: "right"))
+        step(s, S.press(0, 4))
+        step(s, S.release(0, 10))
+        require(calls == 1)
+    }),
+    Test("keyboard heading changes cannot retarget same-coordinate MenuItem release", () => {
+        a: S.counter()
+        b: S.counter()
+        caption: "01234567890123456789012345678901234567890123456789"
+        s: setup(Label("x"), bar: MenuBar(Array(
+            Menu("File", Array(MenuItem(caption, a.action))),
+            Menu("Edit", Array(MenuItem(caption, b.action))))))
+        step(s, S.key("escape"))
+        step(s, S.press(2, 3))
+        step(s, S.key("left"))
+        step(s, S.key("right"))
+        step(s, S.key("down"))
+        draw(s)
+        require(S.showsAt(s.screen, 2, 1, "> 012"))
+        step(s, S.release(2, 3))
+        require((a.calls == 0) && (b.calls == 0))
+        step(s, S.press(2, 3))
+        step(s, S.release(2, 3))
+        require((a.calls == 0) && (b.calls == 1))
+    }),
+    Test("background mode and activation requests preserve compatible overlay capture", () => {
+        c: S.counter()
+        s: setup(Label("background"))
+        s.desktop.setOverlay(Button("Go", c.action))
+        step(s, S.press(5, 15))
+        s.desktop.setMode("windows")
+        s.desktop.add(Window("New", Label("new")))
+        step(s, S.release(5, 15))
+        require(c.calls == 1)
+    }),
+    Test("installed overlay consumes late unidentified release and uncaptured drag everywhere", () => {
+        background: S.counter()
+        s: setup(Button("Background", background.action))
+        s.desktop.setOverlay(Label("modal"))
+        for(event in Array(S.release(5, 15), S.release(0, 0),
+                S.release(5, 15, button: null), S.release(0, 0, button: null),
+                S.drag(0, 0), S.drag(5, 15))) {
+            require(step(s, event))
+        }
+        s.desktop.handle(S.resize(s.screen, 1, 4))
+        require(step(s, S.drag(0, 0)))
+        require(step(s, S.release(0, 3, button: null)))
+        require(background.calls == 0)
+    }),
+    Test("open menu consumes unmatched pointer reports without click through", () => {
+        c: S.counter()
+        s: setup(Button("Background", c.action),
+            bar: MenuBar(Array(Menu("File", Array(MenuItem("Run", c.action))))))
+        step(s, S.key("escape"))
+        require(step(s, S.release(10, 30)))
+        require(step(s, S.release(2, 2, button: null)))
+        require(step(s, S.drag(10, 30)))
+        require(c.calls == 0)
+    }),
+    Test("overlay restoration rejects removed and readded prior holders", () => {
+        for(readd in Array(false, true)) {
+            s: setup(Label("old"))
+            prior: s.desktop.active()
+            s.desktop.setOverlay(Label("modal"))
+            s.desktop.remove(prior)
+            if(readd) { s.desktop.add(prior) }
+            next: Window("New", Label("new"))
+            s.desktop.add(next)
+            s.desktop.clearOverlay()
+            require(s.desktop.active() === next)
+            draw(s)
+            require(S.showsAt(s.screen, 1, 0, "new"))
+        }
+        true
+    }),
+    Test("clearing overlay restores active identity through the raising helper", () => {
+        s: setup(Label("old"))
+        prior: s.desktop.active()
+        s.desktop.setMode("windows")
+        draw(s)
+        s.desktop.setOverlay(Label("modal"))
+        s.desktop.add(Window("New", Label("new")))
+        s.desktop.clearOverlay()
+        require(s.desktop.active() === prior)
+        draw(s)
+        // Prior is the full cascade rectangle and must cover the newer one.
+        require(S.showsAt(s.screen, 0, 0, "+*Document"))
+        require(S.showsAt(s.screen, 1, 1, "old"))
+        require(!S.shows(s.screen, "+ New"))
     }),
     Test("measurement failure preflights before every contribution and guard recovers", () => {
         s: setup(Label("body"))

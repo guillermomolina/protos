@@ -393,6 +393,7 @@ final class ProtosTestToolTool011ProgressGroupingTest {
     void libraryPathsOutsideTheStandardLibraryGroupsFailClosed() throws Exception {
         assertConformancePathsSignal(
                 List.of(
+                        "library/ui/nested/a.protos",
                         "library/xml/other/a.protos",
                         "library/xml/official/a.protos",
                         "library/xml/official/upstream/a.protos",
@@ -506,6 +507,79 @@ final class ProtosTestToolTool011ProgressGroupingTest {
                         + "[conformance/control-concurrency] 1/1 passed\n"
                         + "1 passed, 0 failed\n",
                 exact.err());
+    }
+
+    @Test
+    void uiSourcesHaveBoundedCompleteAndDistinctCaseGroups() throws Exception {
+        Map<String, String> sources = new LinkedHashMap<>();
+        for (String line : Files.readAllLines(CONFORMANCE_MANIFEST, StandardCharsets.UTF_8)) {
+            if (line.startsWith("library/ui/")) {
+                String source = line.substring(0, line.indexOf('\t'));
+                String basename = source.substring(source.lastIndexOf('/') + 1,
+                        source.length() - ".protos".length());
+                assertFalse(sources.containsKey(source), source);
+                sources.put(source, STANDARD_LIBRARY_GROUP + "ui/" + basename);
+            }
+        }
+        assertFalse(sources.isEmpty());
+        List<String[]> listed = listCases(
+                new String[] {"--directory", CONFORMANCE.resolve("library/ui").toString()});
+        Set<String> discoveredRefs = new LinkedHashSet<>();
+        for (String[] entry : listed) {
+            assertTrue(discoveredRefs.add(entry[0]), entry[0]);
+        }
+        Map<String, Integer> totals = expectedGroupTotals(listed, sources);
+        assertEquals(new LinkedHashSet<>(sources.values()), totals.keySet());
+        for (Map.Entry<String, Integer> group : totals.entrySet()) {
+            assertTrue(group.getValue() > 0 && group.getValue() <= 50, group::toString);
+        }
+        assertEquals(listed.size(), totals.values().stream().mapToInt(Integer::intValue).sum());
+        Set<String> groupedRefs = new LinkedHashSet<>();
+        for (String source : sources.keySet()) {
+            for (String[] entry : listed) {
+                if (entry[1].startsWith("protos/corpus/conformance:" + source + "::")) {
+                    assertTrue(groupedRefs.add(entry[0]), entry[0]);
+                }
+            }
+        }
+        assertEquals(discoveredRefs, groupedRefs);
+    }
+
+    @Test
+    void selectedLegacyUiSourcesPreserveGroupsAndExactCaseIdentity() {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("library/ui/WidgetsTest.protos", STANDARD_LIBRARY_GROUP + "ui/WidgetsTest");
+        sources.put("library/ui/LayoutTest.protos", STANDARD_LIBRARY_GROUP + "ui/LayoutTest");
+        String[] selectors = {
+            "--file", conformanceFile("library/ui/WidgetsTest.protos"),
+            "--file", conformanceFile("library/ui/LayoutTest.protos")
+        };
+        List<String[]> listed = listCases(selectors);
+        Map<String, Integer> expected = expectedGroupTotals(listed, sources);
+        assertEquals(sources.values().size(), expected.size());
+        R result = run(concat(new String[] {"test"}, selectors));
+        assertEquals(0, result.code(), result::err);
+        assertEquals(expected, groupStarts(result.err()));
+        assertEquals(List.copyOf(expected.keySet()), List.copyOf(groupStarts(result.err()).keySet()));
+        assertEquals(expected.keySet(), groupLabels(result.err()));
+        assertTrue(result.err().endsWith(listed.size() + " passed, 0 failed\n"), result::err);
+
+        for (Map.Entry<String, String> source : sources.entrySet()) {
+            String[] selected = listed.stream()
+                    .filter(entry -> entry[1].startsWith("protos/corpus/conformance:" + source.getKey() + "::"))
+                    .findFirst().orElseThrow();
+            String[] exactSelectors = concat(selectors, new String[] {"--case", selected[0]});
+            List<String[]> exactListed = listCases(exactSelectors);
+            assertEquals(List.of(selected[0]), refs(exactListed));
+            assertEquals(selected[1], exactListed.get(0)[1]);
+            R exact = run(concat(new String[] {"test"}, exactSelectors));
+            assertEquals(0, exact.code(), exact::err);
+            assertEquals(
+                    "[" + source.getValue() + "] 0/1\n"
+                            + "[" + source.getValue() + "] 1/1 passed\n"
+                            + "1 passed, 0 failed\n",
+                    exact.err());
+        }
     }
 
     /**
@@ -671,11 +745,11 @@ final class ProtosTestToolTool011ProgressGroupingTest {
      */
     private static String expectedConformanceGroup(String path, String owner) {
         String directory = path.substring(0, path.lastIndexOf('/'));
-        if ("source".equals(owner)) {
-            if (!directory.equals("library/source") || !path.endsWith(".protos")) {
+        if ("source".equals(owner) || "ui".equals(owner)) {
+            if (!directory.equals("library/" + owner) || !path.endsWith(".protos")) {
                 return null;
             }
-            return STANDARD_LIBRARY_GROUP + "source/"
+            return STANDARD_LIBRARY_GROUP + owner + "/"
                     + path.substring(path.lastIndexOf('/') + 1,
                             path.length() - ".protos".length());
         }
@@ -724,7 +798,9 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         groups.put("library/source/LexerContract.protos", "conformance/standard-library/source/LexerContract");
         groups.put("library/source/ParserGrammar.protos", "conformance/standard-library/source/ParserGrammar");
         groups.put("library/html/construction.protos", "conformance/standard-library/html");
-        groups.put("library/ui/WidgetsTest.protos", "conformance/standard-library/ui");
+        groups.put("library/ui/WidgetsTest.protos", "conformance/standard-library/ui/WidgetsTest");
+        groups.put("library/ui/DesktopLayoutTest.protos", "conformance/standard-library/ui/DesktopLayoutTest");
+        groups.put("library/ui/DesktopEditorTest.protos", "conformance/standard-library/ui/DesktopEditorTest");
         groups.put("library/json/parser-positive.protos", "conformance/standard-library/json");
         groups.put("library/text/ansi.protos", "conformance/standard-library/text");
         groups.put("library/test/assertions-require.protos", "conformance/standard-library/test");

@@ -1088,6 +1088,8 @@ fails answer false without changing requested mode/arrangement. Success enters
 windows mode, clears maximization and commits kind. Maximization shows active
 alone, follows new activation and remembers underlying arrangement; restore
 clears it. Tab mode remains tab mode.
+In requested tabs mode both maximize and restore return the receiver without
+changing retained maximization, including any preference for later windows mode.
 
 Manual move/resize uses preferred workspace-relative free rectangles. Clamp
 effective geometry to workspace and actual minima on resize while retaining
@@ -1096,6 +1098,9 @@ a new free member initializes only on its next fitting window-mode draw:
 `row=min(n-1,max(0,H-minHeight))`, `column=min(n-1,max(0,W-minWidth))`,
 height `H-row`, width `W-column`. Commit only after successful drawing.
 Removal drops only that member's state. No recascade or geometry persistence.
+Candidate free initializations remain local until all required windows fit;
+tabs, maximized, compact and warning projections never initialize a missing
+free rectangle.
 
 If vertical tabs fail, try horizontal, then active-only compact content. If
 requested window arrangement fails, try active-only tabs. Preserve requested
@@ -1116,6 +1121,13 @@ per document or new Screen clipping operation. Commit visible geometry only on
 normal success. Failure/no-fit invalidates appropriate geometry and capture;
 abnormal exit rolls back provisional move/resize and propagates exact outcome.
 A compatible successful redraw preserves capture.
+Compare the Screen rows/columns returned by regional validation with the prior
+successful frame even when the borrowed rectangle is unchanged. A change
+cancels capture, rolls back provisional geometry and requests strip following
+before preparing the new arrangement. Explicit incompatible layout/activation
+changes likewise cancel and roll back before applying the new request; compatible
+capture survives. Changing extend policy cancels an incompatible selection
+gesture without cancelling unrelated captures.
 
 Handle uses existing common event validation and strict desktop mouse records
 of TERMINAL §7.5: exactly kind/action/button/row/column/shift/alt/ctrl,
@@ -1149,6 +1161,11 @@ rectangles and uses original pointer deltas; keyboard arrows change one cell.
 Matching release/Enter commits; cancellation restores pre-gesture requested
 layout/preferences for surviving windows. beginMove/beginResize require visible
 active non-maximized window and compatible geometry, otherwise false.
+Visible command targets must belong to the exact currently registered holder
+that owned the successful plan. Removal/re-add and overlay replacement cannot
+reuse the old holder's target geometry, even for the same Window or EditorView.
+This requirement is separate from event eligibility and the retained outer
+rectangle used by arrange.
 
 ### 14.6 Menus and generic scrollbars
 
@@ -1162,6 +1179,19 @@ recognized f-keys invoke at most one matching enabled MenuItem. Outside click
 dismisses and consumes without click-through. Command activation invokes exact
 MenuItem once and ignores its normal result; abnormal exits propagate.
 Dismissal restores still-eligible prior focus.
+Pointer regions retain exact Menu/MenuItem identity; path/index are navigation
+data. Release requires the same semantic target, enabled where applicable, and
+compatible geometry;
+keyboard path transitions cannot retarget an armed click. Submenus prefer the
+selected parent row but shift upward within the outer list area when necessary.
+Keep at least one usable item row when it fits without both optional scroll
+controls; never activate an undrawable level. Open menus consume unmatched
+release/drag reports without exposing background targets.
+
+A tab close press arms the exact Window without activating or raising it.
+Matching identified left release on that visible close target invokes
+Window.requestClose once without implicit removal. Window-frame close presses
+retain window-mode raising behavior.
 
 Scrollbar maximum is `max(0,extent-page)`. Reserve arrow cells only for axis
 length >=3. For remaining track L>=1: with maximum zero thumb length L and
@@ -1204,6 +1234,8 @@ only actual caret-affecting input, observed external selection/revision change
 or reveal(view) requests it. Independent scroll changes no model selection,
 text, revision or history and suppresses following until then. Resize retains
 offsets subject to clamps. Never display a false caret outside the viewport.
+Draw-derived clamps/reveal offsets are prospective until successful painting;
+failed preflight or painting does not commit them or undo explicit scrolling.
 
 Pointer uses last successful visible text geometry, excluding status/tracks/
 corner. Gutter selects logical line start; inside HT/wide grapheme select
@@ -1218,6 +1250,8 @@ Before callback snapshot validated exact model text/revision/anchor/caret and
 eligible target identity. False consumes without insertion. After true re-read
 and validate those values and target eligibility; any change signals ordinary
 Error before replaceSelection. Callback effects are not rolled back. No
+obsolete holder or changed Screen geometry remains insertion-eligible after
+the callback. No replacement rendering occurs inside admission. No
 admission on drawing, deletion, movement or wheel; no implicit Future await.
 
 focus validates exact registered view and part `"content"`, `"vertical"` or
@@ -1238,12 +1272,15 @@ neither mouse nor native F-keys/BackTab is required.
 setOverlay validates the entire candidate composition and optional exact
 ordinary callbacks before replacement, cancels capture/menu and focuses overlay
 content. Center it within workspace, opaque above desktop. It owns every input;
-outside mouse events are consumed. Enter on an EditorView prompt invokes accept
+outside mouse events, unmatched releases and uncaptured drags are consumed.
+Enter in content focus of a fitting EditorView prompt invokes accept
 once when provided. Escape from viewport focus first returns to content (§14.7);
 otherwise Escape invokes cancel once when provided, and is consumed without
 a callback when absent. Ordinary buttons keep activation semantics. Never implicitly clear
 overlay. clearOverlay cancels stale acceptance/capture and restores only
 still-eligible prior focus.
+Restore only the exact surviving prior membership, raising it through the same
+activation rule if active identity changes; removal/re-add is a fresh holder.
 
 An installed overlay remains exclusive when resized below its minimum. Preserve
 exact content and callback identities, disable every background menu/window/tab/

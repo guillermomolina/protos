@@ -23,12 +23,18 @@ Models: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 Assertions: import("std:test/assertions")
 JSON: import("std:json/json")
+Arrays: import("std:collections/array")
 Window: UI.Window
 Editor: Models.Editor
 EditorView: Models.EditorView
 writer: TextWriter(process.stdout(), process.stdoutEncoding())
 decimal: (value) => JSON.encode(JSON.number(value, 0))
-clock: () => { value: 0; if(context.hasSlot("timing")) { value = timing.monotonicNanoseconds() }; value }
+timed: context.hasSlot("timing")
+clock: () => {
+    value: 0
+    if(timed) { value = timing.monotonicNanoseconds() }
+    value
+}
 repeat: (text, count) => {
     result: ""
     chunk: text
@@ -103,6 +109,41 @@ run("one", 1, "tabs", "value: 42\na\nb\n")
 run("four", 4, "windows", "value: 42\na\nb\n", arranged: "tileGrid")
 run("sixteen", 16, "windows", "value: 42\na\nb\n", arranged: "tileGrid")
 run("hundred-hidden", 100, "tabs", "visible", hidden: true)
+// Distinct large values defeat the one-entry Document.indexOf memo. Screen
+// counters establish projection scope, not the cost of structural validation.
+largeScreen: backend()
+largeDesktop: Terminal.desktopOn(largeScreen, appearance: "plain")
+hiddenModels: Array()
+hiddenWindows: Array()
+phase("distinct-hidden-registration", 7, 0, largeScreen, () => {
+    index: 0
+    while(index < 6) {
+        model: Editor(repeat("Z\n", 32768) + decimal(index))
+        window: Window("Hidden " + decimal(index), EditorView(model))
+        hiddenModels = Arrays.append(hiddenModels, model)
+        hiddenWindows = Arrays.append(hiddenWindows, window)
+        largeDesktop.add(window)
+        index = index + 1
+    }
+    largeDesktop.add(Window("Active", EditorView(Editor("active"))))
+})
+phase("distinct-hidden-first-draw", 7, 1, largeScreen,
+    () => Assertions.require(largeDesktop.draw(0, 0, 24, 80)))
+phase("distinct-hidden-unchanged", 7, 1, largeScreen, () => {
+    index: 0
+    while(index < 5) {
+        Assertions.require(largeDesktop.draw(0, 0, 24, 80))
+        index = index + 1
+    }
+})
+hiddenModels[0].replaceSelection("Z")
+phase("distinct-hidden-after-edit", 7, 1, largeScreen,
+    () => Assertions.require(largeDesktop.draw(0, 0, 24, 80)))
+Assertions.require(largeScreen.hidden == 0)
+largeDesktop.activate(hiddenWindows[1])
+phase("distinct-hidden-activation", 7, 1, largeScreen,
+    () => Assertions.require(largeDesktop.draw(0, 0, 24, 80)))
+Assertions.require(largeScreen.hidden > 0)
 run("overlapping", 4, "windows", "value: 42\na\nb\n")
 long: repeat("a", 1048000)
 run("long-visible", 1, "tabs", long)
@@ -115,4 +156,18 @@ Assertions.require(desktop.focus(view, part: "vertical"))
 Assertions.require(desktop.draw(0, 0, 24, 80))
 Assertions.require(desktop.handle({kind: "key"; key: "end"}.freeze()))
 phase("expose-long-line", 1, 1, screen, () => Assertions.require(desktop.draw(0, 0, 24, 80)))
+model: view.editor()
+model.select(model.text().size(), model.text().size())
+phase("long-line-caret", 1, 1, screen, () => Assertions.require(desktop.draw(0, 0, 24, 80)))
+Assertions.require(desktop.focus(view, part: "vertical"))
+Assertions.require(desktop.draw(0, 0, 24, 80))
+Assertions.require(desktop.handle({kind: "key"; key: "home"}.freeze()))
+phase("independent-scroll-off-long-caret", 1, 1, screen, () => {
+    index: 0
+    while(index < 5) {
+        Assertions.require(desktop.draw(0, 0, 24, 80))
+        index = index + 1
+    }
+})
+Assertions.require(model.selection().caret == model.text().size())
 true

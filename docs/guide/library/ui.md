@@ -461,7 +461,8 @@ explicit strip scrolling may hide active without switching it. Vertical tabs
 fall back to horizontal then active-only compact content as space shrinks.
 Requested preferences survive. Tiled/cascaded window mode falls back temporarily
 to active-only tabs when all windows cannot fit. Window frames are opaque.
-Maximize follows active without forgetting arrangement; free movement/resize
+In windows mode maximize follows active without forgetting arrangement; maximize
+and restore in tabs leave retained maximization unchanged. Free movement/resize
 clamps effective geometry while retaining preferred geometry for recovery.
 Enter commits keyboard movement, Escape restores the prior arrangement.
 
@@ -490,11 +491,19 @@ recognized. Mouse uses actual press/release/drag reports and Shift, without
 inference; matching left click activates controls, wheel moves three, selection
 drag clamps to the text viewport. Resize/error/removal cancels capture, and a
 late release cannot activate a new target.
+Closing an inactive tab requests that exact Window's close callback without
+activating it or removing it. Submenus shift upward when their preferred parent
+row leaves too little room; small lists remain accessible with ordinary keys.
+Removal/re-add and overlay replacement require a new successful draw before
+their content can receive programmatic focus or move/resize geometry.
 
 An overlay remains exclusive after resize even when it cannot fit. Its opaque
 warning enables no hidden Enter acceptance, F2 action, F6 switching or background
 click. Escape invokes cancel only while the actually drawn `Esc Cancel` affordance
-fits. Otherwise it has no callback effect; further shrink may answer false with
+fits in a warning-only frame. In a fitting overlay, ordinary Escape invokes
+cancel, after returning viewport focus to content when needed; Enter accepts an
+EditorView prompt only in content focus. Otherwise warning Escape has no
+callback effect; further shrink may answer false with
 no writes. The same overlay returns when space recovers. No implicit dismissal.
 
 All desktop operations share the existing Actor-local presentation guard.
@@ -558,3 +567,6 @@ six visible labels from a frozen 100-record list with a vertical scrollbar and
 explicit first/last menu requests. Neither example owns file or save policy.
 The [benchmark fixture](../../../protos/benchmarks/ui/Desktop.protos) reports
 counts and optional monotonic timings; no performance result is asserted here.
+It includes distinct large hidden documents, hidden-model edits/activation and
+independent scrolling away from a long-line caret. Screen measurement counts
+demonstrate projection scope, not the absence of structural validation work.

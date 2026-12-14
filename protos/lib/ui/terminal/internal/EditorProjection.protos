@@ -37,9 +37,38 @@ create: (text, bounds, revision) => {
         bounds: bounds
         revision: revision
         projected: Map()
+        screen: null
+        geometry: null
+        caret: null
         runs: runs
         plain: plain
     }
+}
+
+// Desktop measurements are reusable only on the same Screen geometry. The
+// legacy adapter keeps its existing incremental contract and does not call it.
+screenCompatible: (data, screen, geometry) => {
+    old: data.geometry
+    same: (data.screen === screen) && (old !== null) && (geometry !== null)
+    if(same) { same = (old.rows == geometry.rows) && (old.columns == geometry.columns) }
+    if(!same) {
+        data.projected = Map()
+        data.caret = null
+        data.screen = screen
+        data.geometry = geometry
+    }
+    null
+}
+
+// Exact derived status information, also reusable for an offscreen caret.
+// Publish only after successful measurement so errors remain retryable.
+caretColumn: (data, screen, number, offset) => {
+    cached: data.caret
+    if((cached === null) || (cached.offset != offset)) {
+        value: column(data, screen, number, offset)
+        data.caret = { offset: offset; column: value }.freeze()
+    }
+    data.caret.column
 }
 
 color: (data, offset) => {

@@ -33,6 +33,8 @@ activeMember: State.activeMember
 raise: State.raise
 viewport: State.viewport
 cancelCapture: State.cancelCapture
+gesture: State.gesture
+holderCompatible: State.holderCompatible
 activateItem: State.activateItem
 
 Composition: import("./DesktopComposition.protos")
@@ -96,6 +98,7 @@ compatibleFrame: (d) => {
             d.frame = null
             d.eligible = false
             cancelCapture(d)
+            d.follow = true
         }
     }
     result
@@ -128,7 +131,9 @@ focusedViewport: (d, holder) => {
         target: Interaction.focused(holder.interaction, holder.view)
         if(target !== null) {
             if((target.kind == "editorView") && d.frame.plans.containsKey(target.widget)) {
-                result = viewport(holder, target)
+                if((d.frame.plans[target.widget].holder === holder) && holderCompatible(d, holder)) {
+                    result = viewport(holder, target)
+                }
             }
         }
     }
@@ -186,7 +191,9 @@ targetKey: (d, holder, event) => {
             if(target.kind == "editorView") {
                 v: focusedViewport(d, holder)
                 if(v !== null) {
-                    if((key == "enter") && (holder === d.overlay) && (holder.accept !== null)) {
+                    if((key == "enter") && (v.part == "content") &&
+                            (holder === d.overlay) && (d.frame.overlay !== null) &&
+                            (holder.accept !== null)) {
                         accept: holder.accept
                         accept()
                         consumed = true
@@ -275,8 +282,10 @@ keyboard: (d, event) => {
         }
     } else {
         if(d.menu.open && (bar !== null)) {
+            path: Array(...d.menu.path)
             if(Menu.visible(d.frame.menu, d.menu)) {
                 outcome: Menu.key(d.menu, bar, key)
+                if(!Structure.sameWeights(path, d.menu.path)) { cancelCapture(d) }
                 activateItem(outcome.item)
             } else {
                 if(key == "escape") { Menu.pop(d.menu) }
@@ -363,8 +372,10 @@ textInput: (d, event) => {
         if(d.frame.overlay !== null) { textTarget(d, d.overlay, event) }
     } else {
         if(d.menu.open && (bar !== null)) {
+            path: Array(...d.menu.path)
             if(Menu.visible(d.frame.menu, d.menu)) {
                 outcome: Menu.text(d.menu, bar, event.text)
+                if(!Structure.sameWeights(path, d.menu.path)) { cancelCapture(d) }
                 activateItem(outcome.item)
             }
             consumed = true
@@ -477,8 +488,13 @@ published: (d, views) => {
 }
 
 insertionEligible: (d, holder, v) => {
-    current(d)
-    interactive(d, holder) && (focusedViewport(d, holder) === v)
+    valid: false
+    if(compatibleFrame(d)) {
+        current(d)
+        valid = holderCompatible(d, holder) && interactive(d, holder) &&
+            (focusedViewport(d, holder) === v)
+    }
+    valid
 }
 
 // Even argument validation and Screen.size may exit abnormally. Keep their
@@ -498,4 +514,3 @@ handleEvent: (d, event) => {
     })
     result
 }
-

@@ -274,12 +274,12 @@ visible: (plan, menu) => {
 }
 
 // A hit region of the desktop's common region shape.
-entry: (area, kind, level, index, delta: null) => {
+entry: (area, kind, level, index, delta: null, ref: null) => {
     result: {
         area: area
         kind: kind
         holder: null
-        ref: null
+        ref: ref
         level: level
         index: index
         target: null
@@ -329,7 +329,8 @@ plan: (screen, bar, menu, outer, row) => {
             result.bar = Arrays.append(result.bar,
                 { column: column; text: text; reverse: selected })
             result.regions = Arrays.append(result.regions, entry(
-                Geometry.rect(row, column, 1, headings[index]), "menuHeading", null, index))
+                Geometry.rect(row, column, 1, headings[index]), "menuHeading", null, index,
+                ref: node.widget))
             column = column + headings[index]
             index = index + 1
         }
@@ -363,11 +364,15 @@ plan: (screen, bar, menu, outer, row) => {
                 index = index + 1
             }
             boxWidth: smaller(width, natural + 2)
-            space: bottom - top
+            // The parent row is a preferred anchor, not the available height.
+            // Shift deeper lists up within the same bounded list area.
+            space: bottom - (row + 1)
             boxHeight: smaller(space, nodes.size() + 2)
             scrolled: (nodes.size() + 2) > space
             rows: boxHeight - 2
-            if(scrolled) { rows = boxHeight - 4 }
+            controls: scrolled && (boxHeight >= 5)
+            if(controls) { rows = boxHeight - 4 }
+            top = smaller(larger(top, row + 1), bottom - boxHeight)
             if((boxWidth < 6) || (rows < 1)) {
                 drawable = false
             } else {
@@ -380,7 +385,7 @@ plan: (screen, bar, menu, outer, row) => {
                 inner: boxWidth - 2
                 lines: Array()
                 listRow: top + 1
-                if(scrolled) {
+                if(controls) {
                     up: " ^"
                     if(scroll == 0) { up = "  " }
                     lines = Arrays.append(lines, { row: listRow; column: column + 1
@@ -409,11 +414,12 @@ plan: (screen, bar, menu, outer, row) => {
                     lines = Arrays.append(lines, { row: listRow; column: column + 1
                         text: text; reverse: index == selected })
                     result.regions = Arrays.append(result.regions, entry(
-                        Geometry.rect(listRow, column + 1, 1, inner), "menuItem", level, index))
+                        Geometry.rect(listRow, column + 1, 1, inner), "menuItem", level, index,
+                        ref: node.widget))
                     listRow = listRow + 1
                     index = index + 1
                 }
-                if(scrolled) {
+                if(controls) {
                     down: " v"
                     if((scroll + rows) >= nodes.size()) { down = "  " }
                     lines = Arrays.append(lines, { row: listRow; column: column + 1
@@ -427,7 +433,7 @@ plan: (screen, bar, menu, outer, row) => {
                     entry(area, "menuFrame", level, null))
                 // A submenu opens beside its selected row.
                 top = smaller(top + 1 + selected - scroll, bottom - 1)
-                if(scrolled) { top = top + 1 }
+                if(controls) { top = top + 1 }
                 left = column + boxWidth - 1
             }
             // Deeper opaque lists are above their parent list and bar.
@@ -468,7 +474,7 @@ press: (menu, bar, region) => {
         if(node.role == "menu") {
             push(menu, bar)
         } else {
-            arm = true
+            arm = (node.widget === region.ref) && Domains.boolean(node.widget.enabled())
         }
     }
     arm

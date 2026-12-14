@@ -1421,6 +1421,18 @@ fail closed. Within the Standard Library section, which sits between
 blocks come first, each official subdivision before its ordinary group, and
 every other library group follows in canonical owner order.
 
+UI and source-analysis conformance use independent per-source progress groups,
+`conformance/standard-library/ui/<source-basename>` and
+`conformance/standard-library/source/<source-basename>`. UI conformance sources
+contain at most 50 Cases each; the library can grow by registering new sources.
+Only sources with retained Cases contribute groups, in first-retained-Case order
+within their canonical owner's block. UI sources must lie directly in
+`library/ui`; unsupported subdirectories fail closed.
+
+`make test-protos-lib LIB=ui` still selects the entire UI library; `--file` selects
+one concrete source. This subdivision affects only progress presentation: it
+changes neither CaseRefs, planning, execution nor sharding.
+
 Repository XML conformance progress uses `conformance/standard-library/xml`
 for sources directly in `library/xml`. Official sources directly in
 `library/xml/official/suite` use `conformance/standard-library/xml-official/<source>`,

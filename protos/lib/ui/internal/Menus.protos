@@ -27,9 +27,9 @@ fail: () => {
     Error().signal()
 }
 
-/// A fresh reading context: the depth-first structural entries and the
+/// A fresh reading readingContext: the depth-first structural entries and the
 /// function keys seen so far.
-context: () => {
+readingContext: () => {
     result: { entries: Array(); functionKeys: Map() }
     result
 }

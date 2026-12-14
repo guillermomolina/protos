@@ -244,7 +244,7 @@ Dialog: {
 MenuBar: {
     init: (menus) => {
         snapshot: Domains.children(menus)
-        Menus.readChildren(snapshot, IdentityMap(), Menus.context(), false)
+        Menus.readChildren(snapshot, IdentityMap(), Menus.readingContext(), false)
         this.menuBarMenus: snapshot
     }
     /// Answers "menuBar".
@@ -261,7 +261,7 @@ Menu: {
         key: Domains.mnemonic(mnemonic)
         seen: IdentityMap()
         seen[this] = true
-        Menus.readChildren(snapshot, seen, Menus.context(), true)
+        Menus.readChildren(snapshot, seen, Menus.readingContext(), true)
         this.menuLabel: caption
         this.menuItems: snapshot
         this.menuMnemonic: key

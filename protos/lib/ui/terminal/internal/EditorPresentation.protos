@@ -40,16 +40,24 @@ record: (editor) => {
 
 /// Re-reads the model, replacing the projection for a changed text or
 /// revision, and answers its validated current selection.
-observe: (r) => {
+observe: (r, validated: null) => {
     editor: r.editor
     text: editor.text()
     revision: Domains.nonnegativeInteger(editor.revision())
     data: r.data
     if((data === null) || (data.revision != revision) || (data.text != text)) {
-        // The last index a standard Editor published is reused only for an
-        // exactly equal String; otherwise the text is fully traversed.
-        Document.admit(text)
-        r.data = Projection.create(text, Document.indexOf(text), revision)
+        // A desktop snapshot supplies canonical boundaries only when its
+        // exact model observation matches; legacy reads use Document.indexOf.
+        bounds: null
+        if(validated !== null) {
+            if((validated.editor === editor) && (validated.modelText == text) &&
+                    (validated.modelRevision == revision)) { bounds = validated.modelBounds }
+        }
+        if(bounds === null) {
+            Document.admit(text)
+            bounds = Document.indexOf(text)
+        }
+        r.data = Projection.create(text, bounds, revision)
         r.desired = null
     }
     selection: editor.selection()
@@ -111,9 +119,11 @@ preflight: (r, screen, top, last, right) => {
 
 /// Paints the prepared visible lines [top, last) at (row, column), with the
 /// gutter, `available` text columns from r.left, selection, caret and EOF.
-paintLines: (screen, r, row, column, top, last, gutter, available, selection, focused) => {
+paintLines: (screen, r, row, column, top, last, gutter, available, selection, focused,
+        preparedLeft: null) => {
     data: r.data
     left: r.left
+    if(preparedLeft !== null) { left = preparedLeft }
     start: minimum(selection.anchor, selection.caret)
     end: maximum(selection.anchor, selection.caret)
     number: top
@@ -381,13 +391,17 @@ changed: (v, selection) => {
 /// measurements occur. Answers null below the compact two-row, four-column
 /// minimum. The normal layout (at least three rows and five columns)
 /// reserves a right vertical track, a bottom horizontal track and a corner.
-prepare: (screen, v, height, width, focused) => {
+prepare: (screen, v, height, width, focused, validated: null, geometry: null) => {
     plan: null
     if((height >= 2) && (width >= 4)) {
         normal: (height >= 3) && (width >= 5)
-        selection: observe(v)
-        if(changed(v, selection)) { v.reveal = true }
+        selection: observe(v, validated: validated)
+        reveal: v.reveal || changed(v, selection)
         data: v.data
+        Projection.screenCompatible(data, screen, geometry)
+        // Only this small candidate carries draw-derived clamps and reveal.
+        // Explicit scroll operations have already committed v.top/v.left.
+        candidate: { data: data; top: v.top; left: v.left }
         lines: Projection.lineCount(data)
         rows: height - 1
         columns: width
@@ -398,22 +412,22 @@ prepare: (screen, v, height, width, focused) => {
         gutter: gutterFor(lines, columns)
         available: columns - gutter
         caretLine: Projection.lineAt(data, selection.caret)
-        caretColumn: Projection.column(data, screen, caretLine, selection.caret)
-        if(v.reveal) { followTop(v, caretLine, rows) }
-        clampTop(v, lines, rows)
-        if(v.reveal) { followLeft(v, screen, selection, caretLine, caretColumn, available) }
-        last: minimum(lines, v.top + rows)
+        caretColumn: Projection.caretColumn(data, screen, caretLine, selection.caret)
+        if(reveal) { followTop(candidate, caretLine, rows) }
+        clampTop(candidate, lines, rows)
+        if(reveal) { followLeft(candidate, screen, selection, caretLine, caretColumn, available) }
+        last: minimum(lines, candidate.top + rows)
         // The horizontal extent covers only the visible lines, plus one
         // editable end cell; no full-document maximum is computed.
         widest: 0
-        number: v.top
+        number: candidate.top
         while(number < last) {
             widest = maximum(widest, Projection.completeWidth(data, screen, number))
             number = number + 1
         }
         extent: widest + 1
-        v.left = minimum(v.left, maximum(0, extent - available))
-        preflight(v, screen, v.top, last, v.left + available)
+        candidate.left = minimum(candidate.left, maximum(0, extent - available))
+        preflight(candidate, screen, candidate.top, last, candidate.left + available)
         marker: "  "
         if(v.part == "vertical") { marker = "V " }
         if(v.part == "horizontal") { marker = "H " }
@@ -425,14 +439,14 @@ prepare: (screen, v, height, width, focused) => {
             columns: columns
             gutter: gutter
             available: available
-            top: v.top
+            top: candidate.top
             last: last
-            left: v.left
+            left: candidate.left
             selection: selection
             focused: focused
             status: marker + statusText(v, caretLine, caretColumn)
-            vertical: { extent: lines; page: rows; offset: v.top }.freeze()
-            horizontal: { extent: extent; page: available; offset: v.left }.freeze()
+            vertical: { extent: lines; page: rows; offset: candidate.top }.freeze()
+            horizontal: { extent: extent; page: available; offset: candidate.left }.freeze()
             row: null
             column: null
         }
@@ -456,7 +470,7 @@ paint: (screen, v, plan, row, column) => {
         y = y + 1
     }
     paintLines(screen, v, row, column, plan.top, plan.last, plan.gutter, plan.available,
-        plan.selection, plan.focused && (v.part == "content"))
+        plan.selection, plan.focused && (v.part == "content"), preparedLeft: plan.left)
     if(plan.normal) {
         vertical: plan.vertical
         horizontal: plan.horizontal
@@ -474,6 +488,8 @@ paint: (screen, v, plan, row, column) => {
 
 /// Records a successfully drawn plan as the viewport's interactive geometry.
 commit: (v, plan) => {
+    v.top = plan.top
+    v.left = plan.left
     v.frame = plan
     v.reveal = false
     selection: plan.selection

@@ -82,16 +82,29 @@ overlayContent: (d) => {
 // Reads a candidate composition with one shared identity set: menu bar,
 // passive status, every registered window and content, and the overlay.
 readAll: (d, list, content) => {
-    context: Structure.desktopContext()
+    readingContext: Structure.desktopContext()
+    // Validation data belongs to the surviving holder, never to a global
+    // document cache or to a later membership of the same Window.
+    for(holder in d.members) { retainValidation(readingContext, holder) }
+    if((d.overlay !== null) && (content === overlayContent(d))) {
+        retainValidation(readingContext, d.overlay)
+    }
     menu: null
-    if(d.menuBar !== null) { menu = Structure.readMenuBar(d.menuBar, context) }
+    if(d.menuBar !== null) { menu = Structure.readMenuBar(d.menuBar, readingContext) }
     passive: null
-    if(d.status !== null) { passive = Structure.readPart(d.status, context, passive: true) }
-    read: Arrays.map(list, (window) => Structure.readWindow(window, context))
+    if(d.status !== null) { passive = Structure.readPart(d.status, readingContext, passive: true) }
+    read: Arrays.map(list, (window) => Structure.readWindow(window, readingContext))
     overlay: null
-    if(content !== null) { overlay = Structure.readPart(content, context) }
+    if(content !== null) { overlay = Structure.readPart(content, readingContext) }
     views: { menu: menu; status: passive; windows: read; overlay: overlay }
     views
+}
+
+retainValidation: (readingContext, holder) => {
+    for(target in holder.view.targets) {
+        if(target.kind == "editorView") { readingContext.previous[target.widget] = target.node }
+    }
+    null
 }
 
 // Verifies the registered parts of `views` against their established views.
@@ -131,15 +144,62 @@ current: (d) => {
 /// never the old membership index. This performs no replacement layout.
 holderCompatible: (d, holder) => {
     frame: d.frame
-    before: null
-    if((holder === d.overlay) && (frame.overlay !== null)) {
-        before = frame.views.overlay
-    } else {
-        for(view in frame.views.windows) {
-            if(view.window === holder.window) { before = view }
+    registered: holder === d.overlay
+    for(member in d.members) { if(member === holder) { registered = true } }
+    compatible: false
+    if(registered && (frame !== null)) {
+        before: null
+        if(frame.views !== null) {
+            if((holder === d.overlay) && (frame.overlay !== null)) {
+                if(frame.overlay.holder === holder) { before = frame.views.overlay }
+            } else {
+                visible: false
+                for(entry in frame.frames) { if(entry.member === holder) { visible = true } }
+                for(member in frame.contents) { if(member === holder) { visible = true } }
+                if(visible) {
+                    for(view in frame.views.windows) {
+                        if(view.window === holder.window) { before = view }
+                    }
+                }
+            }
         }
+        compatible = (before !== null) && Structure.compatible(before.body, holder.view.body)
     }
-    (before !== null) && Structure.compatible(before.body, holder.view.body)
+    compatible
+}
+
+// Keep the successful outer rectangle for arrange, but retire its targets.
+invalidateTargets: (d) => {
+    if(d.frame !== null) {
+        frame: d.frame
+        frame.plans = IdentityMap()
+        frame.frames = Array()
+        frame.contents = Array()
+        frame.editors = Array()
+        frame.regions = Array()
+        frame.windowRegions = Array()
+        frame.overlayRegions = Array()
+        frame.effective = IdentityMap()
+        frame.minima = IdentityMap()
+        frame.initialize = Array()
+        frame.active = null
+        frame.overlay = null
+        frame.views = null
+        d.painter.plans = IdentityMap()
+    }
+    d.eligible = false
+    null
+}
+
+// Background layout requests cannot change an installed overlay's workspace
+// or capture. Its target geometry remains usable until that overlay changes.
+layoutChange: (d) => {
+    if(d.overlay === null) {
+        cancelCapture(d)
+        invalidateTargets(d)
+    }
+    d.eligible = false
+    null
 }
 
 memberIndex: (d, window) => {
@@ -310,7 +370,7 @@ gesture: (d, capture, dRow, dColumn) => {
 
 // Whether two regions denote the same visible target.
 same: (left, right) => {
-    (left.kind == right.kind) && (left.ref === right.ref) &&
+    (left.kind == right.kind) && (left.ref === right.ref) && (left.holder === right.holder) &&
         (left.level == right.level) && (left.index == right.index) && (left.axis == right.axis) &&
         (left.area.row == right.area.row) && (left.area.column == right.area.column) &&
         (left.area.height == right.area.height) && (left.area.width == right.area.width)
@@ -337,8 +397,10 @@ compatibleCapture: (capture, plan) => {
         }
     }
     if((kind == "move") || (kind == "resize")) {
+        visible: false
+        for(entry in plan.frames) { if(entry.member === capture.holder) { visible = true } }
         result = plan.effective.containsKey(capture.window) && plan.movable &&
-            (plan.active === capture.window)
+            (plan.active === capture.window) && visible
         before: capture.workspace
         now: plan.workspace
         result = result && (now !== null) && (now.row == before.row) &&
@@ -404,4 +466,3 @@ activateItem: (item) => {
     if(item !== null) { item.activate() }
     null
 }
-
