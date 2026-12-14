@@ -534,7 +534,7 @@ final class ProtosI092CompactBooleanTest {
     }
 
     @Test
-    void callbackOwnedWriteStillUsesItsOwnActivation()
+    void callbackOwnedWriteUsesItsOwnInlineStorage()
             throws Exception {
         ProtosActivation module =
                 new ProtosCoreBootstrap()
@@ -568,8 +568,9 @@ final class ProtosI092CompactBooleanTest {
                 .map(ProtosInstructionNames::of)
                 .toList();
 
-        assertTrue(
-                !normalControlAdmitted(names),
+        assertTrue(normalControlAdmitted(names), names.toString());
+        assertTrue(names.stream()
+                .anyMatch(name -> name.contains("ResetInlineCallbackLocal")),
                 names.toString());
 
         assertInteger(

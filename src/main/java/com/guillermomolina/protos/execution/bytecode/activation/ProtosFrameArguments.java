@@ -990,13 +990,15 @@ final class ProtosFrameArguments {
             ProtosClosureExecutionPlanCell executionPlanCell,
             boolean capturesCreatorContext,
             boolean requiresInheritedLexicalEnvironment,
-            boolean mayObserveReturnHome) {
+            boolean mayObserveReturnHome,
+            ProtosLexicalCell[] capturedCells) {
         if (!capturesCreatorContext && !requiresInheritedLexicalEnvironment && !mayObserveReturnHome) {
             return ProtosClosureValue.experimentalNonCapturing(
                     definition,
                     executionPlanCell.plan(),
                     definingModuleKeyForClosureCreation(arguments),
-                    creatorPreludeForClosureCreation(arguments));
+                    creatorPreludeForClosureCreation(arguments),
+                    capturedCells);
         }
         if (hasPublishedActivation(arguments)) {
             ProtosActivation owner = publishedActivation(arguments);
@@ -1010,7 +1012,8 @@ final class ProtosFrameArguments {
                     owner.returnHomeOrNullForRuntime(),
                     owner.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    owner.currentModuleKey().orElse(null));
+                    owner.currentModuleKey().orElse(null),
+                    capturedCells);
         }
         ProtosClosureValue currentClosure = compactClosure(arguments);
         boolean direct = isDirectClosureCall(arguments);
@@ -1033,7 +1036,8 @@ final class ProtosFrameArguments {
                 compactReturnHome(arguments),
                 preludeOrNull(arguments),
                 executionPlanCell.plan(),
-                currentClosure.definingModuleKeyOrNullForRuntime());
+                currentClosure.definingModuleKeyOrNullForRuntime(),
+                capturedCells);
     }
 
     /** The lexical module origin of a Closure created in this invocation. */
