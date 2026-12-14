@@ -1010,8 +1010,8 @@ public abstract class ProtosNumericSelectionNode extends Node {
      * The semantic root owning this adopted selection, resolved through its
      * Bytecode DSL operation; a continuation shares its root's bytecode, so
      * this is never the physical continuation root. An uncached or
-     * unadopted node has no owner and registers nothing: producers still
-     * transport the inherited Prelude explicitly.
+     * unadopted node has no directly accessible owner. A missing inherited
+     * Prelude is recovered and registered through the active invocation.
      */
     static ProtosBytecodeRootNode executingRootOrNull(Node node) {
         if (node == null || !node.isAdoptable() || node.getParent() == null) {

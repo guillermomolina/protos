@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -26,6 +27,9 @@ import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.frame.FrameInstanceVisitor;
 import com.oracle.truffle.api.nodes.RootNode;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
 /**
  * ReadFrameNode-style cold caller recovery.
@@ -75,6 +79,135 @@ final class ProtosReadCallerFrameNode {
             new LocatedCaller(null, null);
 
     private ProtosReadCallerFrameNode() {}
+
+    /**
+     * Recovers a missing inherited Prelude without publishing an activation.
+     * Only semantic invocations between the requesting frame and the admitted
+     * provenance owner acquire the missing transport demand.
+     */
+    @TruffleBoundary
+    static ProtosPrelude resolvePrelude(Object[] currentArguments) {
+        List<RootNode> missing = new ArrayList<>();
+
+        Optional<ProtosPrelude> located = Truffle.getRuntime().iterateFrames(
+                new FrameInstanceVisitor<Optional<ProtosPrelude>>() {
+                    private boolean foundCurrent;
+
+                    @Override
+                    public Optional<ProtosPrelude> visitFrame(
+                            FrameInstance instance) {
+                        if (!(instance.getCallTarget()
+                                instanceof RootCallTarget target)) {
+                            return null;
+                        }
+
+                        RootNode root = target.getRootNode();
+
+                        /*
+                         * Locate the requesting invocation by its actual
+                         * argument identity. The fallback runtime copies the
+                         * arguments exposed by a read-only frame.
+                         */
+                        Frame frame = instance.getFrame(
+                                foundCurrent
+                                        ? FrameInstance.FrameAccess.READ_ONLY
+                                        : FrameInstance.FrameAccess.READ_WRITE);
+
+                        if (root instanceof ContinuationRootNode continuation) {
+                            Frame saved = savedSourceFrame(frame, continuation);
+
+                            if (!foundCurrent) {
+                                if (frame.getArguments() == currentArguments
+                                        || (saved != null
+                                                && saved.getArguments()
+                                                        == currentArguments)) {
+                                    // A resumer is not the original caller.
+                                    return Optional.empty();
+                                }
+                                return null;
+                            }
+
+                            // The saved source frame owns the provenance.
+                            return saved == null
+                                    ? Optional.empty()
+                                    : Optional.ofNullable(
+                                            ProtosFrameArguments.preludeOrNull(
+                                                    saved.getArguments()));
+                        }
+
+                        boolean semantic =
+                                (root instanceof ProtosBytecodeRootNode source
+                                        && source.isSemanticActivationRoot())
+                                || root instanceof ProtosBuiltinCallRootNode;
+
+                        Object[] arguments = frame.getArguments();
+
+                        if (!foundCurrent) {
+                            if (arguments != currentArguments) {
+                                return null;
+                            }
+
+                            if (!semantic
+                                    || !ProtosFrameArguments.hasActivation(arguments)) {
+                                return Optional.empty();
+                            }
+
+                            foundCurrent = true;
+
+                            if (ProtosFrameArguments
+                                    .inheritsUntransportedCallerPrelude(arguments)) {
+                                missing.add(root);
+                                return null;
+                            }
+
+                            return Optional.ofNullable(
+                                    ProtosFrameArguments.preludeOrNull(arguments));
+                        }
+
+                        if (!semantic
+                                || !ProtosFrameArguments.hasActivation(arguments)) {
+                            return null;
+                        }
+
+                        ProtosPrelude prelude =
+                                ProtosFrameArguments.preludeOrNull(arguments);
+
+                        if (prelude != null) {
+                            return Optional.of(prelude);
+                        }
+
+                        if (!ProtosFrameArguments
+                                .inheritsUntransportedCallerPrelude(arguments)) {
+                            // Existing provenance must not be replaced by an
+                            // unrelated older physical frame.
+                            return Optional.empty();
+                        }
+
+                        missing.add(root);
+                        return null;
+                    }
+                });
+
+        if (located == null || located.isEmpty()) {
+            return null;
+        }
+
+        /*
+         * A successful recovery proves the dependency. Learn only on the
+         * roots whose current invocations lack the required transport.
+         */
+        for (RootNode root : missing) {
+            if (root instanceof ProtosBytecodeRootNode source) {
+                source.requestCallerNeed(
+                        ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE);
+            } else if (root instanceof ProtosBuiltinCallRootNode builtin) {
+                builtin.requestCallerNeed(
+                        ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE);
+            }
+        }
+
+        return located.get();
+    }
 
     @TruffleBoundary
     static ProtosActivation resolve(Object[] calleeArguments) {

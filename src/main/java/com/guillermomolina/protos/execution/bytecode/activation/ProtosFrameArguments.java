@@ -1215,14 +1215,8 @@ final class ProtosFrameArguments {
                 }
                 ProtosPrelude transported = callerPreludeOrNull(arguments);
                 if (transported == null
-                        && arguments[CALLER_INDEX] == null
-                        && CompilerDirectives.inInterpreter()) {
-                    /*
-                     * The caller does not transport the inherited Prelude yet:
-                     * the root registers the demand so later calls transport it,
-                     * and this once it is read from the calling frames.
-                     */
-                    return callingFramePreludeOrNull(arguments);
+                        && arguments[CALLER_INDEX] == null) {
+                    return ProtosReadCallerFrameNode.resolvePrelude(arguments);
                 }
                 return transported;
             }
@@ -1247,38 +1241,6 @@ final class ProtosFrameArguments {
         Object first = arguments[CLOSURE_INDEX];
         return first instanceof ProtosClosureValue closure ? closure : null;
     }
-
-    /**
-     * The Prelude of the nearest calling Protos frame that observes one, read
-     * by walking the stack. Only the first invocation of a root whose caller
-     * did not yet transport its inherited Prelude takes this path.
-     */
-    @TruffleBoundary
-    private static ProtosPrelude callingFramePreludeOrNull(Object[] current) {
-        return com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frameInstance -> {
-            if (!(frameInstance.getCallTarget() instanceof com.oracle.truffle.api.RootCallTarget target)
-                    || !(target.getRootNode() instanceof ProtosBytecodeRootNode)) {
-                return null;
-            }
-            Object[] frameArguments = frameInstance
-                    .getFrame(com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_ONLY)
-                    .getArguments();
-            if (frameArguments == current || frameArguments.length <= CLOSURE_INDEX) {
-                return null;
-            }
-            Object first = frameArguments[CLOSURE_INDEX];
-            if (first instanceof ProtosActivation activation) {
-                return activation.preludeOrNullForRuntime();
-            }
-            if (first instanceof ProtosClosureValue closure
-                    && frameArguments.length >= HEADER_LENGTH) {
-                ProtosPrelude own = closure.preludeOrNullForRuntime();
-                return own != null ? own : callerPreludeOrNull(frameArguments);
-            }
-            return null;
-        });
-    }
-
 
     static boolean inheritsUntransportedCallerPrelude(Object[] arguments) {
         return arguments.length >= HEADER_LENGTH

@@ -303,18 +303,6 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberFactory.java",
-      "class": "ProtosNumberFactory",
-      "method": "rootOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "BOUNDARY_CUT"
-    },
-    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberMultiplyFastPathsBase.java",
       "class": "ProtosNumberMultiplyFastPathsBase",
       "method": "rootOf(Node)",
@@ -384,7 +372,7 @@
       "arguments": "NODE_ARGUMENT=node",
       "occurrence": 0,
       "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
+      "pe_reachability": "BOUNDARY_CUT"
     },
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareEqNode.java",

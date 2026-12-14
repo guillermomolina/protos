@@ -1552,6 +1552,162 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     @Test
+    void callerNeedsRegisterBothFlagsInEitherOrder() {
+        int exact = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+        int prelude = ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE;
+        int both = exact | prelude;
+
+        for (int[] order : List.of(
+                new int[] {exact, prelude},
+                new int[] {prelude, exact})) {
+            var needs = new ProtosBytecodeRootNode.CallerNeeds();
+            var initial = needs.stability();
+
+            assertTrue(initial.isValid());
+            assertFalse(needs.has(exact));
+            assertFalse(needs.has(prelude));
+            assertTrue(needs.lacks(both));
+
+            needs.request(0);
+            assertSame(initial, needs.stability());
+
+            needs.request(order[0]);
+            var first = needs.stability();
+
+            assertFalse(initial.isValid());
+            assertNotSame(initial, first);
+            assertTrue(first.isValid());
+            assertTrue(needs.has(order[0]));
+            assertFalse(needs.has(order[1]));
+            assertFalse(needs.has(both));
+            assertTrue(needs.lacks(order[1]));
+
+            needs.request(order[0]);
+            assertSame(first, needs.stability());
+            assertTrue(first.isValid());
+
+            needs.request(order[1]);
+            var complete = needs.stability();
+
+            assertFalse(first.isValid());
+            assertNotSame(first, complete);
+            assertTrue(complete.isValid());
+            assertTrue(needs.has(both));
+            assertFalse(needs.lacks(both));
+
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                needs.request(exact);
+                needs.request(prelude);
+                needs.request(both);
+                needs.request(0);
+                assertSame(complete, needs.stability());
+                assertTrue(complete.isValid());
+            }
+        }
+
+        var combined = new ProtosBytecodeRootNode.CallerNeeds();
+        var initial = combined.stability();
+
+        combined.request(both);
+        var complete = combined.stability();
+
+        assertFalse(initial.isValid());
+        assertNotSame(initial, complete);
+        assertTrue(complete.isValid());
+        assertTrue(combined.has(both));
+
+        combined.request(exact);
+        combined.request(prelude);
+        combined.request(both);
+
+        assertSame(complete, combined.stability());
+        assertTrue(complete.isValid());
+    }
+
+    @Test
+    void callerNeedsConcurrentRegistrationsConverge() throws Exception {
+        int exact = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+        int prelude = ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE;
+        int both = exact | prelude;
+
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+
+        try {
+            for (int[] requests : List.of(
+                    new int[] {exact, exact},
+                    new int[] {prelude, prelude},
+                    new int[] {both, both},
+                    new int[] {exact, prelude},
+                    new int[] {prelude, exact},
+                    new int[] {both, exact},
+                    new int[] {prelude, both})) {
+
+                int expected = requests[0] | requests[1];
+
+                for (int round = 0; round < 16; round++) {
+                    var needs = new ProtosBytecodeRootNode.CallerNeeds();
+                    var initial = needs.stability();
+                    var start = new java.util.concurrent.CyclicBarrier(2);
+
+                    var first = workers.submit(() -> {
+                        start.await(
+                                10, java.util.concurrent.TimeUnit.SECONDS);
+                        needs.request(requests[0]);
+                        return needs.stability();
+                    });
+
+                    var second = workers.submit(() -> {
+                        start.await(
+                                10, java.util.concurrent.TimeUnit.SECONDS);
+                        needs.request(requests[1]);
+                        return needs.stability();
+                    });
+
+                    var firstObserved = first.get(
+                            15, java.util.concurrent.TimeUnit.SECONDS);
+                    var secondObserved = second.get(
+                            15, java.util.concurrent.TimeUnit.SECONDS);
+                    var complete = needs.stability();
+
+                    assertFalse(initial.isValid());
+                    assertTrue(complete.isValid());
+                    assertTrue(needs.has(expected));
+
+                    assertEquals(
+                            (expected & exact) == exact,
+                            needs.has(exact));
+                    assertEquals(
+                            (expected & prelude) == prelude,
+                            needs.has(prelude));
+
+                    if (requests[0] == requests[1]) {
+                        assertSame(complete, firstObserved);
+                        assertSame(complete, secondObserved);
+                    }
+
+                    if (firstObserved != complete) {
+                        assertFalse(firstObserved.isValid());
+                    }
+                    if (secondObserved != complete) {
+                        assertFalse(secondObserved.isValid());
+                    }
+
+                    for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                        needs.request(expected);
+                        needs.request(requests[0]);
+                        needs.request(requests[1]);
+
+                        assertSame(complete, needs.stability());
+                        assertTrue(complete.isValid());
+                    }
+                }
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    @Test
     void callerNeedsAreMonotonicPerRootAndConverge() throws Exception {
         withCore(module -> {
             evaluate("""
@@ -2685,6 +2841,332 @@ final class ProtosI115BDeferredCallerTest {
      * older physical caller frame to walk. Direct and indirect dispatch
      * transport the same authority, and nothing is published.
      */
+    @Test
+    void realExactCallerChainLearnsWithoutManualRequests() throws Exception {
+        withCore(module -> {
+            evaluate("""
+                    makeB: () => { (k) => {
+                        next: k.toC()
+                        next(k)
+                    } }
+                    makeC: () => { (k) => {
+                        next: k.toD()
+                        next(k)
+                    } }
+                    makeD: () => { (k) => {
+                        context.hasSlot("k")
+                        7
+                    } }
+                    b: makeB()
+                    c: makeC()
+                    d: makeD()
+                    chain: {
+                        toB: () => { b }
+                        toC: () => { c }
+                        toD: () => { d }
+                    }
+                    a: (k) => {
+                        next: k.toB()
+                        next(k)
+                    }
+                    """, "plat084-exact-chain.protos", module);
+
+            List<ProtosBytecodeRootNode> roots = List.of(
+                    functionRoot("a", module),
+                    functionRoot("b", module),
+                    functionRoot("c", module),
+                    functionRoot("d", module));
+
+            int exact = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+            int prelude = ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE;
+
+            List<com.oracle.truffle.api.Assumption> initial =
+                    new ArrayList<>();
+
+            for (ProtosBytecodeRootNode root : roots) {
+                root.getBytecodeNode().setUncachedThreshold(0);
+                assertFalse(root.hasCallerNeed(exact));
+                assertFalse(root.hasCallerNeed(prelude));
+                initial.add(root.callerNeedsStability());
+            }
+
+            assertInteger(7, evaluate(
+                    "a(chain)\n",
+                    "plat084-exact-chain-call.protos", module));
+
+            for (int i = 1; i < roots.size(); i++) {
+                assertTrue(roots.get(i).hasCallerNeed(exact),
+                        "missing exact caller demand at root " + i);
+                assertFalse(initial.get(i).isValid(),
+                        "new demand must invalidate root " + i);
+            }
+
+            List<com.oracle.truffle.api.Assumption> settled =
+                    new ArrayList<>();
+
+            for (ProtosBytecodeRootNode root : roots) {
+                assertFalse(root.hasCallerNeed(prelude),
+                        "own Prelude must not introduce inherited demand");
+                settled.add(root.callerNeedsStability());
+            }
+
+            for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
+                assertInteger(7, evaluate(
+                        "a(chain)\n",
+                        "plat084-exact-chain-call.protos", module));
+
+                for (int i = 0; i < roots.size(); i++) {
+                    assertSame(settled.get(i),
+                            roots.get(i).callerNeedsStability(),
+                            "root " + i + " must converge");
+
+                    assertTrue(settled.get(i).isValid());
+                    assertFalse(roots.get(i).hasCallerNeed(prelude));
+                }
+            }
+        });
+    }
+
+    @Test
+    void preludeFreePrimitiveSelectionUsesActualTransportInBothTiers()
+            throws Exception {
+        withCore(module -> {
+            ProtosPrelude prelude = module.prelude().orElseThrow();
+
+            evaluate("""
+                    invoke: (f, value) => { f(value) }
+                    """, "plat084-tier-invoke.protos", module);
+
+            for (boolean cached : new boolean[] {false, true}) {
+                int limit = cached ? 43 : 42;
+
+                ProtosClosureValue callee = executablePreludeFree(
+                        closure("(x) => { x < " + limit + " }", module));
+
+                RootCallTarget target = directTarget(callee);
+
+                ProtosBytecodeRootNode root = assertInstanceOf(
+                        ProtosBytecodeRootNode.class, target.getRootNode());
+
+                root.getBytecodeNode().setUncachedThreshold(
+                        cached ? 0 : Integer.MAX_VALUE);
+
+                var expectedTier = cached
+                        ? com.oracle.truffle.api.bytecode.BytecodeTier.CACHED
+                        : com.oracle.truffle.api.bytecode.BytecodeTier.UNCACHED;
+
+                String name = cached
+                        ? "phaseBCachedLeaf" : "phaseBUncachedLeaf";
+
+                module.context().createLocalSlot(name, callee);
+
+                assertNull(callee.preludeOrNullForRuntime());
+
+                int need = ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE;
+                int exact = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+
+                assertFalse(root.hasCallerNeed(need));
+                assertFalse(root.hasCallerNeed(exact));
+
+                var initial = root.callerNeedsStability();
+
+                for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
+                    assertEquals(Boolean.TRUE,
+                            ProtosNumericValueSupport.guestValue(
+                                    evaluate("invoke(" + name + ", 41)\n",
+                                            "plat084-tier-guest-" + name + ".protos",
+                                            module)));
+
+                    assertEquals(expectedTier,
+                            root.getBytecodeNode().getTier());
+
+                    assertFalse(root.hasCallerNeed(need));
+                    assertFalse(root.hasCallerNeed(exact));
+                    assertSame(initial, root.callerNeedsStability());
+                    assertTrue(initial.isValid());
+                }
+
+                Object[] header =
+                        ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                                callee, (Object) prelude, 41L);
+
+                var frame = com.oracle.truffle.api.Truffle.getRuntime()
+                        .createVirtualFrame(
+                                header,
+                                root.getFrameDescriptor());
+
+                var uncached = ProtosNumericSelectionNodeGen.getUncached();
+
+                assertFalse(uncached.isAdoptable());
+                assertTrue(uncached.execute(frame, "<", 41L));
+                assertUnpublished(header);
+                assertSame(prelude, header[3]);
+
+                assertFalse(root.hasCallerNeed(need));
+                assertFalse(root.hasCallerNeed(exact));
+                assertSame(initial, root.callerNeedsStability());
+            }
+        });
+    }
+
+    @Test
+    void coldPreludeRecoveryLearnsOnTheExecutingRootInBothTiers()
+            throws Exception {
+        boolean verifyCompilation =
+                Boolean.getBoolean("protos.plat084.splitCompilation");
+
+        withSplitCompilationCore(verifyCompilation, module -> {
+            ProtosPrelude prelude = module.prelude().orElseThrow();
+
+            for (boolean cached : new boolean[] {false, true}) {
+                int limit = cached ? 45 : 44;
+
+                ProtosClosureValue callee = executablePreludeFree(
+                        closure("(x) => { x < " + limit + " }", module));
+
+                RootCallTarget originalTarget = directTarget(callee);
+
+                ProtosBytecodeRootNode original = assertInstanceOf(
+                        ProtosBytecodeRootNode.class,
+                        originalTarget.getRootNode());
+
+                var firstCall =
+                        com.oracle.truffle.api.nodes.DirectCallNode.create(
+                                originalTarget);
+
+                var secondCall =
+                        com.oracle.truffle.api.nodes.DirectCallNode.create(
+                                originalTarget);
+
+                assertTrue(firstCall.isCallTargetCloningAllowed());
+                assertTrue(secondCall.isCallTargetCloningAllowed());
+
+                firstCall.cloneCallTarget();
+                secondCall.cloneCallTarget();
+
+                RootCallTarget target = assertInstanceOf(
+                        RootCallTarget.class, firstCall.getClonedCallTarget());
+
+                ProtosBytecodeRootNode root = assertInstanceOf(
+                        ProtosBytecodeRootNode.class, target.getRootNode());
+
+                ProtosBytecodeRootNode other = assertInstanceOf(
+                        ProtosBytecodeRootNode.class,
+                        secondCall.getCurrentRootNode());
+
+                assertNotSame(original, root);
+                assertNotSame(other, root);
+
+                root.getBytecodeNode().setUncachedThreshold(
+                        cached ? 0 : Integer.MAX_VALUE);
+
+                var expectedTier = cached
+                        ? com.oracle.truffle.api.bytecode.BytecodeTier.CACHED
+                        : com.oracle.truffle.api.bytecode.BytecodeTier.UNCACHED;
+
+                int need = ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE;
+                int exact = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+
+                var initial = root.callerNeedsStability();
+                var originalStable = original.callerNeedsStability();
+                var otherStable = other.callerNeedsStability();
+
+                assertFalse(root.hasCallerNeed(need));
+                assertFalse(root.hasCallerNeed(exact));
+
+                var transported = ProtosDispatchTestSupport.direct(
+                        callee, prelude, 41L);
+
+                var warm = new ProtosDispatchTestSupport.DirectEntry(
+                        target, transported.targetArguments());
+
+                assertEquals(Boolean.TRUE, ProtosDispatchTestSupport.enter(warm));
+                assertUnpublished(warm.targetArguments());
+
+                assertEquals(expectedTier, root.getBytecodeNode().getTier());
+                assertSame(initial, root.callerNeedsStability());
+
+                if (cached && verifyCompilation) {
+                    compileSplitCaller(target);
+                }
+
+                /*
+                 * Low-level cold-recovery oracle, not a claim that the
+                 * ordinary guest dispatcher omits an inherited Prelude.
+                 * The source target is entered under a real guest invocation
+                 * using the standard test B5 constructor.
+                 */
+                String probe = cached
+                        ? "phaseBRecoverCached" : "phaseBRecoverUncached";
+
+                module.context().createLocalSlot(
+                        probe,
+                        ProtosClosureValue.externalClosure(
+                                (activation, supplied) -> {
+                                    assertSame(prelude,
+                                            activation.preludeOrNullForRuntime());
+
+                                    var cold =
+                                            ProtosDispatchTestSupport.direct(
+                                                    callee, null, 41L);
+
+                                    var entry =
+                                            new ProtosDispatchTestSupport.DirectEntry(
+                                                    target, cold.targetArguments());
+
+                                    assertNull(entry.targetArguments()[3]);
+
+                                    Object result =
+                                            ProtosDispatchTestSupport.enter(entry);
+
+                                    assertEquals(Boolean.TRUE, result);
+                                    assertUnpublished(entry.targetArguments());
+
+                                    return result;
+                                }));
+
+                assertEquals(Boolean.TRUE,
+                        ProtosNumericValueSupport.guestValue(
+                                evaluate(probe + "()\n",
+                                        "plat084-cold-" + probe + ".protos",
+                                        module)));
+
+                assertEquals(expectedTier, root.getBytecodeNode().getTier());
+
+                assertTrue(root.hasCallerNeed(need));
+                assertFalse(root.hasCallerNeed(exact));
+                assertFalse(initial.isValid());
+
+                var settled = root.callerNeedsStability();
+
+                assertNotSame(initial, settled);
+                assertTrue(settled.isValid());
+
+                assertFalse(original.hasCallerNeed(need));
+                assertFalse(other.hasCallerNeed(need));
+                assertSame(originalStable, original.callerNeedsStability());
+                assertSame(otherStable, other.callerNeedsStability());
+
+                for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
+                    var next = ProtosDispatchTestSupport.direct(
+                            callee, prelude, 41L);
+
+                    var entry = new ProtosDispatchTestSupport.DirectEntry(
+                            target, next.targetArguments());
+
+                    assertEquals(Boolean.TRUE,
+                            ProtosDispatchTestSupport.enter(entry));
+
+                    assertUnpublished(entry.targetArguments());
+
+                    assertSame(settled, root.callerNeedsStability());
+                    assertTrue(settled.isValid());
+                    assertFalse(root.hasCallerNeed(exact));
+                }
+            }
+        });
+    }
+
     @Test
     void firstPreludeFreeInvocationInheritsTheCallersActualPrelude() throws Exception {
         withCore(module -> {

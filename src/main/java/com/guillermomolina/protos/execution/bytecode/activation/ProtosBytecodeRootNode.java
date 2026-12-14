@@ -604,25 +604,23 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         void request(int need) {
             if (!has(need)) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 register(need);
             }
         }
 
-        /*
-         * Interpreter only. The new state is complete before the previous
-         * Assumption is invalidated, so code compiled against the new
-         * Assumption always observes the registered need.
-         */
-        private synchronized void register(int need) {
-            if ((registered & need) == need && stable.isValid()) {
-                return;
+        @TruffleBoundary
+        private void register(int need) {
+            if ((registered & need) != need) {
+                synchronized (this) {
+                    if ((registered & need) != need) {
+                        CompilerDirectives.transferToInterpreterAndInvalidate();
+                        stable.invalidate("caller needs changed");
+                        registered |= need;
+                        stable = com.oracle.truffle.api.Truffle.getRuntime()
+                                .createAssumption("Protos root caller needs");
+                    }
+                }
             }
-            registered |= need;
-            Assumption previous = stable;
-            stable = com.oracle.truffle.api.Truffle.getRuntime()
-                    .createAssumption("Protos root caller needs");
-            previous.invalidate();
         }
     }
 
