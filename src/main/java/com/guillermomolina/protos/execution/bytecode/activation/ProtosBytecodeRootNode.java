@@ -334,10 +334,14 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             ProtosSignalException transfer,
             Object[] frameArguments) {
         /*
-         * PERF025-H1: a semantic source root still in compact source-call
-         * form materializes its exact activation here, on the Error path,
-         * exactly as the former eager root prologue would have.
+         * An already selected transfer needs no further handler search.
+         * Do not publish an activation merely to discover that selection
+         * has already completed.
          */
+        if (transfer.selectedHandlerFrame().isPresent()) {
+            return;
+        }
+
         if (frameArguments != null && ProtosFrameArguments.hasActivation(frameArguments)) {
             ProtosActivation activation = ProtosFrameArguments.activation(frameArguments);
             /*
