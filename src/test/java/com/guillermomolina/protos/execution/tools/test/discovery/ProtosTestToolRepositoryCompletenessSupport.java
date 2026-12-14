@@ -168,6 +168,9 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                             "conformance/library/io/commands/Fixtures.protos",
                             "auxiliary execution and byte-endpoint fixtures for the io/commands suite sources"),
                     Map.entry(
+                            "conformance/library/ui/DesktopScreenSupport.protos",
+                            "auxiliary borrowed desktop Screen double for the ui suite sources"),
+                    Map.entry(
                             "conformance/library/ui/EditorScreenSupport.protos",
                             "auxiliary borrowed editor Screen double for the ui suite sources"),
                     Map.entry(
