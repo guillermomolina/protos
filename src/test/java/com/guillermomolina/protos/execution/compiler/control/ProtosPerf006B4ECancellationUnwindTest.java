@@ -994,4 +994,869 @@ final class ProtosPerf006B4ECancellationUnwindTest {
             context.close();
         }
     }
+
+    // Capture reachability across ordinary completion,
+    // non-local return and cancellation cleanup.
+
+    private record ControlWatch(
+            String name,
+            java.lang.ref.WeakReference<Object> reference,
+            java.lang.ref.ReferenceQueue<Object> queue) {}
+
+    private record ControlCapture(
+            ProtosClosureValue reader,
+            ProtosClosureValue escape,
+            List<ControlWatch> watches) {}
+
+    private record ControlSample(
+            ControlCapture holder,
+            List<ControlWatch> watches) {}
+
+    private static ControlWatch controlWatch(
+            String name, Object value) {
+
+        assertTrue(value != null, name);
+
+        var queue = new java.lang.ref.ReferenceQueue<Object>();
+
+        return new ControlWatch(
+                name,
+                new java.lang.ref.WeakReference<>(value, queue),
+                queue);
+    }
+
+    private static ControlWatch controlWatchNamed(
+            List<ControlWatch> watches, String name) {
+
+        return watches.stream()
+                .filter(watch -> watch.name().equals(name))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static void controlCheckpoint(
+            String scenario, String stage) {
+
+        System.out.println(
+                "BATCH9E_CHECKPOINT=" + scenario + ":" + stage);
+    }
+
+    private static Object controlField(
+            Object instance, String name)
+            throws ReflectiveOperationException {
+
+        var field = instance.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+
+        return field.get(instance);
+    }
+
+    private static void controlCollection(
+            String phase, List<ControlWatch> watches)
+            throws InterruptedException {
+
+        for (int attempt = 0; attempt < 8; attempt++) {
+
+            boolean pending = false;
+
+            for (var watch : watches) {
+                pending |= !watch.reference().refersTo(null);
+            }
+
+            if (!pending) {
+                break;
+            }
+
+            System.gc();
+            Thread.sleep(25L);
+        }
+
+        for (var watch : watches) {
+
+            boolean cleared = watch.reference().refersTo(null);
+            boolean queued = watch.queue().poll() != null;
+
+            assertFalse(queued && !cleared);
+
+            System.out.println(
+                    (cleared
+                            ? "BATCH9E_GC_COLLECTED="
+                            : "BATCH9E_GC_INCONCLUSIVE=")
+                    + phase + ":" + watch.name()
+                    + ":QUEUE=" + queued);
+        }
+    }
+
+    private static void controlRetained(
+            String phase,
+            ControlSample sample,
+            String name) {
+
+        var watch = controlWatchNamed(sample.watches(), name);
+
+        assertFalse(
+                watch.reference().refersTo(null),
+                phase + ":" + name);
+
+        System.out.println(
+                "BATCH9E_GC_ALIVE_WITH_HOLDER="
+                        + phase + ":" + name);
+
+        java.lang.ref.Reference.reachabilityFence(sample);
+    }
+
+    private static ControlCapture captureControlValues(
+            List<?> supplied, boolean observedContext) {
+
+        assertEquals(
+                observedContext ? 4 : 3,
+                supplied.size());
+
+        var reader = org.junit.jupiter.api.Assertions
+                .assertInstanceOf(
+                        ProtosClosureValue.class,
+                        supplied.get(0));
+
+        var escape = org.junit.jupiter.api.Assertions
+                .assertInstanceOf(
+                        ProtosClosureValue.class,
+                        supplied.get(1));
+
+        var readerCells = reader.capturedCellsForRuntime();
+        var escapeCells = escape.capturedCellsForRuntime();
+
+        assertEquals(1, readerCells.length);
+        assertEquals(1, escapeCells.length);
+        assertSame(readerCells[0], escapeCells[0]);
+
+        var cell = readerCells[0];
+
+        assertTrue(cell.isPresentForRuntime());
+
+        var home = escape.returnHome().orElseThrow();
+
+        assertTrue(home.isMaterialized());
+        assertTrue(home.isActive());
+
+        var watches = new ArrayList<ControlWatch>();
+
+        watches.add(controlWatch("reader", reader));
+        watches.add(controlWatch("escape", escape));
+        watches.add(controlWatch("captured-cell", cell));
+
+        watches.add(controlWatch(
+                "captured-value",
+                cell.valueOrNullForRuntime()));
+
+        watches.add(controlWatch("spare", supplied.get(2)));
+        watches.add(controlWatch("return-home", home));
+
+        if (observedContext) {
+
+            var context = org.junit.jupiter.api.Assertions
+                    .assertInstanceOf(
+                            ProtosObjectValue.class,
+                            supplied.get(3));
+
+            watches.add(controlWatch("context", context));
+
+            assertSame(
+                    cell.valueOrNullForRuntime(),
+                    context.readLocalSlot("x").orElseThrow());
+
+            assertSame(
+                    supplied.get(2),
+                    context.readLocalSlot("spare").orElseThrow());
+        }
+
+        return new ControlCapture(
+                reader,
+                escape,
+                List.copyOf(watches));
+    }
+
+    private static ControlSample createControlSample(
+            LanguageScope scope,
+            ProtosPrelude prelude,
+            ProtosActorExecutionDomain domain,
+            ProtosActivation module,
+            String mode,
+            boolean observedContext,
+            String scenario)
+            throws Exception {
+
+        boolean cancel = mode.equals("cancel")
+                || mode.equals("supersede");
+
+        boolean supersede = mode.equals("supersede");
+
+        var bodyWait = new ProtosFutureValue(
+                prelude.futurePrototype(), domain);
+
+        var cleanupWait = new ProtosFutureValue(
+                prelude.futurePrototype(), domain);
+
+        var captured = new AtomicReference<ControlCapture>();
+
+        var cleanupPrefix = new AtomicInteger();
+        var cleanupAfter = new AtomicInteger();
+        var after = new AtomicInteger();
+
+        module.context().createLocalSlot(
+                "bodyWait", bodyWait);
+
+        module.context().createLocalSlot(
+                "cleanupWait", cleanupWait);
+
+        module.context().createLocalSlot(
+                "fresh",
+                nativeClosure((activation, supplied) ->
+                        new ProtosObjectValue(
+                                ProtosObjectValue.rootObject())));
+
+        module.context().createLocalSlot(
+                "captureProbe",
+                nativeClosure((activation, supplied) -> {
+
+                    assertTrue(captured.get() == null);
+
+                    captured.set(captureControlValues(
+                            supplied, observedContext));
+
+                    return ProtosNullValue.INSTANCE;
+                }));
+
+        module.context().createLocalSlot(
+                "cleanupProbe",
+                nativeClosure((activation, supplied) -> {
+
+                    assertEquals(1, supplied.size());
+
+                    var capture = captured.get();
+
+                    assertTrue(capture != null);
+
+                    assertSame(
+                            capture.reader()
+                                    .capturedCellsForRuntime()[0]
+                                    .valueOrNullForRuntime(),
+                            supplied.get(0));
+
+                    cleanupPrefix.incrementAndGet();
+
+                    return ProtosNullValue.INSTANCE;
+                }));
+
+        module.context().createLocalSlot(
+                "cleanupAfterProbe",
+                nativeClosure((activation, supplied) -> {
+
+                    assertEquals(1, supplied.size());
+
+                    var capture = captured.get();
+
+                    assertTrue(capture != null);
+
+                    assertSame(
+                            capture.reader()
+                                    .capturedCellsForRuntime()[0]
+                                    .valueOrNullForRuntime(),
+                            supplied.get(0));
+
+                    cleanupAfter.incrementAndGet();
+
+                    return ProtosNullValue.INSTANCE;
+                }));
+
+        module.context().createLocalSlot(
+                "afterProbe",
+                nativeClosure((activation, supplied) -> {
+
+                    after.incrementAndGet();
+
+                    return ProtosNullValue.INSTANCE;
+                }));
+
+        module.context().createLocalSlot(
+                "body",
+                sourceClosure(
+                        scope.language(),
+                        module,
+                        "() => bodyWait.value()",
+                        "control-retention-body.protos"));
+
+        String observation = observedContext
+                ? ", context"
+                : "";
+
+        String cleanupTransfer = supersede
+                ? "escape()\n"
+                : "";
+
+        String terminal = switch (mode) {
+
+            case "normal" -> "afterProbe()\ng()\n";
+
+            case "nlr" -> "escape()\nafterProbe()\n99\n";
+
+            case "cancel", "supersede" -> "afterProbe()\n99\n";
+
+            default -> throw new AssertionError(mode);
+        };
+
+        String characters =
+                "owner: () => {\n"
+                + "x: fresh()\n"
+                + "spare: fresh()\n"
+                + "g: () => x\n"
+                + "escape: () => { ^x }\n"
+                + "captureProbe(g, escape, spare"
+                + observation + ")\n"
+                + "body.ensure(() => {\n"
+                + "cleanupProbe(g())\n"
+                + "cleanupWait.value()\n"
+                + "cleanupAfterProbe(g())\n"
+                + cleanupTransfer
+                + "})\n"
+                + terminal
+                + "}\n"
+                + "owner()";
+
+        Execution execution = executeWithFuture(
+                domain,
+                prelude,
+                module,
+                lowerRoot(
+                        scope.language(),
+                        characters,
+                        "control-retention-" + scenario + ".protos"));
+
+        assertTrue(domain.dispatchOne());
+
+        assertEquals(
+                ProtosTask.State.SUSPENDED,
+                execution.task().state());
+
+        var capture = captured.get();
+
+        assertTrue(capture != null);
+
+        var home = capture.escape().returnHome().orElseThrow();
+
+        assertTrue(home.isActive());
+
+        assertSame(
+                execution.task(),
+                home.ownerTaskForRuntime());
+
+        var cell = capture.reader().capturedCellsForRuntime()[0];
+
+        assertTrue(cell.isPresentForRuntime());
+
+        assertSame(
+                cell,
+                capture.escape().capturedCellsForRuntime()[0]);
+
+        var watches = new ArrayList<>(capture.watches());
+
+        watches.add(controlWatch("task", execution.task()));
+        watches.add(controlWatch("future", execution.future()));
+
+        var rawOwner = controlField(cell, "owner");
+
+        System.out.println(
+                "BATCH9E_CELL_OWNER=" + scenario + ":"
+                        + (rawOwner == null ? "ABSENT" : "PRESENT"));
+
+        if (observedContext) {
+            assertTrue(rawOwner != null);
+        }
+
+        if (rawOwner != null) {
+
+            var owner = org.junit.jupiter.api.Assertions
+                    .assertInstanceOf(
+                            ProtosActivation.class,
+                            rawOwner);
+
+            var authority =
+                    owner.publishedClosureLexicalAuthorityForRuntime();
+
+            assertTrue(authority != null);
+
+            assertEquals(
+                    "ProtosBytecodeLexicalFrameView",
+                    authority.getClass().getSimpleName());
+
+            var frame = org.junit.jupiter.api.Assertions
+                    .assertInstanceOf(
+                            com.oracle.truffle.api.frame.MaterializedFrame.class,
+                            controlField(authority, "frame"));
+
+            watches.add(controlWatch("owner", owner));
+            watches.add(controlWatch("frame-view", authority));
+            watches.add(controlWatch("frame", frame));
+
+            watches.add(controlWatch(
+                    "frame-arguments",
+                    frame.getArguments()));
+
+            if (observedContext) {
+
+                assertTrue(
+                        controlWatchNamed(watches, "context")
+                                .reference()
+                                .refersTo(
+                                        owner.materializedContextOrNullForRuntime()));
+            }
+        }
+
+        assertEquals(0, cleanupPrefix.get());
+        assertEquals(0, cleanupAfter.get());
+        assertEquals(0, after.get());
+
+        controlCheckpoint(scenario, "body-suspended");
+
+        if (cancel) {
+
+            assertTrue(execution.future().cancelRequest());
+
+        } else {
+
+            assertTrue(bodyWait.resolve(
+                    ProtosNullValue.INSTANCE, module));
+        }
+
+        assertTrue(domain.dispatchOne());
+
+        assertEquals(
+                ProtosTask.State.SUSPENDED,
+                execution.task().state());
+
+        assertEquals(
+                ProtosFutureValue.State.PENDING,
+                execution.future().state());
+
+        assertEquals(1, cleanupPrefix.get());
+        assertEquals(0, cleanupAfter.get());
+        assertEquals(0, after.get());
+
+        assertTrue(home.isActive());
+
+        assertSame(
+                execution.task(),
+                home.ownerTaskForRuntime());
+
+        if (cancel) {
+
+            assertEquals(
+                    ProtosTask.CancellationPhase.UNWINDING,
+                    execution.task().cancellationPhase());
+
+            assertTrue(execution.future().cancelRequest());
+
+            assertEquals(0, domain.runnableCount());
+
+            assertEquals(1, cleanupPrefix.get());
+        }
+
+        controlCheckpoint(scenario, "cleanup-suspended");
+
+        assertTrue(cleanupWait.resolve(
+                ProtosNullValue.INSTANCE, module));
+
+        assertTrue(domain.dispatchOne());
+
+        assertEquals(1, cleanupPrefix.get());
+        assertEquals(1, cleanupAfter.get());
+
+        if (mode.equals("cancel")) {
+
+            assertEquals(
+                    ProtosTask.State.CANCELLED,
+                    execution.task().state());
+
+            assertEquals(
+                    ProtosFutureValue.State.CANCELLED,
+                    execution.future().state());
+
+            assertEquals(
+                    ProtosTask.CancellationPhase.TERMINAL,
+                    execution.task().cancellationPhase());
+
+        } else {
+
+            assertEquals(
+                    ProtosTask.State.COMPLETED,
+                    execution.task().state());
+
+            assertEquals(
+                    ProtosFutureValue.State.RESOLVED,
+                    execution.future().state());
+
+            assertSame(
+                    cell.valueOrNullForRuntime(),
+                    execution.task().result().orElseThrow());
+        }
+
+        assertEquals(
+                mode.equals("normal") ? 1 : 0,
+                after.get());
+
+        assertFalse(home.isActive());
+
+        assertTrue(home.ownerTaskForRuntime() == null);
+
+        System.out.println(
+                "BATCH9E_RETURN_HOME_OWNER="
+                        + scenario + ":CLEARED");
+
+        System.out.println(
+                "BATCH9E_TERMINAL_STATE="
+                        + scenario + ":"
+                        + execution.task().state());
+
+
+        // Distinguish the return-home edge from other runtime edges.
+        System.out.println(
+                "BATCH9ER1_EDGE=" + scenario + ":module-task:"
+                        + (module.taskForRuntime() == execution.task()));
+
+        System.out.println(
+                "BATCH9ER1_EDGE=" + scenario + ":home-task:"
+                        + (home.ownerTaskForRuntime() == execution.task()));
+
+        System.out.println(
+                "BATCH9ER1_EDGE=" + scenario + ":task-future:"
+                        + (controlField(
+                                execution.task(),
+                                "associatedFuture")
+                                == execution.future()));
+
+        System.out.println(
+                "BATCH9ER1_EDGE=" + scenario + ":future-producer-task:"
+                        + (execution.future().producerTask().orElse(null)
+                                == execution.task()));
+
+        System.out.println(
+                "BATCH9ER1_EDGE=" + scenario + ":future-producer-module:"
+                        + (controlField(
+                                execution.future(),
+                                "producerActivation")
+                                == module));
+
+        var liveTasks = (List<?>) controlField(domain, "liveTasks");
+
+        boolean liveTaskMember = liveTasks.stream().anyMatch(
+                candidate -> candidate == execution.task());
+
+        assertFalse(
+                liveTaskMember,
+                "Terminal Task must leave the live-task registry");
+
+        System.out.println(
+                "BATCH9ER1_EDGE=" + scenario + ":domain-live-task:"
+                        + liveTaskMember);
+
+        System.out.println(
+                "BATCH9ER1_EDGE=" + scenario
+                        + ":published-suspension-present:"
+                        + (controlField(
+                                execution.task(),
+                                "publishedSuspensionContinuation")
+                                != null));
+
+        System.out.println(
+                "BATCH9ER1_EDGE=" + scenario + ":cell-owner-task:"
+                        + (rawOwner instanceof ProtosActivation owner
+                                && owner.taskForRuntime() == execution.task()));
+
+        System.out.println(
+                "BATCH9ER1_CHECKPOINT=" + scenario
+                        + ":terminal-graph");
+
+        controlCheckpoint(scenario, "terminal");
+
+        if (cancel) {
+
+            assertEquals(
+                    ProtosFutureValue.State.PENDING,
+                    bodyWait.state());
+
+            assertTrue(bodyWait.resolve(
+                    ProtosNullValue.INSTANCE, module));
+        }
+
+        assertFalse(
+                domain.dispatchOne(),
+                "Terminalized invocation must not resume");
+
+        assertEquals(1, cleanupPrefix.get());
+        assertEquals(1, cleanupAfter.get());
+
+        controlCheckpoint(scenario, "late-wake");
+
+        // The escaped reader still accesses the binding.
+        // The non-local return must now be rejected.
+
+        assertSame(
+                cell.valueOrNullForRuntime(),
+                ProtosClosureInvoker.invoke(
+                        capture.reader(), List.of()));
+
+        var invalid = org.junit.jupiter.api.Assertions.assertThrows(
+                com.guillermomolina.protos.runtime.ProtosSignalException.class,
+                () -> ProtosClosureInvoker.invoke(
+                        capture.escape(), List.of()));
+
+        assertSame(
+                prelude.invalidReturnPrototype(),
+                invalid.error().parent().orElseThrow());
+
+        assertFalse(home.isActive());
+        assertTrue(home.ownerTaskForRuntime() == null);
+
+        controlCheckpoint(scenario, "escaped");
+
+        // The module's native probe must not retain
+        // the sample during the reachability observation.
+
+        assertSame(capture, captured.getAndSet(null));
+
+        return new ControlSample(
+                capture,
+                List.copyOf(watches));
+    }
+
+    private static List<ControlWatch> exerciseControlRetention(
+            LanguageScope scope,
+            ProtosPrelude prelude,
+            ProtosActorExecutionDomain domain,
+            ProtosActivation module,
+            String mode,
+            boolean observedContext,
+            String scenario)
+            throws Exception {
+
+        var sample = createControlSample(
+                scope,
+                prelude,
+                domain,
+                module,
+                mode,
+                observedContext,
+                scenario);
+
+        System.gc();
+        Thread.sleep(25L);
+
+        for (String name : List.of(
+                "reader",
+                "escape",
+                "captured-cell",
+                "captured-value",
+                "return-home")) {
+
+            controlRetained(
+                    scenario + ":closure-held",
+                    sample,
+                    name);
+        }
+
+        var candidates = new ArrayList<ControlWatch>();
+
+        candidates.add(
+                controlWatchNamed(sample.watches(), "task"));
+
+        candidates.add(
+                controlWatchNamed(sample.watches(), "future"));
+
+        if (observedContext) {
+
+            for (String name : List.of(
+                    "context",
+                    "owner",
+                    "frame-view",
+                    "frame",
+                    "frame-arguments",
+                    "spare")) {
+
+                controlRetained(
+                        scenario + ":closure-held",
+                        sample,
+                        name);
+            }
+
+        } else {
+
+            candidates.add(
+                    controlWatchNamed(sample.watches(), "spare"));
+        }
+
+        controlCollection(
+                scenario + ":closure-held",
+                candidates);
+
+        var home = sample.holder()
+                .escape()
+                .returnHome()
+                .orElseThrow();
+
+        assertFalse(home.isActive());
+
+        assertTrue(home.ownerTaskForRuntime() == null);
+
+        controlCheckpoint(scenario, "holder-retained");
+
+        java.lang.ref.Reference.reachabilityFence(sample);
+
+        return sample.watches();
+    }
+
+
+    private static List<ControlWatch> controlRetentionModule(
+            LanguageScope scope,
+            String mode,
+            boolean observedContext,
+            String scenario)
+            throws Exception {
+
+        ProtosPrelude prelude = core();
+
+        ProtosActorExecutionDomain domain =
+                new ProtosActorExecutionDomain();
+
+        ProtosActivation module = activation(prelude, domain);
+
+        var watches = new ArrayList<>(
+                exerciseControlRetention(
+                        scope,
+                        prelude,
+                        domain,
+                        module,
+                        mode,
+                        observedContext,
+                        scenario));
+
+        // Original measurement: module and domain intentionally live.
+        controlCollection(
+                scenario + ":closure-dropped",
+                watches);
+
+        controlCheckpoint(scenario, "holder-dropped");
+
+        watches.add(controlWatch("fixture-module", module));
+
+        watches.add(controlWatch("fixture-domain", domain));
+
+        watches.add(controlWatch(
+                "fixture-module-context",
+                module.context()));
+
+        java.lang.ref.Reference.reachabilityFence(module);
+        java.lang.ref.Reference.reachabilityFence(domain);
+        java.lang.ref.Reference.reachabilityFence(prelude);
+
+        // Only weak references escape this method.
+        return List.copyOf(watches);
+    }
+
+    private static List<ControlWatch> controlRetentionScope(
+            String mode,
+            boolean observedContext,
+            String scenario)
+            throws Exception {
+
+        try (LanguageScope scope = languageScope()) {
+
+            var watches = new ArrayList<>(
+                    controlRetentionModule(
+                            scope,
+                            mode,
+                            observedContext,
+                            scenario));
+
+            // Module, domain and their strong local references
+            // have left the previous Java activation.
+            controlCollection(
+                    scenario + ":module-dropped-context-open",
+                    watches);
+
+            System.out.println(
+                    "BATCH9ER1_CHECKPOINT=" + scenario
+                            + ":module-dropped-context-open");
+
+            watches.add(controlWatch(
+                    "fixture-polyglot-context",
+                    scope.context()));
+
+            java.lang.ref.Reference.reachabilityFence(scope);
+
+            // The try-with-resources closes the language scope.
+            return List.copyOf(watches);
+        }
+    }
+
+    private static void controlRetentionScenario(
+            String mode,
+            boolean observedContext)
+            throws Exception {
+
+        String scenario = mode
+                + (observedContext ? "-observed" : "-direct");
+
+        var watches = controlRetentionScope(
+                mode,
+                observedContext,
+                scenario);
+
+        // Observe again after scope closure and after the Java
+        // method holding the Context has returned.
+        controlCollection(
+                scenario + ":context-closed",
+                watches);
+
+        System.out.println(
+                "BATCH9ER1_CHECKPOINT=" + scenario
+                        + ":context-closed");
+
+        System.out.println(
+                "BATCH9E_SCENARIO_COMPLETED=" + scenario);
+    }
+
+    private static void controlRetentionPair(String mode)
+            throws Exception {
+
+        controlRetentionScenario(mode, false);
+        controlRetentionScenario(mode, true);
+    }
+
+    @Test
+    void productionNormalReturnCaptureRetention()
+            throws Exception {
+
+        controlRetentionPair("normal");
+    }
+
+    @Test
+    void productionNonLocalReturnCaptureRetention()
+            throws Exception {
+
+        controlRetentionPair("nlr");
+    }
+
+    @Test
+    void productionCancellationCaptureRetention()
+            throws Exception {
+
+        controlRetentionPair("cancel");
+    }
+
+    @Test
+    void productionCancellationSupersededCaptureRetention()
+            throws Exception {
+
+        controlRetentionPair("supersede");
+    }
+
 }

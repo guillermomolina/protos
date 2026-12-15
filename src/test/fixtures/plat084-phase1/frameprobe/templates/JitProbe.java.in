@@ -1,0 +1,637 @@
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+
+package frameprobe;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.graalvm.polyglot.Context;
+
+import com.oracle.truffle.api.bytecode.BytecodeConfig;
+import com.oracle.truffle.api.bytecode.BytecodeLocal;
+import com.oracle.truffle.api.bytecode.BytecodeRootNodes;
+import com.oracle.truffle.api.bytecode.ContinuationResult;
+
+import com.oracle.truffle.api.frame.FrameSlotKind;
+import com.oracle.truffle.runtime.OptimizedCallTarget;
+
+public final class @@PREFIX@@JitProbe {
+
+    private static final int OWNER = 0;
+    private static final int WRITE_MATERIALIZED = 1;
+    private static final int WRITE_OBJECT = 2;
+    private static final int WRITE_LONG = 3;
+    private static final int WRITE_DOUBLE = 4;
+    private static final int WRITE_BOOLEAN = 5;
+    private static final int READ_MATERIALIZED = 6;
+    private static final int READ_OBJECT = 7;
+
+    private enum Mode {
+        MATERIALIZED,
+        GENERIC,
+        TYPED
+    }
+
+    private record Case(
+        String name,
+        Mode mode,
+        Object initial,
+        Object same,
+        Object changed,
+        FrameSlotKind initialProfile,
+        FrameSlotKind changedProfile
+    ) {}
+
+    private static BytecodeRootNodes<@@PREFIX@@FrameRoot> create(
+        ProbeLanguage language
+    ) {
+        var group = @@PREFIX@@FrameRootGen.create(
+            language,
+            BytecodeConfig.DEFAULT,
+            b -> {
+                b.beginRoot();
+
+                BytecodeLocal local =
+                    b.createLocal("value", null);
+
+                b.beginStoreLocal(local);
+                b.emitLoadArgument(0);
+                b.endStoreLocal();
+
+
+                b.beginRoot();
+                b.beginStoreLocalMaterialized(local);
+                b.emitLoadArgument(0);
+                b.emitLoadArgument(1);
+                b.endStoreLocalMaterialized();
+
+                b.beginReturn();
+                b.emitLoadNull();
+                b.endReturn();
+
+                b.endRoot();
+
+
+                b.beginRoot();
+                b.beginWriteObject(local);
+                b.emitLoadArgument(0);
+                b.emitLoadArgument(1);
+                b.endWriteObject();
+
+                b.beginReturn();
+                b.emitLoadNull();
+                b.endReturn();
+
+                b.endRoot();
+
+
+                b.beginRoot();
+                b.beginWriteLong(local);
+                b.emitLoadArgument(0);
+                b.emitLoadArgument(1);
+                b.endWriteLong();
+
+                b.beginReturn();
+                b.emitLoadNull();
+                b.endReturn();
+
+                b.endRoot();
+
+
+                b.beginRoot();
+                b.beginWriteDouble(local);
+                b.emitLoadArgument(0);
+                b.emitLoadArgument(1);
+                b.endWriteDouble();
+
+                b.beginReturn();
+                b.emitLoadNull();
+                b.endReturn();
+
+                b.endRoot();
+
+
+                b.beginRoot();
+                b.beginWriteBoolean(local);
+                b.emitLoadArgument(0);
+                b.emitLoadArgument(1);
+                b.endWriteBoolean();
+
+                b.beginReturn();
+                b.emitLoadNull();
+                b.endReturn();
+
+                b.endRoot();
+
+
+                b.beginRoot();
+
+                b.beginReturn();
+                b.beginLoadLocalMaterialized(local);
+                b.emitLoadArgument(0);
+                b.endLoadLocalMaterialized();
+                b.endReturn();
+
+                b.endRoot();
+
+
+                b.beginRoot();
+
+                b.beginReturn();
+                b.beginReadObject(local);
+                b.emitLoadArgument(0);
+                b.endReadObject();
+                b.endReturn();
+
+                b.endRoot();
+
+
+                b.beginYield();
+                b.emitMaterializeFrame();
+                b.endYield();
+
+                b.beginReturn();
+                b.emitLoadLocal(local);
+                b.endReturn();
+
+                b.endRoot();
+            }
+        );
+
+        for (int i = 0; i <= READ_OBJECT; i++) {
+            group.getNode(i)
+                .getBytecodeNode()
+                .setUncachedThreshold(0);
+        }
+
+        return group;
+    }
+
+    private static FrameSlotKind profile(
+        BytecodeRootNodes<@@PREFIX@@FrameRoot> group
+    ) {
+        return group.getNode(OWNER)
+            .getBytecodeNode()
+            .getLocals()
+            .get(0)
+            .getTypeProfile();
+    }
+
+    private static int writer(Mode mode, Object value) {
+
+        return switch (mode) {
+            case MATERIALIZED -> WRITE_MATERIALIZED;
+            case GENERIC -> WRITE_OBJECT;
+            case TYPED -> {
+                if (value instanceof Long) {
+                    yield WRITE_LONG;
+                }
+                if (value instanceof Double) {
+                    yield WRITE_DOUBLE;
+                }
+                if (value instanceof Boolean) {
+                    yield WRITE_BOOLEAN;
+                }
+                throw new AssertionError(
+                    "Unsupported typed test value: " + value
+                );
+            }
+        };
+    }
+
+    private static void write(
+        BytecodeRootNodes<@@PREFIX@@FrameRoot> group,
+        ContinuationResult continuation,
+        Mode mode,
+        Object value
+    ) {
+        group.getNode(writer(mode, value))
+            .getCallTarget()
+            .call(continuation.getFrame(), value);
+    }
+
+    private static void verifyReads(
+        BytecodeRootNodes<@@PREFIX@@FrameRoot> group,
+        ContinuationResult continuation,
+        Object expected
+    ) {
+        for (int reader : new int[] {
+            READ_MATERIALIZED,
+            READ_OBJECT
+        }) {
+            assertEquals(
+                expected,
+                group.getNode(reader)
+                    .getCallTarget()
+                    .call(continuation.getFrame())
+            );
+        }
+    }
+
+    private static ContinuationResult suspend(
+        OptimizedCallTarget owner,
+        Object value
+    ) {
+        var result = (ContinuationResult) owner.call(value);
+
+        assertSame(
+            result.getFrame(),
+            result.getResult(),
+            "Yielded frame identity changed"
+        );
+
+        return result;
+    }
+
+    private static OptimizedCallTarget continuationTarget(
+        ContinuationResult continuation
+    ) {
+        return (OptimizedCallTarget)
+            continuation.getContinuationCallTarget();
+    }
+
+    private static void valid(
+        OptimizedCallTarget owner,
+        OptimizedCallTarget continuation,
+        String stage
+    ) {
+        assertTrue(
+            owner.isValid(),
+            stage + ": owner code is invalid"
+        );
+
+        assertTrue(
+            owner.isValidLastTier(),
+            stage + ": owner is not compiled at last tier"
+        );
+
+        assertTrue(
+            continuation.isValid(),
+            stage + ": continuation code is invalid"
+        );
+
+        assertTrue(
+            continuation.isValidLastTier(),
+            stage + ": continuation is not at last tier"
+        );
+    }
+
+    private static void compile(
+        OptimizedCallTarget owner,
+        OptimizedCallTarget continuation
+    ) {
+        assertTrue(
+            owner.compile(true),
+            "Owner compilation was not completed"
+        );
+
+        assertTrue(
+            continuation.compile(true),
+            "Continuation compilation was not completed"
+        );
+
+        valid(owner, continuation, "after compilation");
+    }
+
+    private static void execute(
+        ProbeLanguage language,
+        Case test
+    ) {
+        System.out.println(
+            "CASE_BEGIN=" + test.name()
+            + " MODE=" + test.mode()
+        );
+
+        var group = create(language);
+
+        var owner = (OptimizedCallTarget)
+            group.getNode(OWNER).getCallTarget();
+
+        // Establish the initial profile before compilation.
+        var warm = suspend(owner, test.initial());
+        var continuation = continuationTarget(warm);
+
+        verifyReads(group, warm, test.initial());
+
+        write(group, warm, test.mode(), test.same());
+
+        verifyReads(group, warm, test.same());
+
+        assertEquals(
+            test.same(),
+            warm.continueWith(null)
+        );
+
+        assertEquals(
+            test.initialProfile(),
+            profile(group)
+        );
+
+        compile(owner, continuation);
+
+        System.out.println("INITIAL_COMPILATION=PASS");
+
+        // Baseline execution through compiled targets.
+        var baseline = suspend(owner, test.initial());
+
+        assertSame(
+            continuation,
+            continuationTarget(baseline)
+        );
+
+        valid(owner, continuation, "baseline suspension");
+
+        assertEquals(
+            test.initial(),
+            baseline.continueWith(null)
+        );
+
+        valid(owner, continuation, "baseline resume");
+
+        System.out.println("COMPILED_BASELINE=PASS");
+
+        // Same profile: neither target should invalidate.
+        var same = suspend(owner, test.initial());
+
+        assertSame(
+            continuation,
+            continuationTarget(same)
+        );
+
+        write(group, same, test.mode(), test.same());
+
+        valid(owner, continuation, "same-profile write");
+
+        assertEquals(
+            test.initialProfile(),
+            profile(group)
+        );
+
+        verifyReads(group, same, test.same());
+
+        assertEquals(
+            test.same(),
+            same.continueWith(null)
+        );
+
+        valid(owner, continuation, "same-profile resume");
+
+        System.out.println("SAME_PROFILE_PRESERVES_CODE=PASS");
+
+        // Changed profile: inspect both targets before resume.
+        var changed = suspend(owner, test.initial());
+
+        assertSame(
+            continuation,
+            continuationTarget(changed)
+        );
+
+        valid(owner, continuation, "before changed write");
+
+        write(group, changed, test.mode(), test.changed());
+
+        FrameSlotKind after = profile(group);
+
+        System.out.println(
+            "PROFILE_TRANSITION="
+            + test.initialProfile() + "->" + after
+        );
+
+        System.out.println(
+            "OWNER_VALID_AFTER_TRANSITION="
+            + owner.isValid()
+        );
+
+        System.out.println(
+            "CONTINUATION_VALID_AFTER_TRANSITION="
+            + continuation.isValid()
+        );
+
+        assertNotEquals(
+            test.initialProfile(),
+            after,
+            "The case did not change the local profile"
+        );
+
+        if (test.changedProfile() != null) {
+            assertEquals(test.changedProfile(), after);
+        }
+
+        assertFalse(
+            owner.isValid(),
+            "Changed profile did not invalidate owner"
+        );
+
+        assertFalse(
+            continuation.isValid(),
+            "Changed profile did not invalidate continuation"
+        );
+
+        System.out.println("PROFILE_CHANGE_INVALIDATION=PASS");
+
+        verifyReads(group, changed, test.changed());
+
+        assertEquals(
+            test.changed(),
+            changed.continueWith(null)
+        );
+
+        assertEquals(after, profile(group));
+
+        System.out.println("RESUME_AFTER_INVALIDATION=PASS");
+
+        // Stabilize the new profile and recompile.
+        var rewarm = suspend(owner, test.changed());
+
+        assertSame(
+            continuation,
+            continuationTarget(rewarm)
+        );
+
+        assertEquals(
+            test.changed(),
+            rewarm.continueWith(null)
+        );
+
+        assertEquals(after, profile(group));
+
+        compile(owner, continuation);
+
+        var recompiled = suspend(owner, test.changed());
+
+        assertSame(
+            continuation,
+            continuationTarget(recompiled)
+        );
+
+        valid(owner, continuation, "recompiled suspension");
+
+        assertEquals(
+            test.changed(),
+            recompiled.continueWith(null)
+        );
+
+        valid(owner, continuation, "recompiled resume");
+
+        assertEquals(after, profile(group));
+
+        System.out.println("RECOMPILATION=PASS");
+        System.out.println("CONTINUATION_TARGET_IDENTITY=PASS");
+
+        System.out.println("CASE_PASS=" + test.name());
+    }
+
+    private static Case[] cases() {
+        return new Case[] {
+
+            new Case(
+                "materialized-long-object",
+                Mode.MATERIALIZED,
+                42L, 123L, "changed",
+                FrameSlotKind.Long,
+                FrameSlotKind.Object
+            ),
+
+            new Case(
+                "materialized-long-double",
+                Mode.MATERIALIZED,
+                42L, 123L, 3.25d,
+                FrameSlotKind.Long,
+                null
+            ),
+
+            new Case(
+                "generic-long-object",
+                Mode.GENERIC,
+                42L, 123L, "changed",
+                FrameSlotKind.Long,
+                FrameSlotKind.Object
+            ),
+
+            new Case(
+                "generic-long-double",
+                Mode.GENERIC,
+                42L, 123L, 3.25d,
+                FrameSlotKind.Long,
+                FrameSlotKind.Object
+            ),
+
+            new Case(
+                "typed-long-double",
+                Mode.TYPED,
+                42L, 123L, 3.25d,
+                FrameSlotKind.Long,
+                FrameSlotKind.Double
+            ),
+
+            new Case(
+                "typed-double-long",
+                Mode.TYPED,
+                3.25d, 6.5d, 42L,
+                FrameSlotKind.Double,
+                FrameSlotKind.Long
+            ),
+
+
+@@ONLY_PRIMITIVE@@
+            new Case(
+                "generic-boolean-long",
+                Mode.GENERIC,
+                true, false, 42L,
+                FrameSlotKind.Boolean,
+                FrameSlotKind.Object
+            ),
+
+            new Case(
+                "typed-boolean-long",
+                Mode.TYPED,
+                true, false, 42L,
+                FrameSlotKind.Boolean,
+                FrameSlotKind.Long
+            ),
+
+            new Case(
+                "typed-long-boolean",
+                Mode.TYPED,
+                42L, 123L, true,
+                FrameSlotKind.Long,
+                FrameSlotKind.Boolean
+            ),
+
+@@END_VARIANT@@
+        };
+    }
+
+    public static void main(String[] args) {
+
+        try (Context context = Context.newBuilder(
+            ProbeLanguage.ID
+        )
+            .allowExperimentalOptions(true)
+            .option("engine.Compilation", "true")
+            .option("engine.BackgroundCompilation", "false")
+            .option("engine.MultiTier", "true")
+            .option("engine.CompilationFailureAction", "Throw")
+            .option("engine.TraceCompilation", "true")
+            .build()) {
+
+            context.initialize(ProbeLanguage.ID);
+            context.enter();
+
+            try {
+                var language = ProbeLanguage.REF.get(null);
+                int passed = 0;
+                int failed = 0;
+
+                for (Case test : cases()) {
+
+                    try {
+                        execute(language, test);
+                        passed++;
+                    } catch (AssertionError | Exception error) {
+                        failed++;
+                        System.out.println(
+                            "CASE_FAIL=" + test.name()
+                        );
+                        error.printStackTrace(System.out);
+                    }
+                }
+
+                System.out.println(
+                    "JIT_CASES_EXPECTED=" + cases().length
+                );
+
+                System.out.println(
+                    "JIT_CASES_PASSED=" + passed
+                );
+
+                System.out.println(
+                    "JIT_CASES_FAILED=" + failed
+                );
+
+                assertEquals(0, failed);
+
+                System.out.println(
+                    "JIT_PROBE_COMPLETED=YES"
+                );
+
+            } finally {
+                context.leave();
+            }
+        }
+    }
+}

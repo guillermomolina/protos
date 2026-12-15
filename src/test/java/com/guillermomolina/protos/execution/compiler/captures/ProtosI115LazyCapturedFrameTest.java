@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
@@ -36,6 +37,11 @@ import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.Instruction;
 import com.oracle.truffle.api.source.Source;
+import com.oracle.truffle.api.frame.MaterializedFrame;
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.List;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
@@ -303,6 +309,483 @@ final class ProtosI115LazyCapturedFrameTest {
         });
     }
 
+
+    // Real production retention diagnostics. Collection is observational:
+    // an uncleared WeakReference is not a deterministic failure.
+
+    private record RetentionWatch(
+            String name,
+            WeakReference<Object> reference,
+            ReferenceQueue<Object> queue) {}
+
+    private record RetentionSample(
+            ProtosClosureValue closure,
+            List<RetentionWatch> watches) {}
+
+    private static RetentionWatch retentionWatch(
+            String name, Object value) {
+
+        if (value == null) {
+            throw new AssertionError(name);
+        }
+
+        var queue = new ReferenceQueue<Object>();
+
+        return new RetentionWatch(
+                name,
+                new WeakReference<>(value, queue),
+                queue);
+    }
+
+    private static RetentionWatch findRetentionWatch(
+            RetentionSample sample, String name) {
+
+        return sample.watches().stream()
+                .filter(watch -> watch.name().equals(name))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static void retentionCheckpoint(
+            String scenario, String stage) {
+
+        System.out.println(
+                "BATCH9C_CHECKPOINT=" + scenario + ":" + stage);
+    }
+
+    private static void retentionPulse()
+            throws InterruptedException {
+
+        System.gc();
+        Thread.sleep(25L);
+    }
+
+    private static void requireRetained(
+            String phase,
+            Object holder,
+            RetentionWatch watch)
+            throws InterruptedException {
+
+        retentionPulse();
+
+        assertFalse(
+                watch.reference().refersTo(null),
+                phase + ":" + watch.name());
+
+        System.out.println(
+                "BATCH9C_GC_ALIVE_WITH_HOLDER="
+                        + phase + ":" + watch.name());
+
+        Reference.reachabilityFence(holder);
+    }
+
+    private static void observeCollection(
+            String phase,
+            List<RetentionWatch> watches)
+            throws InterruptedException {
+
+        for (int attempt = 0; attempt < 8; attempt++) {
+
+            boolean pending = false;
+
+            for (var watch : watches) {
+                pending |= !watch.reference().refersTo(null);
+            }
+
+            if (!pending) {
+                break;
+            }
+
+            retentionPulse();
+        }
+
+        for (var watch : watches) {
+
+            boolean cleared = watch.reference().refersTo(null);
+            boolean queued = watch.queue().poll() != null;
+
+            assertFalse(queued && !cleared);
+
+            System.out.println(
+                    (cleared
+                            ? "BATCH9C_GC_COLLECTED="
+                            : "BATCH9C_GC_INCONCLUSIVE=")
+                    + phase + ":" + watch.name()
+                    + ":QUEUE=" + queued);
+        }
+    }
+
+    /**
+     * Read-only diagnostic access to the actual storage edges.
+     * Neither field has a public observation API.
+     */
+    private static Object retentionField(
+            Object instance, String name)
+            throws ReflectiveOperationException {
+
+        var field = instance.getClass().getDeclaredField(name);
+
+        field.setAccessible(true);
+
+        return field.get(instance);
+    }
+
+    private static boolean frameArgumentEdge(
+            MaterializedFrame frame, Object value) {
+
+        for (Object argument : frame.getArguments()) {
+
+            if (argument == value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static boolean frameSlotEdge(
+            MaterializedFrame frame, Object value) {
+
+        int count = frame.getFrameDescriptor().getNumberOfSlots();
+
+        for (int i = 0; i < count; i++) {
+
+            if (frame.isObject(i) && frame.getValue(i) == value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void reportFrameEdges(
+            String scenario,
+            String name,
+            MaterializedFrame frame,
+            Object value) {
+
+        System.out.println(
+                "BATCH9C_FRAME_ARGUMENT_EDGE="
+                        + scenario + ":" + name + ":"
+                        + frameArgumentEdge(frame, value));
+
+        System.out.println(
+                "BATCH9C_FRAME_SLOT_EDGE="
+                        + scenario + ":" + name + ":"
+                        + frameSlotEdge(frame, value));
+    }
+
+    private static RetentionSample createRetentionSample(
+            Fixture fixture,
+            ProtosClosureValue factory,
+            String scenario,
+            boolean observed)
+            throws Exception {
+
+        var captured = newObject();
+        var unused = newObject();
+        var localInput = newObject();
+
+        Object result = ProtosClosureInvoker.invoke(
+                factory,
+                List.of(captured, unused, localInput),
+                fixture.module);
+
+        ProtosObjectValue context = observed
+                ? assertInstanceOf(ProtosObjectValue.class, result)
+                : null;
+
+        var closure = assertInstanceOf(
+                ProtosClosureValue.class,
+                observed
+                        ? context.readLocalSlot("g").orElseThrow()
+                        : result);
+
+        var cells = closure.capturedCellsForRuntime();
+
+        assertEquals(1, cells.length);
+
+        var cell = cells[0];
+
+        assertTrue(cell.isPresentForRuntime());
+
+        assertSame(captured, cell.valueOrNullForRuntime());
+
+        assertSame(
+                captured,
+                ProtosClosureInvoker.invoke(closure, List.of()));
+
+        var watches = new ArrayList<RetentionWatch>();
+
+        watches.add(retentionWatch("closure", closure));
+        watches.add(retentionWatch("captured-cell", cell));
+        watches.add(retentionWatch("captured-value", captured));
+        watches.add(retentionWatch("unused-argument", unused));
+        watches.add(retentionWatch("local-input", localInput));
+
+        retentionCheckpoint(scenario, "binding-authority");
+
+        Object rawOwner = retentionField(cell, "owner");
+
+        System.out.println(
+                "BATCH9C_CELL_OWNER="
+                        + scenario + ":"
+                        + (rawOwner == null ? "ABSENT" : "PRESENT"));
+
+        if (observed) {
+
+            var owner = assertInstanceOf(
+                    ProtosActivation.class, rawOwner);
+
+            assertSame(
+                    context,
+                    owner.materializedContextOrNullForRuntime());
+
+            var authority =
+                    owner.publishedClosureLexicalAuthorityForRuntime();
+
+            assertTrue(authority != null);
+
+            assertEquals(
+                    "ProtosBytecodeLexicalFrameView",
+                    authority.getClass().getSimpleName());
+
+            var frame = assertInstanceOf(
+                    MaterializedFrame.class,
+                    retentionField(authority, "frame"));
+
+            assertSame(
+                    captured,
+                    context.readLocalSlot("x").orElseThrow());
+
+            assertSame(
+                    unused,
+                    context.readLocalSlot("unused").orElseThrow());
+
+            assertSame(
+                    localInput,
+                    context.readLocalSlot("localValue").orElseThrow());
+
+            watches.add(retentionWatch("context", context));
+            watches.add(retentionWatch("owner", owner));
+            watches.add(retentionWatch("frame-view", authority));
+            watches.add(retentionWatch("frame", frame));
+
+            watches.add(retentionWatch(
+                    "frame-arguments", frame.getArguments()));
+
+            reportFrameEdges(scenario, "captured", frame, captured);
+            reportFrameEdges(scenario, "unused", frame, unused);
+            reportFrameEdges(scenario, "local-input", frame, localInput);
+            reportFrameEdges(scenario, "cell", frame, cell);
+
+        } else {
+
+            assertTrue(
+                    rawOwner == null,
+                    "Unobserved capture unexpectedly owns an activation");
+        }
+
+        retentionCheckpoint(scenario, "owner-graph");
+
+        return new RetentionSample(
+                closure, List.copyOf(watches));
+    }
+
+    private static void removeAndRecreateCapturedBinding(
+            RetentionSample sample,
+            String scenario)
+            throws Exception {
+
+        var closure = sample.closure();
+
+        var cell = closure.capturedCellsForRuntime()[0];
+
+        var owner = assertInstanceOf(
+                ProtosActivation.class,
+                retentionField(cell, "owner"));
+
+        var context = owner.materializedContextOrNullForRuntime();
+
+        assertTrue(context != null);
+
+        var previous = cell.valueOrNullForRuntime();
+
+        assertTrue(previous != null);
+
+        var authority =
+                owner.publishedClosureLexicalAuthorityForRuntime();
+
+        var frame = assertInstanceOf(
+                MaterializedFrame.class,
+                retentionField(authority, "frame"));
+
+        context.removeLocalSlot("x");
+
+        assertFalse(cell.isPresentForRuntime());
+        assertTrue(cell.valueOrNullForRuntime() == null);
+
+        reportFrameEdges(
+                scenario + "-removed", "previous-value", frame, previous);
+
+        var replacement = newObject();
+
+        context.createLocalSlot("x", replacement);
+
+        assertSame(
+                cell,
+                closure.capturedCellsForRuntime()[0]);
+
+        assertSame(replacement, cell.valueOrNullForRuntime());
+
+        assertSame(
+                replacement,
+                ProtosClosureInvoker.invoke(closure, List.of()));
+
+        reportFrameEdges(
+                scenario + "-recreated", "previous-value", frame, previous);
+
+        retentionCheckpoint(scenario, "remove-recreate");
+
+        Reference.reachabilityFence(previous);
+    }
+
+    private static List<RetentionWatch> exerciseRetention(
+            Fixture fixture,
+            ProtosClosureValue factory,
+            String scenario,
+            boolean observed)
+            throws Exception {
+
+        var sample = createRetentionSample(
+                fixture, factory, scenario, observed);
+
+        requireRetained(
+                scenario + ":closure-held",
+                sample,
+                findRetentionWatch(sample, "closure"));
+
+        requireRetained(
+                scenario + ":closure-held",
+                sample,
+                findRetentionWatch(sample, "captured-cell"));
+
+        requireRetained(
+                scenario + ":closure-held",
+                sample,
+                findRetentionWatch(sample, "captured-value"));
+
+        if (observed) {
+
+            for (String name : List.of(
+                    "unused-argument",
+                    "local-input",
+                    "context",
+                    "owner",
+                    "frame-view",
+                    "frame",
+                    "frame-arguments")) {
+
+                requireRetained(
+                        scenario + ":closure-held",
+                        sample,
+                        findRetentionWatch(sample, name));
+            }
+
+        } else {
+
+            observeCollection(
+                    scenario + ":closure-held",
+                    List.of(
+                            findRetentionWatch(
+                                    sample, "unused-argument"),
+                            findRetentionWatch(
+                                    sample, "local-input")));
+        }
+
+        retentionCheckpoint(scenario, "holder-retained");
+
+        if (observed) {
+
+            removeAndRecreateCapturedBinding(sample, scenario);
+
+            observeCollection(
+                    scenario + ":old-binding-removed",
+                    List.of(findRetentionWatch(
+                            sample, "captured-value")));
+        }
+
+        Reference.reachabilityFence(sample);
+        Reference.reachabilityFence(factory);
+
+        return sample.watches();
+    }
+
+    private static void runRetentionScenario(
+            Fixture fixture,
+            String scenario,
+            String characters,
+            boolean observed)
+            throws Exception {
+
+        var factory = assertInstanceOf(
+                ProtosClosureValue.class,
+                run(fixture, characters));
+
+        var watches = exerciseRetention(
+                fixture, factory, scenario, observed);
+
+        observeCollection(
+                scenario + ":closure-dropped",
+                watches);
+
+        retentionCheckpoint(scenario, "closure-dropped");
+
+        // The executable factory and its module remain alive.
+        Reference.reachabilityFence(factory);
+        Reference.reachabilityFence(fixture);
+
+        System.out.println(
+                "BATCH9C_SCENARIO_COMPLETED=" + scenario);
+    }
+
+    @Test
+    void productionDirectCaptureRetention() throws Exception {
+
+        withFixture(fixture -> runRetentionScenario(
+                fixture,
+                "direct",
+                "(x, unused, input) => { localValue: input\n"
+                        + "g: () => x\n"
+                        + "g }",
+                false));
+    }
+
+    @Test
+    void productionTransitiveCaptureRetention() throws Exception {
+
+        withFixture(fixture -> runRetentionScenario(
+                fixture,
+                "transitive",
+                "(x, unused, input) => { localValue: input\n"
+                        + "middle: () => { inner: () => x\n"
+                        + "inner }\n"
+                        + "middle() }",
+                false));
+    }
+
+    @Test
+    void productionObservedContextRetention() throws Exception {
+
+        withFixture(fixture -> runRetentionScenario(
+                fixture,
+                "observed-context",
+                "(x, unused, input) => { localValue: input\n"
+                        + "g: () => x\n"
+                        + "context }",
+                true));
+    }
+
     // ---- Helpers (the ProtosPerf025FrameMaterializationSliceTest fixture) --------
 
     private static void assertNone(List<String> names, String operation) {
@@ -421,4 +904,443 @@ final class ProtosI115LazyCapturedFrameTest {
         }
         throw new AssertionError("expected a Protos integer result, got: " + value);
     }
+
+    // Real P transfer stages and indirect reachability diagnostics.
+
+    private record ProjectionRetentionSample(
+            ProtosClosureValue holder,
+            List<RetentionWatch> sourceWatches,
+            List<RetentionWatch> holderWatches,
+            RetentionWatch discardedProjection) {}
+
+    private static void projectionCheckpoint(
+            String scenario, String stage) {
+
+        System.out.println(
+                "BATCH9D_CHECKPOINT=" + scenario + ":" + stage);
+    }
+
+    private static ProtosObjectValue projectionRoot(
+            ProtosClosureValue projection) {
+
+        var environment =
+                projection.capturedLexicalEnvironmentForRuntime();
+
+        assertTrue(environment != null);
+        assertFalse(environment.isDeferredForRuntime());
+
+        var context =
+                environment.materializedContextOrNullForRuntime();
+
+        assertTrue(context != null);
+        assertTrue(environment.outer() != null);
+        assertFalse(environment.outer().isDeferredForRuntime());
+
+        assertTrue(
+                environment.outer().materializedContextOrNullForRuntime()
+                        != null);
+
+        assertTrue(environment.outer().outer() == null);
+
+        return context;
+    }
+
+    private static void verifyProjection(
+            String scenario,
+            String stage,
+            ProtosClosureValue original,
+            ProtosClosureValue projection,
+            ProtosObjectValue originalContext)
+            throws Exception {
+
+        assertTrue(original != projection);
+
+        assertSame(
+                original.definition(),
+                projection.definition());
+
+        assertSame(
+                com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE,
+                projection.capturedReceiver());
+
+        assertTrue(projection.methodHome().isEmpty());
+        assertTrue(projection.returnHome().isEmpty());
+
+        assertTrue(
+                projection.preparedExecutionPlanOrNullForRuntime()
+                        == null);
+
+        assertTrue(
+                projection.executionPlanRematerializerForParallelRuntime()
+                        .isPresent());
+
+        var originalCells = original.capturedCellsForRuntime();
+        var projectedCells = projection.capturedCellsForRuntime();
+
+        assertEquals(originalCells.length, projectedCells.length);
+        assertTrue(originalCells != projectedCells);
+
+        for (int i = 0; i < projectedCells.length; i++) {
+
+            var cell = projectedCells[i];
+
+            assertTrue(originalCells[i] != cell);
+
+            assertTrue(
+                    cell.isDiscardedParallelCaptureForRuntime());
+
+            assertFalse(cell.isPresentForRuntime());
+
+            assertTrue(cell.valueOrNullForRuntime() == null);
+
+            assertTrue(retentionField(cell, "owner") == null);
+        }
+
+        var root = projectionRoot(projection);
+
+        assertTrue(
+                projection.capturedLexicalEnvironmentForRuntime()
+                        != original.capturedLexicalEnvironmentForRuntime());
+
+        if (originalContext != null) {
+
+            for (var environment =
+                    projection.capturedLexicalEnvironmentForRuntime();
+                    environment != null;
+                    environment = environment.outer()) {
+
+                assertTrue(
+                        environment.materializedContextOrNullForRuntime()
+                                != originalContext);
+            }
+        }
+
+        assertFalse(root.hasLocalSlot("x"));
+        assertFalse(root.hasLocalSlot("unused"));
+        assertFalse(root.hasLocalSlot("localValue"));
+
+        System.out.println(
+                "BATCH9D_PROJECTION_BOUNDARY="
+                        + scenario + ":" + stage + ":PASS");
+
+        System.out.println(
+                "BATCH9D_PROJECTED_CELLS="
+                        + scenario + ":" + stage + ":"
+                        + projectedCells.length);
+
+        System.out.println(
+                "BATCH9D_REMATERIALIZER="
+                        + scenario + ":" + stage + ":PRESENT");
+    }
+
+    private static ProjectionRetentionSample createProjectionSample(
+            Fixture fixture,
+            ProtosClosureValue factory,
+            String scenario,
+            boolean observedContext,
+            boolean keepDestination)
+            throws Exception {
+
+        var originalSample = createRetentionSample(
+                fixture,
+                factory,
+                "projection-" + scenario,
+                observedContext);
+
+        var sourceClosure = originalSample.closure();
+
+        var originalCell =
+                sourceClosure.capturedCellsForRuntime()[0];
+
+        var capturedValue = originalCell.valueOrNullForRuntime();
+
+        assertTrue(capturedValue != null);
+
+        ProtosObjectValue originalContext = null;
+
+        if (observedContext) {
+
+            var owner = assertInstanceOf(
+                    ProtosActivation.class,
+                    retentionField(originalCell, "owner"));
+
+            originalContext =
+                    owner.materializedContextOrNullForRuntime();
+
+            assertTrue(originalContext != null);
+
+        } else {
+
+            assertTrue(
+                    retentionField(originalCell, "owner") == null);
+        }
+
+        var receiver = newObject();
+        var methodHome = newObject();
+
+        var bound = sourceClosure.bindMethod(receiver, methodHome);
+
+        assertSame(receiver, bound.capturedReceiver());
+        assertSame(methodHome, bound.methodHome().orElseThrow());
+
+        assertSame(
+                originalCell,
+                bound.capturedCellsForRuntime()[0]);
+
+        var sourceWatches = new java.util.ArrayList<>(
+                originalSample.watches());
+
+        sourceWatches.add(
+                retentionWatch("bound-closure", bound));
+
+        sourceWatches.add(
+                retentionWatch("source-receiver", receiver));
+
+        sourceWatches.add(
+                retentionWatch("source-method-home", methodHome));
+
+        System.out.println(
+                "BATCH9D_SOURCE_RETURN_HOME="
+                        + scenario + ":"
+                        + (bound.returnHome().isPresent()
+                                ? "PRESENT" : "ABSENT"));
+
+        projectionCheckpoint(scenario, "source");
+
+        // Stage 1: the actual production source transfer.
+
+        boolean[] semanticRecords = {false};
+
+        var captured = ProtosParallelRuntime.captureValuesForTesting(
+                List.of(bound, bound),
+                fixture.module,
+                semanticRecords);
+
+        assertFalse(semanticRecords[0]);
+        assertEquals(2, captured.size());
+
+        var detached = assertInstanceOf(
+                ProtosClosureValue.class,
+                captured.get(0));
+
+        assertSame(detached, captured.get(1));
+
+        verifyProjection(
+                scenario,
+                "source-stage",
+                bound,
+                detached,
+                originalContext);
+
+        projectionCheckpoint(scenario, "source-stage");
+
+        // Stage 2: the actual production destination transfer.
+
+        var destination = fixture.module
+                .prelude()
+                .orElseThrow()
+                .newModuleActivation();
+
+        assertTrue(destination != fixture.module);
+
+        var delivered = ProtosParallelRuntime.materializeValuesForTesting(
+                captured,
+                destination);
+
+        assertEquals(2, delivered.size());
+
+        var projected = assertInstanceOf(
+                ProtosClosureValue.class,
+                delivered.get(0));
+
+        assertSame(projected, delivered.get(1));
+
+        verifyProjection(
+                scenario,
+                "destination-stage",
+                bound,
+                projected,
+                originalContext);
+
+        assertTrue(projected != detached);
+
+        assertTrue(
+                detached.capturedCellsForRuntime()
+                        != projected.capturedCellsForRuntime());
+
+        assertTrue(
+                detached.capturedCellsForRuntime()[0]
+                        != projected.capturedCellsForRuntime()[0]);
+
+        assertTrue(
+                projectionRoot(detached)
+                        != projectionRoot(projected));
+
+        projectionCheckpoint(scenario, "destination-stage");
+
+        // Verify that both transfers preserve the source binding.
+
+        assertSame(
+                originalCell,
+                sourceClosure.capturedCellsForRuntime()[0]);
+
+        assertSame(
+                capturedValue,
+                originalCell.valueOrNullForRuntime());
+
+        assertSame(
+                capturedValue,
+                ProtosClosureInvoker.invoke(
+                        sourceClosure, List.of()));
+
+        projectionCheckpoint(scenario, "source-unmodified");
+
+        var holder = keepDestination ? projected : detached;
+        var peer = keepDestination ? detached : projected;
+
+        var holderWatches = List.of(
+                retentionWatch("projected-closure", holder),
+                retentionWatch(
+                        "projected-cell",
+                        holder.capturedCellsForRuntime()[0]),
+                retentionWatch(
+                        "projected-root",
+                        projectionRoot(holder)),
+                retentionWatch(
+                        "projected-rematerializer",
+                        holder.executionPlanRematerializerForParallelRuntime()
+                                .orElseThrow()));
+
+        return new ProjectionRetentionSample(
+                holder,
+                List.copyOf(sourceWatches),
+                holderWatches,
+                retentionWatch("other-projection", peer));
+    }
+
+    private static List<RetentionWatch> exerciseProjectionRetention(
+            Fixture fixture,
+            ProtosClosureValue factory,
+            String scenario,
+            boolean observedContext,
+            boolean keepDestination)
+            throws Exception {
+
+        var sample = createProjectionSample(
+                fixture,
+                factory,
+                scenario,
+                observedContext,
+                keepDestination);
+
+        observeCollection(
+                scenario + ":projection-held:source",
+                sample.sourceWatches());
+
+        observeCollection(
+                scenario + ":projection-held:peer",
+                List.of(sample.discardedProjection()));
+
+        for (var watch : sample.holderWatches()) {
+
+            requireRetained(
+                    scenario + ":projection-held",
+                    sample.holder(),
+                    watch);
+        }
+
+        assertFalse(
+                sample.holder().capturedCellsForRuntime()[0]
+                        .isPresentForRuntime());
+
+        assertTrue(
+                sample.holder()
+                        .preparedExecutionPlanOrNullForRuntime()
+                        == null);
+
+        projectionCheckpoint(scenario, "holder-retained");
+
+        var watches = new java.util.ArrayList<>(
+                sample.sourceWatches());
+
+        watches.addAll(sample.holderWatches());
+        watches.add(sample.discardedProjection());
+
+        java.lang.ref.Reference.reachabilityFence(sample);
+        java.lang.ref.Reference.reachabilityFence(factory);
+
+        return List.copyOf(watches);
+    }
+
+    private static void runProjectionRetention(
+            Fixture fixture,
+            boolean observedContext,
+            boolean keepDestination)
+            throws Exception {
+
+        String scenario =
+                (observedContext ? "observed" : "direct")
+                + "-"
+                + (keepDestination ? "destination" : "source");
+
+        String characters = observedContext
+                ? "(x, unused, input) => { localValue: input\n"
+                        + "g: () => x\n"
+                        + "context }"
+                : "(x, unused, input) => { localValue: input\n"
+                        + "g: () => x\n"
+                        + "g }";
+
+        var factory = assertInstanceOf(
+                ProtosClosureValue.class,
+                run(fixture, characters));
+
+        var watches = exerciseProjectionRetention(
+                fixture,
+                factory,
+                scenario,
+                observedContext,
+                keepDestination);
+
+        observeCollection(
+                scenario + ":projection-dropped",
+                watches);
+
+        projectionCheckpoint(scenario, "holder-dropped");
+
+        java.lang.ref.Reference.reachabilityFence(factory);
+        java.lang.ref.Reference.reachabilityFence(fixture);
+
+        System.out.println(
+                "BATCH9D_SCENARIO_COMPLETED=" + scenario);
+    }
+
+    @Test
+    void productionDirectParallelSourceRetention() throws Exception {
+
+        withFixture(fixture ->
+                runProjectionRetention(fixture, false, false));
+    }
+
+    @Test
+    void productionDirectParallelDestinationRetention() throws Exception {
+
+        withFixture(fixture ->
+                runProjectionRetention(fixture, false, true));
+    }
+
+    @Test
+    void productionObservedParallelSourceRetention() throws Exception {
+
+        withFixture(fixture ->
+                runProjectionRetention(fixture, true, false));
+    }
+
+    @Test
+    void productionObservedParallelDestinationRetention() throws Exception {
+
+        withFixture(fixture ->
+                runProjectionRetention(fixture, true, true));
+    }
+
 }

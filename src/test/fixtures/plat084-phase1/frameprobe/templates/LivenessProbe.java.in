@@ -1,0 +1,660 @@
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+
+package frameprobe;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.function.Supplier;
+
+import org.graalvm.polyglot.Context;
+
+import com.oracle.truffle.api.bytecode.BytecodeConfig;
+import com.oracle.truffle.api.bytecode.BytecodeLocal;
+import com.oracle.truffle.api.bytecode.BytecodeRootNodes;
+import com.oracle.truffle.api.bytecode.BytecodeTier;
+import com.oracle.truffle.api.bytecode.ContinuationResult;
+
+import com.oracle.truffle.api.frame.FrameSlotKind;
+import com.oracle.truffle.api.frame.MaterializedFrame;
+
+public final class @@CLASS@@ {
+
+    private static final boolean BLOCK_SCOPING = @@SCOPING@@;
+
+    private static final int OWNER = 0;
+    private static final int READ_X = 1;
+    private static final int WRITE_X = 2;
+    private static final int ACCESS_READ_X = 3;
+    private static final int ACCESS_WRITE_X = 4;
+    private static final int CLEAR_X = 5;
+    private static final int CLEARED_X = 6;
+    private static final int READ_Y = 7;
+    private static final int ACCESS_READ_Y = 8;
+    private static final int CLEARED_Y = 9;
+
+    private record Observation(
+        boolean accepted,
+        Object value,
+        Throwable error
+    ) {
+        String description() {
+            return accepted
+                ? "ACCEPTED:" + value
+                : "REJECTED:" + error.getClass().getName();
+        }
+    }
+
+    private static Observation observe(Supplier<Object> action) {
+        try {
+            return new Observation(true, action.get(), null);
+        } catch (RuntimeException | AssertionError error) {
+            return new Observation(false, null, error);
+        }
+    }
+
+    private static BytecodeRootNodes<@@ROOT@@> create(
+        ProbeLanguage language,
+        boolean cached,
+        Object yValue
+    ) {
+        var group = @@ROOT@@Gen.create(
+            language,
+            BytecodeConfig.DEFAULT,
+            b -> {
+
+                b.beginRoot();
+
+                b.beginBlock();
+
+                BytecodeLocal x = b.createLocal("x", null);
+
+                b.beginStoreLocal(x);
+                b.emitLoadConstant(41L);
+                b.endStoreLocal();
+
+                b.beginRoot();
+b.beginReturn();
+b.beginLoadLocalMaterialized(x);
+b.emitLoadArgument(0);
+b.endLoadLocalMaterialized();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginStoreLocalMaterialized(x);
+b.emitLoadArgument(0);
+b.emitLoadArgument(1);
+b.endStoreLocalMaterialized();
+b.beginReturn();
+b.emitLoadNull();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginReturn();
+b.beginReadObject(x);
+b.emitLoadArgument(0);
+b.endReadObject();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginWriteLong(x);
+b.emitLoadArgument(0);
+b.emitLoadArgument(1);
+b.endWriteLong();
+b.beginReturn();
+b.emitLoadNull();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginClearCapturedLocal(x);
+b.emitLoadArgument(0);
+b.endClearCapturedLocal();
+b.beginReturn();
+b.emitLoadNull();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginReturn();
+b.beginIsCleared(x);
+b.emitLoadArgument(0);
+b.endIsCleared();
+b.endReturn();
+b.endRoot();
+
+                b.beginYield();
+                b.emitMaterializeFrame();
+                b.endYield();
+
+                b.endBlock();
+
+                b.beginBlock();
+
+                BytecodeLocal y = b.createLocal("y", null);
+
+                assertEquals(0, x.getLocalOffset());
+                assertEquals(0, x.getLocalIndex());
+                assertEquals(1, y.getLocalIndex());
+
+                assertEquals(
+                    BLOCK_SCOPING ? 0 : 1,
+                    y.getLocalOffset()
+                );
+
+                b.beginStoreLocal(y);
+                b.emitLoadConstant(yValue);
+                b.endStoreLocal();
+
+                b.beginRoot();
+b.beginReturn();
+b.beginLoadLocalMaterialized(y);
+b.emitLoadArgument(0);
+b.endLoadLocalMaterialized();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginReturn();
+b.beginReadObject(y);
+b.emitLoadArgument(0);
+b.endReadObject();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginReturn();
+b.beginIsCleared(y);
+b.emitLoadArgument(0);
+b.endIsCleared();
+b.endReturn();
+b.endRoot();
+
+                b.beginYield();
+                b.emitMaterializeFrame();
+                b.endYield();
+
+                b.endBlock();
+
+                // Both block scopes have now ended.
+                b.beginYield();
+                b.emitMaterializeFrame();
+                b.endYield();
+
+                b.beginReturn();
+                b.emitLoadNull();
+                b.endReturn();
+
+                b.endRoot();
+            }
+        );
+
+        assertEquals(10, group.getNodes().size());
+
+        for (var root : group.getNodes()) {
+            root.getBytecodeNode()
+                .setUncachedThreshold(cached ? 0 : 10000);
+        }
+
+        return group;
+    }
+
+    private static Object invoke(
+        BytecodeRootNodes<@@ROOT@@> group,
+        int root,
+        Object... args
+    ) {
+        return group.getNode(root)
+            .getCallTarget()
+            .call(args);
+    }
+
+    private static FrameSlotKind profile(
+        BytecodeRootNodes<@@ROOT@@> group,
+        int localIndex
+    ) {
+        return group.getNode(OWNER)
+            .getBytecodeNode()
+            .getLocals()
+            .get(localIndex)
+            .getTypeProfile();
+    }
+
+    private static ContinuationResult suspend(
+        BytecodeRootNodes<@@ROOT@@> group
+    ) {
+        var result = (ContinuationResult)
+            invoke(group, OWNER);
+
+        assertSame(result.getFrame(), result.getResult());
+
+        return result;
+    }
+
+    private static ContinuationResult advance(
+        ContinuationResult current
+    ) {
+        var next = (ContinuationResult)
+            current.continueWith(null);
+
+        assertSame(current.getFrame(), next.getFrame());
+        assertSame(next.getFrame(), next.getResult());
+
+        return next;
+    }
+
+    private static void verifyY(
+        BytecodeRootNodes<@@ROOT@@> group,
+        MaterializedFrame frame,
+        Object expected
+    ) {
+        assertEquals(expected, invoke(group, READ_Y, frame));
+        assertEquals(
+            expected,
+            invoke(group, ACCESS_READ_Y, frame)
+        );
+    }
+
+    private static void lifetime(
+        ProbeLanguage language,
+        boolean cached,
+        Object yValue,
+        FrameSlotKind yProfile
+    ) {
+        var group = create(language, cached, yValue);
+
+        var first = suspend(group);
+
+        assertEquals(
+            cached ? BytecodeTier.CACHED : BytecodeTier.UNCACHED,
+            group.getNode(OWNER).getBytecodeNode().getTier()
+        );
+
+        var frame = first.getFrame();
+
+        assertEquals(41L, invoke(group, READ_X, frame));
+        assertEquals(41L, invoke(group, ACCESS_READ_X, frame));
+
+        invoke(group, WRITE_X, frame, 42L);
+
+        assertEquals(42L, invoke(group, ACCESS_READ_X, frame));
+
+        invoke(group, ACCESS_WRITE_X, frame, 43L);
+
+        assertEquals(43L, invoke(group, READ_X, frame));
+
+        assertEquals(false, invoke(group, CLEARED_X, frame));
+
+        FrameSlotKind before = cached
+            ? profile(group, 0)
+            : null;
+
+        invoke(group, CLEAR_X, frame);
+
+        assertEquals(true, invoke(group, CLEARED_X, frame));
+
+        if (cached) {
+            assertEquals(before, profile(group, 0));
+        }
+
+        invoke(group, ACCESS_WRITE_X, frame, 44L);
+
+        assertEquals(44L, invoke(group, READ_X, frame));
+        assertEquals(false, invoke(group, CLEARED_X, frame));
+
+        var second = advance(first);
+
+        verifyY(group, second.getFrame(), yValue);
+
+        if (cached) {
+            assertEquals(FrameSlotKind.Long, profile(group, 0));
+            assertEquals(yProfile, profile(group, 1));
+        }
+
+        System.out.println("DISTINCT_LOCAL_PROFILES=PASS");
+
+        var third = advance(second);
+
+        // Physical slot presence after both blocks have ended.
+        assertEquals(
+            BLOCK_SCOPING,
+            invoke(group, CLEARED_X, third.getFrame())
+        );
+
+        assertEquals(
+            BLOCK_SCOPING,
+            invoke(group, CLEARED_Y, third.getFrame())
+        );
+
+        if (!BLOCK_SCOPING) {
+            assertEquals(
+                44L,
+                invoke(group, ACCESS_READ_X, third.getFrame())
+            );
+            verifyY(group, third.getFrame(), yValue);
+        }
+
+        third.continueWith(null);
+
+        System.out.println("AUTOMATIC_SCOPE_CLEARING=PASS");
+        System.out.println("LIFETIME_PASS=" + yProfile);
+    }
+
+    private static void expiredAccess(
+        ProbeLanguage language,
+        boolean cached,
+        boolean assertions,
+        int operation,
+        boolean write,
+        boolean accessor
+    ) {
+        // Fresh group and activation for every negative case.
+        // Equal primitive types make offset aliasing observable.
+        var group = create(language, cached, 90L);
+
+        var first = suspend(group);
+        var second = advance(first);
+        var frame = second.getFrame();
+
+        verifyY(group, frame, 90L);
+
+        Observation result = observe(() ->
+            write
+                ? invoke(group, operation, frame, 777L)
+                : invoke(group, operation, frame)
+        );
+
+        System.out.println(
+            "EXPIRED_ACCESS="
+            + (accessor ? "ACCESSOR" : "STANDARD")
+            + ":" + (write ? "WRITE" : "READ")
+            + ":" + result.description()
+        );
+
+        Object expectedY = 90L;
+
+        if (!BLOCK_SCOPING) {
+
+            assertTrue(result.accepted());
+
+            if (write) {
+                assertEquals(777L, invoke(group, READ_X, frame));
+            } else {
+                assertEquals(41L, result.value());
+            }
+
+        } else if (!accessor && assertions) {
+
+            assertFalse(result.accepted());
+            assertInstanceOf(
+                IllegalArgumentException.class,
+                result.error()
+            );
+
+        } else if (result.accepted()) {
+
+            // Observe an alias caused by the reused physical slot.
+            // This is outside the API's valid-use contract.
+            if (write) {
+                expectedY = 777L;
+            } else {
+                assertEquals(90L, result.value());
+            }
+
+            System.out.println("EXPIRED_OFFSET_ALIAS=OBSERVED");
+
+        } else {
+
+            System.out.println("EXPIRED_OFFSET_ALIAS=REJECTED");
+        }
+
+        verifyY(group, frame, expectedY);
+
+        var third = advance(second);
+        third.continueWith(null);
+
+        System.out.println(
+            "EXPIRED_ACCESS_PROBE_PASS=" + operation
+        );
+    }
+
+    private static void wrongDescriptor(
+        ProbeLanguage language,
+        boolean cached,
+        boolean assertions,
+        boolean accessor
+    ) {
+        var firstGroup = create(language, cached, 90L);
+        var secondGroup = create(language, cached, 90L);
+
+        var first = suspend(firstGroup);
+        var second = suspend(secondGroup);
+
+        assertNotSame(
+            first.getFrame().getFrameDescriptor(),
+            second.getFrame().getFrameDescriptor()
+        );
+
+        int reader = accessor ? ACCESS_READ_X : READ_X;
+
+        assertEquals(
+            41L,
+            invoke(firstGroup, reader, first.getFrame())
+        );
+
+        invoke(secondGroup, WRITE_X, second.getFrame(), 222L);
+
+        Observation result = observe(() ->
+            invoke(firstGroup, reader, second.getFrame())
+        );
+
+        System.out.println(
+            "WRONG_DESCRIPTOR="
+            + (accessor ? "ACCESSOR" : "STANDARD")
+            + ":" + result.description()
+        );
+
+        if (assertions) {
+
+            assertFalse(result.accepted());
+
+            if (accessor) {
+                assertInstanceOf(
+                    AssertionError.class,
+                    result.error()
+                );
+            } else {
+                assertInstanceOf(
+                    IllegalArgumentException.class,
+                    result.error()
+                );
+            }
+
+        } else if (result.accepted()) {
+
+            assertEquals(222L, result.value());
+
+            System.out.println(
+                "WRONG_DESCRIPTOR_READ_WITHOUT_ASSERTIONS=OBSERVED"
+            );
+        }
+
+        assertEquals(
+            41L,
+            invoke(firstGroup, READ_X, first.getFrame())
+        );
+
+        assertEquals(
+            222L,
+            invoke(secondGroup, READ_X, second.getFrame())
+        );
+
+        advance(advance(first)).continueWith(null);
+        advance(advance(second)).continueWith(null);
+
+        System.out.println(
+            "WRONG_DESCRIPTOR_PROBE_PASS="
+            + (accessor ? "ACCESSOR" : "STANDARD")
+        );
+    }
+
+    private static void staticScope(
+        ProbeLanguage language,
+        boolean accessor
+    ) {
+        Observation result = observe(() ->
+            @@ROOT@@Gen.create(
+                language,
+                BytecodeConfig.DEFAULT,
+                b -> {
+
+                    b.beginRoot();
+                    b.beginBlock();
+
+                    BytecodeLocal x = b.createLocal("x", null);
+
+                    b.beginStoreLocal(x);
+                    b.emitLoadConstant(41L);
+                    b.endStoreLocal();
+
+                    b.endBlock();
+
+                    // The nested root is declared outside x's block.
+                    b.beginRoot();
+                    b.beginReturn();
+
+                    if (accessor) {
+
+                        b.beginReadObject(x);
+                        b.emitLoadArgument(0);
+                        b.endReadObject();
+
+                    } else {
+
+                        b.beginLoadLocalMaterialized(x);
+                        b.emitLoadArgument(0);
+                        b.endLoadLocalMaterialized();
+                    }
+
+                    b.endReturn();
+                    b.endRoot();
+
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                }
+            )
+        );
+
+        System.out.println(
+            "STATIC_SCOPE="
+            + (accessor ? "ACCESSOR" : "STANDARD")
+            + ":" + (
+                result.accepted()
+                    ? "ACCEPTED"
+                    : result.error().getClass().getName()
+            )
+        );
+
+        assertEquals(!BLOCK_SCOPING, result.accepted());
+
+        System.out.println(
+            "STATIC_SCOPE_PROBE_PASS="
+            + (accessor ? "ACCESSOR" : "STANDARD")
+        );
+    }
+
+    public static void main(String[] args) {
+
+        boolean cached = args[0].equals("cached");
+
+        boolean assertions =
+            @@ROOT@@Gen.class.desiredAssertionStatus();
+
+        assertEquals(
+            args[1].equals("ea"),
+            assertions
+        );
+
+        System.out.println("BLOCK_SCOPING=" + BLOCK_SCOPING);
+        System.out.println("ASSERTIONS_ENABLED=" + assertions);
+        System.out.println("CACHED_REQUESTED=" + cached);
+
+        try (Context context = Context.newBuilder(
+            ProbeLanguage.ID
+        )
+            .allowExperimentalOptions(true)
+            .option("engine.Compilation", "false")
+            .build()) {
+
+            context.initialize(ProbeLanguage.ID);
+            context.enter();
+
+            try {
+                var language = ProbeLanguage.REF.get(null);
+
+                lifetime(
+                    language, cached, 90L, FrameSlotKind.Long
+                );
+
+                lifetime(
+                    language, cached, 3.25d, FrameSlotKind.Double
+                );
+
+@@ONLY_NUMERIC@@
+
+@@END_VARIANT@@
+@@ONLY_PRIMITIVE@@
+                lifetime(language, cached, true, FrameSlotKind.Boolean);
+@@END_VARIANT@@
+
+                expiredAccess(
+                    language, cached, assertions,
+                    READ_X, false, false
+                );
+
+                expiredAccess(
+                    language, cached, assertions,
+                    WRITE_X, true, false
+                );
+
+                expiredAccess(
+                    language, cached, assertions,
+                    ACCESS_READ_X, false, true
+                );
+
+                expiredAccess(
+                    language, cached, assertions,
+                    ACCESS_WRITE_X, true, true
+                );
+
+                wrongDescriptor(
+                    language, cached, assertions, false
+                );
+
+                wrongDescriptor(
+                    language, cached, assertions, true
+                );
+
+                staticScope(language, false);
+                staticScope(language, true);
+
+                System.out.println("BATCH5_COMPLETED=YES");
+
+            } finally {
+                context.leave();
+            }
+        }
+    }
+}

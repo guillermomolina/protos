@@ -1,0 +1,1025 @@
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+
+package frameprobe;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.graalvm.polyglot.Context;
+
+import com.oracle.truffle.api.bytecode.BytecodeConfig;
+import com.oracle.truffle.api.bytecode.BytecodeLocal;
+import com.oracle.truffle.api.bytecode.BytecodeRootNodes;
+import com.oracle.truffle.api.bytecode.BytecodeTier;
+import com.oracle.truffle.api.bytecode.ContinuationResult;
+
+import com.oracle.truffle.api.frame.FrameSlotKind;
+import com.oracle.truffle.api.frame.MaterializedFrame;
+
+import com.oracle.truffle.runtime.OptimizedCallTarget;
+
+public final class @@PREFIX@@TransitiveProbe {
+
+    private static final int OUTER = 0;
+    private static final int MIDDLE = 1;
+    private static final int READ_OUTER = 2;
+    private static final int READ_MIDDLE = 3;
+    private static final int WRITE_OUTER = 4;
+    private static final int WRITE_MIDDLE = 5;
+    private static final int CHANGE_OUTER = 6;
+    private static final int DIRECT_READ_OUTER = 7;
+    private static final int READ_SENTINEL = 8;
+
+    private enum Mode {
+        MATERIALIZED,
+        GENERIC,
+        TYPED
+    }
+
+    private record Activation(
+        ContinuationResult outer,
+        ContinuationResult middle
+    ) {}
+
+    private static BytecodeRootNodes<@@PREFIX@@FrameRoot> create(
+        ProbeLanguage language,
+        Mode mode,
+        boolean cached
+    ) {
+        var group = @@PREFIX@@FrameRootGen.create(
+            language,
+            BytecodeConfig.DEFAULT,
+            b -> {
+
+                // Lexical root R0.
+                b.beginRoot();
+
+                BytecodeLocal outerX =
+                    b.createLocal("x", null);
+
+                BytecodeLocal sentinel =
+                    b.createLocal("sentinel", null);
+
+                assertEquals(0, outerX.getLocalOffset());
+                assertEquals(0, outerX.getLocalIndex());
+                assertEquals(1, sentinel.getLocalOffset());
+                assertEquals(1, sentinel.getLocalIndex());
+
+                b.beginStoreLocal(outerX);
+                b.emitLoadArgument(0);
+                b.endStoreLocal();
+
+                b.beginStoreLocal(sentinel);
+                b.emitLoadArgument(1);
+                b.endStoreLocal();
+
+                // Lexical root R1, nested in R0.
+                b.beginRoot();
+
+                BytecodeLocal middleX =
+                    b.createLocal("x", null);
+
+                BytecodeLocal capturedOuter =
+                    b.createLocal("capturedOuter", null);
+
+                assertEquals(
+                    outerX.getLocalOffset(),
+                    middleX.getLocalOffset()
+                );
+
+                assertEquals(
+                    outerX.getLocalIndex(),
+                    middleX.getLocalIndex()
+                );
+
+                assertEquals(
+                    sentinel.getLocalOffset(),
+                    capturedOuter.getLocalOffset()
+                );
+
+                assertEquals(
+                    sentinel.getLocalIndex(),
+                    capturedOuter.getLocalIndex()
+                );
+
+                b.beginStoreLocal(middleX);
+                b.emitLoadArgument(0);
+                b.endStoreLocal();
+
+                b.beginStoreLocal(capturedOuter);
+                b.emitLoadArgument(1);
+                b.endStoreLocal();
+
+                // R2..R8, lexically nested in R1.
+                switch (mode) {
+                                        case MATERIALIZED -> {
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginLoadLocalMaterialized(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.endLoadLocalMaterialized();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginLoadLocalMaterialized(middleX);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginStoreLocalMaterialized(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.emitLoadArgument(1);
+                    b.endStoreLocalMaterialized();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginStoreLocalMaterialized(middleX);
+                    b.emitLoadArgument(0);
+                    b.emitLoadArgument(1);
+                    b.endStoreLocalMaterialized();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginStoreLocalMaterialized(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.emitLoadArgument(1);
+                    b.endStoreLocalMaterialized();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginLoadLocalMaterialized(outerX);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginLoadLocalMaterialized(sentinel);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.endLoadLocalMaterialized();
+                    b.endReturn();
+                    b.endRoot();
+                    }
+                    case GENERIC -> {
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginReadObject(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.endReadObject();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginReadObject(middleX);
+                    b.emitLoadArgument(0);
+                    b.endReadObject();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginWriteObject(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.emitLoadArgument(1);
+                    b.endWriteObject();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginWriteObject(middleX);
+                    b.emitLoadArgument(0);
+                    b.emitLoadArgument(1);
+                    b.endWriteObject();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginWriteObject(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.emitLoadArgument(1);
+                    b.endWriteObject();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginReadObject(outerX);
+                    b.emitLoadArgument(0);
+                    b.endReadObject();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginReadObject(sentinel);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.endReadObject();
+                    b.endReturn();
+                    b.endRoot();
+                    }
+                    case TYPED -> {
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginReadObject(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.endReadObject();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginReadObject(middleX);
+                    b.emitLoadArgument(0);
+                    b.endReadObject();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginWriteLong(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.emitLoadArgument(1);
+                    b.endWriteLong();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginWriteDouble(middleX);
+                    b.emitLoadArgument(0);
+                    b.emitLoadArgument(1);
+                    b.endWriteDouble();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginWriteDouble(outerX);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.emitLoadArgument(1);
+                    b.endWriteDouble();
+                    b.beginReturn();
+                    b.emitLoadNull();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginReadObject(outerX);
+                    b.emitLoadArgument(0);
+                    b.endReadObject();
+                    b.endReturn();
+                    b.endRoot();
+                    b.beginRoot();
+                    b.beginReturn();
+                    b.beginReadObject(sentinel);
+                    b.beginLoadLocalMaterialized(capturedOuter);
+                    b.emitLoadArgument(0);
+                    b.endLoadLocalMaterialized();
+                    b.endReadObject();
+                    b.endReturn();
+                    b.endRoot();
+                    }
+                }
+
+                b.beginYield();
+                b.emitMaterializeFrame();
+                b.endYield();
+
+                b.beginReturn();
+                b.emitLoadLocal(middleX);
+                b.endReturn();
+
+                b.endRoot();
+
+                b.beginYield();
+                b.emitMaterializeFrame();
+                b.endYield();
+
+                b.beginReturn();
+                b.emitLoadLocal(outerX);
+                b.endReturn();
+
+                b.endRoot();
+            }
+        );
+
+        assertEquals(9, group.getNodes().size());
+
+        for (var root : group.getNodes()) {
+            root.getBytecodeNode()
+                .setUncachedThreshold(
+                    cached ? 0 : 10000
+                );
+        }
+
+        return group;
+    }
+
+    private static Object invoke(
+        BytecodeRootNodes<@@PREFIX@@FrameRoot> group,
+        int root,
+        Object... args
+    ) {
+        return group.getNode(root)
+            .getCallTarget()
+            .call(args);
+    }
+
+    private static OptimizedCallTarget target(
+        BytecodeRootNodes<@@PREFIX@@FrameRoot> group,
+        int root
+    ) {
+        return (OptimizedCallTarget)
+            group.getNode(root).getCallTarget();
+    }
+
+    private static FrameSlotKind profile(
+        BytecodeRootNodes<@@PREFIX@@FrameRoot> group,
+        int root,
+        int index
+    ) {
+        return group.getNode(root)
+            .getBytecodeNode()
+            .getLocals()
+            .get(index)
+            .getTypeProfile();
+    }
+
+    private static Activation activate(
+        BytecodeRootNodes<@@PREFIX@@FrameRoot> group,
+        long outerValue,
+        long sentinelValue,
+        double middleValue
+    ) {
+        var outer = (ContinuationResult)
+            invoke(group, OUTER, outerValue, sentinelValue);
+
+        var middle = (ContinuationResult)
+            invoke(
+                group,
+                MIDDLE,
+                middleValue,
+                outer.getFrame()
+            );
+
+        assertSame(outer.getFrame(), outer.getResult());
+        assertSame(middle.getFrame(), middle.getResult());
+
+        assertNotSame(
+            outer.getFrame(),
+            middle.getFrame()
+        );
+
+        assertNotSame(
+            outer.getFrame().getFrameDescriptor(),
+            middle.getFrame().getFrameDescriptor()
+        );
+
+        return new Activation(outer, middle);
+    }
+
+    private static void verify(
+        BytecodeRootNodes<@@PREFIX@@FrameRoot> group,
+        Activation activation,
+        Object outerValue,
+        Object middleValue,
+        long sentinel
+    ) {
+        MaterializedFrame middle =
+            activation.middle().getFrame();
+
+        assertEquals(
+            outerValue,
+            invoke(group, READ_OUTER, middle)
+        );
+
+        assertEquals(
+            middleValue,
+            invoke(group, READ_MIDDLE, middle)
+        );
+
+        assertEquals(
+            sentinel,
+            invoke(group, READ_SENTINEL, middle)
+        );
+
+        assertEquals(
+            outerValue,
+            invoke(
+                group,
+                DIRECT_READ_OUTER,
+                activation.outer().getFrame()
+            )
+        );
+    }
+
+    private static void compile(
+        OptimizedCallTarget target
+    ) {
+        assertTrue(target.compile(true));
+        assertTrue(target.isValidLastTier());
+    }
+
+    private static OptimizedCallTarget continuation(
+        ContinuationResult result
+    ) {
+        return (OptimizedCallTarget)
+            result.getContinuationCallTarget();
+    }
+
+    private static void verifyValid(
+        OptimizedCallTarget[] targets
+    ) {
+        for (var target : targets) {
+            assertTrue(
+                target.isValidLastTier(),
+                "Invalid compiled target: " + target
+            );
+        }
+    }
+
+    private static void stableScenario(
+        ProbeLanguage language,
+        Mode mode,
+        String tier
+    ) {
+        boolean cached = !tier.equals("uncached");
+        boolean jit = tier.equals("jit");
+
+        var group = create(language, mode, cached);
+
+        var warm = activate(group, 42L, 999L, 3.25d);
+
+        verify(group, warm, 42L, 3.25d, 999L);
+
+        invoke(
+            group,
+            WRITE_OUTER,
+            warm.middle().getFrame(),
+            123L
+        );
+
+        invoke(
+            group,
+            WRITE_MIDDLE,
+            warm.middle().getFrame(),
+            6.5d
+        );
+
+        verify(group, warm, 123L, 6.5d, 999L);
+
+        assertEquals(
+            123L,
+            warm.outer().continueWith(null)
+        );
+
+        assertEquals(
+            6.5d,
+            warm.middle().continueWith(null)
+        );
+
+        BytecodeTier expectedTier = cached
+            ? BytecodeTier.CACHED
+            : BytecodeTier.UNCACHED;
+
+        assertEquals(
+            expectedTier,
+            group.getNode(OUTER)
+                .getBytecodeNode().getTier()
+        );
+
+        assertEquals(
+            expectedTier,
+            group.getNode(MIDDLE)
+                .getBytecodeNode().getTier()
+        );
+
+        if (cached) {
+            assertEquals(
+                FrameSlotKind.Long,
+                profile(group, OUTER, 0)
+            );
+
+            assertEquals(
+                FrameSlotKind.Long,
+                profile(group, OUTER, 1)
+            );
+
+            assertEquals(
+                FrameSlotKind.Double,
+                profile(group, MIDDLE, 0)
+            );
+
+            assertEquals(
+                FrameSlotKind.Object,
+                profile(group, MIDDLE, 1)
+            );
+        }
+
+        var targets = new OptimizedCallTarget[] {
+            target(group, OUTER),
+            target(group, MIDDLE),
+            continuation(warm.outer()),
+            continuation(warm.middle()),
+            target(group, READ_OUTER),
+            target(group, READ_MIDDLE),
+            target(group, WRITE_OUTER),
+            target(group, WRITE_MIDDLE),
+            target(group, DIRECT_READ_OUTER),
+            target(group, READ_SENTINEL)
+        };
+
+        if (jit) {
+            for (var target : targets) {
+                compile(target);
+            }
+        }
+
+        // Two independent outer/middle activation pairs.
+        var first = activate(group, 42L, 999L, 3.25d);
+        var second = activate(group, 90L, 888L, 7.5d);
+
+        assertNotSame(
+            first.outer().getFrame(),
+            second.outer().getFrame()
+        );
+
+        assertNotSame(
+            first.middle().getFrame(),
+            second.middle().getFrame()
+        );
+
+        assertSame(
+            first.outer().getFrame().getFrameDescriptor(),
+            second.outer().getFrame().getFrameDescriptor()
+        );
+
+        assertSame(
+            first.middle().getFrame().getFrameDescriptor(),
+            second.middle().getFrame().getFrameDescriptor()
+        );
+
+        verify(group, first, 42L, 3.25d, 999L);
+        verify(group, second, 90L, 7.5d, 888L);
+
+        invoke(
+            group,
+            WRITE_OUTER,
+            first.middle().getFrame(),
+            123L
+        );
+
+        verify(group, first, 123L, 3.25d, 999L);
+        verify(group, second, 90L, 7.5d, 888L);
+
+        invoke(
+            group,
+            WRITE_MIDDLE,
+            first.middle().getFrame(),
+            6.5d
+        );
+
+        verify(group, first, 123L, 6.5d, 999L);
+        verify(group, second, 90L, 7.5d, 888L);
+
+        if (jit) {
+            verifyValid(targets);
+        }
+
+        assertEquals(
+            123L,
+            first.outer().continueWith(null)
+        );
+
+        // R0 has returned, R1 is still suspended.
+        verify(group, first, 123L, 6.5d, 999L);
+
+        assertEquals(
+            6.5d,
+            first.middle().continueWith(null)
+        );
+
+        // Both lexical owners have returned.
+        invoke(
+            group,
+            WRITE_OUTER,
+            first.middle().getFrame(),
+            456L
+        );
+
+        invoke(
+            group,
+            WRITE_MIDDLE,
+            first.middle().getFrame(),
+            9.5d
+        );
+
+        verify(group, first, 456L, 9.5d, 999L);
+        verify(group, second, 90L, 7.5d, 888L);
+
+        assertEquals(
+            90L,
+            second.outer().continueWith(null)
+        );
+
+        assertEquals(
+            7.5d,
+            second.middle().continueWith(null)
+        );
+
+        if (jit) {
+            verifyValid(targets);
+        }
+
+        System.out.println("LEXICAL_OFFSET_COLLISION=PASS");
+        System.out.println("TRANSITIVE_CAPTURE=PASS");
+        System.out.println("SHADOWED_LOCAL_ISOLATION=PASS");
+        System.out.println("MULTIPLE_ACTIVATIONS=PASS");
+        System.out.println("POST_OWNER_RETURN=PASS");
+        System.out.println("POST_BOTH_OWNERS_RETURN=PASS");
+
+        System.out.println(
+            "STABLE_CAPTURE_PASS=" + mode + ":" + tier
+        );
+    }
+
+    private static void invalidationScenario(
+        ProbeLanguage language,
+        Mode mode
+    ) {
+        var group = create(language, mode, true);
+
+        var warm = activate(group, 42L, 999L, 3.25d);
+
+        verify(group, warm, 42L, 3.25d, 999L);
+
+        assertEquals(
+            42L,
+            warm.outer().continueWith(null)
+        );
+
+        assertEquals(
+            3.25d,
+            warm.middle().continueWith(null)
+        );
+
+        var outer = target(group, OUTER);
+        var middle = target(group, MIDDLE);
+
+        var outerContinuation =
+            continuation(warm.outer());
+
+        var middleContinuation =
+            continuation(warm.middle());
+
+        compile(outer);
+        compile(middle);
+        compile(outerContinuation);
+        compile(middleContinuation);
+
+        var current = activate(
+            group, 42L, 999L, 3.25d
+        );
+
+        verifyValid(new OptimizedCallTarget[] {
+            outer,
+            middle,
+            outerContinuation,
+            middleContinuation
+        });
+
+        assertEquals(
+            FrameSlotKind.Long,
+            profile(group, OUTER, 0)
+        );
+
+        assertEquals(
+            FrameSlotKind.Double,
+            profile(group, MIDDLE, 0)
+        );
+
+        Object replacement = mode == Mode.TYPED
+            ? 12.5d
+            : "changed";
+
+        invoke(
+            group,
+            CHANGE_OUTER,
+            current.middle().getFrame(),
+            replacement
+        );
+
+        FrameSlotKind expected = mode == Mode.TYPED
+            ? FrameSlotKind.Double
+            : FrameSlotKind.Object;
+
+        assertEquals(
+            expected,
+            profile(group, OUTER, 0)
+        );
+
+        assertEquals(
+            FrameSlotKind.Double,
+            profile(group, MIDDLE, 0)
+        );
+
+        assertEquals(
+            FrameSlotKind.Long,
+            profile(group, OUTER, 1)
+        );
+
+        assertEquals(
+            FrameSlotKind.Object,
+            profile(group, MIDDLE, 1)
+        );
+
+        System.out.println(
+            "OUTER_VALID_AFTER_CHANGE="
+            + outer.isValid()
+        );
+
+        System.out.println(
+            "OUTER_CONTINUATION_VALID_AFTER_CHANGE="
+            + outerContinuation.isValid()
+        );
+
+        System.out.println(
+            "MIDDLE_VALID_AFTER_CHANGE="
+            + middle.isValid()
+        );
+
+        System.out.println(
+            "MIDDLE_CONTINUATION_VALID_AFTER_CHANGE="
+            + middleContinuation.isValid()
+        );
+
+        assertFalse(outer.isValid());
+        assertFalse(outerContinuation.isValid());
+
+        assertTrue(middle.isValidLastTier());
+        assertTrue(middleContinuation.isValidLastTier());
+
+        verify(
+            group,
+            current,
+            replacement,
+            3.25d,
+            999L
+        );
+
+        assertEquals(
+            replacement,
+            current.outer().continueWith(null)
+        );
+
+        assertEquals(
+            3.25d,
+            current.middle().continueWith(null)
+        );
+
+        assertTrue(middle.isValidLastTier());
+        assertTrue(middleContinuation.isValidLastTier());
+
+        assertEquals(
+            expected,
+            profile(group, OUTER, 0)
+        );
+
+        System.out.println(
+            "ROOT_LOCAL_INVALIDATION_ISOLATION=PASS"
+        );
+
+        System.out.println(
+            "CAPTURE_INVALIDATION_PASS=" + mode
+        );
+    }
+
+    private static void wrongOwnerScenario(
+        ProbeLanguage language,
+        Mode mode
+    ) {
+        var group = create(language, mode, true);
+
+        var activation = activate(
+            group, 42L, 999L, 3.25d
+        );
+
+        verify(
+            group,
+            activation,
+            42L,
+            3.25d,
+            999L
+        );
+
+        if (mode == Mode.MATERIALIZED) {
+
+            assertThrows(
+                IllegalArgumentException.class,
+                () -> invoke(
+                    group,
+                    DIRECT_READ_OUTER,
+                    activation.middle().getFrame()
+                )
+            );
+
+            assertThrows(
+                IllegalArgumentException.class,
+                () -> invoke(
+                    group,
+                    READ_MIDDLE,
+                    activation.outer().getFrame()
+                )
+            );
+
+        } else {
+
+            assertThrows(
+                AssertionError.class,
+                () -> invoke(
+                    group,
+                    DIRECT_READ_OUTER,
+                    activation.middle().getFrame()
+                )
+            );
+
+            assertThrows(
+                AssertionError.class,
+                () -> invoke(
+                    group,
+                    READ_MIDDLE,
+                    activation.outer().getFrame()
+                )
+            );
+        }
+
+        verify(
+            group,
+            activation,
+            42L,
+            3.25d,
+            999L
+        );
+
+        assertEquals(
+            42L,
+            activation.outer().continueWith(null)
+        );
+
+        assertEquals(
+            3.25d,
+            activation.middle().continueWith(null)
+        );
+
+        System.out.println(
+            "WRONG_LEXICAL_OWNER_PASS=" + mode
+        );
+    }
+
+    public static void main(String[] args) {
+
+        String tier = args[0];
+
+        assertTrue(
+            tier.equals("uncached")
+            || tier.equals("cached")
+            || tier.equals("jit")
+        );
+
+        try (Context context = Context.newBuilder(
+            ProbeLanguage.ID
+        )
+            .allowExperimentalOptions(true)
+            .option(
+                "engine.Compilation",
+                tier.equals("jit") ? "true" : "false"
+            )
+            .option(
+                "engine.BackgroundCompilation", "false"
+            )
+            .option("engine.MultiTier", "true")
+            .option(
+                "engine.CompilationFailureAction", "Throw"
+            )
+            .option(
+                "engine.TraceCompilation",
+                tier.equals("jit") ? "true" : "false"
+            )
+            .build()) {
+
+            context.initialize(ProbeLanguage.ID);
+            context.enter();
+
+            try {
+                var language = ProbeLanguage.REF.get(null);
+
+                int failures = 0;
+
+                for (Mode mode : Mode.values()) {
+
+                    try {
+                        stableScenario(language, mode, tier);
+                    } catch (AssertionError | Exception error) {
+                        failures++;
+                        System.out.println(
+                            "STABLE_CAPTURE_FAIL="
+                            + mode + ":" + tier
+                        );
+                        error.printStackTrace(System.out);
+                    }
+
+                    if (tier.equals("jit")) {
+
+                        try {
+                            invalidationScenario(
+                                language, mode
+                            );
+                        } catch (
+                            AssertionError | Exception error
+                        ) {
+                            failures++;
+                            System.out.println(
+                                "CAPTURE_INVALIDATION_FAIL="
+                                + mode
+                            );
+                            error.printStackTrace(System.out);
+                        }
+                    }
+
+                    if (tier.equals("cached")) {
+
+                        try {
+                            wrongOwnerScenario(
+                                language, mode
+                            );
+                        } catch (
+                            AssertionError | Exception error
+                        ) {
+                            failures++;
+                            System.out.println(
+                                "WRONG_LEXICAL_OWNER_FAIL="
+                                + mode
+                            );
+                            error.printStackTrace(System.out);
+                        }
+                    }
+                }
+
+                System.out.println(
+                    "BATCH4_CASE_FAILURES=" + failures
+                );
+
+                assertEquals(0, failures);
+
+                System.out.println(
+                    "BATCH4_COMPLETED=YES"
+                );
+
+            } finally {
+                context.leave();
+            }
+        }
+    }
+}

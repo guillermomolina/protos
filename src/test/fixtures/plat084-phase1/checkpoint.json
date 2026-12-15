@@ -1,0 +1,3973 @@
+{
+  "work_item": "PLAT084",
+  "phase": 1,
+  "protos_revision": "aea615670e90a4367202c060276f34240d24eeee",
+  "graalvm_version": "25.6.5.1",
+  "upstream_revision": "db58d6521e3030e12eb3a26bfb1a92f0123c6de9",
+  "architectural_candidate_approved": false,
+  "production_strict_gate_F01": "UNRESOLVED",
+  "sources": [
+    {
+      "name": "ProbeLanguage.java",
+      "batch": "batch1",
+      "original_path": "aea615670e90-20261215T114944Z-r1-20261215T115238Z/sources/frameprobe/ProbeLanguage.java",
+      "original_sha256": "f70c955e108653c6c443968d4217ec0ac85991d41cec8d999459bc1942358520",
+      "versioned_sha256": "b10eba5830dca3c61a2cf1ec8f11baf97f73d6f277449ea8981e801e491056e3"
+    },
+    {
+      "name": "NumericFrameRoot.java",
+      "batch": "batch1",
+      "original_path": "aea615670e90-20261215T114944Z-r1-20261215T115238Z/sources/frameprobe/NumericFrameRoot.java",
+      "original_sha256": "b223a5129874d6ffad011493c0cee3ea8a7b11ebfe98ff994217fc0f0f990de9",
+      "versioned_sha256": "546afa29fff47cf3ac343c2855069d9e7d573d2bcdc66767796c7053a6e02776"
+    },
+    {
+      "name": "PrimitiveFrameRoot.java",
+      "batch": "batch1",
+      "original_path": "aea615670e90-20261215T114944Z-r1-20261215T115238Z/sources/frameprobe/PrimitiveFrameRoot.java",
+      "original_sha256": "cc60964233e004adaf4d7709a3726289e2f6f230fd944b49291efa762a958678",
+      "versioned_sha256": "309387bbc6566b306219a59af74e588b74066166c7babcd8093600687565f8b0"
+    },
+    {
+      "name": "NumericJitProbe.java",
+      "batch": "batch2",
+      "original_path": "batch2-jit-20261215T115930Z/sources/frameprobe/NumericJitProbe.java",
+      "original_sha256": "02c30c631743e0823598df768ddb2afe6b2d1644c1ac92e0b8a7f25a79bc1217",
+      "versioned_sha256": "20179288c59c1f2a9ba2c1554ede1c2da01ae9df4e6432de5afbb11ca17a8419"
+    },
+    {
+      "name": "PrimitiveJitProbe.java",
+      "batch": "batch2",
+      "original_path": "batch2-jit-20261215T115930Z/sources/frameprobe/PrimitiveJitProbe.java",
+      "original_sha256": "66ee60d37bf63c48c9ed366da2be185ada7a6364b7a98084519cc496fab2a7ee",
+      "versioned_sha256": "e3eb2a2c95c0c8c67a8f296af20601fa07785b79ef7f729e6c6ce53eaa40fb68"
+    },
+    {
+      "name": "NumericCompiledAccessProbe.java",
+      "batch": "batch3",
+      "original_path": "batch3-compiled-access-20261215T120600Z/sources/frameprobe/NumericCompiledAccessProbe.java",
+      "original_sha256": "9516768c5ea14c4dabed77a8e5fc730eba8826b50b95c16703cfe510a91c273b",
+      "versioned_sha256": "7e9a1b0e7eb665aecaf7bfb619db37c98c7fd6c5f4dbf4100ec02fcdd9588c5f"
+    },
+    {
+      "name": "PrimitiveCompiledAccessProbe.java",
+      "batch": "batch3",
+      "original_path": "batch3-compiled-access-20261215T120600Z/sources/frameprobe/PrimitiveCompiledAccessProbe.java",
+      "original_sha256": "ebff068d0538856d2d527d7b892714a0f4c5ee8e4188707379499fcd059dea43",
+      "versioned_sha256": "a0a2d9e649de0b9fdef7021f6b58190df0755f023914147490a41502350f2374"
+    },
+    {
+      "name": "NumericTransitiveProbe.java",
+      "batch": "batch4",
+      "original_path": "batch4-transitive-captures-20261215T120906Z/sources/frameprobe/NumericTransitiveProbe.java",
+      "original_sha256": "bded81788e0546a2e491ec64c4f3333a07b3e88c971a1e213e2028634d93428f",
+      "versioned_sha256": "63d286d2e4ff830c1b068bfd1db806ccfd82bff1509a9f9043a5bac59a815881"
+    },
+    {
+      "name": "PrimitiveTransitiveProbe.java",
+      "batch": "batch4",
+      "original_path": "batch4-transitive-captures-20261215T120906Z/sources/frameprobe/PrimitiveTransitiveProbe.java",
+      "original_sha256": "f0ee4418371f75b022bcf8eb5ec1d147a8bd7b11745a2caf6ca4b9f732d07b5b",
+      "versioned_sha256": "6914fce9f2afb638fff636ce4bb90750a6cf0172cd4c0d7e5de6a9046f8d4a28"
+    },
+    {
+      "name": "NumericScopedFrameRoot.java",
+      "batch": "batch5-roots",
+      "original_path": "batch5-local-liveness-20261215T121402Z/sources/frameprobe/NumericScopedFrameRoot.java",
+      "original_sha256": "f9eece1d8bbc209d4fc52fa11408d1ea95ccc27d04846de1f9fea31713b16a75",
+      "versioned_sha256": "4fc0dcdf3c024ae2710d7f7cdbcd758e0b3a7b06b3aa396fafb283fa6b07d596"
+    },
+    {
+      "name": "PrimitiveScopedFrameRoot.java",
+      "batch": "batch5-roots",
+      "original_path": "batch5-local-liveness-20261215T121402Z/sources/frameprobe/PrimitiveScopedFrameRoot.java",
+      "original_sha256": "20700d3ca4207131e409d0316bf4efb2ed0a42342b4490bd316d951744d06029",
+      "versioned_sha256": "fed08cb34e4af2a5765d4fd06441a4cc9c30a609dee8c261bde522728f646f77"
+    },
+    {
+      "name": "NumericRootLivenessProbe.java",
+      "batch": "batch5",
+      "original_path": "batch5-local-liveness-20261215T121402Z-r1-20261215T122040Z/sources/frameprobe/NumericRootLivenessProbe.java",
+      "original_sha256": "7d7cbaa62503cf74441ce685819b490db0f2751c15730cbab969481c4991c550",
+      "versioned_sha256": "19b0328021e43cf57f684057c5b658301e4d8849f3b1aa83d167448bd3c35298"
+    },
+    {
+      "name": "PrimitiveRootLivenessProbe.java",
+      "batch": "batch5",
+      "original_path": "batch5-local-liveness-20261215T121402Z-r1-20261215T122040Z/sources/frameprobe/PrimitiveRootLivenessProbe.java",
+      "original_sha256": "408fb8f40a73fd9611a688b50eea4c80f9678c64c05cfd1d8c60b5e1649e6a3c",
+      "versioned_sha256": "0855e50690319368ca8927d2a988ad53f4168ff5e6cfa07c037641cdea81a0dc"
+    },
+    {
+      "name": "NumericBlockLivenessProbe.java",
+      "batch": "batch5",
+      "original_path": "batch5-local-liveness-20261215T121402Z-r1-20261215T122040Z/sources/frameprobe/NumericBlockLivenessProbe.java",
+      "original_sha256": "74ed42ac7226bceb06f85dfd5b61683b7a3031e5b5ea7256562a421b6e5b7fdd",
+      "versioned_sha256": "7595bce613eb8b375bbf34b8981d7ae5b848065b1cb2c59fad96630d798904f9"
+    },
+    {
+      "name": "PrimitiveBlockLivenessProbe.java",
+      "batch": "batch5",
+      "original_path": "batch5-local-liveness-20261215T121402Z-r1-20261215T122040Z/sources/frameprobe/PrimitiveBlockLivenessProbe.java",
+      "original_sha256": "9f850ca12f09554fe53890588656cbc97c41571c0ad6a03d1634d41037adba64",
+      "versioned_sha256": "ca2fc57e07eff2dd7689819efe19b06f44c497e4aa598a20a958e4e525111efa"
+    },
+    {
+      "name": "NumericSerializableFrameRoot.java",
+      "batch": "batch6",
+      "original_path": "batch6-executable-transformations-20261215T122544Z/sources/frameprobe/NumericSerializableFrameRoot.java",
+      "original_sha256": "70e1a23169c20bb7289fd0205a45519009c2742c60cb3819acd517c72deb44f0",
+      "versioned_sha256": "e501129d5bcbe8952441f248d12ebe86a782aebd7208dc75520565e27a86995a"
+    },
+    {
+      "name": "PrimitiveSerializableFrameRoot.java",
+      "batch": "batch6",
+      "original_path": "batch6-executable-transformations-20261215T122544Z/sources/frameprobe/PrimitiveSerializableFrameRoot.java",
+      "original_sha256": "88c844de0c7aa242b062396f56f51e5c64075f3ab6c6edb45e010e58fc2f0cfe",
+      "versioned_sha256": "750fdfa16aa4ba3ea9b3ea6f8b6f39ef947f36d40f1a92a7624b7e3847ae6f15"
+    },
+    {
+      "name": "NumericTransformationProbe.java",
+      "batch": "batch6",
+      "original_path": "batch6-executable-transformations-20261215T122544Z/sources/frameprobe/NumericTransformationProbe.java",
+      "original_sha256": "74d9f767fbd5776518d2a7300da11f95fafcef318fc299e2c17e0c9c759e3bb9",
+      "versioned_sha256": "56d1c43273532806070af08d101cf307472ed3b29f9c7ee464e8df52d85b7498"
+    },
+    {
+      "name": "PrimitiveTransformationProbe.java",
+      "batch": "batch6",
+      "original_path": "batch6-executable-transformations-20261215T122544Z/sources/frameprobe/PrimitiveTransformationProbe.java",
+      "original_sha256": "cf7a2917baadfabefbffad5ab484be92dc55db8296f85ab90fdb7fcf74625fef",
+      "versioned_sha256": "d28c32b443c4304d7aa86448832daa7acaf973cd404a178a49aaf752d36ca569"
+    },
+    {
+      "name": "NumericSplitOwnerWriteProbe.java",
+      "batch": "batch6-r1",
+      "original_path": "batch6-r1-split-owner-writes-20261215T123058Z/sources/frameprobe/NumericSplitOwnerWriteProbe.java",
+      "original_sha256": "e01621b25b944b203bb9bbddf618ef6d411ee79e0ee0ea009670ae5b9905cb9d",
+      "versioned_sha256": "662fc672891a5d2b7ea69ebcd24511e91175975d7610ed27de449da5d9ab2990"
+    },
+    {
+      "name": "PrimitiveSplitOwnerWriteProbe.java",
+      "batch": "batch6-r1",
+      "original_path": "batch6-r1-split-owner-writes-20261215T123058Z/sources/frameprobe/PrimitiveSplitOwnerWriteProbe.java",
+      "original_sha256": "e660d2ba635b4bbf0185ba3dadcb15154d37c511ca7289b6d2c09f1b3c87636f",
+      "versioned_sha256": "8a0260da1285d9e7bdd8eb657386e617159641f8b9fc8823e47c96540ed87729"
+    },
+    {
+      "name": "ContextPresenceProbe.java",
+      "batch": "batch7",
+      "original_path": null,
+      "original_sha256": null,
+      "versioned_sha256": "4175b7fd9d43f1833a2d165cd80e274355562d3d82df4fbd16c348cef80fdd56"
+    },
+    {
+      "name": "ProjectionAbsenceProbe.java",
+      "batch": "batch8",
+      "original_path": null,
+      "original_sha256": null,
+      "versioned_sha256": "4f22405a42424df76869ae8a5a2ea9d36d828268f668fa0857390a92864d14b9"
+    },
+    {
+      "name": "FrameRetentionProbe.java",
+      "batch": "batch9",
+      "original_path": null,
+      "original_sha256": null,
+      "versioned_sha256": "95f4f6ec4336c989305e184ea26f43f1ae1b1b07e83b4bfde950f538312a9a63"
+    },
+    {
+      "name": "SplitFrameRetentionProbe.java",
+      "batch": "batch9b",
+      "original_path": null,
+      "original_sha256": null,
+      "versioned_sha256": "68c2fb41ece561ad91224cfdff6b349e7a703282786820136d7e53fa993e3364"
+    }
+  ],
+  "source_changes": "APL notice, leading whitespace and removal of whitespace-only lines",
+  "cases": [
+    {
+      "batch": "batch1",
+      "driver": "NumericFrameRoot",
+      "name": "NumericFrameRoot-uncached",
+      "arguments": [
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "PROBE_COMPLETED=YES",
+        "ACCESSOR_PROFILE_MISMATCHES=0",
+        "MATRIX_ROWS=48",
+        "ORDINARY_MATRIX_ROWS=16"
+      ],
+      "expected_observations": {},
+      "original_log_sha256": "d51cfdd34c6d1be9bebfc021fbb840528072464b6163f745e2bc90087bab12be"
+    },
+    {
+      "batch": "batch1",
+      "driver": "NumericFrameRoot",
+      "name": "NumericFrameRoot-cached",
+      "arguments": [
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "PROBE_COMPLETED=YES",
+        "ACCESSOR_PROFILE_MISMATCHES=0",
+        "MATRIX_ROWS=48",
+        "ORDINARY_MATRIX_ROWS=16"
+      ],
+      "expected_observations": {},
+      "original_log_sha256": "12deba1451e0b65de966479a33fd84aabb3b4daa729d88091ea286cb94d85452"
+    },
+    {
+      "batch": "batch2",
+      "driver": "NumericJitProbe",
+      "name": "NumericJitProbe",
+      "arguments": [],
+      "assertions": "ea",
+      "required_markers": [
+        "JIT_CASES_PASSED=6",
+        "JIT_CASES_FAILED=0",
+        "JIT_PROBE_COMPLETED=YES"
+      ],
+      "expected_observations": {},
+      "original_log_sha256": "e7577a30efc12abc19163c459d22ba13001f9f122b70af47e9ee45ebe4b21283"
+    },
+    {
+      "batch": "batch3",
+      "driver": "NumericCompiledAccessProbe",
+      "name": "NumericCompiledAccessProbe",
+      "arguments": [],
+      "assertions": "ea",
+      "required_markers": [
+        "COMPILED_ACCESS_CASES=8",
+        "STALE_CONTINUATION_CASES=2",
+        "BATCH3_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "COMPILED_ACCESS_PASS=MATERIALIZED:Long": 1,
+        "COMPILED_ACCESS_PASS=GENERIC:Long": 1,
+        "COMPILED_ACCESS_PASS=TYPED:Long": 1,
+        "COMPILED_ACCESS_PASS=MATERIALIZED:Double": 1,
+        "COMPILED_ACCESS_PASS=GENERIC:Double": 1,
+        "COMPILED_ACCESS_PASS=TYPED:Double": 1,
+        "COMPILED_ACCESS_PASS=MATERIALIZED:Object": 1,
+        "COMPILED_ACCESS_PASS=GENERIC:Object": 1,
+        "STALE_CONTINUATION_PASS=Long": 1,
+        "STALE_CONTINUATION_PASS=Double": 1
+      },
+      "original_log_sha256": "cf9f6206a463b4fcc2f19ddb7afd505fc72c37ed9304de3482793a16f82a4568"
+    },
+    {
+      "batch": "batch4",
+      "driver": "NumericTransitiveProbe",
+      "name": "NumericTransitiveProbe-uncached",
+      "arguments": [
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH4_CASE_FAILURES=0",
+        "BATCH4_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "STABLE_CAPTURE_PASS=MATERIALIZED:uncached": 1,
+        "STABLE_CAPTURE_PASS=GENERIC:uncached": 1,
+        "STABLE_CAPTURE_PASS=TYPED:uncached": 1
+      },
+      "original_log_sha256": "392fb4bab8a70c17689873e89bb8a03cbd14e3995dc2c8f897fd721a9fc04e28"
+    },
+    {
+      "batch": "batch4",
+      "driver": "NumericTransitiveProbe",
+      "name": "NumericTransitiveProbe-cached",
+      "arguments": [
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH4_CASE_FAILURES=0",
+        "BATCH4_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "STABLE_CAPTURE_PASS=MATERIALIZED:cached": 1,
+        "WRONG_LEXICAL_OWNER_PASS=MATERIALIZED": 1,
+        "STABLE_CAPTURE_PASS=GENERIC:cached": 1,
+        "WRONG_LEXICAL_OWNER_PASS=GENERIC": 1,
+        "STABLE_CAPTURE_PASS=TYPED:cached": 1,
+        "WRONG_LEXICAL_OWNER_PASS=TYPED": 1
+      },
+      "original_log_sha256": "607278cb2c2e2d5b1ea556908484e8505ed8d0757d49db4d19d6f71a7a8c2427"
+    },
+    {
+      "batch": "batch4",
+      "driver": "NumericTransitiveProbe",
+      "name": "NumericTransitiveProbe-jit",
+      "arguments": [
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH4_CASE_FAILURES=0",
+        "BATCH4_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "STABLE_CAPTURE_PASS=MATERIALIZED:jit": 1,
+        "CAPTURE_INVALIDATION_PASS=MATERIALIZED": 1,
+        "STABLE_CAPTURE_PASS=GENERIC:jit": 1,
+        "CAPTURE_INVALIDATION_PASS=GENERIC": 1,
+        "STABLE_CAPTURE_PASS=TYPED:jit": 1,
+        "CAPTURE_INVALIDATION_PASS=TYPED": 1
+      },
+      "original_log_sha256": "d40c0856607586b349642710d3b75ec2d9a1ad5cf66018c4e952b1c63d63e1b4"
+    },
+    {
+      "batch": "batch5",
+      "driver": "NumericRootLivenessProbe",
+      "name": "NumericRootLivenessProbe-uncached-ea",
+      "arguments": [
+        "uncached",
+        "ea"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:REJECTED:java.lang.AssertionError": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "3a5f09e7bdfc2026b19c3f7381eb8b59dd5a57e77643556bd793a94f579761dd"
+    },
+    {
+      "batch": "batch5",
+      "driver": "NumericRootLivenessProbe",
+      "name": "NumericRootLivenessProbe-uncached-da",
+      "arguments": [
+        "uncached",
+        "da"
+      ],
+      "assertions": "da",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:ACCEPTED:222": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "8a71ea7e65a16471edfe648c19979d74334a4c40f8ed19f6bbf922a2ed6773de"
+    },
+    {
+      "batch": "batch5",
+      "driver": "NumericRootLivenessProbe",
+      "name": "NumericRootLivenessProbe-cached-ea",
+      "arguments": [
+        "cached",
+        "ea"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:REJECTED:java.lang.AssertionError": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "743f630fc8e73fd540a78bbe37bf50c976c3265309c5ac51000d6cfe944cb958"
+    },
+    {
+      "batch": "batch5",
+      "driver": "NumericRootLivenessProbe",
+      "name": "NumericRootLivenessProbe-cached-da",
+      "arguments": [
+        "cached",
+        "da"
+      ],
+      "assertions": "da",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:ACCEPTED:222": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "9e5d77ae0487def6b3dcd6312e75a52f03a55e7bb0a054e7dd71f60fa0983984"
+    },
+    {
+      "batch": "batch5",
+      "driver": "NumericBlockLivenessProbe",
+      "name": "NumericBlockLivenessProbe-uncached-ea",
+      "arguments": [
+        "uncached",
+        "ea"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:REJECTED:java.lang.IllegalArgumentException": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:REJECTED:java.lang.IllegalArgumentException": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:90": 1,
+        "EXPIRED_OFFSET_ALIAS=OBSERVED": 2,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:REJECTED:java.lang.AssertionError": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "c7cc3a4eefee303f371c3c11385800b93dd53e1f844631e0eec113d89fc61e04"
+    },
+    {
+      "batch": "batch5",
+      "driver": "NumericBlockLivenessProbe",
+      "name": "NumericBlockLivenessProbe-uncached-da",
+      "arguments": [
+        "uncached",
+        "da"
+      ],
+      "assertions": "da",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:90": 1,
+        "EXPIRED_OFFSET_ALIAS=OBSERVED": 4,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:90": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:ACCEPTED:222": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "7ad36204808758646ff42ebd16f40db19316b8b6406d8ef24df137812eff0129"
+    },
+    {
+      "batch": "batch5",
+      "driver": "NumericBlockLivenessProbe",
+      "name": "NumericBlockLivenessProbe-cached-ea",
+      "arguments": [
+        "cached",
+        "ea"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:REJECTED:java.lang.IllegalArgumentException": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:REJECTED:java.lang.IllegalArgumentException": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:90": 1,
+        "EXPIRED_OFFSET_ALIAS=OBSERVED": 2,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:REJECTED:java.lang.AssertionError": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "3df995bfadffeae7427990e2b51ad99f6b05497b2f0f7b81058f227ef10c2131"
+    },
+    {
+      "batch": "batch5",
+      "driver": "NumericBlockLivenessProbe",
+      "name": "NumericBlockLivenessProbe-cached-da",
+      "arguments": [
+        "cached",
+        "da"
+      ],
+      "assertions": "da",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:90": 1,
+        "EXPIRED_OFFSET_ALIAS=OBSERVED": 4,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:90": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:ACCEPTED:222": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "5ce3a62134defada6b8a388ec9c89d18d64aee0ba39cecff687237a9f5516183"
+    },
+    {
+      "batch": "batch6",
+      "driver": "NumericTransformationProbe",
+      "name": "NumericTransformationProbe-reparse-uncached",
+      "arguments": [
+        "reparse-uncached",
+        "$OUTPUT/Numeric.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "REPARSE_PASS=uncached"
+      ],
+      "expected_observations": {
+        "REPARSE_BYTECODE_REPLACED=true": 1,
+        "REPARSE_PASS=uncached": 1
+      },
+      "original_log_sha256": "be7a19c5675308590b9f91cb7d031f57ff8ee82d5166466379a4553ac45bb3a4"
+    },
+    {
+      "batch": "batch6",
+      "driver": "NumericTransformationProbe",
+      "name": "NumericTransformationProbe-reparse-cached",
+      "arguments": [
+        "reparse-cached",
+        "$OUTPUT/Numeric.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "REPARSE_PASS=cached"
+      ],
+      "expected_observations": {
+        "REPARSE_BYTECODE_REPLACED=true": 1,
+        "REPARSE_PASS=cached": 1
+      },
+      "original_log_sha256": "02cb54fd850ea6dbacfa79c768c4a3af1e58103301d67c0b2ad9ac740e51f680"
+    },
+    {
+      "batch": "batch6",
+      "driver": "NumericTransformationProbe",
+      "name": "NumericTransformationProbe-reparse-jit",
+      "arguments": [
+        "reparse-jit",
+        "$OUTPUT/Numeric.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "REPARSE_PASS=jit"
+      ],
+      "expected_observations": {
+        "REPARSE_BYTECODE_REPLACED=true": 1,
+        "REPARSE_PASS=jit": 1
+      },
+      "original_log_sha256": "27986b96692783b26177828ea242d2167594bfdebdd635d00bebec257b51da3a"
+    },
+    {
+      "batch": "batch6",
+      "driver": "NumericTransformationProbe",
+      "name": "NumericTransformationProbe-split-cached",
+      "arguments": [
+        "split-cached",
+        "$OUTPUT/Numeric.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "SPLIT_ACCESS_PASS=1:jit=false": 1,
+        "SPLIT_ACCESS_PASS=3:jit=false": 1,
+        "SPLIT_ACCESS_PASS=2:jit=false": 1,
+        "SPLIT_ACCESS_PASS=4:jit=false": 1,
+        "SPLIT_ACCESS_PASS=5:jit=false": 1
+      },
+      "original_log_sha256": "92efc710b7438c04ce8d5f7d80de67dcf3c35140eef50d9d2715d78840b967d6"
+    },
+    {
+      "batch": "batch6",
+      "driver": "NumericTransformationProbe",
+      "name": "NumericTransformationProbe-split-jit",
+      "arguments": [
+        "split-jit",
+        "$OUTPUT/Numeric.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "SPLIT_ACCESS_PASS=1:jit=true": 1,
+        "SPLIT_ACCESS_PASS=3:jit=true": 1,
+        "SPLIT_ACCESS_PASS=2:jit=true": 1,
+        "SPLIT_ACCESS_PASS=4:jit=true": 1,
+        "SPLIT_ACCESS_PASS=5:jit=true": 1
+      },
+      "original_log_sha256": "3f832102ab9b56092e867e584fa9a93a20d14bcc170afd51db541efad67ca9b0"
+    },
+    {
+      "batch": "batch6",
+      "driver": "NumericTransformationProbe",
+      "name": "NumericTransformationProbe-split-owner",
+      "arguments": [
+        "split-owner",
+        "$OUTPUT/Numeric.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_OWNER_DIAGNOSTIC_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "SPLIT_OWNER_SHARED_DESCRIPTOR=true": 1,
+        "SPLIT_OWNER_ORIGINAL_PROFILE=Long": 1,
+        "SPLIT_OWNER_CLONE_PROFILE=Double": 1,
+        "SPLIT_OWNER_READ_OBSERVATION=1:VALUE:3.25": 1,
+        "SPLIT_OWNER_READ_VALUE_CORRECT=1:true": 1,
+        "SPLIT_OWNER_READ_OBSERVATION=3:VALUE:3.25": 1,
+        "SPLIT_OWNER_READ_VALUE_CORRECT=3:true": 1,
+        "SPLIT_OWNER_DIAGNOSTIC_COMPLETED=YES": 1
+      },
+      "original_log_sha256": "de528a4efbf26af8f538ee1ff943bc2bb42cb548a04599248e4e21e31080277f"
+    },
+    {
+      "batch": "batch6",
+      "driver": "NumericTransformationProbe",
+      "name": "NumericTransformationProbe-serialize",
+      "arguments": [
+        "serialize",
+        "$OUTPUT/Numeric.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SERIALIZATION_ROUNDTRIP=PASS",
+        "DESERIALIZED_REPARSE=PASS",
+        "DESERIALIZED_JIT=PASS"
+      ],
+      "expected_observations": {
+        "SERIALIZATION_ROUNDTRIP=PASS": 1,
+        "DESERIALIZED_REPARSE=PASS": 1,
+        "DESERIALIZED_JIT=PASS": 1
+      },
+      "original_log_sha256": "2d3297da8352328c3b66c8263009a46bfa2e9e1868449ed352c0b3dbb4b2cf6b"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-cached-standard-same",
+      "arguments": [
+        "split-owner-write-cached",
+        "standard",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "ef06d85f6ad96923a3a8af787bce3d7207a3a997e8b8bd5dc81c882a2a41bff7"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-cached-standard-change",
+      "arguments": [
+        "split-owner-write-cached",
+        "standard",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "9dd26651ac8dfe15b43d458773012fd5c871b0ff75f89e44210d1cce11cc4bb0"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-cached-generic-same",
+      "arguments": [
+        "split-owner-write-cached",
+        "generic",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "00f19215a086026302809268dce8263027cdf0fdd650378b372835c3b95e09c8"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-cached-generic-change",
+      "arguments": [
+        "split-owner-write-cached",
+        "generic",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "9b2c23f11759abc4b8782977e9a622ca3e07a7ce3d46d5b41360c045cfb72437"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-cached-typed-same",
+      "arguments": [
+        "split-owner-write-cached",
+        "typed",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "9d7675ef9c41d50e2d6d127f7aa531e0fc587d358432e4ec37d8ecfb209c312a"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-cached-typed-change",
+      "arguments": [
+        "split-owner-write-cached",
+        "typed",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "6bc8ccc723b9d2b777c68de295e3489866965a7c060ca4868043fd804ed34c54"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-jit-standard-same",
+      "arguments": [
+        "split-owner-write-jit",
+        "standard",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "29afad10acbfef0c079cb2b7754623efc6b47eb024dc05bac096f57dbf16a8de"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-jit-standard-change",
+      "arguments": [
+        "split-owner-write-jit",
+        "standard",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "115adc3e9baf9a56be1c29a0408c0cfe3b2356e104a2b52f92b47a99b8a58a43"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-jit-generic-same",
+      "arguments": [
+        "split-owner-write-jit",
+        "generic",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "fb5644906b914e61d79355a4fac6f0a06e86fac1a45d26848632ffb59164737c"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-jit-generic-change",
+      "arguments": [
+        "split-owner-write-jit",
+        "generic",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "dd4c9e85f75fb5f68059e6d177103d7e3a22860df8dfe210f5393a410818db90"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-jit-typed-same",
+      "arguments": [
+        "split-owner-write-jit",
+        "typed",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "715ea4e7b4fb5b8b1f17ac1cfab91797a25a4153c5b20f558d02197b741e0fd4"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "NumericSplitOwnerWriteProbe",
+      "name": "Numeric-jit-typed-change",
+      "arguments": [
+        "split-owner-write-jit",
+        "typed",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "5ca433a280ba0ea3be250bd1697fd6defa63402c4934fae9224d6593f14ed5eb"
+    },
+    {
+      "batch": "batch1",
+      "driver": "PrimitiveFrameRoot",
+      "name": "PrimitiveFrameRoot-uncached",
+      "arguments": [
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "PROBE_COMPLETED=YES",
+        "ACCESSOR_PROFILE_MISMATCHES=0",
+        "MATRIX_ROWS=48",
+        "ORDINARY_MATRIX_ROWS=16"
+      ],
+      "expected_observations": {},
+      "original_log_sha256": "22002811bc1330d09915703914aee965bc6c31af87cbe3d1927f50f8a5796e04"
+    },
+    {
+      "batch": "batch1",
+      "driver": "PrimitiveFrameRoot",
+      "name": "PrimitiveFrameRoot-cached",
+      "arguments": [
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "PROBE_COMPLETED=YES",
+        "ACCESSOR_PROFILE_MISMATCHES=0",
+        "MATRIX_ROWS=48",
+        "ORDINARY_MATRIX_ROWS=16"
+      ],
+      "expected_observations": {},
+      "original_log_sha256": "ea6e0e8dfb2bd0d1c94e4006bdd1e2d8260fb94012f53942441bb63e94aea93a"
+    },
+    {
+      "batch": "batch2",
+      "driver": "PrimitiveJitProbe",
+      "name": "PrimitiveJitProbe",
+      "arguments": [],
+      "assertions": "ea",
+      "required_markers": [
+        "JIT_CASES_PASSED=9",
+        "JIT_CASES_FAILED=0",
+        "JIT_PROBE_COMPLETED=YES"
+      ],
+      "expected_observations": {},
+      "original_log_sha256": "a41eaae2c086900a9d0d3c62f94634b9cd8ba7e766ace98035de6af7b27bbecd"
+    },
+    {
+      "batch": "batch3",
+      "driver": "PrimitiveCompiledAccessProbe",
+      "name": "PrimitiveCompiledAccessProbe",
+      "arguments": [],
+      "assertions": "ea",
+      "required_markers": [
+        "COMPILED_ACCESS_CASES=11",
+        "STALE_CONTINUATION_CASES=3",
+        "BATCH3_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "COMPILED_ACCESS_PASS=MATERIALIZED:Long": 1,
+        "COMPILED_ACCESS_PASS=GENERIC:Long": 1,
+        "COMPILED_ACCESS_PASS=TYPED:Long": 1,
+        "COMPILED_ACCESS_PASS=MATERIALIZED:Double": 1,
+        "COMPILED_ACCESS_PASS=GENERIC:Double": 1,
+        "COMPILED_ACCESS_PASS=TYPED:Double": 1,
+        "COMPILED_ACCESS_PASS=MATERIALIZED:Object": 1,
+        "COMPILED_ACCESS_PASS=GENERIC:Object": 1,
+        "COMPILED_ACCESS_PASS=MATERIALIZED:Boolean": 1,
+        "COMPILED_ACCESS_PASS=GENERIC:Boolean": 1,
+        "COMPILED_ACCESS_PASS=TYPED:Boolean": 1,
+        "STALE_CONTINUATION_PASS=Long": 1,
+        "STALE_CONTINUATION_PASS=Double": 1,
+        "STALE_CONTINUATION_PASS=Boolean": 1
+      },
+      "original_log_sha256": "b12ca5d7631035fdbb1ec9e85714a8821ec578be7a068f1183a16ec5c7d81ce4"
+    },
+    {
+      "batch": "batch4",
+      "driver": "PrimitiveTransitiveProbe",
+      "name": "PrimitiveTransitiveProbe-uncached",
+      "arguments": [
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH4_CASE_FAILURES=0",
+        "BATCH4_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "STABLE_CAPTURE_PASS=MATERIALIZED:uncached": 1,
+        "STABLE_CAPTURE_PASS=GENERIC:uncached": 1,
+        "STABLE_CAPTURE_PASS=TYPED:uncached": 1
+      },
+      "original_log_sha256": "392fb4bab8a70c17689873e89bb8a03cbd14e3995dc2c8f897fd721a9fc04e28"
+    },
+    {
+      "batch": "batch4",
+      "driver": "PrimitiveTransitiveProbe",
+      "name": "PrimitiveTransitiveProbe-cached",
+      "arguments": [
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH4_CASE_FAILURES=0",
+        "BATCH4_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "STABLE_CAPTURE_PASS=MATERIALIZED:cached": 1,
+        "WRONG_LEXICAL_OWNER_PASS=MATERIALIZED": 1,
+        "STABLE_CAPTURE_PASS=GENERIC:cached": 1,
+        "WRONG_LEXICAL_OWNER_PASS=GENERIC": 1,
+        "STABLE_CAPTURE_PASS=TYPED:cached": 1,
+        "WRONG_LEXICAL_OWNER_PASS=TYPED": 1
+      },
+      "original_log_sha256": "607278cb2c2e2d5b1ea556908484e8505ed8d0757d49db4d19d6f71a7a8c2427"
+    },
+    {
+      "batch": "batch4",
+      "driver": "PrimitiveTransitiveProbe",
+      "name": "PrimitiveTransitiveProbe-jit",
+      "arguments": [
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH4_CASE_FAILURES=0",
+        "BATCH4_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "STABLE_CAPTURE_PASS=MATERIALIZED:jit": 1,
+        "CAPTURE_INVALIDATION_PASS=MATERIALIZED": 1,
+        "STABLE_CAPTURE_PASS=GENERIC:jit": 1,
+        "CAPTURE_INVALIDATION_PASS=GENERIC": 1,
+        "STABLE_CAPTURE_PASS=TYPED:jit": 1,
+        "CAPTURE_INVALIDATION_PASS=TYPED": 1
+      },
+      "original_log_sha256": "5f12f64392b112b1817b662501359b20fcd6698d117b80ab6e41a96153b483c0"
+    },
+    {
+      "batch": "batch5",
+      "driver": "PrimitiveRootLivenessProbe",
+      "name": "PrimitiveRootLivenessProbe-uncached-ea",
+      "arguments": [
+        "uncached",
+        "ea"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "LIFETIME_PASS=Boolean": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:REJECTED:java.lang.AssertionError": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "6a3853c21b88cbe9afeea5d62f2e1459eda26ba55f1378a510d6eb329a14ed29"
+    },
+    {
+      "batch": "batch5",
+      "driver": "PrimitiveRootLivenessProbe",
+      "name": "PrimitiveRootLivenessProbe-uncached-da",
+      "arguments": [
+        "uncached",
+        "da"
+      ],
+      "assertions": "da",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "LIFETIME_PASS=Boolean": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:ACCEPTED:222": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "9c4216afd896f8f9a06b5f7ab0032493cc2ef64e32c7c30db2a04c9b60499984"
+    },
+    {
+      "batch": "batch5",
+      "driver": "PrimitiveRootLivenessProbe",
+      "name": "PrimitiveRootLivenessProbe-cached-ea",
+      "arguments": [
+        "cached",
+        "ea"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "LIFETIME_PASS=Boolean": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:REJECTED:java.lang.AssertionError": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "9e1ae1386bd9ef6d7c456ca9e472794b8a3006ffecc3d218dff622a6932bf73f"
+    },
+    {
+      "batch": "batch5",
+      "driver": "PrimitiveRootLivenessProbe",
+      "name": "PrimitiveRootLivenessProbe-cached-da",
+      "arguments": [
+        "cached",
+        "da"
+      ],
+      "assertions": "da",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "LIFETIME_PASS=Boolean": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:41": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:ACCEPTED:222": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:ACCEPTED": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "4f07a138faf87745cb2820d722785257652ddbb1c544ceeeac867b6f89f112e3"
+    },
+    {
+      "batch": "batch5",
+      "driver": "PrimitiveBlockLivenessProbe",
+      "name": "PrimitiveBlockLivenessProbe-uncached-ea",
+      "arguments": [
+        "uncached",
+        "ea"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "LIFETIME_PASS=Boolean": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:REJECTED:java.lang.IllegalArgumentException": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:REJECTED:java.lang.IllegalArgumentException": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:90": 1,
+        "EXPIRED_OFFSET_ALIAS=OBSERVED": 2,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:REJECTED:java.lang.AssertionError": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "ec73f40f3468d9bf44c5d3867380422e896aca2e72115a023f5d6b2689850670"
+    },
+    {
+      "batch": "batch5",
+      "driver": "PrimitiveBlockLivenessProbe",
+      "name": "PrimitiveBlockLivenessProbe-uncached-da",
+      "arguments": [
+        "uncached",
+        "da"
+      ],
+      "assertions": "da",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "LIFETIME_PASS=Boolean": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:90": 1,
+        "EXPIRED_OFFSET_ALIAS=OBSERVED": 4,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:90": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:ACCEPTED:222": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "4ca8028d59109c683899ef31de9a417c4f7c1aba333c7f2572b4671b5bf52b2f"
+    },
+    {
+      "batch": "batch5",
+      "driver": "PrimitiveBlockLivenessProbe",
+      "name": "PrimitiveBlockLivenessProbe-cached-ea",
+      "arguments": [
+        "cached",
+        "ea"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "LIFETIME_PASS=Boolean": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:REJECTED:java.lang.IllegalArgumentException": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:REJECTED:java.lang.IllegalArgumentException": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:90": 1,
+        "EXPIRED_OFFSET_ALIAS=OBSERVED": 2,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:REJECTED:java.lang.AssertionError": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "64c97491d85001d410b4e8e1a4e0a1ed59d49b359339da232c09a191a5e61664"
+    },
+    {
+      "batch": "batch5",
+      "driver": "PrimitiveBlockLivenessProbe",
+      "name": "PrimitiveBlockLivenessProbe-cached-da",
+      "arguments": [
+        "cached",
+        "da"
+      ],
+      "assertions": "da",
+      "required_markers": [
+        "BATCH5_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "LIFETIME_PASS=Long": 1,
+        "LIFETIME_PASS=Double": 1,
+        "LIFETIME_PASS=Boolean": 1,
+        "EXPIRED_ACCESS=STANDARD:READ:ACCEPTED:90": 1,
+        "EXPIRED_OFFSET_ALIAS=OBSERVED": 4,
+        "EXPIRED_ACCESS_PROBE_PASS=1": 1,
+        "EXPIRED_ACCESS=STANDARD:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=2": 1,
+        "EXPIRED_ACCESS=ACCESSOR:READ:ACCEPTED:90": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=3": 1,
+        "EXPIRED_ACCESS=ACCESSOR:WRITE:ACCEPTED:null": 1,
+        "EXPIRED_ACCESS_PROBE_PASS=4": 1,
+        "WRONG_DESCRIPTOR=STANDARD:REJECTED:java.lang.IllegalArgumentException": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=STANDARD": 1,
+        "WRONG_DESCRIPTOR=ACCESSOR:ACCEPTED:222": 1,
+        "WRONG_DESCRIPTOR_PROBE_PASS=ACCESSOR": 1,
+        "STATIC_SCOPE=STANDARD:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=STANDARD": 1,
+        "STATIC_SCOPE=ACCESSOR:java.lang.IllegalArgumentException": 1,
+        "STATIC_SCOPE_PROBE_PASS=ACCESSOR": 1
+      },
+      "original_log_sha256": "57644458c7d6f2087d58c0bf7a0ac96517a1a7449997ccb40e932ceadfec5ffb"
+    },
+    {
+      "batch": "batch6",
+      "driver": "PrimitiveTransformationProbe",
+      "name": "PrimitiveTransformationProbe-reparse-uncached",
+      "arguments": [
+        "reparse-uncached",
+        "$OUTPUT/Primitive.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "REPARSE_PASS=uncached"
+      ],
+      "expected_observations": {
+        "REPARSE_BYTECODE_REPLACED=true": 1,
+        "REPARSE_PASS=uncached": 1
+      },
+      "original_log_sha256": "be7a19c5675308590b9f91cb7d031f57ff8ee82d5166466379a4553ac45bb3a4"
+    },
+    {
+      "batch": "batch6",
+      "driver": "PrimitiveTransformationProbe",
+      "name": "PrimitiveTransformationProbe-reparse-cached",
+      "arguments": [
+        "reparse-cached",
+        "$OUTPUT/Primitive.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "REPARSE_PASS=cached"
+      ],
+      "expected_observations": {
+        "REPARSE_BYTECODE_REPLACED=true": 1,
+        "REPARSE_PASS=cached": 1
+      },
+      "original_log_sha256": "02cb54fd850ea6dbacfa79c768c4a3af1e58103301d67c0b2ad9ac740e51f680"
+    },
+    {
+      "batch": "batch6",
+      "driver": "PrimitiveTransformationProbe",
+      "name": "PrimitiveTransformationProbe-reparse-jit",
+      "arguments": [
+        "reparse-jit",
+        "$OUTPUT/Primitive.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "REPARSE_PASS=jit"
+      ],
+      "expected_observations": {
+        "REPARSE_BYTECODE_REPLACED=true": 1,
+        "REPARSE_PASS=jit": 1
+      },
+      "original_log_sha256": "7798cba60c20ad02b0d2993d38b5c89e4d5c594283c8d40d5d71785b681eec48"
+    },
+    {
+      "batch": "batch6",
+      "driver": "PrimitiveTransformationProbe",
+      "name": "PrimitiveTransformationProbe-split-cached",
+      "arguments": [
+        "split-cached",
+        "$OUTPUT/Primitive.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "SPLIT_ACCESS_PASS=1:jit=false": 1,
+        "SPLIT_ACCESS_PASS=3:jit=false": 1,
+        "SPLIT_ACCESS_PASS=2:jit=false": 1,
+        "SPLIT_ACCESS_PASS=4:jit=false": 1,
+        "SPLIT_ACCESS_PASS=5:jit=false": 1
+      },
+      "original_log_sha256": "92efc710b7438c04ce8d5f7d80de67dcf3c35140eef50d9d2715d78840b967d6"
+    },
+    {
+      "batch": "batch6",
+      "driver": "PrimitiveTransformationProbe",
+      "name": "PrimitiveTransformationProbe-split-jit",
+      "arguments": [
+        "split-jit",
+        "$OUTPUT/Primitive.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "SPLIT_ACCESS_PASS=1:jit=true": 1,
+        "SPLIT_ACCESS_PASS=3:jit=true": 1,
+        "SPLIT_ACCESS_PASS=2:jit=true": 1,
+        "SPLIT_ACCESS_PASS=4:jit=true": 1,
+        "SPLIT_ACCESS_PASS=5:jit=true": 1
+      },
+      "original_log_sha256": "24d7983c10eabe625de9081f6cae23c8424c0e8e7d4d62879af9b5fc11c4d6c4"
+    },
+    {
+      "batch": "batch6",
+      "driver": "PrimitiveTransformationProbe",
+      "name": "PrimitiveTransformationProbe-split-owner",
+      "arguments": [
+        "split-owner",
+        "$OUTPUT/Primitive.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_OWNER_DIAGNOSTIC_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "SPLIT_OWNER_SHARED_DESCRIPTOR=true": 1,
+        "SPLIT_OWNER_ORIGINAL_PROFILE=Long": 1,
+        "SPLIT_OWNER_CLONE_PROFILE=Double": 1,
+        "SPLIT_OWNER_READ_OBSERVATION=1:VALUE:3.25": 1,
+        "SPLIT_OWNER_READ_VALUE_CORRECT=1:true": 1,
+        "SPLIT_OWNER_READ_OBSERVATION=3:VALUE:3.25": 1,
+        "SPLIT_OWNER_READ_VALUE_CORRECT=3:true": 1,
+        "SPLIT_OWNER_DIAGNOSTIC_COMPLETED=YES": 1
+      },
+      "original_log_sha256": "de528a4efbf26af8f538ee1ff943bc2bb42cb548a04599248e4e21e31080277f"
+    },
+    {
+      "batch": "batch6",
+      "driver": "PrimitiveTransformationProbe",
+      "name": "PrimitiveTransformationProbe-serialize",
+      "arguments": [
+        "serialize",
+        "$OUTPUT/Primitive.bin"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SERIALIZATION_ROUNDTRIP=PASS",
+        "DESERIALIZED_REPARSE=PASS",
+        "DESERIALIZED_JIT=PASS"
+      ],
+      "expected_observations": {
+        "SERIALIZATION_ROUNDTRIP=PASS": 1,
+        "DESERIALIZED_REPARSE=PASS": 1,
+        "DESERIALIZED_JIT=PASS": 1
+      },
+      "original_log_sha256": "7c3977e9860daaaf9b77f2501b5a6506301b5c4d48e871ae7d2e5dc9093540ac"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-cached-standard-same",
+      "arguments": [
+        "split-owner-write-cached",
+        "standard",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "ef06d85f6ad96923a3a8af787bce3d7207a3a997e8b8bd5dc81c882a2a41bff7"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-cached-standard-change",
+      "arguments": [
+        "split-owner-write-cached",
+        "standard",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "9dd26651ac8dfe15b43d458773012fd5c871b0ff75f89e44210d1cce11cc4bb0"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-cached-generic-same",
+      "arguments": [
+        "split-owner-write-cached",
+        "generic",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "00f19215a086026302809268dce8263027cdf0fdd650378b372835c3b95e09c8"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-cached-generic-change",
+      "arguments": [
+        "split-owner-write-cached",
+        "generic",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "9b2c23f11759abc4b8782977e9a622ca3e07a7ce3d46d5b41360c045cfb72437"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-cached-typed-same",
+      "arguments": [
+        "split-owner-write-cached",
+        "typed",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "9d7675ef9c41d50e2d6d127f7aa531e0fc587d358432e4ec37d8ecfb209c312a"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-cached-typed-change",
+      "arguments": [
+        "split-owner-write-cached",
+        "typed",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "6bc8ccc723b9d2b777c68de295e3489866965a7c060ca4868043fd804ed34c54"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-jit-standard-same",
+      "arguments": [
+        "split-owner-write-jit",
+        "standard",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "924c0e7899f3ae5b05a582507727870ee28beef5208a5457b84fbb205a3b16ca"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-jit-standard-change",
+      "arguments": [
+        "split-owner-write-jit",
+        "standard",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "c1880157292437dbfc58dcd8cba306494f14c5d53d9d4b54237c1966ec356d0b"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-jit-generic-same",
+      "arguments": [
+        "split-owner-write-jit",
+        "generic",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "2c2061b5eb0921fca9a09cfcc82c041cfb35cc6f083630b6a656ca7e745954b2"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-jit-generic-change",
+      "arguments": [
+        "split-owner-write-jit",
+        "generic",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "0e6aac1dd16784d2257ed4367cd49d5d2a9cac36c82b38756f5ad7e04387f43d"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-jit-typed-same",
+      "arguments": [
+        "split-owner-write-jit",
+        "typed",
+        "same"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=6.5 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Double CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Object CLONE_PROFILE=Double ORIGINAL_VALID=false ORIGINAL_CONT_VALID=false CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "76ddf1bd63fd0097d2e32d96db0805b699f7dd63df7559872c189ffb1ed8f333"
+    },
+    {
+      "batch": "batch6-r1",
+      "driver": "PrimitiveSplitOwnerWriteProbe",
+      "name": "Primitive-jit-typed-change",
+      "arguments": [
+        "split-owner-write-jit",
+        "typed",
+        "change"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH6_COMPLETED=YES",
+        "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES",
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS"
+      ],
+      "expected_observations": {
+        "STATE=BEFORE_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "WRITE_COMPLETED=true ERROR=": 1,
+        "STATE=AFTER_WRITE ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "STANDARD_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "ACCESSOR_READ_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_READS ORIGINAL_PROFILE=Long CLONE_PROFILE=Double ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=true CLONE_CONT_VALID=true": 1,
+        "CLONE_RESUME_CORRECT=true VALUE=123 ERROR=": 1,
+        "STATE=AFTER_CLONE_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "ORIGINAL_RESUME_CORRECT=true VALUE=42 ERROR=": 1,
+        "STATE=AFTER_ORIGINAL_RESUME ORIGINAL_PROFILE=Long CLONE_PROFILE=Object ORIGINAL_VALID=true ORIGINAL_CONT_VALID=true CLONE_VALID=false CLONE_CONT_VALID=false": 1,
+        "SPLIT_WRITE_SEMANTIC_RESULT=PASS": 1
+      },
+      "original_log_sha256": "c88eced488f3da870f9c5f14a13cfc4a1f304214aa871fd2acc1c8f3e911f916"
+    },
+    {
+      "batch": "batch7",
+      "driver": "ContextPresenceProbe",
+      "name": "ContextPresenceProbe-uncached",
+      "arguments": [
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH7_TIER=uncached",
+        "BATCH7_CHECKPOINTS=9",
+        "BATCH7_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "CONTEXT_CHECKPOINT=initial-selection": 1,
+        "CONTEXT_CHECKPOINT=removal-reveals-outer": 1,
+        "CONTEXT_CHECKPOINT=outer-update-visible": 1,
+        "CONTEXT_CHECKPOINT=recreated-nearer-present": 1,
+        "CONTEXT_CHECKPOINT=physical-null-distinct-from-clear": 1,
+        "CONTEXT_CHECKPOINT=lexical-exhaustion": 1,
+        "CONTEXT_CHECKPOINT=primitive-type-transitions": 1,
+        "CONTEXT_CHECKPOINT=owner-resume-observes-storage": 1,
+        "CONTEXT_CHECKPOINT=post-return-and-independent-activations": 1
+      },
+      "original_log_sha256": "1cd1653208e21a043505180bf8696b8795033d36b97ee5b58ee7e1cb61db511c"
+    },
+    {
+      "batch": "batch7",
+      "driver": "ContextPresenceProbe",
+      "name": "ContextPresenceProbe-cached",
+      "arguments": [
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH7_TIER=cached",
+        "BATCH7_CHECKPOINTS=9",
+        "BATCH7_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "CONTEXT_CHECKPOINT=initial-selection": 1,
+        "CONTEXT_CHECKPOINT=removal-reveals-outer": 1,
+        "CONTEXT_CHECKPOINT=outer-update-visible": 1,
+        "CONTEXT_CHECKPOINT=recreated-nearer-present": 1,
+        "CONTEXT_CHECKPOINT=physical-null-distinct-from-clear": 1,
+        "CONTEXT_CHECKPOINT=lexical-exhaustion": 1,
+        "CONTEXT_CHECKPOINT=primitive-type-transitions": 1,
+        "CONTEXT_CHECKPOINT=owner-resume-observes-storage": 1,
+        "CONTEXT_CHECKPOINT=post-return-and-independent-activations": 1
+      },
+      "original_log_sha256": "c267689814428e89f7e0ddec4e2602873339933de5728ad34aefba02978f5994"
+    },
+    {
+      "batch": "batch7",
+      "driver": "ContextPresenceProbe",
+      "name": "ContextPresenceProbe-jit",
+      "arguments": [
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH7_TIER=jit",
+        "BATCH7_CHECKPOINTS=9",
+        "BATCH7_COMPLETED=YES",
+        "COMPILED_SELECTION=YES"
+      ],
+      "expected_observations": {
+        "CONTEXT_CHECKPOINT=initial-selection": 1,
+        "CONTEXT_CHECKPOINT=removal-reveals-outer": 1,
+        "CONTEXT_CHECKPOINT=outer-update-visible": 1,
+        "CONTEXT_CHECKPOINT=recreated-nearer-present": 1,
+        "CONTEXT_CHECKPOINT=physical-null-distinct-from-clear": 1,
+        "CONTEXT_CHECKPOINT=lexical-exhaustion": 1,
+        "CONTEXT_CHECKPOINT=primitive-type-transitions": 1,
+        "CONTEXT_CHECKPOINT=owner-resume-observes-storage": 1,
+        "CONTEXT_CHECKPOINT=post-return-and-independent-activations": 1
+      },
+      "original_log_sha256": "954b0fef3929b0fa0adff78701b97f6d794ad60d2e78acfdf8a0e8369c9727b2"
+    },
+    {
+      "batch": "batch8",
+      "driver": "ProjectionAbsenceProbe",
+      "name": "ProjectionAbsenceProbe-uncached",
+      "arguments": [
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH8_TIER=uncached",
+        "BATCH8_CHECKPOINTS=8",
+        "BATCH8_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "PROJECTION_CHECKPOINT=ordinary-capture-access": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-read": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-fallback": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-write": 1,
+        "PROJECTION_CHECKPOINT=fresh-local-activations": 1,
+        "PROJECTION_CHECKPOINT=independent-local-storage": 1,
+        "PROJECTION_CHECKPOINT=independent-owner-resumption": 1,
+        "PROJECTION_CHECKPOINT=shared-code-after-return": 1
+      },
+      "original_log_sha256": "38f169546e7b6fc1ce32560310bb4a03b0e119a96e89b43ac465de1a5f29e86f"
+    },
+    {
+      "batch": "batch8",
+      "driver": "ProjectionAbsenceProbe",
+      "name": "ProjectionAbsenceProbe-cached",
+      "arguments": [
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH8_TIER=cached",
+        "BATCH8_CHECKPOINTS=8",
+        "BATCH8_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "PROJECTION_CHECKPOINT=ordinary-capture-access": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-read": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-fallback": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-write": 1,
+        "PROJECTION_CHECKPOINT=fresh-local-activations": 1,
+        "PROJECTION_CHECKPOINT=independent-local-storage": 1,
+        "PROJECTION_CHECKPOINT=independent-owner-resumption": 1,
+        "PROJECTION_CHECKPOINT=shared-code-after-return": 1
+      },
+      "original_log_sha256": "adc8e692d636b8b84ea5a7d5434757c1555cd1777b12c135219b7d3ae32462c5"
+    },
+    {
+      "batch": "batch8",
+      "driver": "ProjectionAbsenceProbe",
+      "name": "ProjectionAbsenceProbe-jit",
+      "arguments": [
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH8_TIER=jit",
+        "BATCH8_CHECKPOINTS=8",
+        "BATCH8_COMPLETED=YES",
+        "PROJECTION_COMPILED_TARGETS=4"
+      ],
+      "expected_observations": {
+        "PROJECTION_CHECKPOINT=ordinary-capture-access": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-read": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-fallback": 1,
+        "PROJECTION_CHECKPOINT=discarded-capture-write": 1,
+        "PROJECTION_CHECKPOINT=fresh-local-activations": 1,
+        "PROJECTION_CHECKPOINT=independent-local-storage": 1,
+        "PROJECTION_CHECKPOINT=independent-owner-resumption": 1,
+        "PROJECTION_CHECKPOINT=shared-code-after-return": 1
+      },
+      "original_log_sha256": "26fb3e1c5f18ff6b18d99ec0664d4f119ff7b148ba49f3b1bfac1de299fb1e89"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-numeric-flat-uncached",
+      "arguments": [
+        "numeric-flat",
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=numeric-flat",
+        "BATCH9_TIER=uncached",
+        "BATCH9_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "265b4fb6c127d73ef45cfa2a6984274f9a1d52ed05114b1d17bc9409ca9eb7a5"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-numeric-flat-cached",
+      "arguments": [
+        "numeric-flat",
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=numeric-flat",
+        "BATCH9_TIER=cached",
+        "BATCH9_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "581d9a819bb24861defdbbc203a11dddc07465595a215a38f812fc8d98eb5049"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-numeric-flat-jit",
+      "arguments": [
+        "numeric-flat",
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=numeric-flat",
+        "BATCH9_TIER=jit",
+        "BATCH9_COMPLETED=YES",
+        "BATCH9_OWNER_COMPILED=YES",
+        "BATCH9_STACK_COMPILED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "a5d4c7b299d3b5bb8b72165afdcb839bd4d86d6b4ac38e80c8a52de81aee25cd"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-primitive-flat-uncached",
+      "arguments": [
+        "primitive-flat",
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=primitive-flat",
+        "BATCH9_TIER=uncached",
+        "BATCH9_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "9d82475f06583d19f73493b580050f7d32e5818a412161378d419132e453e8ef"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-primitive-flat-cached",
+      "arguments": [
+        "primitive-flat",
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=primitive-flat",
+        "BATCH9_TIER=cached",
+        "BATCH9_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "1a103c519e6b32efac61d1c4212283ada48e80cb920dcff30494f61722f6c581"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-primitive-flat-jit",
+      "arguments": [
+        "primitive-flat",
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=primitive-flat",
+        "BATCH9_TIER=jit",
+        "BATCH9_COMPLETED=YES",
+        "BATCH9_OWNER_COMPILED=YES",
+        "BATCH9_STACK_COMPILED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "e155354338b81a490a5a76201fb14631b872acb014bdb1e6a90fb2b77ec61fac"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-numeric-scoped-uncached",
+      "arguments": [
+        "numeric-scoped",
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=numeric-scoped",
+        "BATCH9_TIER=uncached",
+        "BATCH9_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "be84288b0ebd7f3714443694a2ff24b77905874dc0baf387e0cea488f9d91f4b"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-numeric-scoped-cached",
+      "arguments": [
+        "numeric-scoped",
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=numeric-scoped",
+        "BATCH9_TIER=cached",
+        "BATCH9_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "2422098ea651c50a7bace883b455df040cd94a7cc0e833b0eb5f14c38775f394"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-numeric-scoped-jit",
+      "arguments": [
+        "numeric-scoped",
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=numeric-scoped",
+        "BATCH9_TIER=jit",
+        "BATCH9_COMPLETED=YES",
+        "BATCH9_OWNER_COMPILED=YES",
+        "BATCH9_STACK_COMPILED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "15325e346e62158cea5de84dc861e4afd37caace460a8224e4929e1a0b4da244"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-primitive-scoped-uncached",
+      "arguments": [
+        "primitive-scoped",
+        "uncached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=primitive-scoped",
+        "BATCH9_TIER=uncached",
+        "BATCH9_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "625678deec98f2c2dc063cd23d080cf525bdaf68383b320a26cb8cb9fc00ac27"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-primitive-scoped-cached",
+      "arguments": [
+        "primitive-scoped",
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=primitive-scoped",
+        "BATCH9_TIER=cached",
+        "BATCH9_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "fe8db5b995c1cd80f8713b50f5b0242cec72b94c64744c9769af75072f8690fc"
+    },
+    {
+      "batch": "batch9",
+      "driver": "FrameRetentionProbe",
+      "name": "FrameRetentionProbe-primitive-scoped-jit",
+      "arguments": [
+        "primitive-scoped",
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "BATCH9_CONFIGURATION=primitive-scoped",
+        "BATCH9_TIER=jit",
+        "BATCH9_COMPLETED=YES",
+        "BATCH9_OWNER_COMPILED=YES",
+        "BATCH9_STACK_COMPILED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9_CHECKPOINT=positive-controls": 1,
+        "BATCH9_CHECKPOINT=method-abi": 1,
+        "BATCH9_CHECKPOINT=method-block": 1,
+        "BATCH9_CHECKPOINT=method-completed": 1,
+        "BATCH9_CHECKPOINT=method-clear": 1,
+        "BATCH9_CHECKPOINT=task-abi": 1,
+        "BATCH9_CHECKPOINT=task-block": 1,
+        "BATCH9_CHECKPOINT=task-completed": 1,
+        "BATCH9_CHECKPOINT=task-clear": 1,
+        "BATCH9_CHECKPOINT=transitive": 1,
+        "BATCH9_CHECKPOINT=cell-control": 1,
+        "BATCH9_CHECKPOINT=code-only-control": 1,
+        "BATCH9_CHECKPOINT=operand-stack": 1,
+        "BATCH9_CHECKPOINT=tier": 1
+      },
+      "original_log_sha256": "3ecfb4f765f798b8b79631949dd4977f0ac9ddcb594f1179341670c658cb2db8"
+    },
+    {
+      "batch": "batch9b",
+      "driver": "SplitFrameRetentionProbe",
+      "name": "SplitFrameRetentionProbe-numeric-cached",
+      "arguments": [
+        "numeric",
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "ACTUAL_SPLIT=YES",
+        "SHARED_DESCRIPTOR=YES",
+        "DISTINCT_OWNER_ROOTS=YES",
+        "DISTINCT_CONTINUATION_TARGETS=YES",
+        "BATCH9B_CONFIGURATION=numeric",
+        "BATCH9B_TIER=cached",
+        "BATCH9B_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9B_CHECKPOINT=split-owner": 1,
+        "BATCH9B_CHECKPOINT=original-frame:independent": 1,
+        "BATCH9B_CHECKPOINT=original-frame:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-frame:clear": 1,
+        "BATCH9B_CHECKPOINT=original-frame:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:independent": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:clear": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:independent": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:clear": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:independent": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:clear": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=code-retained": 1
+      },
+      "original_log_sha256": "17b930cf7a11aa9c437b9cbad39c1df8c44ae8c377f275abf30eed061f0b859b"
+    },
+    {
+      "batch": "batch9b",
+      "driver": "SplitFrameRetentionProbe",
+      "name": "SplitFrameRetentionProbe-numeric-jit",
+      "arguments": [
+        "numeric",
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "ACTUAL_SPLIT=YES",
+        "SHARED_DESCRIPTOR=YES",
+        "DISTINCT_OWNER_ROOTS=YES",
+        "DISTINCT_CONTINUATION_TARGETS=YES",
+        "BATCH9B_CONFIGURATION=numeric",
+        "BATCH9B_TIER=jit",
+        "BATCH9B_COMPLETED=YES",
+        "BATCH9B_OWNERS_AND_CONTINUATIONS_COMPILED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9B_CHECKPOINT=split-owner": 1,
+        "BATCH9B_CHECKPOINT=original-frame:independent": 1,
+        "BATCH9B_CHECKPOINT=original-frame:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-frame:clear": 1,
+        "BATCH9B_CHECKPOINT=original-frame:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:independent": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:clear": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:independent": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:clear": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:independent": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:clear": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=code-retained": 1
+      },
+      "original_log_sha256": "864c15ca1b2cb40c0202e355c7095dabb797ae3c6c90694f346bd5f725d7a11a"
+    },
+    {
+      "batch": "batch9b",
+      "driver": "SplitFrameRetentionProbe",
+      "name": "SplitFrameRetentionProbe-primitive-cached",
+      "arguments": [
+        "primitive",
+        "cached"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "ACTUAL_SPLIT=YES",
+        "SHARED_DESCRIPTOR=YES",
+        "DISTINCT_OWNER_ROOTS=YES",
+        "DISTINCT_CONTINUATION_TARGETS=YES",
+        "BATCH9B_CONFIGURATION=primitive",
+        "BATCH9B_TIER=cached",
+        "BATCH9B_COMPLETED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9B_CHECKPOINT=split-owner": 1,
+        "BATCH9B_CHECKPOINT=original-frame:independent": 1,
+        "BATCH9B_CHECKPOINT=original-frame:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-frame:clear": 1,
+        "BATCH9B_CHECKPOINT=original-frame:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:independent": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:clear": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:independent": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:clear": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:independent": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:clear": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=code-retained": 1
+      },
+      "original_log_sha256": "9b7d536d6770d46a7f2e79ae3f3085a382c3f4d0b77544dec2ef5637c8219ec3"
+    },
+    {
+      "batch": "batch9b",
+      "driver": "SplitFrameRetentionProbe",
+      "name": "SplitFrameRetentionProbe-primitive-jit",
+      "arguments": [
+        "primitive",
+        "jit"
+      ],
+      "assertions": "ea",
+      "required_markers": [
+        "ACTUAL_SPLIT=YES",
+        "SHARED_DESCRIPTOR=YES",
+        "DISTINCT_OWNER_ROOTS=YES",
+        "DISTINCT_CONTINUATION_TARGETS=YES",
+        "BATCH9B_CONFIGURATION=primitive",
+        "BATCH9B_TIER=jit",
+        "BATCH9B_COMPLETED=YES",
+        "BATCH9B_OWNERS_AND_CONTINUATIONS_COMPILED=YES"
+      ],
+      "expected_observations": {
+        "BATCH9B_CHECKPOINT=split-owner": 1,
+        "BATCH9B_CHECKPOINT=original-frame:independent": 1,
+        "BATCH9B_CHECKPOINT=original-frame:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-frame:clear": 1,
+        "BATCH9B_CHECKPOINT=original-frame:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:independent": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:clear": 1,
+        "BATCH9B_CHECKPOINT=original-continuation:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:independent": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:clear": 1,
+        "BATCH9B_CHECKPOINT=clone-frame:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:independent": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:peer-dropped": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:clear": 1,
+        "BATCH9B_CHECKPOINT=clone-continuation:all-dropped": 1,
+        "BATCH9B_CHECKPOINT=code-retained": 1
+      },
+      "original_log_sha256": "0992980c2dea968ad32af6bb243f193ca4d969fd3a3e361aa8f676ad8237f6e3"
+    }
+  ],
+  "known_annotation_warning_sets": [
+    [
+      "com.oracle.truffle.api.CompilerDirectives.ValueType",
+      "com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterFetchOpcode",
+      "com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterHandler",
+      "com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterHandlerConfig",
+      "com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterSwitch",
+      "com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff",
+      "com.oracle.truffle.api.HostCompilerDirectives.InliningRoot",
+      "com.oracle.truffle.api.dsl.Bind.DefaultExpression",
+      "com.oracle.truffle.api.dsl.GeneratedBy",
+      "com.oracle.truffle.api.nodes.DenyReplace",
+      "com.oracle.truffle.api.nodes.ExplodeLoop"
+    ],
+    [
+      "com.oracle.truffle.api.CompilerDirectives.ValueType",
+      "com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterFetchOpcode",
+      "com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterHandler",
+      "com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterHandlerConfig",
+      "com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterSwitch",
+      "com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff",
+      "com.oracle.truffle.api.HostCompilerDirectives.InliningRoot",
+      "com.oracle.truffle.api.dsl.Bind.DefaultExpression",
+      "com.oracle.truffle.api.nodes.DenyReplace",
+      "com.oracle.truffle.api.nodes.ExplodeLoop"
+    ],
+    [
+      "com.oracle.truffle.api.bytecode.ConstantOperand",
+      "com.oracle.truffle.api.bytecode.Operation",
+      "com.oracle.truffle.api.dsl.Bind"
+    ]
+  ],
+  "previous_checkpoints": 527,
+  "split_owner_diagnostics": 24,
+  "split_owner_semantic_passes": 24,
+  "split_owner_semantic_failures": 0,
+  "batch9_experiment_policy": {
+    "classification": "test-only architecture investigation",
+    "production_java_changes": 0,
+    "processes": 12,
+    "structural_checkpoints_per_process": 14,
+    "gc_observations_are_not_deterministic_assertions": true,
+    "gc_collection_attempts_per_phase": 8,
+    "gc_wait_milliseconds_per_attempt": 25,
+    "gc_classifications": [
+      "GC_ALIVE_WITH_HOLDER",
+      "GC_COLLECTED",
+      "GC_INCONCLUSIVE"
+    ],
+    "argument_header": "Synthetic objects representing the current Protos ABI roles, not real production runtime objects.",
+    "scratch_argument_slots": [
+      6,
+      7,
+      8
+    ],
+    "scratch_argument_cleanup": "Diagnostic removal of fixture-only aliases. Not a production ABI proposal.",
+    "cell_control": "Detached value retention control, not a production binding representation or a second binding authority.",
+    "code_only_control": "Code retention without an originating activation; not a complete implementation of P projection.",
+    "physical_slot_inspection": "Public frame API only. Absence of a visible direct slot edge does not prove absence of all strong paths.",
+    "remaining": [
+      "Split owner and shared descriptor retention isolation",
+      "Real production closure and activation graph retention",
+      "Real P projection indirect reachability",
+      "Exact production cell storage comparison"
+    ],
+    "argument_array_identity": {
+      "upstream_revision": "db58d6521e3030e12eb3a26bfb1a92f0123c6de9",
+      "upstream_source": "truffle/src/com.oracle.truffle.runtime/src/com/oracle/truffle/runtime/OptimizedCallTarget.java",
+      "upstream_methods": [
+        "injectArgumentsProfile",
+        "castArgumentsImpl"
+      ],
+      "rule": "A compiled call may use a distinct argument array containing identical argument references.",
+      "authoritative_array": "MaterializedFrame.getArguments()",
+      "identity_marker": "ARGUMENT_ARRAY_IDENTITY",
+      "identity_classification": "Diagnostic observation, not an acceptance requirement."
+    }
+  },
+  "batch9_attempts": [
+    {
+      "attempt": "9A",
+      "source_sha256": "e85f2f8f4ce0923487ca100e8c7575d846145636060dbb036450b271446bc2fa",
+      "evidence_directory": "target/plat084-phase1-replay/20261215T143341640189Z",
+      "results_sha256": "8406d516a9b43f3c11316a98062e57e08b5f0aa2dd7fa114cda62749370575e6",
+      "processes_passed": 8,
+      "processes_failed": 4,
+      "checkpoints_observed": 116,
+      "gc_alive_with_holder_observations": 556,
+      "gc_collected_observations": 388,
+      "gc_inconclusive_observations": 0,
+      "failure_classification": "Invalid fixture assumption about host argument array identity under compiled argument profiling.",
+      "logs": [
+        {
+          "case": "FrameRetentionProbe-numeric-flat-uncached",
+          "log": "batch9-FrameRetentionProbe-numeric-flat-uncached.log",
+          "sha256": "7538ccdafc55e758c64bbf877cc9e5ef51d7a9f11bea02d89dc99a5f54b014f8",
+          "passed": true,
+          "return_code": 0
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-flat-cached",
+          "log": "batch9-FrameRetentionProbe-numeric-flat-cached.log",
+          "sha256": "df15176325a6d0e48699fce607fa575f5329c2cd33e3c7c493db93f8d130f633",
+          "passed": true,
+          "return_code": 0
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-flat-jit",
+          "log": "batch9-FrameRetentionProbe-numeric-flat-jit.log",
+          "sha256": "478667fc9399d274ab72a6ea887cbc4cb7add4c67bbd624ccba87e80eae6df56",
+          "passed": false,
+          "return_code": 1
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-flat-uncached",
+          "log": "batch9-FrameRetentionProbe-primitive-flat-uncached.log",
+          "sha256": "e6b194032557d8ac8fabc72ef67cec6430d64e55f952956819edc713d8e5f78f",
+          "passed": true,
+          "return_code": 0
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-flat-cached",
+          "log": "batch9-FrameRetentionProbe-primitive-flat-cached.log",
+          "sha256": "6fcc649374e45d055a04f80c03728683bd12bd5b418cd431c2516c34ffc012dc",
+          "passed": true,
+          "return_code": 0
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-flat-jit",
+          "log": "batch9-FrameRetentionProbe-primitive-flat-jit.log",
+          "sha256": "85655dc68600ad1824663b9a0272643548331820c6daab3e2f5090f210780009",
+          "passed": false,
+          "return_code": 1
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-scoped-uncached",
+          "log": "batch9-FrameRetentionProbe-numeric-scoped-uncached.log",
+          "sha256": "8488aa31531cb0ecb0e7180a780d75d6b32893f395a0367930a66b312041778a",
+          "passed": true,
+          "return_code": 0
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-scoped-cached",
+          "log": "batch9-FrameRetentionProbe-numeric-scoped-cached.log",
+          "sha256": "9b00b427c632222ca47a9930607177fea99f696f94cb64f2964b136c10e3848b",
+          "passed": true,
+          "return_code": 0
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-scoped-jit",
+          "log": "batch9-FrameRetentionProbe-numeric-scoped-jit.log",
+          "sha256": "27f94de5f11f8961cf1e629c2be32292831f349a845e6e517ff51267913ffa8d",
+          "passed": false,
+          "return_code": 1
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-scoped-uncached",
+          "log": "batch9-FrameRetentionProbe-primitive-scoped-uncached.log",
+          "sha256": "ae77bdd4c6508ff0ee928be01f243b0e6e7e6690b946ea94780c7daa94f95e76",
+          "passed": true,
+          "return_code": 0
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-scoped-cached",
+          "log": "batch9-FrameRetentionProbe-primitive-scoped-cached.log",
+          "sha256": "458c31fa9dbd8a9d9f4586e4b6a6b54358dea5c389bf797b1e48ca028c9b8ce4",
+          "passed": true,
+          "return_code": 0
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-scoped-jit",
+          "log": "batch9-FrameRetentionProbe-primitive-scoped-jit.log",
+          "sha256": "fde1a6ee49111fa58c4b10b6c3ef6afdceb4c63d780de51290a5d245f5d69e1a",
+          "passed": false,
+          "return_code": 1
+        }
+      ]
+    },
+    {
+      "attempt": "9A-R1",
+      "previous_source_sha256": "e85f2f8f4ce0923487ca100e8c7575d846145636060dbb036450b271446bc2fa",
+      "source_sha256": "95f4f6ec4336c989305e184ea26f43f1ae1b1b07e83b4bfde950f538312a9a63",
+      "status": "COMPLETED",
+      "correction": "Observe the actual frame argument array, preserve argument identity checks and strengthen direct slot-edge assertions.",
+      "evidence_directory": "target/plat084-phase1-replay/20261215T143726392414Z",
+      "results_sha256": "2e0ff802682b29dc602d2979ae3c2d1d5797eec4823ac933311897f1b099e06b",
+      "processes_passed": 12,
+      "processes_failed": 0,
+      "observations": {
+        "GC_ALIVE_WITH_HOLDER": 832,
+        "GC_COLLECTED": 572,
+        "BATCH9_CHECKPOINT": 168,
+        "ARGUMENT_ARRAY_IDENTITY": 120
+      },
+      "logs": [
+        {
+          "case": "FrameRetentionProbe-numeric-flat-uncached",
+          "log": "batch9-FrameRetentionProbe-numeric-flat-uncached.log",
+          "sha256": "265b4fb6c127d73ef45cfa2a6984274f9a1d52ed05114b1d17bc9409ca9eb7a5"
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-flat-cached",
+          "log": "batch9-FrameRetentionProbe-numeric-flat-cached.log",
+          "sha256": "581d9a819bb24861defdbbc203a11dddc07465595a215a38f812fc8d98eb5049"
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-flat-jit",
+          "log": "batch9-FrameRetentionProbe-numeric-flat-jit.log",
+          "sha256": "a5d4c7b299d3b5bb8b72165afdcb839bd4d86d6b4ac38e80c8a52de81aee25cd"
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-flat-uncached",
+          "log": "batch9-FrameRetentionProbe-primitive-flat-uncached.log",
+          "sha256": "9d82475f06583d19f73493b580050f7d32e5818a412161378d419132e453e8ef"
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-flat-cached",
+          "log": "batch9-FrameRetentionProbe-primitive-flat-cached.log",
+          "sha256": "1a103c519e6b32efac61d1c4212283ada48e80cb920dcff30494f61722f6c581"
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-flat-jit",
+          "log": "batch9-FrameRetentionProbe-primitive-flat-jit.log",
+          "sha256": "e155354338b81a490a5a76201fb14631b872acb014bdb1e6a90fb2b77ec61fac"
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-scoped-uncached",
+          "log": "batch9-FrameRetentionProbe-numeric-scoped-uncached.log",
+          "sha256": "be84288b0ebd7f3714443694a2ff24b77905874dc0baf387e0cea488f9d91f4b"
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-scoped-cached",
+          "log": "batch9-FrameRetentionProbe-numeric-scoped-cached.log",
+          "sha256": "2422098ea651c50a7bace883b455df040cd94a7cc0e833b0eb5f14c38775f394"
+        },
+        {
+          "case": "FrameRetentionProbe-numeric-scoped-jit",
+          "log": "batch9-FrameRetentionProbe-numeric-scoped-jit.log",
+          "sha256": "15325e346e62158cea5de84dc861e4afd37caace460a8224e4929e1a0b4da244"
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-scoped-uncached",
+          "log": "batch9-FrameRetentionProbe-primitive-scoped-uncached.log",
+          "sha256": "625678deec98f2c2dc063cd23d080cf525bdaf68383b320a26cb8cb9fc00ac27"
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-scoped-cached",
+          "log": "batch9-FrameRetentionProbe-primitive-scoped-cached.log",
+          "sha256": "fe8db5b995c1cd80f8713b50f5b0242cec72b94c64744c9769af75072f8690fc"
+        },
+        {
+          "case": "FrameRetentionProbe-primitive-scoped-jit",
+          "log": "batch9-FrameRetentionProbe-primitive-scoped-jit.log",
+          "sha256": "3ecfb4f765f798b8b79631949dd4977f0ac9ddcb594f1179341670c658cb2db8"
+        }
+      ],
+      "argument_array_identity_observations": {
+        "owner_same": 88,
+        "owner_distinct": 16,
+        "stack_same": 12,
+        "stack_distinct": 4
+      },
+      "completed_operand_stack": {
+        "measured_interpreter_processes_with_edge": 0,
+        "measured_interpreter_processes_without_edge": 8,
+        "measured_jit_processes_with_edge": 4,
+        "measured_jit_processes_without_edge": 0,
+        "jit_warmup_observations_without_edge": 4,
+        "outer_frame_collected_after_holder_drop": 12,
+        "classification": "Residual strong slot edge after compiled continuation completion; exact generated-code cause remains to be established."
+      }
+    }
+  ],
+  "batch9b_experiment_policy": {
+    "classification": "test-only architecture investigation",
+    "production_java_changes": 0,
+    "processes": 4,
+    "scenarios_per_process": 4,
+    "structural_checkpoints_per_process": 18,
+    "gc_observations_are_not_deterministic_assertions": true,
+    "gc_collection_attempts_per_phase": 8,
+    "gc_wait_milliseconds_per_attempt": 25,
+    "owner_states": [
+      "original",
+      "actual-split-clone"
+    ],
+    "retained_holders": [
+      "materialized-frame",
+      "completed-continuation"
+    ],
+    "shared_descriptor_required": true,
+    "distinct_activation_identity_required": true,
+    "executable_owners_retained_after_activation_drop": true,
+    "value_profile": "Object",
+    "argument_array_identity": "diagnostic only",
+    "remaining_limitations": [
+      "Synthetic header object, not production ABI",
+      "Direct slot-edge inspection is not complete graph traversal",
+      "GC collection evidence is bounded and observational",
+      "Primitive type contamination remains a separate investigation",
+      "Forced actual split does not measure automatic split heuristics"
+    ]
+  },
+  "batch9b_result": {
+    "status": "COMPLETED",
+    "evidence_directory": "target/plat084-phase1-replay/20261215T144252913700Z",
+    "results_sha256": "a3eee25657ff453866f6fd506dcb1357ded1653345f7bd8c7c83b4b906af52fa",
+    "processes_passed": 4,
+    "processes_failed": 0,
+    "observations": {
+      "SPLIT_ARGUMENT_ARRAY_IDENTITY": 40,
+      "BATCH9B_CHECKPOINT": 72,
+      "GC_COLLECTED": 216,
+      "GC_ALIVE_WITH_HOLDER": 152
+    },
+    "processes": [
+      {
+        "case": "SplitFrameRetentionProbe-numeric-cached",
+        "log": "batch9b-SplitFrameRetentionProbe-numeric-cached.log",
+        "sha256": "17b930cf7a11aa9c437b9cbad39c1df8c44ae8c377f275abf30eed061f0b859b",
+        "observations": {
+          "SPLIT_ARGUMENT_ARRAY_IDENTITY": 10,
+          "BATCH9B_CHECKPOINT": 18,
+          "GC_COLLECTED": 54,
+          "GC_ALIVE_WITH_HOLDER": 38
+        }
+      },
+      {
+        "case": "SplitFrameRetentionProbe-numeric-jit",
+        "log": "batch9b-SplitFrameRetentionProbe-numeric-jit.log",
+        "sha256": "864c15ca1b2cb40c0202e355c7095dabb797ae3c6c90694f346bd5f725d7a11a",
+        "observations": {
+          "SPLIT_ARGUMENT_ARRAY_IDENTITY": 10,
+          "BATCH9B_CHECKPOINT": 18,
+          "GC_COLLECTED": 54,
+          "GC_ALIVE_WITH_HOLDER": 38
+        }
+      },
+      {
+        "case": "SplitFrameRetentionProbe-primitive-cached",
+        "log": "batch9b-SplitFrameRetentionProbe-primitive-cached.log",
+        "sha256": "9b7d536d6770d46a7f2e79ae3f3085a382c3f4d0b77544dec2ef5637c8219ec3",
+        "observations": {
+          "SPLIT_ARGUMENT_ARRAY_IDENTITY": 10,
+          "BATCH9B_CHECKPOINT": 18,
+          "GC_COLLECTED": 54,
+          "GC_ALIVE_WITH_HOLDER": 38
+        }
+      },
+      {
+        "case": "SplitFrameRetentionProbe-primitive-jit",
+        "log": "batch9b-SplitFrameRetentionProbe-primitive-jit.log",
+        "sha256": "0992980c2dea968ad32af6bb243f193ca4d969fd3a3e361aa8f676ad8237f6e3",
+        "observations": {
+          "SPLIT_ARGUMENT_ARRAY_IDENTITY": 10,
+          "BATCH9B_CHECKPOINT": 18,
+          "GC_COLLECTED": 54,
+          "GC_ALIVE_WITH_HOLDER": 38
+        }
+      }
+    ]
+  },
+  "batch9c_production_probe": {
+    "status": "COMPLETED",
+    "classification": "production baseline diagnostic tests",
+    "source": "src/test/java/com/guillermomolina/protos/execution/compiler/captures/ProtosI115LazyCapturedFrameTest.java",
+    "original_sha256": "dce871c293615c3d25c82483a44332ca7706e8821b343d51e33601a8d06488ce",
+    "versioned_sha256": "3d23b2440e6105fdb2d7bd47cc013b361b93f1867d1b3f487927346418d43e5c",
+    "production_java_changes": 0,
+    "test_methods": [
+      "productionDirectCaptureRetention",
+      "productionTransitiveCaptureRetention",
+      "productionObservedContextRetention"
+    ],
+    "expected_scenarios": [
+      "direct",
+      "transitive",
+      "observed-context"
+    ],
+    "expected_structural_checkpoints": 13,
+    "execution_boundary": "Existing I115 production Bytecode DSL fixture, ordinary source-backed Closure invocation",
+    "reflection": [
+      "ProtosLexicalCell.owner",
+      "ProtosBytecodeLexicalFrameView.frame"
+    ],
+    "reflection_policy": "Read-only structural diagnostics, not production behavior",
+    "gc_policy": "Bounded observation; uncleared references are inconclusive",
+    "limitations": [
+      "JVM production baseline only",
+      "No forced production JIT compilation in this slice",
+      "No production P projection in this slice",
+      "Direct frame-edge inspection is not complete graph traversal"
+    ],
+    "evidence_directory": "target/plat084-phase1-production-retention-20261215T150057Z",
+    "maven_log_sha256": "d1cad94d626983ea0b1d02f1189fd3c6433aa6ae66f26618db3c0e742ee11323",
+    "reports": [
+      {
+        "path": "target/plat084-phase1-production-retention-20261215T150057Z/surefire/TEST-com.guillermomolina.protos.execution.ProtosI115LazyCapturedFrameTest.xml",
+        "sha256": "81aac7555d4b339afdd07c312ed2d117253580ee866507b0df38f9ca34536f70"
+      }
+    ],
+    "tests_passed": 3,
+    "tests_failed": 0,
+    "observations": {
+      "BATCH9C_CHECKPOINT": 13,
+      "BATCH9C_CELL_OWNER": 3,
+      "BATCH9C_GC_ALIVE_WITH_HOLDER": 16,
+      "BATCH9C_GC_COLLECTED": 24,
+      "BATCH9C_SCENARIO_COMPLETED": 3,
+      "BATCH9C_FRAME_ARGUMENT_EDGE": 6,
+      "BATCH9C_FRAME_SLOT_EDGE": 6,
+      "BATCH9C_GC_INCONCLUSIVE": 1
+    },
+    "findings": {
+      "direct_capture": "Unowned cell; unrelated arguments and locals collected while Closure remains live.",
+      "transitive_capture": "Unowned cell; unrelated arguments and locals collected while Closure remains live.",
+      "observed_context": "Cell retains owning activation, Context, lexical frame view, frame and argument array.",
+      "removed_binding": "Previous binding value remains directly reachable through the frame argument array after removal and recreation.",
+      "old_value_collection": "Inconclusive while Closure held; collected after dropping Closure."
+    }
+  },
+  "batch9d_production_probe": {
+    "status": "COMPLETED",
+    "attempt": "9D-R1",
+    "classification": "production P transfer reachability diagnostics",
+    "source": "src/test/java/com/guillermomolina/protos/execution/compiler/captures/ProtosI115LazyCapturedFrameTest.java",
+    "previous_source_sha256": "3d23b2440e6105fdb2d7bd47cc013b361b93f1867d1b3f487927346418d43e5c",
+    "versioned_sha256": "7bbd316addeaada84f1b22c6bbd586693ca3d87e497ae2e8e68e50efb06ceb93",
+    "test_methods": [
+      "productionDirectParallelSourceRetention",
+      "productionDirectParallelDestinationRetention",
+      "productionObservedParallelSourceRetention",
+      "productionObservedParallelDestinationRetention"
+    ],
+    "expected_scenarios": [
+      "direct-source",
+      "direct-destination",
+      "observed-source",
+      "observed-destination"
+    ],
+    "expected_structural_checkpoints": 24,
+    "production_java_changes": 0,
+    "production_transfer_entry_points": [
+      "ProtosParallelRuntime.captureValuesForTesting",
+      "ProtosParallelRuntime.materializeValuesForTesting"
+    ],
+    "gc_policy": "Bounded observation; uncleared references are inconclusive.",
+    "previous_attempt": {
+      "status": "EDIT_BLOCKED",
+      "reason": "Import textual anchor did not match exactly once.",
+      "files_written": 0
+    },
+    "limitations": [
+      "Same fixture language and Prelude",
+      "Synchronous production transfer stages",
+      "No carrier submission or Future scheduling",
+      "Deferred rematerializer not executed",
+      "No forced production JIT compilation",
+      "ReturnHome absence checked in projections; physical source ReturnHome retention not isolated"
+    ],
+    "evidence_directory": "target/plat084-phase1-production-projection-20261215T150617Z",
+    "maven_log_sha256": "081b2af8c63a0309482dfec7dbb5b51f230e342ea7a63656856db8d64885ae5e",
+    "reports": [
+      {
+        "path": "target/plat084-phase1-production-projection-20261215T150617Z/surefire/TEST-com.guillermomolina.protos.execution.ProtosI115LazyCapturedFrameTest.xml",
+        "sha256": "c3ae633851e4d4dd54d3421f2d96c67779dffd617adbbc78e4ca76f55a711883"
+      }
+    ],
+    "tests_passed": 4,
+    "tests_failed": 0,
+    "observations": {
+      "BATCH9C_CHECKPOINT": 8,
+      "BATCH9C_CELL_OWNER": 4,
+      "BATCH9D_SOURCE_RETURN_HOME": 4,
+      "BATCH9D_CHECKPOINT": 24,
+      "BATCH9D_PROJECTION_BOUNDARY": 8,
+      "BATCH9D_PROJECTED_CELLS": 8,
+      "BATCH9D_REMATERIALIZER": 8,
+      "BATCH9C_GC_COLLECTED": 108,
+      "BATCH9C_GC_ALIVE_WITH_HOLDER": 16,
+      "BATCH9D_SCENARIO_COMPLETED": 4,
+      "BATCH9C_FRAME_ARGUMENT_EDGE": 8,
+      "BATCH9C_FRAME_SLOT_EDGE": 8
+    },
+    "source_collections_while_projection_held": {
+      "direct-destination:projection-held:source:closure": 1,
+      "direct-destination:projection-held:source:captured-cell": 1,
+      "direct-destination:projection-held:source:captured-value": 1,
+      "direct-destination:projection-held:source:unused-argument": 1,
+      "direct-destination:projection-held:source:local-input": 1,
+      "direct-destination:projection-held:source:bound-closure": 1,
+      "direct-destination:projection-held:source:source-receiver": 1,
+      "direct-destination:projection-held:source:source-method-home": 1,
+      "direct-source:projection-held:source:closure": 1,
+      "direct-source:projection-held:source:captured-cell": 1,
+      "direct-source:projection-held:source:captured-value": 1,
+      "direct-source:projection-held:source:unused-argument": 1,
+      "direct-source:projection-held:source:local-input": 1,
+      "direct-source:projection-held:source:bound-closure": 1,
+      "direct-source:projection-held:source:source-receiver": 1,
+      "direct-source:projection-held:source:source-method-home": 1,
+      "observed-source:projection-held:source:closure": 1,
+      "observed-source:projection-held:source:captured-cell": 1,
+      "observed-source:projection-held:source:captured-value": 1,
+      "observed-source:projection-held:source:unused-argument": 1,
+      "observed-source:projection-held:source:local-input": 1,
+      "observed-source:projection-held:source:context": 1,
+      "observed-source:projection-held:source:owner": 1,
+      "observed-source:projection-held:source:frame-view": 1,
+      "observed-source:projection-held:source:frame": 1,
+      "observed-source:projection-held:source:frame-arguments": 1,
+      "observed-source:projection-held:source:bound-closure": 1,
+      "observed-source:projection-held:source:source-receiver": 1,
+      "observed-source:projection-held:source:source-method-home": 1,
+      "observed-destination:projection-held:source:closure": 1,
+      "observed-destination:projection-held:source:captured-cell": 1,
+      "observed-destination:projection-held:source:captured-value": 1,
+      "observed-destination:projection-held:source:unused-argument": 1,
+      "observed-destination:projection-held:source:local-input": 1,
+      "observed-destination:projection-held:source:context": 1,
+      "observed-destination:projection-held:source:owner": 1,
+      "observed-destination:projection-held:source:frame-view": 1,
+      "observed-destination:projection-held:source:frame": 1,
+      "observed-destination:projection-held:source:frame-arguments": 1,
+      "observed-destination:projection-held:source:bound-closure": 1,
+      "observed-destination:projection-held:source:source-receiver": 1,
+      "observed-destination:projection-held:source:source-method-home": 1
+    },
+    "findings": {
+      "source_graph_collection": "All 42 monitored source referents collected while the selected projection remained live.",
+      "peer_projection_collection": "All four discarded peer projections collected.",
+      "projected_rematerializer": "Retained by the selected projection without preventing collection of monitored source referents.",
+      "return_home": "Present on source Closures and absent on projections; independent physical collection not measured."
+    }
+  },
+  "batch9e_production_probe": {
+    "status": "SEMANTICALLY_COMPLETED_RETENTION_UNRESOLVED",
+    "classification": "production control and capture retention",
+    "source": "src/test/java/com/guillermomolina/protos/execution/compiler/control/ProtosPerf006B4ECancellationUnwindTest.java",
+    "original_sha256": "ca30f7f2c9dbf450fa05e4dc8b3bf5ddab602fe06bbc38fa4f4e77771f9cf52b",
+    "versioned_sha256": "b5d27d496d86d5395fb27840677db15aa063cb255dfebe9fd9e4587e065de152",
+    "test_methods": [
+      "productionNormalReturnCaptureRetention",
+      "productionNonLocalReturnCaptureRetention",
+      "productionCancellationCaptureRetention",
+      "productionCancellationSupersededCaptureRetention"
+    ],
+    "expected_scenarios": [
+      "normal-direct",
+      "normal-observed",
+      "nlr-direct",
+      "nlr-observed",
+      "cancel-direct",
+      "cancel-observed",
+      "supersede-direct",
+      "supersede-observed"
+    ],
+    "expected_stages": [
+      "body-suspended",
+      "cleanup-suspended",
+      "terminal",
+      "late-wake",
+      "escaped",
+      "holder-retained",
+      "holder-dropped"
+    ],
+    "expected_structural_checkpoints": 56,
+    "production_java_changes": 0,
+    "gc_policy": "Bounded observation. Uncleared references are not classified as leaks.",
+    "reflection_policy": "Read-only inspection of cell owner and lexical frame view.",
+    "limitations": [
+      "Production JVM fixture",
+      "No forced production JIT compilation",
+      "Module and execution domain intentionally kept alive",
+      "Task and Future retention can involve independent runtime edges",
+      "WeakReference observation does not identify every retaining path"
+    ],
+    "evidence_directory": "target/plat084-phase1-control-retention-20261215T151112Z",
+    "maven_log_sha256": "edab25017ade17330f08e8f6d37e19094dfc533317aa8b00db2fbe08ab2b0a6b",
+    "reports": [
+      {
+        "path": "target/plat084-phase1-control-retention-20261215T151112Z/surefire/TEST-com.guillermomolina.protos.execution.ProtosPerf006B4ECancellationUnwindTest.xml",
+        "sha256": "f173a95cc9749282f0396961d9e65b0854f113179adfe4ed8bc09bc0efa222db"
+      }
+    ],
+    "tests_passed": 4,
+    "tests_failed": 0,
+    "observations": {
+      "BATCH9E_CELL_OWNER": 8,
+      "BATCH9E_CHECKPOINT": 56,
+      "BATCH9E_RETURN_HOME_OWNER": 8,
+      "BATCH9E_TERMINAL_STATE": 8,
+      "BATCH9E_GC_ALIVE_WITH_HOLDER": 64,
+      "BATCH9E_GC_INCONCLUSIVE": 88,
+      "BATCH9E_GC_COLLECTED": 16,
+      "BATCH9E_SCENARIO_COMPLETED": 8
+    },
+    "inconclusive_observations": {
+      "nlr-direct:closure-held:task": 1,
+      "nlr-direct:closure-held:future": 1,
+      "nlr-direct:closure-dropped:captured-value": 1,
+      "nlr-direct:closure-dropped:return-home": 1,
+      "nlr-direct:closure-dropped:task": 1,
+      "nlr-direct:closure-dropped:future": 1,
+      "nlr-observed:closure-held:task": 1,
+      "nlr-observed:closure-held:future": 1,
+      "nlr-observed:closure-dropped:reader": 1,
+      "nlr-observed:closure-dropped:escape": 1,
+      "nlr-observed:closure-dropped:captured-cell": 1,
+      "nlr-observed:closure-dropped:captured-value": 1,
+      "nlr-observed:closure-dropped:spare": 1,
+      "nlr-observed:closure-dropped:return-home": 1,
+      "nlr-observed:closure-dropped:context": 1,
+      "nlr-observed:closure-dropped:task": 1,
+      "nlr-observed:closure-dropped:future": 1,
+      "nlr-observed:closure-dropped:owner": 1,
+      "nlr-observed:closure-dropped:frame-view": 1,
+      "nlr-observed:closure-dropped:frame": 1,
+      "nlr-observed:closure-dropped:frame-arguments": 1,
+      "supersede-direct:closure-held:task": 1,
+      "supersede-direct:closure-held:future": 1,
+      "supersede-direct:closure-dropped:captured-value": 1,
+      "supersede-direct:closure-dropped:return-home": 1,
+      "supersede-direct:closure-dropped:task": 1,
+      "supersede-direct:closure-dropped:future": 1,
+      "supersede-observed:closure-held:task": 1,
+      "supersede-observed:closure-held:future": 1,
+      "supersede-observed:closure-dropped:reader": 1,
+      "supersede-observed:closure-dropped:escape": 1,
+      "supersede-observed:closure-dropped:captured-cell": 1,
+      "supersede-observed:closure-dropped:captured-value": 1,
+      "supersede-observed:closure-dropped:spare": 1,
+      "supersede-observed:closure-dropped:return-home": 1,
+      "supersede-observed:closure-dropped:context": 1,
+      "supersede-observed:closure-dropped:task": 1,
+      "supersede-observed:closure-dropped:future": 1,
+      "supersede-observed:closure-dropped:owner": 1,
+      "supersede-observed:closure-dropped:frame-view": 1,
+      "supersede-observed:closure-dropped:frame": 1,
+      "supersede-observed:closure-dropped:frame-arguments": 1,
+      "cancel-direct:closure-held:task": 1,
+      "cancel-direct:closure-held:future": 1,
+      "cancel-direct:closure-dropped:return-home": 1,
+      "cancel-direct:closure-dropped:task": 1,
+      "cancel-direct:closure-dropped:future": 1,
+      "cancel-observed:closure-held:task": 1,
+      "cancel-observed:closure-held:future": 1,
+      "cancel-observed:closure-dropped:reader": 1,
+      "cancel-observed:closure-dropped:escape": 1,
+      "cancel-observed:closure-dropped:captured-cell": 1,
+      "cancel-observed:closure-dropped:captured-value": 1,
+      "cancel-observed:closure-dropped:spare": 1,
+      "cancel-observed:closure-dropped:return-home": 1,
+      "cancel-observed:closure-dropped:context": 1,
+      "cancel-observed:closure-dropped:task": 1,
+      "cancel-observed:closure-dropped:future": 1,
+      "cancel-observed:closure-dropped:owner": 1,
+      "cancel-observed:closure-dropped:frame-view": 1,
+      "cancel-observed:closure-dropped:frame": 1,
+      "cancel-observed:closure-dropped:frame-arguments": 1,
+      "normal-direct:closure-held:task": 1,
+      "normal-direct:closure-held:future": 1,
+      "normal-direct:closure-held:spare": 1,
+      "normal-direct:closure-dropped:reader": 1,
+      "normal-direct:closure-dropped:escape": 1,
+      "normal-direct:closure-dropped:captured-cell": 1,
+      "normal-direct:closure-dropped:captured-value": 1,
+      "normal-direct:closure-dropped:spare": 1,
+      "normal-direct:closure-dropped:return-home": 1,
+      "normal-direct:closure-dropped:task": 1,
+      "normal-direct:closure-dropped:future": 1,
+      "normal-observed:closure-held:task": 1,
+      "normal-observed:closure-held:future": 1,
+      "normal-observed:closure-dropped:reader": 1,
+      "normal-observed:closure-dropped:escape": 1,
+      "normal-observed:closure-dropped:captured-cell": 1,
+      "normal-observed:closure-dropped:captured-value": 1,
+      "normal-observed:closure-dropped:spare": 1,
+      "normal-observed:closure-dropped:return-home": 1,
+      "normal-observed:closure-dropped:context": 1,
+      "normal-observed:closure-dropped:task": 1,
+      "normal-observed:closure-dropped:future": 1,
+      "normal-observed:closure-dropped:owner": 1,
+      "normal-observed:closure-dropped:frame-view": 1,
+      "normal-observed:closure-dropped:frame": 1,
+      "normal-observed:closure-dropped:frame-arguments": 1
+    },
+    "findings": {
+      "return_home_owner_cleared": 8,
+      "escaped_non_local_return_rejected": 8,
+      "cleanup_exactly_once": 8,
+      "task_collection_observed": 0,
+      "future_collection_observed": 0,
+      "classification": "Semantic invariants passed. Retention observation confounded by intentionally retained module, domain and entered polyglot Context."
+    },
+    "retention_followup": {
+      "status": "RESOLVED_FOR_MONITORED_SCENARIOS",
+      "evidence": "batch9e_r1_production_probe",
+      "original_results_preserved": true
+    }
+  },
+  "batch9e_r1_production_probe": {
+    "status": "COMPLETED",
+    "classification": "terminal graph and retention root isolation",
+    "source": "src/test/java/com/guillermomolina/protos/execution/compiler/control/ProtosPerf006B4ECancellationUnwindTest.java",
+    "previous_source_sha256": "b5d27d496d86d5395fb27840677db15aa063cb255dfebe9fd9e4587e065de152",
+    "versioned_sha256": "c68dd5b69968c8c9dc0d4e86b1530b01d58e3318cc052398943e9001c533277d",
+    "test_methods": [
+      "productionNormalReturnCaptureRetention",
+      "productionNonLocalReturnCaptureRetention",
+      "productionCancellationCaptureRetention",
+      "productionCancellationSupersededCaptureRetention"
+    ],
+    "expected_scenarios": [
+      "normal-direct",
+      "normal-observed",
+      "nlr-direct",
+      "nlr-observed",
+      "cancel-direct",
+      "cancel-observed",
+      "supersede-direct",
+      "supersede-observed"
+    ],
+    "expected_original_checkpoints": 56,
+    "expected_additional_checkpoints": 24,
+    "expected_structural_edges": 64,
+    "additional_stages": [
+      "terminal-graph",
+      "module-dropped-context-open",
+      "context-closed"
+    ],
+    "reflection_policy": "Read-only inspection of existing runtime fields; no artificial clearing or mutation.",
+    "production_java_changes": 0,
+    "gc_policy": "Observational collection with bounded retries; no assertion of collection based on GC scheduling.",
+    "evidence_directory": "target/plat084-phase1-control-retention-r1-20261215T151522Z",
+    "maven_log_sha256": "aa54a7eab032f99c01b8265ce0c50895dd2281c7cb77fc24aef75819861dddd6",
+    "reports": [
+      {
+        "path": "target/plat084-phase1-control-retention-r1-20261215T151522Z/surefire/TEST-com.guillermomolina.protos.execution.ProtosPerf006B4ECancellationUnwindTest.xml",
+        "sha256": "10a7ef15b613def4560672b91d88b44f97ca4e065d069f62c8fd1a52790f70e5"
+      }
+    ],
+    "tests_passed": 4,
+    "tests_failed": 0,
+    "observations": {
+      "BATCH9E_CELL_OWNER": 8,
+      "BATCH9E_CHECKPOINT": 56,
+      "BATCH9E_RETURN_HOME_OWNER": 8,
+      "BATCH9E_TERMINAL_STATE": 8,
+      "BATCH9ER1_EDGE": 64,
+      "BATCH9ER1_CHECKPOINT": 24,
+      "BATCH9E_GC_ALIVE_WITH_HOLDER": 64,
+      "BATCH9E_GC_INCONCLUSIVE": 88,
+      "BATCH9E_GC_COLLECTED": 240,
+      "BATCH9E_SCENARIO_COMPLETED": 8
+    },
+    "structural_edges": {
+      "nlr-direct:module-task:true": 1,
+      "nlr-direct:home-task:false": 1,
+      "nlr-direct:task-future:true": 1,
+      "nlr-direct:future-producer-task:true": 1,
+      "nlr-direct:future-producer-module:true": 1,
+      "nlr-direct:domain-live-task:false": 1,
+      "nlr-direct:published-suspension-present:false": 1,
+      "nlr-direct:cell-owner-task:false": 1,
+      "nlr-observed:module-task:true": 1,
+      "nlr-observed:home-task:false": 1,
+      "nlr-observed:task-future:true": 1,
+      "nlr-observed:future-producer-task:true": 1,
+      "nlr-observed:future-producer-module:true": 1,
+      "nlr-observed:domain-live-task:false": 1,
+      "nlr-observed:published-suspension-present:false": 1,
+      "nlr-observed:cell-owner-task:true": 1,
+      "supersede-direct:module-task:true": 1,
+      "supersede-direct:home-task:false": 1,
+      "supersede-direct:task-future:true": 1,
+      "supersede-direct:future-producer-task:true": 1,
+      "supersede-direct:future-producer-module:true": 1,
+      "supersede-direct:domain-live-task:false": 1,
+      "supersede-direct:published-suspension-present:false": 1,
+      "supersede-direct:cell-owner-task:false": 1,
+      "supersede-observed:module-task:true": 1,
+      "supersede-observed:home-task:false": 1,
+      "supersede-observed:task-future:true": 1,
+      "supersede-observed:future-producer-task:true": 1,
+      "supersede-observed:future-producer-module:true": 1,
+      "supersede-observed:domain-live-task:false": 1,
+      "supersede-observed:published-suspension-present:false": 1,
+      "supersede-observed:cell-owner-task:true": 1,
+      "cancel-direct:module-task:true": 1,
+      "cancel-direct:home-task:false": 1,
+      "cancel-direct:task-future:true": 1,
+      "cancel-direct:future-producer-task:true": 1,
+      "cancel-direct:future-producer-module:true": 1,
+      "cancel-direct:domain-live-task:false": 1,
+      "cancel-direct:published-suspension-present:false": 1,
+      "cancel-direct:cell-owner-task:false": 1,
+      "cancel-observed:module-task:true": 1,
+      "cancel-observed:home-task:false": 1,
+      "cancel-observed:task-future:true": 1,
+      "cancel-observed:future-producer-task:true": 1,
+      "cancel-observed:future-producer-module:true": 1,
+      "cancel-observed:domain-live-task:false": 1,
+      "cancel-observed:published-suspension-present:false": 1,
+      "cancel-observed:cell-owner-task:true": 1,
+      "normal-direct:module-task:true": 1,
+      "normal-direct:home-task:false": 1,
+      "normal-direct:task-future:true": 1,
+      "normal-direct:future-producer-task:true": 1,
+      "normal-direct:future-producer-module:true": 1,
+      "normal-direct:domain-live-task:false": 1,
+      "normal-direct:published-suspension-present:false": 1,
+      "normal-direct:cell-owner-task:false": 1,
+      "normal-observed:module-task:true": 1,
+      "normal-observed:home-task:false": 1,
+      "normal-observed:task-future:true": 1,
+      "normal-observed:future-producer-task:true": 1,
+      "normal-observed:future-producer-module:true": 1,
+      "normal-observed:domain-live-task:false": 1,
+      "normal-observed:published-suspension-present:false": 1,
+      "normal-observed:cell-owner-task:true": 1
+    },
+    "collection_by_phase": {
+      "closure-held:BATCH9E_GC_ALIVE_WITH_HOLDER": 64,
+      "closure-held:BATCH9E_GC_INCONCLUSIVE": 17,
+      "closure-held:BATCH9E_GC_COLLECTED": 3,
+      "closure-dropped:BATCH9E_GC_COLLECTED": 13,
+      "closure-dropped:BATCH9E_GC_INCONCLUSIVE": 71,
+      "module-dropped-context-open:BATCH9E_GC_COLLECTED": 108,
+      "context-closed:BATCH9E_GC_COLLECTED": 116
+    },
+    "findings": {
+      "terminal_scheduler_membership": "Absent in all scenarios",
+      "published_suspension": "Absent in all scenarios",
+      "return_home_task": "Cleared in all scenarios",
+      "module_task": "Present in all scenarios",
+      "observed_cell_owner_task": "Present in four observed scenarios",
+      "module_dropped": "All 108 monitored referents collected",
+      "context_closed": "All 116 monitored referents collected",
+      "classification": "No permanent retention observed after discarding the fixture module and execution domain. This does not establish that all references during module lifetime are necessary."
+    }
+  },
+  "batch9f_production_probe": {
+    "status": "COMPLETED",
+    "classification": "production compiled storage transitions",
+    "source": "src/test/java/com/guillermomolina/protos/execution/compiler/lexical/ProtosI115LexicalStorageConvergenceTest.java",
+    "original_sha256": "c130e27caf0546b7ad890761e2db92bfa25f0a43373a2320a0f61ea2e942a077",
+    "versioned_sha256": "bd5fd24c2d50ea7c164bbbfb463f774f94a797cf2135d4434a6d0c715137221f",
+    "test_methods": [
+      "productionCachedStorageTransitions",
+      "productionCompiledStorageTransitions"
+    ],
+    "expected_scenarios": [
+      "direct-cell-cached",
+      "direct-cell-jit",
+      "observed-cell-cached",
+      "observed-cell-jit",
+      "observed-local-cached",
+      "observed-local-jit"
+    ],
+    "expected_stages": [
+      "setup",
+      "warm",
+      "tier",
+      "long",
+      "double",
+      "boolean",
+      "object",
+      "null",
+      "long-again",
+      "complete"
+    ],
+    "expected_structural_checkpoints": 60,
+    "production_java_changes": 0,
+    "compilation": {
+      "cached": "engine.Compilation=false",
+      "jit": "Explicit OptimizedCallTarget.compile(true)",
+      "background": false,
+      "required_tier": 2,
+      "recovery": "Observe invalidation before warming and require valid Tier 2 again after each transition."
+    },
+    "limitations": [
+      "JVM production fixture",
+      "Explicit compilation rather than natural tier thresholds",
+      "Target validity sampled at operation boundaries",
+      "No causal attribution from invalidation alone",
+      "No complete compiler graph analysis in this slice"
+    ],
+    "attempts": [
+      {
+        "attempt": "9F",
+        "status": "TEST_COMPILATION_FAILED",
+        "source_sha256": "732d09eeb0dca8733d58883be02118851f5aee0d3318d28763d02664820be049",
+        "evidence_directory": "target/plat084-phase1-storage-transitions-20261215T152455Z",
+        "maven_log_sha256": "1e698fbfe85975adeabb69d653260ed7a11a8905c16fce40349ae1dddb069ff9",
+        "compiler_errors": 4,
+        "cause": "Test variables declared as ProtosObjectValue instead of ProtosExecutionContextValue.",
+        "tests_executed": 0
+      }
+    ],
+    "attempt": "9F-R1",
+    "previous_source_sha256": "732d09eeb0dca8733d58883be02118851f5aee0d3318d28763d02664820be049",
+    "correction": "Use the existing ProtosExecutionContextValue type for both observed contexts.",
+    "evidence_directory": "target/plat084-phase1-storage-transitions-r1-20261215T152816Z",
+    "maven_log_sha256": "1ec13b2026f651243d7cee6a5398b3023959f5b3d44ba35c270ed02a2026e5b1",
+    "reports": [
+      {
+        "path": "target/plat084-phase1-storage-transitions-r1-20261215T152816Z/surefire/TEST-com.guillermomolina.protos.execution.ProtosI115LexicalStorageConvergenceTest.xml",
+        "sha256": "912986103db73c40a4178b7e04d2dd7caf86e0158107d72d0abe5f5abd855ad3"
+      }
+    ],
+    "tests_passed": 2,
+    "tests_failed": 0,
+    "scenarios_completed": 6,
+    "observations": {
+      "BATCH9F_CHECKPOINT": 60,
+      "BATCH9F_TARGET_STATE": 250,
+      "BATCH9F_SCENARIO_COMPLETED": 6
+    },
+    "verified_tiers": {
+      "cached-uncompiled": 35,
+      "jit-tier2": 35
+    },
+    "observed_validity_losses": {
+      "direct-cell-jit:reader:double-after-read": 1,
+      "direct-cell-jit:writer:double-after-write": 1,
+      "observed-cell-jit:reader:double-after-read": 1,
+      "observed-cell-jit:writer:double-after-write": 1,
+      "observed-local-jit:owner:double-after-context-write": 1
+    },
+    "observed_recoveries": {
+      "direct-cell-jit:reader:double-recovered": 1,
+      "direct-cell-jit:writer:double-recovered": 1,
+      "observed-cell-jit:reader:double-recovered": 1,
+      "observed-cell-jit:writer:double-recovered": 1,
+      "observed-local-jit:owner:double-recovered": 1
+    },
+    "target_states": {
+      "path": "target/plat084-phase1-storage-transitions-r1-20261215T152816Z/target-states.json",
+      "sha256": "854aa36be457ee1cbc6ec6ebe7195427afb24474c6c56d5460bea8b6b438e564"
+    },
+    "compilation_events": {
+      "path": "target/plat084-phase1-storage-transitions-r1-20261215T152816Z/compilation-events.log",
+      "sha256": "c55316a0542264e88e2eadc0509270b07bf112b0f6d47c83094e37017048669c",
+      "count": 7
+    },
+    "findings": {
+      "observed_local": "Context assignment changing long to double invalidated the compiled owner. Tier 2 recovered after warmup and explicit compilation.",
+      "invalidation_reason": "validRootAssumption local tags updated",
+      "representation_generalization": "Compatible with observed behavior, not yet established by physical profile inspection."
+    }
+  },
+  "source_consolidation": {
+    "status": "COMPLETED",
+    "evidence_directory": "target/plat084-phase1-consolidation-20261215T153628Z",
+    "original_snapshot": "target/plat084-phase1-consolidation-20261215T153628Z/before",
+    "historical_source_hashes_preserved": true,
+    "original_source_count": 25,
+    "generated_source_count": 20,
+    "standalone": [
+      "ContextPresenceProbe.java",
+      "FrameRetentionProbe.java",
+      "ProbeLanguage.java",
+      "ProjectionAbsenceProbe.java",
+      "SplitFrameRetentionProbe.java"
+    ],
+    "templates": {
+      "CompiledAccessProbe.java.in": "f31cb1ee6cb4da5388bcdba322d04a1dc5589227703f6e097ccb9180667275be",
+      "FrameRoot.java.in": "64dbfc857fb982b1989242591b11eead746784b93b302d6be593b75f27677e64",
+      "JitProbe.java.in": "107311f4c45726954ed94c81bd396e0bff0e33a9516c06ad57ea5635365403d7",
+      "LivenessProbe.java.in": "c75fbf1d5c3eaa7a98bc21eba6b060329cc375694b90a8cba2e9aa5d3d5426c4",
+      "SplitOwnerWriteProbe.java.in": "8dd62c952c97a7c7ff5110da368f65bb8f810e1c2fd4a9f413ed9ee310fcdba4",
+      "TransformationProbe.java.in": "33717c76485d50193611de67ef92099e1cd37e202d823150ac2b156883019e4e",
+      "TransitiveProbe.java.in": "c9d257827b4bd43a651c30049d285d434c9beaf75720505bae8559ac34c422cc"
+    },
+    "generated": {
+      "NumericFrameRoot.java": {
+        "template": "FrameRoot.java.in",
+        "primitive": false,
+        "bindings": {
+          "CLASS": "NumericFrameRoot",
+          "BOXING": "long.class, double.class",
+          "BOOLEAN": "false",
+          "SCOPING": "false",
+          "SERIALIZATION": ""
+        }
+      },
+      "NumericScopedFrameRoot.java": {
+        "template": "FrameRoot.java.in",
+        "primitive": false,
+        "bindings": {
+          "CLASS": "NumericScopedFrameRoot",
+          "BOXING": "long.class, double.class",
+          "BOOLEAN": "false",
+          "SCOPING": "true",
+          "SERIALIZATION": ""
+        }
+      },
+      "NumericSerializableFrameRoot.java": {
+        "template": "FrameRoot.java.in",
+        "primitive": false,
+        "bindings": {
+          "CLASS": "NumericSerializableFrameRoot",
+          "BOXING": "long.class, double.class",
+          "BOOLEAN": "false",
+          "SCOPING": "false",
+          "SERIALIZATION": "    enableSerialization = true,\n"
+        }
+      },
+      "PrimitiveFrameRoot.java": {
+        "template": "FrameRoot.java.in",
+        "primitive": true,
+        "bindings": {
+          "CLASS": "PrimitiveFrameRoot",
+          "BOXING": "long.class, double.class, boolean.class",
+          "BOOLEAN": "true",
+          "SCOPING": "false",
+          "SERIALIZATION": ""
+        }
+      },
+      "PrimitiveScopedFrameRoot.java": {
+        "template": "FrameRoot.java.in",
+        "primitive": true,
+        "bindings": {
+          "CLASS": "PrimitiveScopedFrameRoot",
+          "BOXING": "long.class, double.class, boolean.class",
+          "BOOLEAN": "true",
+          "SCOPING": "true",
+          "SERIALIZATION": ""
+        }
+      },
+      "PrimitiveSerializableFrameRoot.java": {
+        "template": "FrameRoot.java.in",
+        "primitive": true,
+        "bindings": {
+          "CLASS": "PrimitiveSerializableFrameRoot",
+          "BOXING": "long.class, double.class, boolean.class",
+          "BOOLEAN": "true",
+          "SCOPING": "false",
+          "SERIALIZATION": "    enableSerialization = true,\n"
+        }
+      },
+      "NumericRootLivenessProbe.java": {
+        "template": "LivenessProbe.java.in",
+        "primitive": false,
+        "bindings": {
+          "CLASS": "NumericRootLivenessProbe",
+          "ROOT": "NumericFrameRoot",
+          "SCOPING": "false"
+        }
+      },
+      "NumericBlockLivenessProbe.java": {
+        "template": "LivenessProbe.java.in",
+        "primitive": false,
+        "bindings": {
+          "CLASS": "NumericBlockLivenessProbe",
+          "ROOT": "NumericScopedFrameRoot",
+          "SCOPING": "true"
+        }
+      },
+      "PrimitiveRootLivenessProbe.java": {
+        "template": "LivenessProbe.java.in",
+        "primitive": true,
+        "bindings": {
+          "CLASS": "PrimitiveRootLivenessProbe",
+          "ROOT": "PrimitiveFrameRoot",
+          "SCOPING": "false"
+        }
+      },
+      "PrimitiveBlockLivenessProbe.java": {
+        "template": "LivenessProbe.java.in",
+        "primitive": true,
+        "bindings": {
+          "CLASS": "PrimitiveBlockLivenessProbe",
+          "ROOT": "PrimitiveScopedFrameRoot",
+          "SCOPING": "true"
+        }
+      },
+      "NumericCompiledAccessProbe.java": {
+        "template": "CompiledAccessProbe.java.in",
+        "primitive": false,
+        "bindings": {
+          "PREFIX": "Numeric"
+        }
+      },
+      "PrimitiveCompiledAccessProbe.java": {
+        "template": "CompiledAccessProbe.java.in",
+        "primitive": true,
+        "bindings": {
+          "PREFIX": "Primitive"
+        }
+      },
+      "NumericJitProbe.java": {
+        "template": "JitProbe.java.in",
+        "primitive": false,
+        "bindings": {
+          "PREFIX": "Numeric"
+        }
+      },
+      "PrimitiveJitProbe.java": {
+        "template": "JitProbe.java.in",
+        "primitive": true,
+        "bindings": {
+          "PREFIX": "Primitive"
+        }
+      },
+      "NumericSplitOwnerWriteProbe.java": {
+        "template": "SplitOwnerWriteProbe.java.in",
+        "primitive": false,
+        "bindings": {
+          "PREFIX": "Numeric"
+        }
+      },
+      "PrimitiveSplitOwnerWriteProbe.java": {
+        "template": "SplitOwnerWriteProbe.java.in",
+        "primitive": true,
+        "bindings": {
+          "PREFIX": "Primitive"
+        }
+      },
+      "NumericTransformationProbe.java": {
+        "template": "TransformationProbe.java.in",
+        "primitive": false,
+        "bindings": {
+          "PREFIX": "Numeric"
+        }
+      },
+      "PrimitiveTransformationProbe.java": {
+        "template": "TransformationProbe.java.in",
+        "primitive": true,
+        "bindings": {
+          "PREFIX": "Primitive"
+        }
+      },
+      "NumericTransitiveProbe.java": {
+        "template": "TransitiveProbe.java.in",
+        "primitive": false,
+        "bindings": {
+          "PREFIX": "Numeric"
+        }
+      },
+      "PrimitiveTransitiveProbe.java": {
+        "template": "TransitiveProbe.java.in",
+        "primitive": true,
+        "bindings": {
+          "PREFIX": "Primitive"
+        }
+      }
+    },
+    "original_java_lines": 19324,
+    "consolidated_template_and_source_lines": 9301,
+    "previous_runner_sha256": "cec3180d3e93ff8c4f557b656a6a478479a4be8e6f7def517bd2e33115df90be",
+    "runner_sha256": "bcc13033d5b5386d4b4541d6912bf15693b33dbddbbae36db53cf99aeb13f835",
+    "materializer_sha256": "3c7f935b4c912088bae0c78126ff2d7727ed1ff313bcc857e84103fe6de4292a",
+    "case_inventory_sha256": "23d76adbee67e5e6dcc988f7034543f6b4ec047ea19cfb4291151937ce3d29e2",
+    "production_java_changes": 0,
+    "final_replay": {
+      "evidence_directory": "/workspaces/protos/target/plat084-phase1-replay/20261215T153628601122Z",
+      "processes_passed": 90,
+      "processes_failed": 0,
+      "results_sha256": "74d154af080ff2ee8e6d0d3b5ff1c48adc4b7d2680bdd2f721da6095a0008dd1",
+      "replay_log_sha256": "e1526f30a920f8b8415b7464183125f4d6a9652a9588c17115e4ed0198af9e0e",
+      "source_hashes_verified": 25
+    },
+    "final_production_replay": {
+      "tests_passed": 13,
+      "tests_failed": 0,
+      "maven_log_sha256": "f8a07f87891c2ef76e93a0356658b788523989bb6c0e35fc4b4eaecb7541289f",
+      "reports": [
+        {
+          "path": "target/plat084-phase1-consolidation-20261215T153628Z/surefire/TEST-com.guillermomolina.protos.execution.ProtosI115LazyCapturedFrameTest.xml",
+          "sha256": "45bd099c2ec5e9b1d6dcf93d01ad7eb70f7d68726e57e507cedab88bd2534189"
+        },
+        {
+          "path": "target/plat084-phase1-consolidation-20261215T153628Z/surefire/TEST-com.guillermomolina.protos.execution.ProtosI115LexicalStorageConvergenceTest.xml",
+          "sha256": "b3202d7671816c74379bbdd4f967eebb9648185b42198361e0f09312ba7c86c5"
+        },
+        {
+          "path": "target/plat084-phase1-consolidation-20261215T153628Z/surefire/TEST-com.guillermomolina.protos.execution.ProtosPerf006B4ECancellationUnwindTest.xml",
+          "sha256": "f3163964fa2fd91922ceab89835292eef2652a480bf232bb99d6c48ef4b1d31d"
+        }
+      ],
+      "observations": {
+        "batch9c_production_probe": {
+          "BATCH9C_CHECKPOINT": 13,
+          "BATCH9C_CELL_OWNER": 3,
+          "BATCH9C_GC_ALIVE_WITH_HOLDER": 16,
+          "BATCH9C_GC_COLLECTED": 24,
+          "BATCH9C_SCENARIO_COMPLETED": 3,
+          "BATCH9C_FRAME_ARGUMENT_EDGE": 6,
+          "BATCH9C_FRAME_SLOT_EDGE": 6,
+          "BATCH9C_GC_INCONCLUSIVE": 1
+        },
+        "batch9d_production_probe": {
+          "BATCH9C_CHECKPOINT": 8,
+          "BATCH9C_CELL_OWNER": 4,
+          "BATCH9D_SOURCE_RETURN_HOME": 4,
+          "BATCH9D_CHECKPOINT": 24,
+          "BATCH9D_PROJECTION_BOUNDARY": 8,
+          "BATCH9D_PROJECTED_CELLS": 8,
+          "BATCH9D_REMATERIALIZER": 8,
+          "BATCH9C_GC_COLLECTED": 108,
+          "BATCH9C_GC_ALIVE_WITH_HOLDER": 16,
+          "BATCH9D_SCENARIO_COMPLETED": 4,
+          "BATCH9C_FRAME_ARGUMENT_EDGE": 8,
+          "BATCH9C_FRAME_SLOT_EDGE": 8
+        },
+        "batch9e_r1_production_probe": {
+          "BATCH9E_CELL_OWNER": 8,
+          "BATCH9E_CHECKPOINT": 56,
+          "BATCH9E_RETURN_HOME_OWNER": 8,
+          "BATCH9E_TERMINAL_STATE": 8,
+          "BATCH9ER1_EDGE": 64,
+          "BATCH9ER1_CHECKPOINT": 24,
+          "BATCH9E_GC_ALIVE_WITH_HOLDER": 64,
+          "BATCH9E_GC_INCONCLUSIVE": 88,
+          "BATCH9E_GC_COLLECTED": 240,
+          "BATCH9E_SCENARIO_COMPLETED": 8
+        },
+        "batch9f_production_probe": {
+          "BATCH9F_CHECKPOINT": 60,
+          "BATCH9F_TARGET_STATE": 250,
+          "BATCH9F_SCENARIO_COMPLETED": 6
+        }
+      }
+    }
+  }
+}

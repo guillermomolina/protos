@@ -1,0 +1,794 @@
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+
+package frameprobe;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.graalvm.polyglot.Context;
+
+import com.oracle.truffle.api.bytecode.*;
+import com.oracle.truffle.api.dsl.Bind;
+import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.*;
+import com.oracle.truffle.api.nodes.RootNode;
+import com.oracle.truffle.api.nodes.UnexpectedResultException;
+
+@GenerateBytecode(
+@@SERIALIZATION@@        languageClass = ProbeLanguage.class,
+        enableYield = true,
+        enableMaterializedLocalAccesses = true,
+        enableBlockScoping = @@SCOPING@@,
+        enableUncachedInterpreter = true,
+        enableTailCallHandlers = true,
+        additionalAssertions = true,
+        bytecodeIndexMode = BytecodeIndexMode.FRAME,
+        defaultUncachedThreshold = "4",
+        boxingEliminationTypes = {@@BOXING@@})
+abstract class @@CLASS@@ extends RootNode implements BytecodeRootNode {
+
+    protected @@CLASS@@(
+            ProbeLanguage language,
+            FrameDescriptor descriptor) {
+        super(language, descriptor);
+    }
+
+    private static final boolean BOOLEAN_BOXING_ELIMINATION =
+            @@BOOLEAN@@;
+
+    private static final int WRITE_MATERIALIZED = 1;
+    private static final int READ_MATERIALIZED = 2;
+    private static final int WRITE_OBJECT = 3;
+    private static final int READ_OBJECT = 4;
+    private static final int WRITE_LONG = 5;
+    private static final int READ_LONG = 6;
+    private static final int WRITE_DOUBLE = 7;
+    private static final int READ_DOUBLE = 8;
+    private static final int WRITE_BOOLEAN = 9;
+    private static final int READ_BOOLEAN = 10;
+    private static final int CLEAR_LOCAL = 11;
+    private static final int IS_CLEARED = 12;
+
+    private static final Object[] VALUES = {
+        42L, 3.25d, true, "object"
+    };
+
+    record TypedRead(boolean direct, Object value) {}
+
+
+    @Operation
+    public static final class MaterializeFrame {
+        @Specialization
+        public static MaterializedFrame perform(VirtualFrame frame) {
+            return frame.materialize();
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class ReadObject {
+        @Specialization
+        public static Object perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                @Bind BytecodeNode node) {
+            return accessor.getObject(node, frame);
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class WriteObject {
+        @Specialization
+        public static void perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                Object value,
+                @Bind BytecodeNode node) {
+            accessor.setObject(node, frame, value);
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class ClearCapturedLocal {
+        @Specialization
+        public static void perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                @Bind BytecodeNode node) {
+            accessor.clear(node, frame);
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class IsCleared {
+        @Specialization
+        public static boolean perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                @Bind BytecodeNode node) {
+            return accessor.isCleared(node, frame);
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class WriteLong {
+        @Specialization
+        public static void perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                long value,
+                @Bind BytecodeNode node) {
+            accessor.setLong(node, frame, value);
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class ReadLong {
+        @Specialization
+        public static Object perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                @Bind BytecodeNode node) {
+            try {
+                return new TypedRead(
+                        true, accessor.getLong(node, frame));
+            } catch (UnexpectedResultException exception) {
+                return new TypedRead(
+                        false, exception.getResult());
+            }
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class WriteDouble {
+        @Specialization
+        public static void perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                double value,
+                @Bind BytecodeNode node) {
+            accessor.setDouble(node, frame, value);
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class ReadDouble {
+        @Specialization
+        public static Object perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                @Bind BytecodeNode node) {
+            try {
+                return new TypedRead(
+                        true, accessor.getDouble(node, frame));
+            } catch (UnexpectedResultException exception) {
+                return new TypedRead(
+                        false, exception.getResult());
+            }
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class WriteBoolean {
+        @Specialization
+        public static void perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                boolean value,
+                @Bind BytecodeNode node) {
+            accessor.setBoolean(node, frame, value);
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = MaterializedLocalAccessor.class)
+    public static final class ReadBoolean {
+        @Specialization
+        public static Object perform(
+                MaterializedLocalAccessor accessor,
+                MaterializedFrame frame,
+                @Bind BytecodeNode node) {
+            try {
+                return new TypedRead(
+                        true, accessor.getBoolean(node, frame));
+            } catch (UnexpectedResultException exception) {
+                return new TypedRead(
+                        false, exception.getResult());
+            }
+        }
+    }
+
+
+    private static BytecodeRootNodes<@@CLASS@@> newGroup(
+            ProbeLanguage language, boolean cached) {
+
+        var nodes = @@CLASS@@Gen.create(
+                language, BytecodeConfig.DEFAULT, b -> {
+            b.beginRoot();
+
+            BytecodeLocal local = b.createLocal("value", null);
+
+            b.beginStoreLocal(local);
+            b.emitLoadArgument(0);
+            b.endStoreLocal();
+
+            b.beginRoot();
+            b.beginStoreLocalMaterialized(local);
+            b.emitLoadArgument(0);
+            b.emitLoadArgument(1);
+            b.endStoreLocalMaterialized();
+            b.beginReturn();
+            b.emitLoadNull();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginReturn();
+            b.beginLoadLocalMaterialized(local);
+            b.emitLoadArgument(0);
+            b.endLoadLocalMaterialized();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginWriteObject(local);
+            b.emitLoadArgument(0);
+            b.emitLoadArgument(1);
+            b.endWriteObject();
+            b.beginReturn();
+            b.emitLoadNull();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginReturn();
+            b.beginReadObject(local);
+            b.emitLoadArgument(0);
+            b.endReadObject();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginWriteLong(local);
+            b.emitLoadArgument(0);
+            b.emitLoadArgument(1);
+            b.endWriteLong();
+            b.beginReturn();
+            b.emitLoadNull();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginReturn();
+            b.beginReadLong(local);
+            b.emitLoadArgument(0);
+            b.endReadLong();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginWriteDouble(local);
+            b.emitLoadArgument(0);
+            b.emitLoadArgument(1);
+            b.endWriteDouble();
+            b.beginReturn();
+            b.emitLoadNull();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginReturn();
+            b.beginReadDouble(local);
+            b.emitLoadArgument(0);
+            b.endReadDouble();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginWriteBoolean(local);
+            b.emitLoadArgument(0);
+            b.emitLoadArgument(1);
+            b.endWriteBoolean();
+            b.beginReturn();
+            b.emitLoadNull();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginReturn();
+            b.beginReadBoolean(local);
+            b.emitLoadArgument(0);
+            b.endReadBoolean();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginClearCapturedLocal(local);
+            b.emitLoadArgument(0);
+            b.endClearCapturedLocal();
+            b.beginReturn();
+            b.emitLoadNull();
+            b.endReturn();
+            b.endRoot();
+
+            b.beginRoot();
+            b.beginReturn();
+            b.beginIsCleared(local);
+            b.emitLoadArgument(0);
+            b.endIsCleared();
+            b.endReturn();
+            b.endRoot();
+
+
+            b.beginYield();
+            b.emitMaterializeFrame();
+            b.endYield();
+
+            b.beginReturn();
+            b.emitLoadLocal(local);
+            b.endReturn();
+
+            b.endRoot();
+        });
+
+        for (var node : nodes.getNodes()) {
+            node.getBytecodeNode().setUncachedThreshold(
+                    cached ? 0 : 10000);
+        }
+
+        return nodes;
+    }
+
+    private static Object invoke(
+            BytecodeRootNodes<@@CLASS@@> group,
+            int rootIndex,
+            Object... arguments) {
+
+        return group.getNode(rootIndex)
+                .getCallTarget().call(arguments);
+    }
+
+    private static ContinuationResult suspend(
+            BytecodeRootNodes<@@CLASS@@> group, Object value) {
+
+        return (ContinuationResult) invoke(group, 0, value);
+    }
+
+    private static FrameSlotKind profile(
+            BytecodeRootNodes<@@CLASS@@> group) {
+
+        return group.getNode(0).getBytecodeNode()
+                .getLocals().get(0).getTypeProfile();
+    }
+
+    private static String tags(MaterializedFrame frame) {
+        var result = new ArrayList<String>();
+
+        for (int i = 0;
+                i < frame.getFrameDescriptor().getNumberOfSlots();
+                i++) {
+            result.add(i + ":" + frame.getTag(i));
+        }
+
+        return result.toString();
+    }
+
+    private static int typedWriter(Object value) {
+        if (value instanceof Long) {
+            return WRITE_LONG;
+        }
+        if (value instanceof Double) {
+            return WRITE_DOUBLE;
+        }
+        if (value instanceof Boolean) {
+            return WRITE_BOOLEAN;
+        }
+        return WRITE_OBJECT;
+    }
+
+    private static int typedReader(Object value) {
+        if (value instanceof Long) {
+            return READ_LONG;
+        }
+        if (value instanceof Double) {
+            return READ_DOUBLE;
+        }
+        if (value instanceof Boolean) {
+            return READ_BOOLEAN;
+        }
+        return READ_OBJECT;
+    }
+
+    private static String typeName(Object value) {
+        return value.getClass().getSimpleName();
+    }
+
+    private static FrameSlotKind primitiveProfile(Object value) {
+        if (value instanceof Long) {
+            return FrameSlotKind.Long;
+        }
+        if (value instanceof Double) {
+            return FrameSlotKind.Double;
+        }
+        if (value instanceof Boolean &&
+                BOOLEAN_BOXING_ELIMINATION) {
+            return FrameSlotKind.Boolean;
+        }
+        return FrameSlotKind.Object;
+    }
+
+    private static FrameSlotKind expectedAccessorProfile(
+            FrameSlotKind before,
+            Object value,
+            boolean typed) {
+
+        FrameSlotKind desired = primitiveProfile(value);
+
+        if (before == FrameSlotKind.Object) {
+            return FrameSlotKind.Object;
+        }
+
+        if (before == desired ||
+                before == FrameSlotKind.Illegal) {
+            return desired;
+        }
+
+        if (typed && desired != FrameSlotKind.Object) {
+            return desired;
+        }
+
+        return FrameSlotKind.Object;
+    }
+
+    private static void verifyReads(
+            BytecodeRootNodes<@@CLASS@@> group,
+            MaterializedFrame frame,
+            Object expected) {
+
+        assertEquals(
+                expected, invoke(group, READ_MATERIALIZED, frame));
+        assertEquals(
+                expected, invoke(group, READ_OBJECT, frame));
+
+        if (!(expected instanceof String)) {
+            TypedRead result = (TypedRead) invoke(
+                    group, typedReader(expected), frame);
+
+            assertEquals(expected, result.value());
+
+            System.out.printf(
+                    "TYPED_READ type=%s direct=%s%n",
+                    typeName(expected), result.direct());
+        }
+    }
+
+    private static int runMatrix(
+            ProbeLanguage language, boolean cached) {
+
+        int rows = 0;
+        int mismatches = 0;
+
+        for (Object initial : VALUES) {
+            for (Object next : VALUES) {
+                for (String mode : List.of(
+                        "materialized", "generic", "typed")) {
+
+                    var group = newGroup(language, cached);
+                    var continuation = suspend(group, initial);
+                    MaterializedFrame frame =
+                            continuation.getFrame();
+
+                    var owner = group.getNode(0);
+                    var tier = owner.getBytecodeNode().getTier();
+
+                    assertEquals(
+                            cached ? BytecodeTier.CACHED :
+                                    BytecodeTier.UNCACHED,
+                            tier);
+
+                    assertSame(
+                            owner.getFrameDescriptor(),
+                            frame.getFrameDescriptor());
+
+                    var local = owner.getBytecodeNode()
+                            .getLocals().get(0);
+
+                    FrameSlotKind before = profile(group);
+                    String tagsBefore = tags(frame);
+
+                    assertEquals(
+                            initial,
+                            invoke(group, READ_OBJECT, frame));
+
+                    int writer = switch (mode) {
+                        case "materialized" -> WRITE_MATERIALIZED;
+                        case "generic" -> WRITE_OBJECT;
+                        case "typed" -> typedWriter(next);
+                        default -> throw new AssertionError(mode);
+                    };
+
+                    invoke(group, writer, frame, next);
+
+                    FrameSlotKind after = profile(group);
+                    String tagsAfter = tags(frame);
+
+                    verifyReads(group, frame, next);
+                    assertEquals(
+                            next, continuation.continueWith(null));
+
+                    FrameSlotKind expected = null;
+
+                    if (cached && !mode.equals("materialized")) {
+                        expected = expectedAccessorProfile(
+                                before, next, mode.equals("typed"));
+
+                        if (after != expected) {
+                            mismatches++;
+                        }
+                    }
+
+                    System.out.printf(
+                            "MATRIX tier=%s mode=%s from=%s to=%s " +
+                            "before=%s after=%s expected=%s " +
+                            "offset=%d index=%d " +
+                            "tagsBefore=%s tagsAfter=%s%n",
+                            tier, mode,
+                            typeName(initial), typeName(next),
+                            before, after, expected,
+                            local.getLocalOffset(),
+                            local.getLocalIndex(),
+                            tagsBefore, tagsAfter);
+
+                    rows++;
+                }
+            }
+        }
+
+        System.out.println("MATRIX_ROWS=" + rows);
+        System.out.println(
+                "ACCESSOR_PROFILE_MISMATCHES=" + mismatches);
+
+        assertEquals(48, rows);
+        assertEquals(0, mismatches);
+
+        return rows;
+    }
+
+    private static void runOrdinaryMatrix(
+            ProbeLanguage language, boolean cached) {
+
+        int rows = 0;
+
+        for (Object initial : VALUES) {
+            for (Object next : VALUES) {
+
+                var group = @@CLASS@@Gen.create(
+                        language, BytecodeConfig.DEFAULT, b -> {
+
+                    b.beginRoot();
+                    BytecodeLocal local =
+                            b.createLocal("value", null);
+
+                    b.beginStoreLocal(local);
+                    b.emitLoadArgument(0);
+                    b.endStoreLocal();
+
+                    b.beginStoreLocal(local);
+                    b.beginYield();
+                    b.emitLoadNull();
+                    b.endYield();
+                    b.endStoreLocal();
+
+                    b.beginReturn();
+                    b.emitLoadLocal(local);
+                    b.endReturn();
+
+                    b.endRoot();
+                });
+
+                group.getNode(0).getBytecodeNode()
+                        .setUncachedThreshold(
+                                cached ? 0 : 10000);
+
+                var continuation = suspend(group, initial);
+                var before = profile(group);
+                var tagsBefore = tags(continuation.getFrame());
+
+                assertEquals(
+                        next, continuation.continueWith(next));
+
+                var after = profile(group);
+
+                System.out.printf(
+                        "ORDINARY from=%s to=%s before=%s " +
+                        "after=%s tagsBefore=%s tagsAfter=%s%n",
+                        typeName(initial), typeName(next),
+                        before, after, tagsBefore,
+                        tags(continuation.getFrame()));
+
+                rows++;
+            }
+        }
+
+        assertEquals(16, rows);
+        System.out.println("ORDINARY_MATRIX_ROWS=" + rows);
+    }
+
+    private static void runSharedFrame(
+            ProbeLanguage language, boolean cached) {
+
+        var group = newGroup(language, cached);
+
+        var first = suspend(group, 42L);
+        var second = suspend(group, 100L);
+
+        MaterializedFrame a = first.getFrame();
+        MaterializedFrame b = second.getFrame();
+
+        assertNotSame(a, b);
+        assertSame(
+                a.getFrameDescriptor(),
+                b.getFrameDescriptor());
+
+        System.out.println(
+                "YIELDED_FRAME_IDENTITY=" +
+                (first.getResult() == a));
+
+        invoke(group, WRITE_MATERIALIZED, a, 43L);
+        verifyReads(group, a, 43L);
+        verifyReads(group, b, 100L);
+
+        invoke(group, WRITE_LONG, a, 44L);
+        verifyReads(group, a, 44L);
+
+        assertEquals(44L, first.continueWith(null));
+        assertEquals(100L, second.continueWith(null));
+
+        invoke(group, WRITE_MATERIALIZED, a, 45L);
+        verifyReads(group, a, 45L);
+
+        assertEquals(
+                Boolean.FALSE, invoke(group, IS_CLEARED, a));
+
+        var before = profile(group);
+
+        invoke(group, CLEAR_LOCAL, a);
+
+        assertEquals(
+                Boolean.TRUE, invoke(group, IS_CLEARED, a));
+
+        assertEquals(before, profile(group));
+
+        System.out.printf(
+                "CLEARED profileBefore=%s profileAfter=%s tags=%s%n",
+                before, profile(group), tags(a));
+
+        try {
+            Object value = invoke(group, READ_OBJECT, a);
+            System.out.println(
+                    "CLEARED_READ_VALUE=" + value);
+        } catch (RuntimeException | AssertionError exception) {
+            System.out.println(
+                    "CLEARED_READ_EXCEPTION=" +
+                    exception.getClass().getName());
+        }
+
+        invoke(group, WRITE_LONG, a, 46L);
+
+        assertEquals(
+                Boolean.FALSE, invoke(group, IS_CLEARED, a));
+
+        verifyReads(group, a, 46L);
+        verifyReads(group, b, 100L);
+
+        System.out.println("SHARED_FRAME_MUTATION=PASS");
+        System.out.println("OWNER_RESUME_OBSERVATION=PASS");
+        System.out.println("POST_RETURN_ACCESS=PASS");
+        System.out.println("INDEPENDENT_ACTIVATIONS=PASS");
+        System.out.println("CLEAR_RECREATE=PASS");
+        System.out.println("CLEAR_PRESERVES_PROFILE=PASS");
+    }
+
+    private static void runWrongGroup(
+            ProbeLanguage language, boolean cached) {
+
+        var first = newGroup(language, cached);
+        var second = newGroup(language, cached);
+
+        var a = suspend(first, 42L);
+        var b = suspend(second, 100L);
+
+        assertNotSame(
+                a.getFrame().getFrameDescriptor(),
+                b.getFrame().getFrameDescriptor());
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> invoke(
+                        first, READ_MATERIALIZED, b.getFrame()));
+
+        System.out.println(
+                "WRONG_GROUP_MATERIALIZED_READ=REJECTED");
+
+        try {
+            Object result = invoke(
+                    first, READ_OBJECT, b.getFrame());
+
+            System.out.println(
+                    "WRONG_GROUP_ACCESSOR_READ=ACCEPTED");
+            System.out.println(
+                    "WRONG_GROUP_ACCESSOR_RESULT=" + result);
+
+        } catch (RuntimeException | AssertionError exception) {
+            System.out.println(
+                    "WRONG_GROUP_ACCESSOR_READ=REJECTED");
+            System.out.println(
+                    "WRONG_GROUP_ACCESSOR_EXCEPTION=" +
+                    exception.getClass().getName());
+        }
+
+        assertEquals(42L, a.continueWith(null));
+        assertEquals(100L, b.continueWith(null));
+    }
+
+    public static void main(String[] args) {
+
+        boolean cached = args[0].equals("cached");
+
+        System.out.println(
+                "BOOLEAN_BOXING_ELIMINATION=" +
+                BOOLEAN_BOXING_ELIMINATION);
+        System.out.println(
+                "REQUESTED_INTERPRETER_TIER=" + args[0]);
+
+        try (Context context = Context.newBuilder(
+                ProbeLanguage.ID)
+                .allowExperimentalOptions(true)
+                .option("engine.Compilation", "false")
+                .build()) {
+
+            context.initialize(ProbeLanguage.ID);
+            context.enter();
+
+            try {
+                ProbeLanguage language =
+                        ProbeLanguage.REF.get(null);
+
+                runSharedFrame(language, cached);
+                runWrongGroup(language, cached);
+                runOrdinaryMatrix(language, cached);
+                runMatrix(language, cached);
+
+                System.out.println("PROBE_COMPLETED=YES");
+
+            } finally {
+                context.leave();
+            }
+        }
+    }
+}

@@ -1,0 +1,1035 @@
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+
+package frameprobe;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.graalvm.polyglot.Context;
+
+import com.oracle.truffle.api.CallTarget;
+import com.oracle.truffle.api.RootCallTarget;
+import com.oracle.truffle.api.bytecode.*;
+import com.oracle.truffle.api.frame.*;
+import com.oracle.truffle.api.nodes.*;
+import com.oracle.truffle.api.source.Source;
+import com.oracle.truffle.runtime.OptimizedCallTarget;
+
+public final class @@PREFIX@@SplitOwnerWriteProbe {
+
+    private static final int OWNER = 0;
+    private static final int STANDARD_READ = 1;
+    private static final int STANDARD_WRITE = 2;
+    private static final int ACCESSOR_READ = 3;
+    private static final int ACCESSOR_WRITE = 4;
+    private static final int TYPED_WRITE = 5;
+    private static final int TYPED_DOUBLE_WRITE = 6;
+
+    private static final Source SOURCE = Source.newBuilder(
+        ProbeLanguage.ID,
+        "outer local capture read write yield",
+        "capture-probe"
+    ).build();
+
+    private static BytecodeRootNodes<@@PREFIX@@SerializableFrameRoot> create(
+        ProbeLanguage language
+    ) {
+        return @@PREFIX@@SerializableFrameRootGen.create(
+            language,
+            BytecodeConfig.DEFAULT,
+            b -> {
+                b.beginSource(SOURCE);
+                b.beginSourceSection(0, SOURCE.getLength());
+                b.beginRoot();
+
+                BytecodeLocal x = b.createLocal("x", null);
+
+                b.beginStoreLocal(x);
+                b.emitLoadArgument(0);
+                b.endStoreLocal();
+
+                b.beginRoot();
+b.beginReturn();
+b.beginLoadLocalMaterialized(x);
+b.emitLoadArgument(0);
+b.endLoadLocalMaterialized();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginStoreLocalMaterialized(x);
+b.emitLoadArgument(0);
+b.emitLoadArgument(1);
+b.endStoreLocalMaterialized();
+b.beginReturn();
+b.emitLoadNull();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginReturn();
+b.beginReadObject(x);
+b.emitLoadArgument(0);
+b.endReadObject();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginWriteObject(x);
+b.emitLoadArgument(0);
+b.emitLoadArgument(1);
+b.endWriteObject();
+b.beginReturn();
+b.emitLoadNull();
+b.endReturn();
+b.endRoot();
+b.beginRoot();
+b.beginWriteLong(x);
+b.emitLoadArgument(0);
+b.emitLoadArgument(1);
+b.endWriteLong();
+b.beginReturn();
+b.emitLoadNull();
+b.endReturn();
+b.endRoot();
+
+                b.beginRoot();
+                b.beginWriteDouble(x);
+                b.emitLoadArgument(0);
+                b.emitLoadArgument(1);
+                b.endWriteDouble();
+                b.beginReturn();
+                b.emitLoadNull();
+                b.endReturn();
+                b.endRoot();
+
+                b.beginYield();
+                b.emitMaterializeFrame();
+                b.endYield();
+
+                b.beginReturn();
+                b.emitLoadLocal(x);
+                b.endReturn();
+
+                b.endRoot();
+                b.endSourceSection();
+                b.endSource();
+            }
+        );
+    }
+
+    private static void threshold(
+        BytecodeRootNodes<@@PREFIX@@SerializableFrameRoot> group, int value
+    ) {
+        for (var root : group.getNodes()) {
+            root.getBytecodeNode().setUncachedThreshold(value);
+        }
+    }
+
+    private static RootCallTarget target(
+        BytecodeRootNodes<@@PREFIX@@SerializableFrameRoot> group, int index
+    ) {
+        return group.getNode(index).getCallTarget();
+    }
+
+    private static ContinuationResult suspend(
+        CallTarget target, Object value
+    ) {
+        var result = (ContinuationResult) target.call(value);
+        assertSame(result.getFrame(), result.getResult());
+        return result;
+    }
+
+    private static void read(
+        BytecodeRootNodes<@@PREFIX@@SerializableFrameRoot> group,
+        MaterializedFrame frame, Object expected
+    ) {
+        assertEquals(
+            expected, target(group, STANDARD_READ).call(frame)
+        );
+        assertEquals(
+            expected, target(group, ACCESSOR_READ).call(frame)
+        );
+    }
+
+    private static void write(
+        BytecodeRootNodes<@@PREFIX@@SerializableFrameRoot> group,
+        MaterializedFrame frame, long value
+    ) {
+        for (int index : new int[] {
+            STANDARD_WRITE, ACCESSOR_WRITE, TYPED_WRITE
+        }) {
+            target(group, index).call(frame, value);
+            read(group, frame, value);
+        }
+    }
+
+    private static void compile(CallTarget target) {
+        var optimized = (OptimizedCallTarget) target;
+
+        assertTrue(optimized.compile(true));
+        assertTrue(optimized.isValidLastTier());
+    }
+
+    private static void valid(CallTarget target) {
+        assertTrue(
+            ((OptimizedCallTarget) target).isValidLastTier()
+        );
+    }
+
+    private static void reparse(
+        ProbeLanguage language, String tier
+    ) {
+        var group = create(language);
+
+        threshold(group, tier.equals("uncached") ? 10000 : 0);
+
+        var root = group.getNode(OWNER);
+        var owner = root.getCallTarget();
+
+        if (tier.equals("jit")) {
+            var warm = suspend(owner, 42L);
+            read(group, warm.getFrame(), 42L);
+            write(group, warm.getFrame(), 43L);
+            assertEquals(43L, warm.continueWith(null));
+
+            compile(owner);
+            compile(warm.getContinuationCallTarget());
+
+            for (int i = 1; i <= TYPED_WRITE; i++) {
+                compile(target(group, i));
+            }
+        }
+
+        var current = suspend(owner, 42L);
+        var frame = current.getFrame();
+        var continuation = current.getContinuationCallTarget();
+
+        var oldBytecode = root.getBytecodeNode();
+        var descriptor = root.getFrameDescriptor();
+
+        var oldRoots = group.getNodes().toArray();
+
+        read(group, frame, 42L);
+
+        assertTrue(group.ensureSourceInformation());
+
+        assertSame(root, group.getNode(OWNER));
+        assertSame(owner, root.getCallTarget());
+        assertSame(descriptor, root.getFrameDescriptor());
+        assertSame(frame, current.getFrame());
+
+        assertSame(
+            continuation, current.getContinuationCallTarget()
+        );
+
+        for (int i = 0; i < oldRoots.length; i++) {
+            assertSame(oldRoots[i], group.getNode(i));
+        }
+
+        assertNotNull(root.getSourceSection());
+
+        System.out.println(
+            "REPARSE_BYTECODE_REPLACED="
+            + (oldBytecode != root.getBytecodeNode())
+        );
+
+        if (tier.equals("jit")) {
+            System.out.println(
+                "OWNER_VALID_AFTER_REPARSE="
+                + ((OptimizedCallTarget) owner).isValid()
+            );
+
+            System.out.println(
+                "CONTINUATION_VALID_AFTER_REPARSE="
+                + ((OptimizedCallTarget) continuation).isValid()
+            );
+        }
+
+        write(group, frame, 123L);
+
+        assertEquals(123L, current.continueWith(null));
+
+        var fresh = suspend(owner, 84L);
+        read(group, fresh.getFrame(), 84L);
+
+        assertEquals(84L, fresh.continueWith(null));
+
+        if (tier.equals("jit")) {
+            compile(owner);
+            compile(continuation);
+
+            var finalActivation = suspend(owner, 99L);
+            assertEquals(
+                99L, finalActivation.continueWith(null)
+            );
+
+            valid(owner);
+            valid(continuation);
+        }
+
+        assertFalse(group.ensureSourceInformation());
+
+        System.out.println("REPARSE_PASS=" + tier);
+    }
+
+    private static final class CallSite extends RootNode {
+
+        @Child private DirectCallNode call;
+
+        CallSite(CallTarget target) {
+            super(null);
+            this.call = DirectCallNode.create(target);
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            return call.call(frame.getArguments());
+        }
+
+        CallTarget split() {
+            assertTrue(call.isCallTargetCloningAllowed());
+            assertTrue(call.cloneCallTarget());
+
+            // cloneCallTarget() alone does not prove a split.
+            assertTrue(call.isCallTargetCloned());
+
+            assertNotSame(
+                call.getCallTarget(),
+                call.getClonedCallTarget()
+            );
+
+            return call.getClonedCallTarget();
+        }
+    }
+
+    private static void splitAccess(
+        ProbeLanguage language, boolean jit
+    ) {
+        var group = create(language);
+        threshold(group, 0);
+
+        var owner = target(group, OWNER);
+        var first = suspend(owner, 42L);
+        var second = suspend(owner, 84L);
+
+        for (int index : new int[] {
+            STANDARD_READ, ACCESSOR_READ,
+            STANDARD_WRITE, ACCESSOR_WRITE, TYPED_WRITE
+        }) {
+            boolean writer = index == STANDARD_WRITE
+                || index == ACCESSOR_WRITE
+                || index == TYPED_WRITE;
+
+            var original = target(group, index);
+            var caller = new CallSite(original);
+            var callerTarget = caller.getCallTarget();
+
+            if (writer) {
+                callerTarget.call(first.getFrame(), 42L);
+            } else {
+                assertEquals(
+                    42L, callerTarget.call(first.getFrame())
+                );
+            }
+
+            var split = caller.split();
+
+            var splitRoot = (@@PREFIX@@SerializableFrameRoot)
+                ((RootCallTarget) split).getRootNode();
+
+            assertSame(group, splitRoot.getRootNodes());
+
+            splitRoot.getBytecodeNode().setUncachedThreshold(0);
+
+            if (writer) {
+                callerTarget.call(first.getFrame(), 42L);
+            } else {
+                assertEquals(
+                    42L, callerTarget.call(first.getFrame())
+                );
+            }
+
+            if (jit) {
+                compile(original);
+                compile(split);
+            }
+
+            if (writer) {
+                callerTarget.call(first.getFrame(), 123L);
+                read(group, first.getFrame(), 123L);
+                read(group, second.getFrame(), 84L);
+                original.call(first.getFrame(), 42L);
+            } else {
+                assertEquals(
+                    42L, callerTarget.call(first.getFrame())
+                );
+                assertEquals(
+                    84L, callerTarget.call(second.getFrame())
+                );
+            }
+
+            if (jit) {
+                valid(original);
+                valid(split);
+            }
+
+            // Preserve a separate proof for each actual split.
+            System.out.println(
+                "SPLIT_ACCESS_PASS=" + index + ":jit=" + jit
+            );
+        }
+
+        assertEquals(42L, first.continueWith(null));
+        assertEquals(84L, second.continueWith(null));
+    }
+
+    private static void splitOwner(
+        ProbeLanguage language
+    ) {
+        var group = create(language);
+        threshold(group, 0);
+
+        var original = group.getNode(OWNER);
+        var caller = new CallSite(original.getCallTarget());
+        var callerTarget = caller.getCallTarget();
+
+        var warm = suspend(callerTarget, 42L);
+        assertEquals(42L, warm.continueWith(null));
+
+        var splitTarget = caller.split();
+
+        var clone = (@@PREFIX@@SerializableFrameRoot)
+            ((RootCallTarget) splitTarget).getRootNode();
+
+        assertNotSame(original, clone);
+        assertSame(group, clone.getRootNodes());
+
+        clone.getBytecodeNode().setUncachedThreshold(0);
+
+        var first = suspend(original.getCallTarget(), 42L);
+        var second = suspend(callerTarget, 3.25d);
+
+        assertNotSame(first.getFrame(), second.getFrame());
+
+        assertSame(
+            original,
+            first.getContinuationRootNode().getSourceRootNode()
+        );
+
+        assertSame(
+            clone,
+            second.getContinuationRootNode().getSourceRootNode()
+        );
+
+        System.out.println(
+            "SPLIT_OWNER_SHARED_DESCRIPTOR="
+            + (
+                first.getFrame().getFrameDescriptor()
+                == second.getFrame().getFrameDescriptor()
+            )
+        );
+
+        System.out.println(
+            "SPLIT_OWNER_ORIGINAL_PROFILE="
+            + original.getBytecodeNode().getLocals()
+                .get(0).getTypeProfile()
+        );
+
+        System.out.println(
+            "SPLIT_OWNER_CLONE_PROFILE="
+            + clone.getBytecodeNode().getLocals()
+                .get(0).getTypeProfile()
+        );
+
+        // Diagnostic only: a group-based accessor addressing
+        // a frame from a split owner with a different profile.
+        // Do not assume compatibility before measuring it.
+        for (int index : new int[] {
+            STANDARD_READ, ACCESSOR_READ
+        }) {
+            try {
+                Object value = target(group, index)
+                    .call(second.getFrame());
+
+                System.out.println(
+                    "SPLIT_OWNER_READ_OBSERVATION="
+                    + index + ":VALUE:" + value
+                );
+
+                System.out.println(
+                    "SPLIT_OWNER_READ_VALUE_CORRECT="
+                    + (index) + ":" + Double.valueOf(3.25d)
+                        .equals(value)
+                );
+
+            } catch (RuntimeException | AssertionError error) {
+
+                System.out.println(
+                    "SPLIT_OWNER_READ_OBSERVATION="
+                    + index + ":EXCEPTION:"
+                    + error.getClass().getName()
+                );
+            }
+        }
+
+        assertEquals(42L, first.continueWith(null));
+        assertEquals(3.25d, second.continueWith(null));
+
+        System.out.println("SPLIT_OWNER_DIAGNOSTIC_COMPLETED=YES");
+    }
+
+    private static void serialize(
+        ProbeLanguage language, Path output
+    ) throws IOException {
+
+        var original = create(language);
+        threshold(original, 0);
+
+        var current = suspend(target(original, OWNER), 42L);
+
+        write(original, current.getFrame(), 123L);
+
+        byte[] bytes;
+
+        try (var buffer = new ByteArrayOutputStream();
+             var data = new DataOutputStream(buffer)) {
+
+            original.serialize(data, (context, stream, value) -> {
+
+                if (value == null) {
+                    stream.writeByte(0);
+
+                } else if (value instanceof String text) {
+                    stream.writeByte(1);
+                    stream.writeUTF(text);
+
+                } else if (value instanceof Source source) {
+                    stream.writeByte(2);
+                    stream.writeUTF(source.getLanguage());
+                    stream.writeUTF(source.getName());
+                    stream.writeUTF(
+                        source.getCharacters().toString()
+                    );
+
+                } else if (value instanceof Long number) {
+                    stream.writeByte(3);
+                    stream.writeLong(number);
+
+                } else if (value instanceof Double number) {
+                    stream.writeByte(4);
+                    stream.writeDouble(number);
+
+                } else if (value instanceof Boolean flag) {
+                    stream.writeByte(5);
+                    stream.writeBoolean(flag);
+
+                } else if (value instanceof BytecodeRootNode root) {
+                    stream.writeByte(6);
+                    context.writeBytecodeNode(stream, root);
+
+                } else {
+                    throw new IOException(
+                        "Unexpected serialized constant: "
+                        + value.getClass().getName()
+                    );
+                }
+            });
+
+            data.flush();
+            bytes = buffer.toByteArray();
+        }
+
+        assertTrue(bytes.length > 0);
+
+        Files.write(output, bytes);
+
+        var restored = @@PREFIX@@SerializableFrameRootGen.deserialize(
+            language,
+            BytecodeConfig.DEFAULT,
+            () -> new DataInputStream(
+                new ByteArrayInputStream(bytes)
+            ),
+            (context, stream) -> switch (stream.readByte()) {
+                case 0 -> null;
+                case 1 -> stream.readUTF();
+                case 2 -> {
+                    String lang = stream.readUTF();
+                    String name = stream.readUTF();
+                    String contents = stream.readUTF();
+
+                    yield Source.newBuilder(
+                        lang, contents, name
+                    ).build();
+                }
+                case 3 -> stream.readLong();
+                case 4 -> stream.readDouble();
+                case 5 -> stream.readBoolean();
+                case 6 -> context.readBytecodeNode(stream);
+                default -> throw new IOException(
+                    "Unknown serialized constant kind"
+                );
+            }
+        );
+
+        assertNotSame(original, restored);
+        assertEquals(original.getNodes().size(), restored.getNodes().size());
+
+        for (int i = 0; i < original.getNodes().size(); i++) {
+            assertNotSame(original.getNode(i), restored.getNode(i));
+            assertNotSame(target(original, i), target(restored, i));
+        }
+
+        threshold(restored, 0);
+
+        var fresh = suspend(target(restored, OWNER), 84L);
+
+        assertNotSame(
+            current.getFrame().getFrameDescriptor(),
+            fresh.getFrame().getFrameDescriptor()
+        );
+
+        read(restored, fresh.getFrame(), 84L);
+        write(restored, fresh.getFrame(), 456L);
+        read(original, current.getFrame(), 123L);
+
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> target(restored, STANDARD_READ)
+                .call(current.getFrame())
+        );
+
+        assertThrows(
+            AssertionError.class,
+            () -> target(restored, ACCESSOR_READ)
+                .call(current.getFrame())
+        );
+
+        assertTrue(restored.ensureSourceInformation());
+
+        assertNotNull(restored.getNode(OWNER).getSourceSection());
+
+        read(restored, fresh.getFrame(), 456L);
+
+        assertEquals(456L, fresh.continueWith(null));
+        assertEquals(123L, current.continueWith(null));
+
+        var restoredOwner = target(restored, OWNER);
+        var warm = suspend(restoredOwner, 42L);
+
+        read(restored, warm.getFrame(), 42L);
+        write(restored, warm.getFrame(), 43L);
+
+        assertEquals(43L, warm.continueWith(null));
+
+        compile(restoredOwner);
+        compile(warm.getContinuationCallTarget());
+        compile(target(restored, ACCESSOR_READ));
+        compile(target(restored, TYPED_WRITE));
+
+        var compiled = suspend(restoredOwner, 42L);
+
+        target(restored, TYPED_WRITE)
+            .call(compiled.getFrame(), 99L);
+
+        assertEquals(
+            99L,
+            target(restored, ACCESSOR_READ)
+                .call(compiled.getFrame())
+        );
+
+        assertEquals(99L, compiled.continueWith(null));
+
+        valid(restoredOwner);
+        valid(warm.getContinuationCallTarget());
+        valid(target(restored, ACCESSOR_READ));
+        valid(target(restored, TYPED_WRITE));
+
+        System.out.println("SERIALIZED_BYTES=" + bytes.length);
+        System.out.println("SERIALIZATION_ROUNDTRIP=PASS");
+        System.out.println("DESERIALIZED_REPARSE=PASS");
+        System.out.println("DESERIALIZED_JIT=PASS");
+    }
+
+
+    private record Outcome(
+        boolean completed,
+        Object value,
+        String error
+    ) {}
+
+    private static Outcome observe(
+        java.util.function.Supplier<Object> action
+    ) {
+        try {
+            return new Outcome(true, action.get(), "");
+        } catch (RuntimeException | AssertionError error) {
+
+            error.printStackTrace(System.out);
+
+            return new Outcome(
+                false,
+                null,
+                error.getClass().getName()
+            );
+        }
+    }
+
+    private static FrameSlotKind localProfile(@@PREFIX@@SerializableFrameRoot root) {
+        return root.getBytecodeNode()
+            .getLocals()
+            .get(0)
+            .getTypeProfile();
+    }
+
+    private static boolean validCode(CallTarget target) {
+        return ((OptimizedCallTarget) target).isValid();
+    }
+
+    private static void snapshot(
+        String stage,
+        @@PREFIX@@SerializableFrameRoot original,
+        @@PREFIX@@SerializableFrameRoot clone,
+        ContinuationResult first,
+        ContinuationResult second
+    ) {
+        System.out.println(
+            "STATE=" + stage
+            + " ORIGINAL_PROFILE=" + localProfile(original)
+            + " CLONE_PROFILE=" + localProfile(clone)
+            + " ORIGINAL_VALID="
+            + validCode(original.getCallTarget())
+            + " ORIGINAL_CONT_VALID="
+            + validCode(first.getContinuationCallTarget())
+            + " CLONE_VALID="
+            + validCode(clone.getCallTarget())
+            + " CLONE_CONT_VALID="
+            + validCode(second.getContinuationCallTarget())
+        );
+    }
+
+    private static void splitOwnerWrite(
+        ProbeLanguage language,
+        String mode,
+        String transition,
+        boolean jit
+    ) {
+
+        var group = create(language);
+        threshold(group, 0);
+
+        var original = group.getNode(OWNER);
+
+        var caller = new CallSite(original.getCallTarget());
+        var callerTarget = caller.getCallTarget();
+
+        var warmOriginal = suspend(callerTarget, 42L);
+
+        assertEquals(
+            42L, warmOriginal.continueWith(null)
+        );
+
+        var clonedTarget = caller.split();
+
+        var clone = (@@PREFIX@@SerializableFrameRoot)
+            ((RootCallTarget) clonedTarget).getRootNode();
+
+        assertNotSame(original, clone);
+
+        assertSame(group, clone.getRootNodes());
+
+        assertSame(
+            original.getFrameDescriptor(),
+            clone.getFrameDescriptor()
+        );
+
+        clone.getBytecodeNode().setUncachedThreshold(0);
+
+        var warmClone = suspend(callerTarget, 3.25d);
+
+        assertEquals(
+            3.25d, warmClone.continueWith(null)
+        );
+
+        assertEquals(
+            FrameSlotKind.Long,
+            localProfile(original)
+        );
+
+        assertEquals(
+            FrameSlotKind.Double,
+            localProfile(clone)
+        );
+
+        if (jit) {
+
+            compile(original.getCallTarget());
+            compile(clonedTarget);
+
+            compile(
+                warmOriginal.getContinuationCallTarget()
+            );
+
+            compile(
+                warmClone.getContinuationCallTarget()
+            );
+        }
+
+        var first = suspend(
+            original.getCallTarget(), 42L
+        );
+
+        var second = suspend(
+            callerTarget, 3.25d
+        );
+
+        assertNotSame(
+            first.getFrame(),
+            second.getFrame()
+        );
+
+        assertSame(
+            first.getFrame().getFrameDescriptor(),
+            second.getFrame().getFrameDescriptor()
+        );
+
+        assertSame(
+            original,
+            first.getContinuationRootNode()
+                .getSourceRootNode()
+        );
+
+        assertSame(
+            clone,
+            second.getContinuationRootNode()
+                .getSourceRootNode()
+        );
+
+        if (jit) {
+
+            valid(original.getCallTarget());
+            valid(clonedTarget);
+
+            valid(first.getContinuationCallTarget());
+            valid(second.getContinuationCallTarget());
+        }
+
+        read(group, first.getFrame(), 42L);
+        read(group, second.getFrame(), 3.25d);
+
+        boolean sameCloneType = transition.equals("same");
+
+        Object replacement;
+
+        if (sameCloneType) {
+            replacement = Double.valueOf(6.5d);
+        } else {
+            replacement = Long.valueOf(123L);
+        }
+
+        int writer = switch (mode) {
+            case "standard" -> STANDARD_WRITE;
+            case "generic" -> ACCESSOR_WRITE;
+            case "typed" -> sameCloneType
+                ? TYPED_DOUBLE_WRITE
+                : TYPED_WRITE;
+            default -> throw new AssertionError(mode);
+        };
+
+        System.out.println(
+            "CASE_MODE=" + mode
+            + " TRANSITION=" + transition
+            + " JIT=" + jit
+        );
+
+        snapshot(
+            "BEFORE_WRITE",
+            original, clone, first, second
+        );
+
+        Outcome write = observe(() ->
+            target(group, writer)
+                .call(second.getFrame(), replacement)
+        );
+
+        System.out.println(
+            "WRITE_COMPLETED=" + write.completed()
+            + " ERROR=" + write.error()
+        );
+
+        // Inspect invalidation before any read or resume.
+        snapshot(
+            "AFTER_WRITE",
+            original, clone, first, second
+        );
+
+        Outcome standardRead = observe(() ->
+            target(group, STANDARD_READ)
+                .call(second.getFrame())
+        );
+
+        Outcome accessorRead = observe(() ->
+            target(group, ACCESSOR_READ)
+                .call(second.getFrame())
+        );
+
+        boolean standardCorrect =
+            write.completed()
+            && standardRead.completed()
+            && replacement.equals(standardRead.value());
+
+        boolean accessorCorrect =
+            write.completed()
+            && accessorRead.completed()
+            && replacement.equals(accessorRead.value());
+
+        System.out.println(
+            "STANDARD_READ_CORRECT=" + standardCorrect
+            + " VALUE=" + standardRead.value()
+            + " ERROR=" + standardRead.error()
+        );
+
+        System.out.println(
+            "ACCESSOR_READ_CORRECT=" + accessorCorrect
+            + " VALUE=" + accessorRead.value()
+            + " ERROR=" + accessorRead.error()
+        );
+
+        snapshot(
+            "AFTER_READS",
+            original, clone, first, second
+        );
+
+        Outcome cloneResume = observe(() ->
+            second.continueWith(null)
+        );
+
+        boolean cloneCorrect =
+            write.completed()
+            && cloneResume.completed()
+            && replacement.equals(cloneResume.value());
+
+        System.out.println(
+            "CLONE_RESUME_CORRECT=" + cloneCorrect
+            + " VALUE=" + cloneResume.value()
+            + " ERROR=" + cloneResume.error()
+        );
+
+        snapshot(
+            "AFTER_CLONE_RESUME",
+            original, clone, first, second
+        );
+
+        Outcome originalResume = observe(() ->
+            first.continueWith(null)
+        );
+
+        boolean originalCorrect =
+            originalResume.completed()
+            && Long.valueOf(42L).equals(
+                originalResume.value()
+            );
+
+        System.out.println(
+            "ORIGINAL_RESUME_CORRECT=" + originalCorrect
+            + " VALUE=" + originalResume.value()
+            + " ERROR=" + originalResume.error()
+        );
+
+        snapshot(
+            "AFTER_ORIGINAL_RESUME",
+            original, clone, first, second
+        );
+
+        boolean correct =
+            write.completed()
+            && standardCorrect
+            && accessorCorrect
+            && cloneCorrect
+            && originalCorrect;
+
+        System.out.println(
+            "SPLIT_WRITE_SEMANTIC_RESULT="
+            + (correct ? "PASS" : "FAIL")
+        );
+
+        // Completion of a diagnostic does not establish
+        // semantic compatibility of split-owner writes.
+        System.out.println(
+            "SPLIT_WRITE_DIAGNOSTIC_COMPLETED=YES"
+        );
+    }
+
+    public static void main(String[] args) throws IOException {
+
+        String scenario = args[0];
+
+        boolean jit = scenario.equals("reparse-jit")
+            || scenario.equals("split-jit")
+            || scenario.equals("serialize")
+            || scenario.equals("split-owner-write-jit");
+
+        try (Context context = Context.newBuilder(ProbeLanguage.ID)
+            .allowExperimentalOptions(true)
+            .option("engine.Compilation", Boolean.toString(jit))
+            .option("engine.BackgroundCompilation", "false")
+            .option("engine.MultiTier", "true")
+            .option("engine.CompilationFailureAction", "Throw")
+            .option("engine.TraceCompilation", Boolean.toString(jit))
+            .option("engine.Splitting", "true")
+            .option("engine.SplittingAllowForcedSplits", "true")
+            .build()) {
+
+            context.initialize(ProbeLanguage.ID);
+            context.enter();
+
+            try {
+                var language = ProbeLanguage.REF.get(null);
+
+                switch (scenario) {
+                    case "reparse-uncached" -> reparse(language, "uncached");
+                    case "reparse-cached" -> reparse(language, "cached");
+                    case "reparse-jit" -> reparse(language, "jit");
+                    case "split-cached" -> splitAccess(language, false);
+                    case "split-jit" -> splitAccess(language, true);
+                    case "split-owner" -> splitOwner(language);
+                    case "serialize" -> serialize(language, Path.of(args[1]));
+                    case "split-owner-write-cached",
+                         "split-owner-write-jit" ->
+                        splitOwnerWrite(
+                            language,
+                            args[1],
+                            args[2],
+                            jit
+                        );
+                    default -> throw new AssertionError(scenario);
+                }
+
+                System.out.println("BATCH6_COMPLETED=YES");
+
+            } finally {
+                context.leave();
+            }
+        }
+    }
+}

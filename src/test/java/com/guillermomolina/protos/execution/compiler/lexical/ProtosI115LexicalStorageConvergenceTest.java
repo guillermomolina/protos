@@ -1260,4 +1260,627 @@ final class ProtosI115LexicalStorageConvergenceTest {
     private static ProtosObjectValue newObject() {
         return new ProtosObjectValue(ProtosObjectValue.rootObject());
     }
+
+    // Production lexical storage transitions under cached and Tier 2 execution.
+
+    private record TransitionPair(
+            ProtosObjectValue holder,
+            ProtosClosureValue writer,
+            ProtosClosureValue reader,
+            ProtosLexicalCell cell) {}
+
+    private static void transitionCheckpoint(
+            String scenario, String stage) {
+
+        System.out.println(
+                "BATCH9F_CHECKPOINT=" + scenario + ":" + stage);
+    }
+
+    private static com.oracle.truffle.api.RootCallTarget transitionTarget(
+            ProtosClosureValue closure) {
+
+        return closure.executionPlan()
+                .orElseThrow()
+                .bytecodeActivationRootForTesting()
+                .getCallTarget();
+    }
+
+    private static Object transitionCompilerMethod(
+            Object target, String name, Object... arguments) {
+
+        try {
+
+            for (Class<?> type = target.getClass();
+                    type != null;
+                    type = type.getSuperclass()) {
+
+                for (var method : type.getDeclaredMethods()) {
+
+                    if (method.getName().equals(name)
+                            && method.getParameterCount()
+                                    == arguments.length) {
+
+                        method.setAccessible(true);
+
+                        return method.invoke(target, arguments);
+                    }
+                }
+            }
+
+        } catch (ReflectiveOperationException error) {
+
+            throw new AssertionError(
+                    "Cannot invoke compiler method " + name,
+                    error);
+        }
+
+        throw new AssertionError(
+                "Missing compiler method " + name);
+    }
+
+    private static boolean transitionValid(
+            ProtosClosureValue closure) {
+
+        return (Boolean) transitionCompilerMethod(
+                transitionTarget(closure), "isValid");
+    }
+
+    private static void transitionState(
+            String scenario,
+            String stage,
+            String role,
+            ProtosClosureValue closure) {
+
+        var target = transitionTarget(closure);
+
+        System.out.println(
+                "BATCH9F_TARGET_STATE="
+                        + scenario + ":" + stage + ":" + role
+                        + ":valid=" + transitionValid(closure)
+                        + ":tier=" + transitionCompilerMethod(
+                                target, "highestCompiledTier")
+                        + ":bytecode=" + activationNode(closure).getTier());
+    }
+
+    private static void requireTransitionTier(
+            String scenario,
+            String stage,
+            String role,
+            ProtosClosureValue closure,
+            boolean jit) {
+
+        assertEquals(
+                "CACHED",
+                activationNode(closure).getTier().name());
+
+        var target = transitionTarget(closure);
+
+        if (jit) {
+
+            if (!transitionValid(closure)
+                    || !Integer.valueOf(2).equals(
+                            transitionCompilerMethod(
+                                    target, "highestCompiledTier"))) {
+
+                assertEquals(
+                        Boolean.TRUE,
+                        transitionCompilerMethod(
+                                target, "compile", true));
+            }
+
+            assertEquals(
+                    2,
+                    transitionCompilerMethod(
+                            target, "highestCompiledTier"));
+
+            assertTrue(
+                    transitionValid(closure),
+                    role + " is not compiled");
+
+        } else {
+
+            assertFalse(transitionValid(closure));
+        }
+
+        transitionState(
+                scenario, stage, role, closure);
+    }
+
+    private static void assertTransitionValue(
+            Object expected, Object actual) {
+
+        assertTrue(actual != null);
+
+        if (expected instanceof ProtosObjectValue
+                || expected == ProtosNullValue.INSTANCE) {
+
+            assertSame(expected, actual);
+
+        } else {
+
+            assertEquals(expected.getClass(), actual.getClass());
+            assertEquals(expected, actual);
+        }
+    }
+
+    private static TransitionPair transitionPair(
+            Fixture fixture,
+            ProtosClosureValue factory,
+            long initial,
+            boolean observed) {
+
+        var holder = assertInstanceOf(
+                ProtosObjectValue.class,
+                execute(fixture, factory, initial));
+
+        var writer = assertInstanceOf(
+                ProtosClosureValue.class,
+                holder.readLocalSlot("writer").orElseThrow());
+
+        var reader = assertInstanceOf(
+                ProtosClosureValue.class,
+                holder.readLocalSlot("reader").orElseThrow());
+
+        assertEquals(1, writer.capturedCellsForRuntime().length);
+        assertEquals(1, reader.capturedCellsForRuntime().length);
+
+        var cell = reader.capturedCellsForRuntime()[0];
+
+        assertSame(cell, writer.capturedCellsForRuntime()[0]);
+
+        assertTransitionValue(initial, cell.valueOrNullForRuntime());
+
+        if (observed) {
+
+            assertTransitionValue(
+                    initial,
+                    holder.readLocalSlot("x").orElseThrow());
+        }
+
+        return new TransitionPair(holder, writer, reader, cell);
+    }
+
+    private static void verifyTransitionPair(
+            Fixture fixture,
+            TransitionPair pair,
+            Object expected,
+            boolean observed) {
+
+        assertSame(
+                pair.cell(),
+                pair.reader().capturedCellsForRuntime()[0]);
+
+        assertSame(
+                pair.cell(),
+                pair.writer().capturedCellsForRuntime()[0]);
+
+        assertTrue(pair.cell().isPresentForRuntime());
+
+        assertTransitionValue(
+                expected,
+                pair.cell().valueOrNullForRuntime());
+
+        assertTransitionValue(
+                expected,
+                execute(fixture, pair.reader()));
+
+        if (observed) {
+
+            assertTransitionValue(
+                    expected,
+                    pair.holder().readLocalSlot("x").orElseThrow());
+        }
+    }
+
+    private static Object[] transitionValues() {
+
+        return new Object[] {
+            31L,
+            2.5d,
+            Boolean.TRUE,
+            newObject(),
+            ProtosNullValue.INSTANCE,
+            47L
+        };
+    }
+
+    private static final String[] TRANSITION_STAGES = {
+        "long",
+        "double",
+        "boolean",
+        "object",
+        "null",
+        "long-again"
+    };
+
+    private static void productionCellTransitions(
+            Fixture fixture,
+            boolean jit,
+            boolean observed)
+            throws Exception {
+
+        String scenario =
+                (observed ? "observed-cell" : "direct-cell")
+                + (jit ? "-jit" : "-cached");
+
+        String characters = observed
+                ? "(start) => {\n"
+                        + "x: start\n"
+                        + "writer: (v) => { x = v\n x }\n"
+                        + "reader: () => x\n"
+                        + "context\n"
+                        + "}"
+                : "(start) => {\n"
+                        + "x: start\n"
+                        + "{ writer: (v) => { x = v\n x }\n"
+                        + "reader: () => x }\n"
+                        + "}";
+
+        var factory = closure(fixture, characters);
+
+        var first = transitionPair(
+                fixture, factory, 11L, observed);
+
+        var second = transitionPair(
+                fixture, factory, 100L, observed);
+
+        assertNotSame(first.holder(), second.holder());
+
+        assertNotSame(first.cell(), second.cell());
+
+        assertSame(
+                transitionTarget(first.writer()),
+                transitionTarget(second.writer()));
+
+        assertSame(
+                transitionTarget(first.reader()),
+                transitionTarget(second.reader()));
+
+        activationNode(first.writer()).setUncachedThreshold(0);
+        activationNode(first.reader()).setUncachedThreshold(0);
+
+        transitionCheckpoint(scenario, "setup");
+
+        for (long round = 0; round < 64L; round++) {
+
+            assertTransitionValue(
+                    11L, execute(fixture, first.writer(), 11L));
+
+            assertTransitionValue(
+                    100L, execute(fixture, second.writer(), 100L));
+
+            verifyTransitionPair(
+                    fixture, first, 11L, observed);
+
+            verifyTransitionPair(
+                    fixture, second, 100L, observed);
+        }
+
+        transitionCheckpoint(scenario, "warm");
+
+        requireTransitionTier(
+                scenario, "initial", "writer",
+                first.writer(), jit);
+
+        requireTransitionTier(
+                scenario, "initial", "reader",
+                first.reader(), jit);
+
+        transitionCheckpoint(scenario, "tier");
+
+        Object[] values = transitionValues();
+
+        for (int index = 0; index < values.length; index++) {
+
+            String stage = TRANSITION_STAGES[index];
+
+            Object value = values[index];
+
+            transitionState(
+                    scenario, stage + "-before", "writer",
+                    first.writer());
+
+            transitionState(
+                    scenario, stage + "-before", "reader",
+                    first.reader());
+
+            // Execute the real production writer.
+            assertTransitionValue(
+                    value,
+                    execute(fixture, first.writer(), value));
+
+            transitionState(
+                    scenario, stage + "-after-write", "writer",
+                    first.writer());
+
+            transitionState(
+                    scenario, stage + "-after-write", "reader",
+                    first.reader());
+
+            verifyTransitionPair(
+                    fixture, first, value, observed);
+
+            verifyTransitionPair(
+                    fixture, second, 100L, observed);
+
+            transitionState(
+                    scenario, stage + "-after-read", "reader",
+                    first.reader());
+
+            if (observed) {
+
+                // Mutate the independent owner's cell via its genuine Context.
+                // Neither the first binding nor cell identity may change.
+
+                second.holder().assignLocalSlot("x", value);
+
+                verifyTransitionPair(
+                        fixture, second, value, true);
+
+                verifyTransitionPair(
+                        fixture, first, value, true);
+
+                second.holder().assignLocalSlot("x", 100L);
+
+                verifyTransitionPair(
+                        fixture, second, 100L, true);
+
+                transitionState(
+                        scenario, stage + "-after-context-write",
+                        "writer", first.writer());
+
+                transitionState(
+                        scenario, stage + "-after-context-write",
+                        "reader", first.reader());
+            }
+
+            // Recover only when compilation is absent or invalid.
+            // No artificial invalidation is injected.
+
+            for (long round = 0; round < 16L; round++) {
+
+                assertTransitionValue(
+                        value,
+                        execute(fixture, first.writer(), value));
+
+                verifyTransitionPair(
+                        fixture, first, value, observed);
+            }
+
+            requireTransitionTier(
+                    scenario, stage + "-recovered",
+                    "writer", first.writer(), jit);
+
+            requireTransitionTier(
+                    scenario, stage + "-recovered",
+                    "reader", first.reader(), jit);
+
+            transitionCheckpoint(scenario, stage);
+        }
+
+        verifyTransitionPair(
+                fixture, first, 47L, observed);
+
+        verifyTransitionPair(
+                fixture, second, 100L, observed);
+
+        transitionCheckpoint(scenario, "complete");
+
+        System.out.println(
+                "BATCH9F_SCENARIO_COMPLETED=" + scenario);
+    }
+
+    private static void productionLocalTransitions(
+            Fixture fixture, boolean jit)
+            throws Exception {
+
+        String scenario =
+                "observed-local" + (jit ? "-jit" : "-cached");
+
+        var factory = closure(
+                fixture,
+                "(v) => { x: v\n context }");
+
+        assertNoCellOperation(
+                operations(activationNode(factory)));
+
+        activationNode(factory).setUncachedThreshold(0);
+
+        var first = assertInstanceOf(
+                ProtosExecutionContextValue.class,
+                execute(fixture, factory, 11L));
+
+        var second = assertInstanceOf(
+                ProtosExecutionContextValue.class,
+                execute(fixture, factory, 100L));
+
+        assertNotSame(first, second);
+
+        assertTrue(first.lexicalBindingAuthorityForRuntime() != null);
+
+        assertTrue(second.lexicalBindingAuthorityForRuntime() != null);
+
+        assertNotSame(
+                first.lexicalBindingAuthorityForRuntime(),
+                second.lexicalBindingAuthorityForRuntime());
+
+        transitionCheckpoint(scenario, "setup");
+
+        for (long round = 0; round < 64L; round++) {
+
+            var fresh = assertInstanceOf(
+                    ProtosObjectValue.class,
+                    execute(fixture, factory, round));
+
+            assertTransitionValue(
+                    round,
+                    fresh.readLocalSlot("x").orElseThrow());
+        }
+
+        transitionCheckpoint(scenario, "warm");
+
+        requireTransitionTier(
+                scenario, "initial", "owner",
+                factory, jit);
+
+        transitionCheckpoint(scenario, "tier");
+
+        Object[] values = transitionValues();
+
+        for (int index = 0; index < values.length; index++) {
+
+            String stage = TRANSITION_STAGES[index];
+            Object value = values[index];
+
+            transitionState(
+                    scenario, stage + "-before",
+                    "owner", factory);
+
+            // The real frame-backed Context writes a materialized
+            // activation whose owning executable is retained.
+
+            first.assignLocalSlot("x", value);
+
+            transitionState(
+                    scenario, stage + "-after-context-write",
+                    "owner", factory);
+
+            assertTransitionValue(
+                    value,
+                    first.readLocalSlot("x").orElseThrow());
+
+            assertTransitionValue(
+                    100L,
+                    second.readLocalSlot("x").orElseThrow());
+
+            var fresh = assertInstanceOf(
+                    ProtosObjectValue.class,
+                    execute(fixture, factory, 71L));
+
+            assertTransitionValue(
+                    71L,
+                    fresh.readLocalSlot("x").orElseThrow());
+
+            assertTransitionValue(
+                    value,
+                    first.readLocalSlot("x").orElseThrow());
+
+            transitionState(
+                    scenario, stage + "-after-fresh-owner",
+                    "owner", factory);
+
+            for (long round = 0; round < 16L; round++) {
+
+                var warm = assertInstanceOf(
+                        ProtosObjectValue.class,
+                        execute(fixture, factory, 71L));
+
+                assertTransitionValue(
+                        71L,
+                        warm.readLocalSlot("x").orElseThrow());
+            }
+
+            requireTransitionTier(
+                    scenario, stage + "-recovered",
+                    "owner", factory, jit);
+
+            transitionCheckpoint(scenario, stage);
+        }
+
+        assertTransitionValue(
+                47L,
+                first.readLocalSlot("x").orElseThrow());
+
+        assertTransitionValue(
+                100L,
+                second.readLocalSlot("x").orElseThrow());
+
+        transitionCheckpoint(scenario, "complete");
+
+        System.out.println(
+                "BATCH9F_SCENARIO_COMPLETED=" + scenario);
+    }
+
+    private static void withTransitionFixture(
+            boolean jit, FixtureTest test)
+            throws Exception {
+
+        try (var engine =
+                    org.graalvm.polyglot.Engine
+                            .newBuilder(ProtosLanguage.ID)
+                            .allowExperimentalOptions(true)
+                            .option(
+                                    "engine.Compilation",
+                                    Boolean.toString(jit))
+                            .option(
+                                    "engine.BackgroundCompilation",
+                                    "false")
+                            .option("engine.MultiTier", "true")
+                            .option(
+                                    "engine.CompilationFailureAction",
+                                    "Throw")
+                            .option(
+                                    "engine.TraceCompilation",
+                                    Boolean.toString(jit))
+                            .build();
+
+                Context context =
+                        Context.newBuilder(ProtosLanguage.ID)
+                                .engine(engine)
+                                .build()) {
+
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+
+            try {
+
+                ProtosPrelude prelude =
+                        new ProtosCoreBootstrap().bootstrap(
+                                java.nio.file.Path.of(
+                                        "protos", "lib", "core"));
+
+                test.run(new Fixture(
+                        LANGUAGE_REF.get(null),
+                        prelude.newModuleActivation()));
+
+            } finally {
+
+                context.leave();
+            }
+        }
+    }
+
+    private static void transitionMatrix(boolean jit)
+            throws Exception {
+
+        withTransitionFixture(
+                jit,
+                fixture -> productionCellTransitions(
+                        fixture, jit, false));
+
+        withTransitionFixture(
+                jit,
+                fixture -> productionCellTransitions(
+                        fixture, jit, true));
+
+        withTransitionFixture(
+                jit,
+                fixture -> productionLocalTransitions(
+                        fixture, jit));
+    }
+
+    @Test
+    void productionCachedStorageTransitions()
+            throws Exception {
+
+        transitionMatrix(false);
+    }
+
+    @Test
+    void productionCompiledStorageTransitions()
+            throws Exception {
+
+        transitionMatrix(true);
+    }
+
 }
