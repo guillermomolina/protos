@@ -23,6 +23,8 @@
 Arrays: import("std:collections/array")
 Domains: import("../../internal/Domains.protos")
 Menus: import("../../internal/Menus.protos")
+Choosers: import("../../internal/FileChooser.protos")
+Selection: import("../../internal/Selection.protos")
 Document: import("../../editor/internal/Document.protos")
 
 fail: () => {
@@ -95,9 +97,9 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
     if(role == "textBox") {
         known = true
         node.label = Domains.nonemptyText(widget.label())
-        // The terminal editing domain is printable ASCII; an incompatible
-        // value is rejected, never removed, replaced or normalized.
-        node.text = Domains.editable(widget.text())
+        // The exact String is data. Its single-line visual projection
+        // is prepared separately without changing the model.
+        node.text = Domains.rawText(widget.text())
         addTarget(accumulated, "textBox", widget, node)
     }
     if(role == "checkBox") {
@@ -105,6 +107,58 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
         node.label = Domains.nonemptyText(widget.label())
         node.checked = Domains.boolean(widget.checked())
         addTarget(accumulated, "checkBox", widget, node)
+    }
+    if(Selection.isRole(role)) {
+        known = true
+        node.label = Domains.text(widget.label())
+
+        items: widget.items()
+        previous: null
+
+        if(accumulated.previous !== null) {
+            if(accumulated.previous.containsKey(widget)) {
+                previous = accumulated.previous[widget]
+            }
+        }
+
+        // A conforming immutable snapshot only needs a full validation when
+        // its exact identity changes. Never copy or normalize retained items.
+        admitted: false
+
+        if(previous !== null) {
+            if(previous.hasSlot("items")) {
+                admitted = previous.items === items
+            }
+        }
+
+        if(!admitted) {
+            Selection.admitSnapshot(items)
+        }
+
+        node.items: items
+        node.selectedIndex: Selection.index(items, widget.selectedIndex())
+        entry.selectionLabel: node.label
+
+        if(readingContext === null) {
+            if(accumulated.selections === null) {
+                accumulated.selections = IdentityMap()
+            }
+
+            accumulated.selections[widget] = node
+        }
+
+        addTarget(accumulated, role, widget, node)
+    }
+
+    if(role == "separator") {
+        known = true
+        node.orientation: Domains.orientation(widget.orientation())
+
+        if(readingContext === null) {
+            entry.orientation: node.orientation
+        } else {
+            entry.orientation = node.orientation
+        }
     }
     if(role == "panel") {
         known = true
@@ -174,6 +228,60 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
             addTarget(accumulated, "editorView", widget, node)
         }
     }
+    if(role == "fileChooser") {
+        known = true
+
+        (readingContext !== null).ifFalse(() => fail())
+
+        readingContext.hasSlot("chooserRoot")
+            .ifFalse(() => fail())
+
+        (readingContext.chooserRoot === widget)
+            .ifFalse(() => fail())
+
+        previous: null
+
+        if(readingContext.previous.containsKey(widget)) {
+            previous = readingContext.previous[widget]
+        }
+
+        admitted: Choosers.admitView(widget, previous)
+
+        node.chooserMode: admitted.mode
+        node.chooserParts: admitted.parts
+        node.chooserSnapshot: admitted.snapshot
+        node.chooserItems: admitted.items
+        node.chooserMessage: admitted.message
+        node.chooserLocation: admitted.location
+        node.chooserCanUp: admitted.canUp
+
+        entry.chooserMode: admitted.mode
+        entry.chooserParts: admitted.parts
+        entry.count = 5
+
+        parts: admitted.parts
+
+        children: Array(
+            parts.up,
+            parts.files,
+            parts.name,
+            parts.accept,
+            parts.cancel)
+
+        node.children = Arrays.map(children, (child) =>
+            readNode(child, seen, accumulated,
+                readingContext: readingContext))
+
+        files: node.children[1]
+
+        files.chooserNames: true
+        files.choiceNotice: "Empty directory"
+
+        if(admitted.snapshot.entries === null) {
+            files.choiceNotice = "Listing unavailable"
+        }
+    }
+
     // Unknown roles and a nested dialog are rejected.
     known.ifFalse(() => fail())
     node
@@ -189,11 +297,19 @@ readContent: (body, seen, accumulated) => {
 /// { message: false, dialog } for a dialog presentation,
 /// { message: true, title, body } for acknowledgement-only presentation,
 /// or { content } for a borrowed regional presentation.
-read: (root) => {
+read: (root, previous: null) => {
     seen: IdentityMap()
+    prior: null
+
+    if(previous !== null) {
+        prior = previous.selectionNodes
+    }
+
     accumulated: {
         entries: Array()
         targets: Array()
+        previous: prior
+        selections: null
     }
     view: {
         message: false
@@ -235,6 +351,8 @@ read: (root) => {
         view.entries = accumulated.entries
         view.targets = accumulated.targets
     }
+
+    view.selectionNodes: accumulated.selections
     view
 }
 
@@ -264,8 +382,25 @@ require: (established, current) => {
         (left.widget === right.widget).ifFalse(() => fail())
         (left.role == right.role).ifFalse(() => fail())
         (left.count == right.count).ifFalse(() => fail())
+
+        if(left.role == "fileChooser") {
+            (left.chooserMode == right.chooserMode)
+                .ifFalse(() => fail())
+
+            (left.chooserParts === right.chooserParts)
+                .ifFalse(() => fail())
+        }
         (left.spacing == right.spacing).ifFalse(() => fail())
         sameWeights(left.weights, right.weights).ifFalse(() => fail())
+
+        if(Selection.isRole(left.role)) {
+            (left.selectionLabel == right.selectionLabel).ifFalse(() => fail())
+        }
+
+        if(left.role == "separator") {
+            (left.orientation == right.orientation).ifFalse(() => fail())
+        }
+
         // Desktop entries additionally fix model identity and orientation.
         if(left.hasSlot("editor")) {
             (left.editor === right.editor).ifFalse(() => fail())
@@ -287,11 +422,29 @@ compatible: (old, fresh) => {
             if(old.slotValue(name) != fresh.slotValue(name)) { result = false }
         }
     }
+    if(old.hasSlot("items")) {
+        if(old.items !== fresh.items) {
+            result = false
+        }
+
+        if(old.selectedIndex != fresh.selectedIndex) {
+            result = false
+        }
+    }
+
     if(old.hasSlot("range")) {
         for(name in Array("extent", "page", "offset")) {
             if(old.range.slotValue(name) != fresh.range.slotValue(name)) { result = false }
         }
     }
+    if(old.role == "fileChooser") {
+        result = result &&
+            (old.chooserSnapshot === fresh.chooserSnapshot) &&
+            (old.chooserItems === fresh.chooserItems) &&
+            (old.chooserParts === fresh.chooserParts) &&
+            (old.chooserMessage == fresh.chooserMessage)
+    }
+
     if(old.children !== null) {
         if(old.children.size() != fresh.children.size()) { result = false } else {
             index: 0
@@ -305,7 +458,14 @@ compatible: (old, fresh) => {
 }
 
 /// Re-reads `root` and verifies it against the established view.
-refresh: (root, established) => require(established, read(root))
+refresh: (root, established) => {
+    current: require(established, read(root, previous: established))
+
+    // Retain only the most recently validated selection identities.
+    // This cache has no effect on focus, geometry or callbacks.
+    established.selectionNodes = current.selectionNodes
+    current
+}
 
 /// A fresh desktop reading readingContext: one identity set and one Editor model set
 /// shared by every part read through it.
@@ -316,10 +476,23 @@ desktopContext: () => {
 
 /// Reads desktop content with the shared readingContext; `passive` admits only
 /// Label, Row and Column. Answers { body, entries, targets }.
-readPart: (body, readingContext, passive: false) => {
-    accumulated: { entries: Array(); targets: Array() }
+readPart: (body, readingContext,
+        passive: false, overlay: false) => {
+    accumulated: {
+        entries: Array()
+        targets: Array()
+        previous: readingContext.previous
+        selections: null
+    }
     scope: { desktop: true; passive: passive; models: readingContext.models; previous: readingContext.previous }
-    node: readNode(body, readingContext.seen, accumulated, readingContext: scope)
+    scope.chooserRoot: null
+
+    if(overlay && !passive) {
+        scope.chooserRoot = body
+    }
+
+    node: readNode(body, readingContext.seen,
+        accumulated, readingContext: scope)
     view: { body: node; entries: accumulated.entries; targets: accumulated.targets }
     view
 }

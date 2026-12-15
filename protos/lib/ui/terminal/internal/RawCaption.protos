@@ -1,0 +1,286 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private reversible single-visual-line projection of semantic String data.
+//! Raw offsets are Unicode scalar offsets and tokens correspond to complete
+//! canonical grapheme clusters. Escaped tokens contain only ASCII.
+//! No projection changes the underlying String or decodes escape spelling.
+
+Arrays: import("std:collections/array")
+Domains: import("../../internal/Domains.protos")
+Segmentation: import("../../../text/graphemes/internal/Segmentation.protos")
+Index: import("../../../text/graphemes/internal/BoundaryIndex.protos")
+Builder: import("../../../source/internal/ArrayBuilder.protos")
+
+DIGITS: "0123456789abcdef"
+
+/// The forbidden control and bidi formatting scalar ranges.
+forbidden: (value) => {
+    (value < 32) ||
+        ((value >= 127) && (value <= 159)) ||
+        (value == 1564) ||
+        (value == 8206) ||
+        (value == 8207) ||
+        ((value >= 8232) && (value <= 8238)) ||
+        ((value >= 8294) && (value <= 8297))
+}
+
+// Lowercase hexadecimal without leading zeroes.
+hexadecimal: (value) => {
+    text: DIGITS[value % 16]
+    remaining: value.div(16)
+
+    while(remaining > 0) {
+        text = DIGITS[remaining % 16] + text
+        remaining = remaining.div(16)
+    }
+
+    text
+}
+
+// Backslash is distinguished from every generated scalar escape.
+escapeScalar: (value) => {
+    result: "\\u{" + hexadecimal(value) + "}"
+
+    if(value == 92) {
+        result = "\\\\"
+    }
+
+    result
+}
+
+/// The raw String and its canonical scalar values and grapheme boundaries.
+/// Uses the existing shared Unicode segmentation, not another decoder or
+/// segmentation implementation.
+source: (text) => {
+    String.recognizes(text).ifFalse(() => Error().signal())
+
+    values: Segmentation.scalars(text)
+    bounds: Segmentation.canonical.segment(values)
+
+    {
+        text: text
+        values: values.freeze()
+        bounds: bounds
+    }.freeze()
+}
+
+// Escapes one complete cluster. A cluster containing a literal backslash
+// is escaped as one token rather than splitting a drawable grapheme.
+escapeCluster: (data, start, end) => {
+    blocks: Builder.create()
+    index: start
+
+    while(index < end) {
+        size: end - index
+
+        if(size > 256) {
+            size = 256
+        }
+
+        parts: Builder.sized(size)
+        within: 0
+
+        while(within < size) {
+            parts[within] =
+                escapeScalar(data.values[index + within])
+
+            within = within + 1
+        }
+
+        blocks.add("".concat(...parts))
+
+        index = index + size
+    }
+
+    "".concat(...blocks.toArray())
+}
+
+// The complete ASCII representation of one escaped grapheme.
+escapedToken: (screen, data, start, end) => {
+    text: escapeCluster(data, start, end)
+    width: Domains.positiveInteger(screen.textWidth(text))
+
+    (width == text.size()).ifFalse(() => Error().signal())
+
+    {
+        start: start
+        end: end
+        text: text
+        width: width
+        escaped: true
+    }.freeze()
+}
+
+/// Projects one complete grapheme. The result retains its exact raw span.
+/// A classifier refusal is represented by reversible ASCII spelling.
+/// Operational Errors and malformed width answers propagate.
+projectToken: (screen, data, rank) => {
+    start: data.bounds[rank]
+    end: data.bounds[rank + 1]
+    escaped: false
+    rendered: null
+    width: null
+    index: start
+
+    while(index < end) {
+        value: data.values[index]
+
+        if(forbidden(value) || (value == 92)) {
+            escaped = true
+        }
+
+        index = index + 1
+    }
+
+    if(!escaped) {
+        if((end - start) == 1) {
+            rendered = data.text[start]
+        } else {
+            rendered = Index.scalarSlice(data.text, start, end)
+        }
+
+        width = screen.textWidth(rendered, allowUnsupported: true)
+
+        if(width === null) {
+            escaped = true
+        } else {
+            Domains.nonnegativeInteger(width)
+
+            if((width != 1) && (width != 2)) {
+                escaped = true
+            }
+        }
+    }
+
+    result: null
+
+    if(escaped) {
+        result = escapedToken(screen, data, start, end)
+    } else {
+        result = {
+            start: start
+            end: end
+            text: rendered
+            width: width
+            escaped: false
+        }.freeze()
+    }
+
+    result
+}
+
+/// A bounded caption plan containing only complete projected tokens.
+/// When clipped, reserve one cell for the generated ASCII tilde.
+/// Each token carries its measured width for independent cell placement;
+/// admitted wide glyphs are never cut into partial cells.
+fit: (screen, text, cells,
+        escapeReservedUntil: null) => {
+    Domains.nonnegativeInteger(cells)
+
+    data: source(text)
+    parts: Builder.create()
+    count: data.bounds.size() - 1
+    rank: 0
+    width: 0
+    clipped: false
+
+    while(!clipped && (rank < count)) {
+        if(width == cells) {
+            clipped = true
+        } else {
+            part: token(screen, data, rank,
+            escapeReservedUntil: escapeReservedUntil)
+
+            if((width + part.width) <= cells) {
+                parts.add(part)
+                width = width + part.width
+                rank = rank + 1
+            } else {
+                clipped = true
+            }
+        }
+    }
+
+    tokens: parts.toArray()
+
+    if(clipped && (cells > 0)) {
+        markerWidth: Domains.positiveInteger(
+            screen.textWidth("~"))
+
+        (markerWidth == 1)
+            .ifFalse(() => Error().signal())
+
+        if(width == cells) {
+            last: tokens[tokens.size() - 1]
+            width = width - last.width
+            tokens = Arrays.slice(tokens, 0, tokens.size() - 1)
+        }
+
+        marker: {
+            start: null
+            end: null
+            text: "~"
+            width: 1
+            escaped: false
+        }.freeze()
+
+        tokens = Arrays.append(tokens, marker)
+        width = width + 1
+    }
+
+    {
+        tokens: tokens.freeze()
+        width: width
+        clipped: clipped
+    }.freeze()
+}
+
+
+/// Shared token admission for ordinary raw data and exact chooser names.
+/// Every nonescaped cluster uses the same representability query.
+token: (screen, data, rank,
+        escapeReservedUntil: null) => {
+    start: data.bounds[rank]
+    end: data.bounds[rank + 1]
+    result: null
+
+    reserved: false
+
+    if(escapeReservedUntil !== null) {
+        index: start
+
+        while((index < end) &&
+                (index < escapeReservedUntil)) {
+            value: data.values[index]
+
+            if((value == 47) || (value == 58)) {
+                reserved = true
+            }
+
+            index = index + 1
+        }
+    }
+
+    if(reserved) {
+        result = escapedToken(screen, data, start, end)
+    }
+
+    if(result === null) {
+        result = projectToken(screen, data, rank)
+    }
+
+    result
+}

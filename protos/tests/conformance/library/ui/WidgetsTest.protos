@@ -43,6 +43,22 @@ forbidden: Array("\u{0}", "\u{1F}", "\u{7F}", "\u{80}", "\u{9F}", "\u{2028}", "\
 admitted: Array(" ", "~", "\u{A0}", "\u{2027}", "\u{202A}", "é", "界", "e\u{301}", "😀")
 
 tests: [
+
+    Test("TextBox retains exact controls backslashes and Unicode data", () => {
+        raw: "a\nb\tc\u{0}\u{202e}\\\u{301}界"
+
+        field: TextBox("Raw", text: raw)
+
+        Assertions.require(field.text() == raw)
+        Assertions.require(field.setText("\\u{a}") === field)
+        Assertions.require(field.text() == "\\u{a}")
+
+        rejects(() => field.setText(null))
+        rejects(() => field.setText(7))
+
+        Assertions.require(field.text() == "\\u{a}")
+        true
+    }),
     Test("Panel preserves exact content without changing delegation", () => {
         content: Label("child")
         panel: Panel("Heading", content)
@@ -227,11 +243,19 @@ tests: [
         custom: Label { role: () => "label"; text: () => "custom" }
         Assertions.require(custom.text() == "custom")
     }),
-    Test("every forbidden control and separator boundary is rejected", () => {
+    Test("fixed captions reject controls while TextBox retains raw data", () => {
         for(scalar in forbidden) {
             rejects(() => Label(scalar))
             rejects(() => Label("a" + scalar + "b"))
-            rejects(() => TextBox("L", text: scalar))
+            Assertions.require(
+                TextBox("L", text: scalar).text() == scalar)
+
+            field: TextBox("L", text: "previous")
+
+            Assertions.require(field.setText(scalar) === field)
+            Assertions.require(field.text() == scalar)
+
+            rejects(() => TextBox(scalar))
             rejects(() => Button(scalar, noop))
             rejects(() => CheckBox(scalar))
             rejects(() => Dialog(scalar, Label("")))

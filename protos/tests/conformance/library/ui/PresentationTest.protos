@@ -19,6 +19,9 @@ Arrays: import("std:collections/array")
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 UI: import("std:ui")
+UiButton: UI.Button
+UiColumn: UI.Column
+UiListBox: UI.ListBox
 Terminal: import("std:ui/terminal")
 S: import("./Support.protos")
 
@@ -126,6 +129,7 @@ padded: (text, width) => text + repeat(" ", 30 - width)
 decorated: () => Column(Array(Panel("P", Label("x")), ProgressBar(1, 2)), spacing: "none")
 
 tests: [
+
     Test("construction preflights without Screen operations", () => {
         screen: {}
         presentation: Terminal.presentationOn(screen, Label("x"))
@@ -258,7 +262,7 @@ tests: [
         presentation: Terminal.presentationOn(screen, button)
         presentation.setEnabled(button, false)
         Assertions.require(presentation.draw(0, 0, 1, 20))
-        Assertions.require(S.has(line(screen, 0), " ( Run ) "))
+        Assertions.require(S.has(line(screen, 0), "   Run   "))
         Assertions.require(presentation.handle(enter) === false)
         Assertions.require(presentation.handle(tab) === false)
         presentation.setEnabled(button, true)
@@ -277,7 +281,7 @@ tests: [
         }
         Assertions.require(screen.puts.size() == 0)
         Assertions.require(presentation.draw(0, 0, 1, 30))
-        Assertions.require(S.has(line(screen, 0), " > Run < "))
+        Assertions.require(S.has(line(screen, 0), "   Run   "))
     }),
     Test("presentations sharing Screen and widget retain independent state", () => {
         screen: fake()
@@ -293,9 +297,18 @@ tests: [
         Assertions.require(first.handle(enter) === false)
         Assertions.require(second.handle(enter))
         Assertions.require(calls.count == 1)
-        Assertions.require(lastPut(screen, " ( Run ) ").foreground == "red")
-        Assertions.require(lastPut(screen, " > Run < ").foreground == "default")
-        Assertions.require(lastPut(screen, " > Run < ").reverse === true)
+        disabled: null
+
+        for(record in screen.puts) {
+            if((record.row == 0) && (record.text == "   Run   ")) {
+                disabled = record
+            }
+        }
+
+        Assertions.require(disabled !== null)
+        Assertions.require(disabled.foreground == "red")
+        Assertions.require(lastPut(screen, "   Run   ").foreground == "default")
+        Assertions.require(lastPut(screen, "   Run   ").reverse === true)
         untouched(screen)
     }),
     Test("Panel style affects border and title without inheritance", () => {
@@ -339,7 +352,7 @@ tests: [
         Assertions.require(record.foreground == "red")
         Assertions.require(record.reverse === true)
     }),
-    Test("regional editing shares ASCII caret semantics without acceptance", () => {
+    Test("regional editing shares Unicode caret semantics without acceptance", () => {
         screen: fake()
         field: TextBox("Name", text: "ab")
         check: CheckBox("Ready")
@@ -353,7 +366,7 @@ tests: [
         Assertions.require(presentation.handle(S.key("backspace")))
         Assertions.require(field.text() == "aXb")
         Assertions.require(presentation.handle(S.text("é")))
-        Assertions.require(field.text() == "aXb")
+        Assertions.require(field.text() == "aXéb")
         Assertions.require(presentation.handle(enter) === false)
         Assertions.require(presentation.handle(escape) === false)
         Assertions.require(presentation.handle(tab))
@@ -748,11 +761,11 @@ tests: [
         presentation: Terminal.presentationOn(screen, content)
         presentation.setEnabled(disabled, false)
         Assertions.require(presentation.draw(0, 0, 10, 40))
-        Assertions.require(lastPut(screen, " > First < ").reverse === true)
-        Assertions.require(lastPut(screen, " ( Off ) ").foreground == "default")
-        Assertions.require(lastPut(screen, " ( Off ) ").reverse === false)
+        Assertions.require(lastPut(screen, "   First   ").reverse === true)
+        Assertions.require(lastPut(screen, "   Off   ").foreground == "blue")
+        Assertions.require(lastPut(screen, "   Off   ").reverse === false)
         Assertions.require(lastPut(screen, " [x] Done").foreground == "green")
-        Assertions.require(lastPut(screen, " Name [").reverse === false)
+        Assertions.require(lastPut(screen, " Name  ").reverse === false)
         Assertions.require(lastPut(screen, "plain text").foreground == "default")
         Assertions.require(lastPut(screen, "Box").foreground == "cyan")
         Assertions.require(lastPut(screen, "|").foreground == "cyan")
@@ -764,9 +777,9 @@ tests: [
         // Focus precedes checked styling.
         presentation.handle(tab)
         Assertions.require(presentation.draw(0, 0, 10, 40))
-        Assertions.require(lastPut(screen, ">[x] Done").reverse === true)
-        Assertions.require(lastPut(screen, ">[x] Done").foreground == "default")
-        Assertions.require(lastPut(screen, " [ First ] ").reverse === false)
+        Assertions.require(lastPut(screen, " [x] Done").reverse === true)
+        Assertions.require(lastPut(screen, " [x] Done").foreground == "default")
+        Assertions.require(lastPut(screen, "   First   ").reverse === false)
     }),
     Test("explicit complete style wins and neutral reset stays explicit", () => {
         screen: fake()
@@ -776,7 +789,7 @@ tests: [
         presentation.setStyle(check, background: "blue")
         presentation.setStyle(bar)
         Assertions.require(presentation.draw(0, 0, 2, 30))
-        record: lastPut(screen, ">[x] Done")
+        record: lastPut(screen, " [x] Done")
         Assertions.require(record.foreground == "default")
         Assertions.require(record.background == "blue")
         Assertions.require(record.reverse === false)
@@ -803,12 +816,12 @@ tests: [
         on: Button("On", () => null)
         off: Button("Off", () => null)
         other: Button("Other", () => null)
-        presentation: Terminal.presentationOn(screen, Column(Array(on, off, other), spacing: "none"))
+        presentation: Terminal.presentationOn(screen, Column(Array(on, off, other), spacing: "none"), appearance: "plain")
         presentation.setEnabled(off, false)
         for(widget in Array(on, off, other)) { presentation.setStyle(widget) }
         Assertions.require(presentation.draw(0, 0, 3, 20))
-        Assertions.require(S.has(line(screen, 0), " > On < "))
-        Assertions.require(S.has(line(screen, 1), " ( Off ) "))
+        Assertions.require(S.has(line(screen, 0), ">[ On ]<"))
+        Assertions.require(S.has(line(screen, 1), "![ Off ]!"))
         Assertions.require(S.has(line(screen, 2), " [ Other ] "))
         for(record in screen.puts) { Assertions.require(record.reverse === false) }
         true
@@ -896,10 +909,10 @@ tests: [
             Assertions.require(left.slotValue(name) == right.slotValue(name))
         }
         Assertions.require(basicScreen.puts.size() == extendedScreen.puts.size())
-        focused: lastPut(extendedScreen, " > First < ")
-        Assertions.require(focused.foreground == "#e2e8f0")
-        Assertions.require(focused.background == "#475569")
-        Assertions.require(lastPut(extendedScreen, " ( Off ) ").foreground == "default")
+        focused: lastPut(extendedScreen, "   First   ")
+        Assertions.require(focused.foreground == "#ffffff")
+        Assertions.require(focused.background == "#17567b")
+        Assertions.require(lastPut(extendedScreen, "   Off   ").foreground == "#a8b7c8")
         Assertions.require(lastPut(extendedScreen, " [x] Done").foreground == "#86efac")
         Assertions.require(lastPut(extendedScreen, "Box").foreground == "#82b3ff")
         Assertions.require(lastPut(extendedScreen, "|").foreground == "#94a3b8")
@@ -908,10 +921,10 @@ tests: [
         for(record in extendedScreen.puts) { if(S.has(record.text, "%")) { bar = record } }
         Assertions.require(bar.foreground == "#82b3ff")
         Assertions.require(S.declared(extendedScreen, plan))
-        // Focus and checked markers stay textual.
+        // The checked marker remains; focus changes the complete style.
         extended.handle(tab)
         Assertions.require(extended.draw(0, 0, 10, 40))
-        Assertions.require(lastPut(extendedScreen, ">[x] Done").foreground == "#e2e8f0")
+        Assertions.require(lastPut(extendedScreen, " [x] Done").foreground == "#e2e8f0")
         Assertions.require(S.declared(extendedScreen, plan))
     }),
     Test("explicit extended styles replace automatic styles whole", () => {
@@ -928,7 +941,7 @@ tests: [
             rejects(() => presentation.setStyle(check, background: value))
         }
         Assertions.require(presentation.draw(0, 0, 5, 30))
-        record: lastPut(screen, ">[x] Done")
+        record: lastPut(screen, " [x] Done")
         Assertions.require(record.foreground == "color33")
         Assertions.require(record.background == "#1e293b")
         Assertions.require(record.reverse === false)

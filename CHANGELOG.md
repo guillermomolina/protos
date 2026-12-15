@@ -16,6 +16,44 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.297
+
+- I215: Implement reusable terminal ListBox, ComboBox, RadioGroup and Separator
+  widgets in Protos, with immutable item snapshots, exact selection identity,
+  separate selection and activation, keyboard and pointer navigation, bounded
+  visible-row projection and exclusive local dropdown previews. Reuse the
+  existing modal, regional and desktop presentation mechanisms.
+- Preserve exact TextBox Strings, edit by complete graphemes and display
+  reversible escapes for controls, backslashes and unsupported text without
+  changing the underlying value.
+- Add FileChooser as a desktop-only overlay composed of five ordinary controls,
+  with caller-supplied bounded directory observations, exact portable Path
+  requests, navigation and acceptance callbacks, and no filesystem authority or
+  I/O. Distinguish unavailable and empty listings, retain child identities and
+  retire obsolete selection and pointer captures when observations change.
+- Refine basic and extended modern presentation with complete control states,
+  mnemonic accents, menu separators, grouped window controls, titled overlays
+  and bounded opaque shadows. Preserve explicit textual state indicators in
+  plain presentation; select coherent glyph families using existing Screen
+  measurement and prepare automatic extended color pairs during acquisition.
+  Give modern TextBox and ComboBox values their own normal/focused surfaces,
+  remove generated TextBox brackets, use a compact chooser Up face and inset
+  footer, and keep overlay borders on the same background as their content.
+- Share the EditorView bottom row between complete adaptive position status and
+  the horizontal scrollbar, recover a text row, retain logical scrolling when
+  the track cannot fit, and expose an eligible floating-window resize grip
+  through the existing desktop capture mechanism. Leave standalone editorOn
+  unchanged.
+- Extend logical conformance and the existing JVM and Native Image real-PTY
+  acceptance programs, including controlled extended-color profiles, selection
+  and activation, popup custody, snapshot replacement, raw Name editing,
+  chrome, resize and terminal restoration. Add public examples, tutorials and
+  documentation for the reusable widgets and FileChooser.
+- Adapt the generic log viewer page to the available desktop height, retain
+  its ScrollBar range across resize, and avoid idle redraws. Make the four
+  desktop and reusable-widget lessons standalone SOURCE programs without
+  weakening direct-file import confinement.
+
 ## 0.4.296
 
 - Remove executing Closure identity from numeric operator selection and prioritize immutable primitive operator certificates, preserving dynamic operator redefinition and existing invalidation semantics.

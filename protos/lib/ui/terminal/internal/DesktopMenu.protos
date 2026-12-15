@@ -55,6 +55,70 @@ close: (menu) => {
     null
 }
 
+// Selectability is structural, not enablement. Disabled commands
+// retain their ordinary navigation behavior.
+selectable: (node) => node.role != "separator"
+
+/// Finds the first selectable index in either direction.
+endpoint: (nodes, step) => {
+    count: nodes.size()
+    index: 0
+
+    if(step < 0) {
+        index = count - 1
+    }
+
+    result: null
+
+    while((result === null) &&
+            (index >= 0) && (index < count)) {
+        if(selectable(nodes[index])) {
+            result = index
+        } else {
+            index = index + step
+        }
+    }
+
+    result
+}
+
+/// Moves from a selectable child over passive rows.
+/// Ordinary arrows wrap; scroll controls stop at an endpoint.
+adjacent: (nodes, current, step, wrap: true) => {
+    count: nodes.size()
+    index: current
+    result: current
+    visited: 0
+    found: false
+
+    while(!found && (visited < count)) {
+        index = index + step
+
+        if(wrap) {
+            if(index < 0) {
+                index = count - 1
+            }
+
+            if(index >= count) {
+                index = 0
+            }
+        }
+
+        if((index < 0) || (index >= count)) {
+            found = true
+        } else {
+            if(selectable(nodes[index])) {
+                result = index
+                found = true
+            }
+        }
+
+        visited = visited + 1
+    }
+
+    result
+}
+
 /// Opens the first menu: its list in the expanded form, the top-level list
 /// in the collapsed form. Answers whether a menu exists.
 open: (menu, bar) => {
@@ -64,7 +128,8 @@ open: (menu, bar) => {
         menu.path = Array(0)
         menu.scrolls = Array(0)
         if(!menu.collapsed && (bar.children[0].children.size() > 0)) {
-            menu.path = Array(0, 0)
+            first: endpoint(bar.children[0].children, 1)
+            menu.path = Array(0, first)
             menu.scrolls = Array(0, 0)
         }
     }
@@ -77,7 +142,8 @@ openAt: (menu, bar, index) => {
     menu.path = Array(index)
     menu.scrolls = Array(0)
     if(bar.children[index].children.size() > 0) {
-        menu.path = Array(index, 0)
+        first: endpoint(bar.children[index].children, 1)
+        menu.path = Array(index, first)
         menu.scrolls = Array(0, 0)
     }
     null
@@ -102,7 +168,8 @@ push: (menu, bar) => {
     node: items(bar, menu.path, level)[menu.path[level]]
     if(node.role == "menu") {
         if(node.children.size() > 0) {
-            menu.path = Arrays.append(menu.path, 0)
+            first: endpoint(node.children, 1)
+            menu.path = Arrays.append(menu.path, first)
             menu.scrolls = Arrays.append(menu.scrolls, 0)
         }
     }
@@ -133,7 +200,8 @@ heading: (menu, bar, delta) => {
     menu.path = Array(next)
     menu.scrolls = Array(0)
     if(wasOpen && (bar.children[next].children.size() > 0)) {
-        menu.path = Array(next, 0)
+        first: endpoint(bar.children[next].children, 1)
+        menu.path = Array(next, first)
         menu.scrolls = Array(0, 0)
     }
     null
@@ -148,9 +216,11 @@ choose: (menu, bar) => {
     if(node.role == "menu") {
         push(menu, bar)
     } else {
-        if(Domains.boolean(node.widget.enabled())) {
-            close(menu)
-            result = node.widget
+        if(node.role == "menuItem") {
+            if(Domains.boolean(node.widget.enabled())) {
+                close(menu)
+                result = node.widget
+            }
         }
     }
     result
@@ -163,7 +233,6 @@ key: (menu, bar, name) => {
     item: null
     level: menu.path.size() - 1
     list: items(bar, menu.path, level)
-    count: list.size()
     current: menu.path[level]
     if(name == "escape") {
         pop(menu)
@@ -174,12 +243,21 @@ key: (menu, bar, name) => {
         if(name == "right") { heading(menu, bar, 1) }
         if((name == "down") || (name == "enter")) { push(menu, bar) }
     } else {
-        if(name == "down") { select(menu, level, (current + 1) % count) }
-        if(name == "up") { select(menu, level, (current + count - 1) % count) }
-        if(name == "home") { select(menu, level, 0) }
-        if(name == "end") { select(menu, level, count - 1) }
-        if(name == "pageUp") { select(menu, level, 0) }
-        if(name == "pageDown") { select(menu, level, count - 1) }
+        if(name == "down") {
+            select(menu, level, adjacent(list, current, 1))
+        }
+
+        if(name == "up") {
+            select(menu, level, adjacent(list, current, 0 - 1))
+        }
+
+        if((name == "home") || (name == "pageUp")) {
+            select(menu, level, endpoint(list, 1))
+        }
+
+        if((name == "end") || (name == "pageDown")) {
+            select(menu, level, endpoint(list, 0 - 1))
+        }
         if(name == "enter") { item = choose(menu, bar) }
         if(name == "right") {
             if(list[current].role == "menu") {
@@ -260,12 +338,227 @@ hint: (node) => {
 
 spaces: (count) => Rendering.spaces(larger(count, 0))
 
+
+
+/// A mnemonic hint is independent of the action or shortcut binding.
+mnemonicHint: (node) => {
+    text: ""
+
+    if(node.mnemonic !== null) {
+        text = "(" + node.mnemonic + ")"
+    }
+
+    text
+}
+
+/// The actual fixed left and right padding/markers of one menu face.
+padding: (modern, selected, enabled, heading) => {
+    left: " "
+    right: " "
+
+    if(!modern) {
+        if(heading) {
+            if(selected) {
+                left = "["
+                right = "]"
+            }
+        } else {
+            left = " "
+
+            if(selected) {
+                left = ">"
+            }
+
+            if(enabled) {
+                left = left + " "
+            } else {
+                left = left + "!"
+            }
+
+            right = ""
+        }
+    }
+
+    { left: left; right: right }
+}
+
+/// The genuine shortcut or submenu hint, separately measured.
+requiredHint: (node, heading) => {
+    result: ""
+
+    if(!heading) {
+        result = hint(node)
+    }
+
+    result
+}
+
+/// A separating space is part of every trailing hint.
+withHint: (text) => {
+    result: ""
+
+    if(text.size() > 0) {
+        result = " " + text
+    }
+
+    result
+}
+
+/// Whether a fitted caption contains actual label content.
+hasCaption: (original, fitted) => {
+    (fitted.size() > 0) &&
+        ((fitted != "~") || (original == "~"))
+}
+
+/// Natural reservation of a complete face, including a mnemonic
+/// hint when it cannot be represented by a safe accent.
+naturalFace: (screen, node, modern, heading: false) => {
+    labelWidth: Caption.width(screen, node.label)
+    enabled: true
+
+    if(node.role == "menuItem") {
+        enabled = Domains.boolean(node.widget.enabled())
+    }
+
+    pads: padding(modern, false, enabled, heading)
+    actual: withHint(requiredHint(node, heading))
+    optional: ""
+
+    if(node.mnemonic !== null) {
+        accent: null
+
+        if(modern && enabled) {
+            accent = Caption.mnemonicRuns(
+                screen, node.label, node.label, node.mnemonic,
+                pads.left, actual + pads.right)
+        }
+
+        if(accent === null) {
+            optional = withHint(mnemonicHint(node))
+        }
+    }
+
+    width: screen.textWidth(
+        pads.left + node.label + optional + actual + pads.right)
+
+    // Preserve the established minimum list padding.
+    if(!heading) {
+        width = larger(width, labelWidth + 3)
+    }
+
+    if(heading && !modern) {
+        selected: padding(false, true, enabled, true)
+
+        width = larger(width, screen.textWidth(
+            selected.left + node.label + optional + selected.right))
+    }
+
+    width
+}
+
+/// Bounded caption fitting with independently measured trailing hints.
+/// Complete generated Strings are admitted before any Screen write.
+fitFace: (screen, label, cells, pads, optional, actual) => {
+    tail: optional + actual + pads.right
+
+    room: larger(0, cells -
+        screen.textWidth(pads.left + tail))
+
+    fitted: Caption.fit(screen, label, room)
+
+    text: pads.left + fitted.text + tail
+    measured: screen.textWidth(text)
+
+    while((measured > cells) && (room > 0)) {
+        room = room - 1
+        fitted = Caption.fit(screen, label, room)
+        text = pads.left + fitted.text + tail
+        measured = screen.textWidth(text)
+    }
+
+    fill: spaces(larger(0, cells - measured))
+
+    suffix: optional + fill + actual + pads.right
+    text = pads.left + fitted.text + suffix
+
+    result: null
+
+    if(screen.textWidth(text) == cells) {
+        result = {
+            fitted: fitted.text
+            text: text
+            suffix: suffix
+        }.freeze()
+    }
+
+    result
+}
+
+/// The shared heading/item face plan. A declared mnemonic is
+/// accentuated only when its complete measured grapheme is visible.
+face: (screen, node, cells, modern, selected,
+        heading: false) => {
+    enabled: true
+
+    if(node.role == "menuItem") {
+        enabled = Domains.boolean(node.widget.enabled())
+    }
+
+    pads: padding(modern, selected, enabled, heading)
+    actual: withHint(requiredHint(node, heading))
+
+    if(screen.textWidth(pads.left + actual + pads.right) >= cells) {
+        actual = ""
+    }
+
+    fitted: fitFace(screen, node.label, cells, pads, "", actual)
+
+    if(fitted === null) {
+        Error().signal()
+    }
+
+    accent: null
+
+    if(modern && enabled) {
+        accent = Caption.mnemonicRuns(
+            screen, node.label, fitted.fitted, node.mnemonic,
+            pads.left, fitted.suffix)
+    }
+
+    if((node.mnemonic !== null) && (accent === null)) {
+        optional: withHint(mnemonicHint(node))
+
+        if(screen.textWidth(
+                pads.left + optional + actual + pads.right) < cells) {
+            hinted: fitFace(screen, node.label, cells,
+                pads, optional, actual)
+
+            if(hinted !== null) {
+                if(hasCaption(node.label, hinted.fitted)) {
+                    fitted = hinted
+                }
+            }
+        }
+    }
+
+    {
+        text: fitted.text
+        accent: accent
+        reverse: selected
+        enabled: enabled
+    }
+}
+
 /// No hidden menu level may activate a command in an undersized frame.
 visible: (plan, menu) => {
     level: menu.path.size() - 1
     found: false
     for(region in plan.regions) {
-        if((region.kind == "menuItem") && (region.level == level)) { found = true }
+        if((region.kind == "menuItem") &&
+                (region.level == level) &&
+                (region.index == menu.path[level])) {
+            found = true
+        }
         if((region.kind == "menuHeading") && (level == 0) && !menu.collapsed) {
             found = true
         }
@@ -293,14 +586,15 @@ entry: (area, kind, level, index, delta: null, ref: null) => {
 /// `row`. Only Screen measurements occur. Answers { collapsed, bar, lists,
 /// regions } where bar entries are { column, text } and each list is
 /// { area, lines: [{ row, column, text, reverse }] }.
-plan: (screen, bar, menu, outer, row) => {
+plan: (screen, bar, menu, outer, row, modern: false) => {
     width: outer.width
     headings: Array()
     total: 0
     for(node in bar.children) {
-        measured: Caption.width(screen, node.label)
-        headings = Arrays.append(headings, measured + 2)
-        total = total + measured + 2
+        measured: naturalFace(screen, node, modern, heading: true)
+
+        headings = Arrays.append(headings, measured)
+        total = total + measured
     }
     collapsed: total > width
     result: {
@@ -324,10 +618,15 @@ plan: (screen, bar, menu, outer, row) => {
         for(node in bar.children) {
             selected: menu.open && (menu.path.size() > 0) && !menu.collapsed &&
                 (menu.path[0] == index)
-            text: " " + node.label + " "
-            if(selected) { text = "[" + node.label + "]" }
-            result.bar = Arrays.append(result.bar,
-                { column: column; text: text; reverse: selected })
+            prepared: face(screen, node, headings[index],
+                modern, selected, heading: true)
+
+            result.bar = Arrays.append(result.bar, {
+                column: column
+                text: prepared.text
+                reverse: selected
+                accent: prepared.accent
+            })
             result.regions = Arrays.append(result.regions, entry(
                 Geometry.rect(row, column, 1, headings[index]), "menuHeading", null, index,
                 ref: node.widget))
@@ -355,12 +654,13 @@ plan: (screen, bar, menu, outer, row) => {
             previous: result.regions
             result.regions = Array()
             nodes: items(bar, menu.path, level)
-            hints: Arrays.map(nodes, (node) => hint(node))
             natural: 0
             index: 0
             while(index < nodes.size()) {
-                natural = larger(natural, Caption.width(screen, nodes[index].label) +
-                    hints[index].size() + 3)
+                if(selectable(nodes[index])) {
+                    natural = larger(natural,
+                        naturalFace(screen, nodes[index], modern))
+                }
                 index = index + 1
             }
             boxWidth: smaller(width, natural + 2)
@@ -398,24 +698,38 @@ plan: (screen, bar, menu, outer, row) => {
                 index = scroll
                 while(index < (scroll + rows)) {
                     node: nodes[index]
-                    enabled: true
-                    if(node.role == "menuItem") { enabled = Domains.boolean(node.widget.enabled()) }
-                    mark: " "
-                    if(index == selected) { mark = ">" }
-                    disabled: " "
-                    if(!enabled) { disabled = "!" }
-                    shownHint: hints[index]
-                    if(inner < 6) { shownHint = "" }
-                    room: inner - 2
-                    if(shownHint.size() > 0) { room = room - 1 - shownHint.size() }
-                    fitted: Caption.fit(screen, node.label, larger(room, 0))
-                    text: mark + disabled + fitted.text +
-                        spaces(inner - 2 - fitted.width - shownHint.size()) + shownHint
-                    lines = Arrays.append(lines, { row: listRow; column: column + 1
-                        text: text; reverse: index == selected })
-                    result.regions = Arrays.append(result.regions, entry(
-                        Geometry.rect(listRow, column + 1, 1, inner), "menuItem", level, index,
-                        ref: node.widget))
+                    if(node.role == "separator") {
+                        // Defer generated line glyphs to the same admitted
+                        // decoration family used by the enclosing menu box.
+                        lines = Arrays.append(lines, {
+                            row: listRow
+                            column: column + 1
+                            text: ""
+                            reverse: false
+                            separator: true
+                        })
+
+                        result.regions = Arrays.append(result.regions,
+                            entry(Geometry.rect(
+                                listRow, column + 1, 1, inner),
+                                "menuSeparator", level, index,
+                                ref: node.widget))
+                    } else {
+                        prepared: face(screen, node, inner,
+                            modern, index == selected)
+
+                        lines = Arrays.append(lines, {
+                            row: listRow
+                            column: column + 1
+                            text: prepared.text
+                            reverse: prepared.reverse
+                            enabled: prepared.enabled
+                            accent: prepared.accent
+                        })
+                        result.regions = Arrays.append(result.regions, entry(
+                            Geometry.rect(listRow, column + 1, 1, inner), "menuItem", level, index,
+                            ref: node.widget))
+                    }
                     listRow = listRow + 1
                     index = index + 1
                 }
@@ -428,9 +742,25 @@ plan: (screen, bar, menu, outer, row) => {
                         Geometry.rect(listRow, column + 1, 1, inner), "menuScroll", level, 1,
                         delta: 1))
                 }
-                result.lists = Arrays.append(result.lists, { area: area; lines: lines })
+                shadow: Array().freeze()
+
+                if(modern) {
+                    shadow = Geometry.shadow(area, outer)
+                }
+
+                result.lists = Arrays.append(result.lists, {
+                    area: area
+                    lines: lines
+                    shadow: shadow
+                })
+
                 result.regions = Arrays.append(result.regions,
                     entry(area, "menuFrame", level, null))
+
+                for(part in shadow) {
+                    result.regions = Arrays.append(result.regions,
+                        entry(part, "shadow", level, null))
+                }
                 // A submenu opens beside its selected row.
                 top = smaller(top + 1 + selected - scroll, bottom - 1)
                 if(controls) { top = top + 1 }
@@ -462,8 +792,10 @@ press: (menu, bar, region) => {
     }
     if(region.kind == "menuScroll") {
         level: region.level
-        count: items(bar, menu.path, level).size()
-        menu.path[level] = smaller(larger(menu.path[level] + region.delta, 0), count - 1)
+        nodes: items(bar, menu.path, level)
+
+        menu.path[level] = adjacent(
+            nodes, menu.path[level], region.delta, wrap: false)
     }
     if(region.kind == "menuItem") {
         level: region.level
@@ -474,7 +806,10 @@ press: (menu, bar, region) => {
         if(node.role == "menu") {
             push(menu, bar)
         } else {
-            arm = (node.widget === region.ref) && Domains.boolean(node.widget.enabled())
+            if(node.role == "menuItem") {
+                arm = (node.widget === region.ref) &&
+                    Domains.boolean(node.widget.enabled())
+            }
         }
     }
     arm
@@ -515,10 +850,17 @@ paintPlain: (screen, plan, outer, row, box) => {
         screen.put(area.row + area.height - 1, area.column,
             box.bottomLeft + horizontal + box.bottomRight)
         for(line in list.lines) {
-            if(line.reverse) {
-                screen.put(line.row, line.column, line.text, reverse: true)
+            if(line.hasSlot("separator")) {
+                screen.put(line.row, line.column,
+                    Rendering.repeatMarker(box.horizontal,
+                        area.width - 2))
             } else {
-                screen.put(line.row, line.column, line.text)
+                if(line.reverse) {
+                    screen.put(line.row, line.column, line.text,
+                        reverse: true)
+                } else {
+                    screen.put(line.row, line.column, line.text)
+                }
             }
         }
     }
@@ -527,18 +869,53 @@ paintPlain: (screen, plan, outer, row, box) => {
 
 // The whole bar row in the menu bar style with the open heading selected;
 // each list is one opaque menu body box whose selected entry is selected
-// across its whole width. The ASCII markers stay as planned.
+// across its whole width. Mnemonics use preflighted complete style runs.
+/// Draws the preflighted base and optional complete mnemonic cell.
+paintFace: (screen, row, column, entry, style, mnemonicStyle) => {
+    accent: null
+
+    if(entry.hasSlot("accent")) {
+        accent = entry.accent
+    }
+
+    if(accent === null) {
+        Rendering.draw(screen, row, column,
+            entry.text, style: style)
+    } else {
+        Rendering.draw(screen, row, column,
+            accent.before, style: style)
+
+        Rendering.draw(screen, row, column + accent.middleColumn,
+            accent.middle, style: mnemonicStyle)
+
+        Rendering.draw(screen, row, column + accent.afterColumn,
+            accent.after, style: style)
+    }
+
+    null
+}
+
 paintModern: (screen, plan, outer, row, box, surfaces) => {
     if(row !== null) {
         Rendering.draw(screen, row, outer.column, spaces(outer.width), style: surfaces.menuBar)
         for(entry in plan.bar) {
             style: surfaces.menuBar
-            if(entry.reverse) { style = surfaces.menuSelected }
-            Rendering.draw(screen, row, entry.column, entry.text, style: style)
+            mnemonic: surfaces.menuBarMnemonic
+
+            if(entry.reverse) {
+                style = surfaces.menuSelected
+                mnemonic = surfaces.menuSelectedMnemonic
+            }
+
+            paintFace(screen, row, entry.column,
+                entry, style, mnemonic)
         }
     }
     body: surfaces.menuBody
     for(list in plan.lists) {
+        Rendering.drawShadow(screen, list.shadow,
+            surfaces.shadow)
+
         area: list.area
         horizontal: Rendering.repeatMarker(box.horizontal, area.width - 2)
         Rendering.draw(screen, area.row, area.column, box.topLeft + horizontal + box.topRight,
@@ -552,9 +929,33 @@ paintModern: (screen, plan, outer, row, box, surfaces) => {
         Rendering.draw(screen, area.row + area.height - 1, area.column,
             box.bottomLeft + horizontal + box.bottomRight, style: body)
         for(line in list.lines) {
-            style: body
-            if(line.reverse) { style = surfaces.menuSelected }
-            Rendering.draw(screen, line.row, line.column, line.text, style: style)
+            if(line.hasSlot("separator")) {
+                Rendering.draw(screen, line.row, line.column,
+                    Rendering.repeatMarker(box.horizontal,
+                        area.width - 2),
+                    style: body)
+            } else {
+                style: body
+                mnemonic: surfaces.menuMnemonic
+
+                if(line.reverse) {
+                    style = surfaces.menuSelected
+                    mnemonic = surfaces.menuSelectedMnemonic
+                }
+
+                if(line.hasSlot("enabled")) {
+                    if(!line.enabled) {
+                        style = surfaces.menuDisabled
+
+                        if(line.reverse) {
+                            style = surfaces.menuSelectedDisabled
+                        }
+                    }
+                }
+
+                paintFace(screen, line.row, line.column,
+                    line, style, mnemonic)
+            }
         }
     }
     null

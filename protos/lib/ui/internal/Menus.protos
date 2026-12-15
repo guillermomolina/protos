@@ -41,7 +41,7 @@ visit: (widget, seen) => {
     null
 }
 
-/// Reads one Menu or MenuItem depth-first.
+/// Reads one Menu, MenuItem or horizontal Separator depth-first.
 readNode: (widget, seen, state) => {
     visit(widget, seen)
     role: Domains.text(widget.role())
@@ -68,6 +68,17 @@ readNode: (widget, seen, state) => {
             state.functionKeys[node.key] = true
         }
     }
+    if(role == "separator") {
+        known = true
+
+        orientation: Domains.orientation(widget.orientation())
+
+        (orientation == "horizontal").ifFalse(() => fail())
+
+        node.orientation: orientation
+        entry.orientation: orientation
+    }
+
     if(role == "menu") {
         known = true
         node.label = Domains.nonemptyText(widget.label())
@@ -79,19 +90,42 @@ readNode: (widget, seen, state) => {
     node
 }
 
-/// Reads the frozen child snapshot `children`; `nested` admits MenuItems.
+/// Reads the frozen child snapshot. Only a Menu admits MenuItems
+/// and horizontal Separators. A nonempty Menu must have at least
+/// one selectable child.
 readChildren: (children, seen, state, nested) => {
     folded: Map()
-    Arrays.map(children, (child) => {
+    selectable: false
+
+    nodes: Arrays.map(children, (child) => {
         node: readNode(child, seen, state)
-        if(!nested && (node.role != "menu")) { fail() }
+
+        if(!nested && (node.role != "menu")) {
+            fail()
+        }
+
+        if(node.role != "separator") {
+            selectable = true
+        }
+
         if(node.mnemonic !== null) {
             key: Domains.fold(node.mnemonic)
-            if(folded.containsKey(key)) { fail() }
+
+            if(folded.containsKey(key)) {
+                fail()
+            }
+
             folded[key] = true
         }
+
         node
     })
+
+    if((nodes.size() > 0) && !selectable) {
+        fail()
+    }
+
+    nodes
 }
 
 /// Reads a complete menu bar: { widget, role: "menuBar", children }.

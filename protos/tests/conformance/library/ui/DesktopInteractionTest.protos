@@ -17,6 +17,10 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 UI: import("std:ui")
+UiColumn: UI.Column
+UiComboBox: UI.ComboBox
+UiRadioGroup: UI.RadioGroup
+UiTextBox: UI.TextBox
 Model: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 S: import("./DesktopScreenSupport.protos")
@@ -50,6 +54,7 @@ escapeHome: () => {
 }
 
 tests: [
+
     Test("events before draw are inert and resize before draw is valid", () => {
         c: S.counter()
         s: setup(Button("Go", c.action))

@@ -1,0 +1,736 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! FileChooser exact observations, ordinary child identities, portable
+//! request semantics, callback results and bounded raw Name admission.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+UiTextBox: UI.TextBox
+Paths: import("std:io/paths")
+Arrays: import("std:collections/array")
+
+FileChooser: UI.FileChooser
+
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+
+noop: () => null
+ignore: (event) => null
+root: Path.relative()
+
+entry: (name, kind) => {
+    { name: name; kind: kind }
+}
+
+Marker: Error {}
+
+/// Generates exactly 1 MiB of ASCII without a per-character append loop.
+largeName: () => {
+    text: "x"
+    count: 0
+
+    while(count < 20) {
+        text = text + text
+        count = count + 1
+    }
+
+    text
+}
+
+/// Constructs a chooser with the exact callback observations.
+fixture: (mode: "open", directory: root,
+        entries: null, name: "", result: null) => {
+    requests: Array()
+    cancellations: 0
+
+    chooser: FileChooser(mode, directory, entries,
+        (event) => {
+            requests = Arrays.append(requests, event)
+            result
+        },
+        () => {
+            cancellations = cancellations + 1
+            result
+        },
+        name: name)
+
+    {
+        chooser: chooser
+        requests: () => requests
+        cancellations: () => cancellations
+    }
+}
+
+tests: [
+    Test("FileChooser is an ordinary compound of five fixed public controls", () => {
+        require(FileChooser.parent() === Object)
+
+        for(mode in Array("open", "saveAs")) {
+            chooser: FileChooser(mode, root,
+                Array(), ignore, noop)
+
+            parts: chooser.parts()
+
+            require(chooser.role() == "fileChooser")
+            require(chooser.mode() == mode)
+            require(parts.slotNames().size() == 5)
+            require(chooser.parts() === parts)
+
+            require(parts.up.parent() === UI.Button)
+            require(parts.files.parent() === UI.ListBox)
+            require(parts.name.parent() === UI.TextBox)
+            require(parts.accept.parent() === UI.Button)
+            require(parts.cancel.parent() === UI.Button)
+
+            require(parts.up.label() == "Up")
+            require(parts.files.label() == "Files")
+            require(parts.name.label() == "Name")
+            require(parts.cancel.label() == "Cancel")
+
+            expected: "Open"
+
+            if(mode == "saveAs") {
+                expected = "Save As"
+            }
+
+            require(parts.accept.label() == expected)
+            require(parts.files.selectedIndex() === null)
+            require(parts.name.text() == "")
+            require(chooser.message() === null)
+
+            rejects(() => {
+                parts.name = UiTextBox("Replacement")
+            })
+        }
+
+        true
+    }),
+
+    Test("FileChooser validates fixed mode callbacks and receiver-local state", () => {
+        for(mode in Array(null, "", "save", "OPEN", 1)) {
+            rejects(() => FileChooser(
+                mode, root, Array(), ignore, noop))
+        }
+
+        rejects(() => FileChooser(
+            "open", root, Array(), null, noop))
+
+        rejects(() => FileChooser(
+            "open", root, Array(), ignore, null))
+
+        rejects(() => FileChooser(
+            "open", root, Array(), { call: 7 }, noop))
+
+        rejects(() => FileChooser(
+            "open", root, Array(), ignore, { call: 7 }))
+
+        rejects(() => FileChooser.snapshot())
+        rejects(() => FileChooser.parts())
+        rejects(() => FileChooser.submit())
+
+        chooser: FileChooser("open",
+            root, Array(), ignore, noop)
+
+        descendant: chooser {}
+
+        rejects(() => descendant.snapshot())
+        rejects(() => descendant.parts())
+        rejects(() => descendant.cancel())
+
+        true
+    }),
+
+    Test("FileChooser sorts fresh immutable observations by kind and exact scalar order", () => {
+        original: entry("z", "regular")
+
+        supplied: Array(
+            entry("y", "directory"),
+            original,
+            entry("é", "regular"),
+            entry("a", "directory"),
+            entry("A", "regular"),
+            entry("x", "link"),
+            entry("0", "other"),
+            entry("e\u{301}", "regular")
+        )
+
+        chooser: FileChooser("open", root,
+            supplied, ignore, noop)
+
+        snapshot: chooser.snapshot()
+        records: snapshot.entries
+
+        require(records.size() == 8)
+
+        expected: Array(
+            "a", "y", "A", "e\u{301}",
+            "z", "é", "x", "0")
+
+        for(index in Range(0, expected.size())) {
+            require(records[index].name == expected[index])
+        }
+
+        require(records[4] !== original)
+        require(chooser.snapshot() === snapshot)
+
+        original.name = "changed"
+        supplied[0] = entry("replacement", "regular")
+
+        require(records[4].name == "z")
+        require(records[1].name == "y")
+
+        rejects(() => { records[0] = original })
+        rejects(() => { records[0].name = "changed" })
+        rejects(() => { snapshot.entries = null })
+
+        true
+    }),
+
+    Test("FileChooser distinguishes unavailable and empty directory observations", () => {
+        chooser: FileChooser("open", root,
+            null, ignore, noop)
+
+        before: chooser.snapshot()
+        parts: chooser.parts()
+
+        require(before.entries === null)
+        require(parts.files.items().size() == 0)
+
+        chooser.setDirectory(root, Array())
+
+        after: chooser.snapshot()
+
+        require(after !== before)
+        require(after.entries !== null)
+        require(after.entries.size() == 0)
+        require(chooser.parts() === parts)
+
+        chooser.setDirectory(root, null)
+
+        require(chooser.snapshot().entries === null)
+
+        true
+    }),
+
+    Test("FileChooser retains nonportable names but disables their rows", () => {
+        chooser: FileChooser("open", root, Array(
+            entry("docs", "directory"),
+            entry("a/b", "regular"),
+            entry("a\\b", "regular"),
+            entry("a:b", "regular"),
+            entry("a\u{0}b", "regular"),
+            entry("line\nbreak", "regular"),
+            entry("ordinary", "regular"),
+            entry("external", "link"),
+            entry("device", "other")
+        ), ignore, noop)
+
+        entries: chooser.snapshot().entries
+        items: chooser.parts().files.items()
+
+        index: 0
+
+        while(index < entries.size()) {
+            record: entries[index]
+            item: items[index]
+
+            require(item.value === record)
+
+            enabled: (record.name == "docs") ||
+                (record.name == "line\nbreak") ||
+                (record.name == "ordinary")
+
+            require(item.enabled === enabled)
+
+            if(!enabled) {
+                rejectedIndex: index
+
+                rejects(() => chooser.parts().files.choose(
+                    rejectedIndex))
+            }
+
+            index = index + 1
+        }
+
+        require(items[0].label == "docs/")
+        require(chooser.parts().name.text() == "")
+
+        true
+    }),
+
+    Test("FileChooser rejects invalid records and duplicate exact names atomically", () => {
+        chooser: FileChooser("open", root,
+            Array(entry("original", "regular")),
+            ignore, noop, name: "original")
+
+        before: chooser.snapshot()
+        parts: chooser.parts()
+        items: parts.files.items()
+
+        chooser.setMessage("Previous diagnostic")
+
+        for(invalid in Array(
+                1,
+                "entries",
+                Array(null),
+                Array(entry("", "regular")),
+                Array(entry(".", "directory")),
+                Array(entry("..", "directory")),
+                Array(entry("name", "unknown")),
+                Array(entry(1, "regular")),
+                Array({ name: "x" }),
+                Array({ name: "x"; kind: "regular"; extra: 1 }),
+                Array(entry("same", "regular"),
+                    entry("same", "directory")))) {
+            rejects(() => chooser.setDirectory(
+                root, invalid, name: "changed"))
+
+            require(chooser.snapshot() === before)
+            require(chooser.parts() === parts)
+            require(parts.files.items() === items)
+            require(parts.name.text() == "original")
+            require(chooser.message() == "Previous diagnostic")
+        }
+
+        true
+    }),
+
+    Test("FileChooser replacement is atomic when an existing object is frozen", () => {
+        for(target in Array("chooser", "files", "name")) {
+            s: fixture(entries:
+                Array(entry("original", "regular")))
+
+            chooser: s.chooser
+            parts: chooser.parts()
+
+            parts.files.choose(0)
+            chooser.setMessage("Previous diagnostic")
+
+            before: chooser.snapshot()
+            items: parts.files.items()
+            selected: parts.files.selectedIndex()
+            text: parts.name.text()
+            message: chooser.message()
+
+            if(target == "chooser") {
+                chooser.freeze()
+            }
+
+            if(target == "files") {
+                parts.files.freeze()
+            }
+
+            if(target == "name") {
+                parts.name.freeze()
+            }
+
+            rejects(() => chooser.setDirectory(
+                Paths.parse("next"),
+                Array(entry("replacement", "regular")),
+                name: "replacement"))
+
+            require(chooser.parts() === parts)
+            require(chooser.snapshot() === before)
+            require(parts.files.items() === items)
+            require(parts.files.selectedIndex() == selected)
+            require(parts.name.text() == text)
+            require(chooser.message() == message)
+            require(s.requests().size() == 0)
+            require(s.cancellations() == 0)
+        }
+
+        true
+    }),
+
+    Test("FileChooser replacement respects ordinary closed object mutation", () => {
+        s: fixture(entries:
+            Array(entry("original", "regular")))
+
+        chooser: s.chooser
+        parts: chooser.parts()
+        before: chooser.snapshot()
+
+        chooser.close()
+        parts.files.close()
+        parts.name.close()
+
+        directory: Paths.parse("next")
+
+        require(chooser.setDirectory(directory,
+            Array(entry("replacement", "regular")),
+            name: "replacement") === chooser)
+
+        require(chooser.parts() === parts)
+        require(chooser.snapshot() !== before)
+        require(chooser.snapshot().directory === directory)
+        require(parts.files.items()[0].value ===
+            chooser.snapshot().entries[0])
+        require(parts.files.selectedIndex() === null)
+        require(parts.name.text() == "replacement")
+        require(chooser.message() === null)
+        require(s.requests().size() == 0)
+
+        true
+    }),
+
+    Test("FileChooser replacement preserves child identities and resets directory data", () => {
+        s: fixture(entries:
+            Array(entry("old", "regular")))
+
+        chooser: s.chooser
+        parts: chooser.parts()
+        oldSnapshot: chooser.snapshot()
+        oldItems: parts.files.items()
+
+        parts.files.choose(0)
+        require(parts.name.text() == "old")
+
+        chooser.setMessage("Previous diagnostic")
+
+        directory: Paths.parse("project/docs")
+
+        require(chooser.setDirectory(directory,
+            Array(entry("new", "regular")),
+            name: "initial") === chooser)
+
+        require(chooser.parts() === parts)
+        require(chooser.snapshot() !== oldSnapshot)
+        require(chooser.snapshot().directory === directory)
+        require(parts.files.items() !== oldItems)
+        require(parts.files.selectedIndex() === null)
+        require(parts.name.text() == "initial")
+        require(chooser.message() === null)
+        require(s.requests().size() == 0)
+        require(s.cancellations() == 0)
+
+        true
+    }),
+
+    Test("FileChooser selection copies exact names and explicit activation emits one request", () => {
+        marker: Object {}
+
+        s: fixture(directory: Paths.parse("project"),
+            entries: Array(
+                entry("docs", "directory"),
+                entry("file\nname", "regular")),
+            result: marker)
+
+        chooser: s.chooser
+        parts: chooser.parts()
+        snapshot: chooser.snapshot()
+
+        parts.files.choose(0)
+
+        require(parts.name.text() == "docs/")
+        require(s.requests().size() == 0)
+
+        require(parts.files.activate() === marker)
+
+        first: s.requests()[0]
+
+        require(first.kind == "navigate")
+        require(Paths.format(first.path) == "project/docs")
+        require(first.snapshot === snapshot)
+
+        parts.files.choose(1)
+
+        require(parts.name.text() == "file\nname")
+        require(s.requests().size() == 1)
+
+        require(parts.files.activate() === marker)
+
+        second: s.requests()[1]
+
+        require(second.kind == "accept")
+
+        require(Paths.format(second.path) ==
+            "project/file\nname")
+
+        require(second.snapshot === snapshot)
+
+        rejects(() => { second.kind = "navigate" })
+
+        true
+    }),
+
+    Test("FileChooser submit distinguishes typed file and directory intent", () => {
+        s: fixture(directory: Paths.parse("project"),
+            entries: Array(
+                entry("docs", "directory"),
+                entry("external", "link")))
+
+        chooser: s.chooser
+        name: chooser.parts().name
+
+        for(value in Array("docs", "external",
+                "new/nested/file", " a ")) {
+            name.setText(value)
+            chooser.submit()
+        }
+
+        require(s.requests().size() == 4)
+
+        for(event in s.requests()) {
+            require(event.kind == "accept")
+        }
+
+        require(Paths.format(s.requests()[0].path) ==
+            "project/docs")
+
+        require(Paths.format(s.requests()[1].path) ==
+            "project/external")
+
+        require(Paths.format(s.requests()[2].path) ==
+            "project/new/nested/file")
+
+        require(Paths.format(s.requests()[3].path) ==
+            "project/ a ")
+
+        name.setText("docs/nested/")
+        chooser.submit()
+
+        require(s.requests().size() == 5)
+        require(s.requests()[4].kind == "navigate")
+
+        require(Paths.format(s.requests()[4].path) ==
+            "project/docs/nested")
+
+        true
+    }),
+
+    Test("FileChooser invalid Name changes only its diagnostic", () => {
+        s: fixture(entries: Array())
+
+        chooser: s.chooser
+        name: chooser.parts().name
+        snapshot: chooser.snapshot()
+
+        for(value in Array(
+                "", "/", "/absolute", "a//b",
+                ".", "..", "./a", "a/../b",
+                "a//", "a\\b", "C:x", "a\u{0}b")) {
+            name.setText(value)
+
+            require(chooser.submit() === null)
+            require(chooser.message() !== null)
+            require(name.text() == value)
+            require(chooser.snapshot() === snapshot)
+            require(s.requests().size() == 0)
+        }
+
+        name.setText("valid")
+        chooser.submit()
+
+        require(chooser.message() === null)
+        require(s.requests().size() == 1)
+
+        true
+    }),
+
+    Test("FileChooser Up request and Cancel preserve exact callback results", () => {
+        marker: Object {}
+        s: fixture(result: marker)
+
+        chooser: s.chooser
+        parts: chooser.parts()
+
+        require(parts.up.activate() === null)
+        require(s.requests().size() == 0)
+
+        chooser.setDirectory(Paths.parse("a/b"), Array())
+
+        require(parts.up.activate() === marker)
+
+        event: s.requests()[0]
+
+        require(event.kind == "navigate")
+        require(Paths.format(event.path) == "a")
+        require(event.snapshot === chooser.snapshot())
+
+        require(parts.cancel.activate() === marker)
+        require(chooser.cancel() === marker)
+        require(s.cancellations() == 2)
+        require(s.requests().size() == 1)
+
+        true
+    }),
+
+    Test("FileChooser requests preserve exact Paths and callback outcomes", () => {
+        marker: Object {}
+        s: fixture(result: marker)
+
+        chooser: s.chooser
+        path: Paths.parse("x/y")
+
+        require(chooser.request("accept", path) === marker)
+        require(s.requests()[0].path === path)
+
+        require(chooser.request("navigate", root) === marker)
+
+        rejects(() => chooser.request("accept", root))
+        rejects(() => chooser.request("cancel", path))
+        rejects(() => chooser.request("accept", "x/y"))
+
+        require(s.requests().size() == 2)
+
+        pending: (() => marker).future()
+
+        futureChooser: FileChooser(
+            "open", root, Array(),
+            (event) => pending, noop)
+
+        require(futureChooser.request(
+            "accept", path) === pending)
+
+        require(pending.value() === marker)
+
+        failure: Marker {}
+
+        failing: FileChooser("open", root, Array(),
+            (event) => failure.signal(),
+            () => failure.signal())
+
+        require(Assertions.signals(Marker, () =>
+            failing.request("accept", path)) === failure)
+
+        require(Assertions.signals(Marker, () =>
+            failing.cancel()) === failure)
+
+        true
+    }),
+
+    Test("FileChooser rejects incoherent external list replacement", () => {
+        s: fixture(entries: Array(entry("file", "regular")))
+
+        chooser: s.chooser
+        parts: chooser.parts()
+
+        parts.files.setItems(Array("foreign"))
+        parts.name.setText("file")
+
+        rejects(() => chooser.submit())
+
+        rejects(() => chooser.request(
+            "accept", Paths.parse("file")))
+
+        require(s.requests().size() == 0)
+
+        chooser.setDirectory(root,
+            Array(entry("file", "regular")),
+            name: "file")
+
+        chooser.submit()
+
+        require(s.requests().size() == 1)
+
+        true
+    }),
+
+    Test("FileChooser enforces exact directory entry count and aggregate byte limits", () => {
+        large: largeName()
+
+        chooser: FileChooser("open", root,
+            Array(entry(large, "regular")), ignore, noop)
+
+        require(Encoding.UTF8.encode(
+            chooser.snapshot().entries[0].name).size() ==
+                1048576)
+
+        before: chooser.snapshot()
+
+        rejects(() => chooser.setDirectory(root,
+            Array(entry(large, "regular"),
+                entry("x", "regular"))))
+
+        require(chooser.snapshot() === before)
+
+        many: Array()
+
+        for(index in Range(0, 4097)) {
+            many = Arrays.append(many,
+                entry("duplicate", "regular"))
+        }
+
+        rejects(() => chooser.setDirectory(root, many))
+
+        require(chooser.snapshot() === before)
+
+        true
+    }),
+
+    Test("FileChooser Name admits one separate final navigation byte", () => {
+        large: largeName()
+
+        s: fixture(entries:
+            Array(entry(large, "directory")),
+            name: large)
+
+        chooser: s.chooser
+        parts: chooser.parts()
+
+        require(parts.name.text() == large)
+
+        parts.files.choose(0)
+
+        require(parts.name.text() == large + "/")
+
+        require(Encoding.UTF8.encode(
+            parts.name.text()).size() == 1048577)
+
+        require(s.requests().size() == 0)
+
+        chooser.submit()
+
+        require(s.requests().size() == 1)
+        require(s.requests()[0].kind == "navigate")
+
+        require(Paths.format(s.requests()[0].path) == large)
+
+        before: chooser.snapshot()
+
+        for(value in Array(large + "x", large + "//")) {
+            rejects(() => chooser.setDirectory(
+                root, Array(), name: value))
+
+            require(chooser.snapshot() === before)
+            require(parts.name.text() == large + "/")
+        }
+
+        chooser.setDirectory(root, Array(), name: large)
+
+        require(parts.name.text() == large)
+
+        chooser.setDirectory(root, Array(),
+            name: large + "/")
+
+        require(parts.name.text() == large + "/")
+
+        // The size rule alone does not authorize repeated separators.
+        repeated: largeName()
+        repeated = repeated + "/"
+
+        parts.name.setText(repeated + "/")
+
+        rejects(() => chooser.submit())
+
+        require(s.requests().size() == 1)
+
+        true
+    })
+]
+
+tests.freeze()

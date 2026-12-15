@@ -991,6 +991,229 @@ class TerminalUiHarnessTest(unittest.TestCase):
                     'stage("' + name + '")\nawaitRestored()',
                     text)
 
+    def test_finite_regional_frames_have_fresh_physical_gates(self) -> None:
+        stages = self.harness.UI_STAGES
+        names = [name for name in stages
+                 if name.startswith("finite-region-")
+                 and not name.endswith(("-closed", "-drawn"))]
+        self.assertEqual(11, len(names))
+        markers = []
+        for name in names:
+            self.assertEqual((("begin-frame",), ("send", b"g")),
+                             self.harness.UI_SCRIPT[name])
+            drawn = name + "-drawn"
+            self.assertEqual(drawn, stages[stages.index(name) + 1])
+            steps = self.harness.UI_SCRIPT[drawn]
+            self.assertEqual("wait-printable", steps[0][0])
+            markers.append(steps[0][1])
+            self.assertIn(steps[-1][0], ("send", "size"))
+        self.assertEqual(len(markers), len(set(markers)))
+
+    def test_completed_frame_drains_before_checking_absence(self) -> None:
+        session = self.session()
+        name = "finite-region-regression-drawn"
+        session.script = {
+            name: (
+                ("wait-printable", b"ready"),
+                ("absent", b"forbidden"),
+            ),
+        }
+        session.result.screen = b"previous forbidden"
+        session.offset = len(session.result.screen)
+        chunks = iter((b"", b"ready", b" forbidden", b""))
+
+        def pump(wait):
+            session.result.screen += next(chunks, b"")
+
+        with mock.patch.object(session, "pump", side_effect=pump) as drain, \
+                mock.patch.object(session, "exited", return_value=False):
+            session.stage(name)
+
+        self.assertTrue(session.frame_complete)
+        self.assertEqual(
+            [mock.call(0.1), mock.call(0.1),
+             mock.call(0), mock.call(0)],
+            drain.call_args_list,
+        )
+        self.assertEqual(
+            [f"b'forbidden' was published by {name}"],
+            session.result.problems,
+        )
+
+    def test_completed_frame_fails_missing_witness_without_waiting(self) -> None:
+        session = self.session()
+        name = "desktop-choice-after-regression"
+        session.script = {name: (("visible", b"missing"),)}
+        session.result.screen = (
+            b"\x1b[2J"
+            b"other content"
+            b"\x1b[?1000l\x1b[?1002h"
+        )
+
+        with mock.patch.object(session, "pump") as drain:
+            with self.assertRaises(self.harness.UiStepFailure):
+                session.stage(name)
+
+        drain.assert_not_called()
+        self.assertTrue(session.frame_complete)
+        self.assertEqual(
+            ["marker b'missing' never appeared with rendition None"],
+            session.result.problems,
+        )
+
+    def test_color_frame_waits_for_delayed_physical_marker(self) -> None:
+        session = self.session()
+        name = "desktop-colors-after-regression"
+        session.script = {
+            name: (
+                ("wait-printable", b"DCLR-L2"),
+                ("visible", b"fresh"),
+                ("absent", b"forbidden"),
+            ),
+        }
+        session.result.screen = (
+            b"\x1b[2Jprevious DCLR-L2"
+            b"\x1b[?1000l\x1b[?1002h"
+        )
+        session.offset = len(session.result.screen)
+
+        # An acquisition trailer is not the end of the next
+        # presentation. Neither is the first printable witness.
+        chunks = iter((
+            b"\x1b[?1000l\x1b[?1002h",
+            b"\x1b[2Jfresh DCLR-L2",
+            b" forbidden",
+            b"\x1b[?1000l\x1b[?1002h",
+        ))
+
+        def pump(wait):
+            session.result.screen += next(chunks, b"")
+
+        with mock.patch.object(session, "pump", side_effect=pump) as drain, \
+                mock.patch.object(session, "exited", return_value=False):
+            session.stage(name)
+
+        self.assertTrue(session.frame_complete)
+        self.assertEqual([mock.call(0.1)] * 4, drain.call_args_list)
+        self.assertEqual(
+            [f"b'forbidden' was published by {name}"],
+            session.result.problems,
+        )
+
+    def test_color_frame_rejects_stale_marker_at_deadline(self) -> None:
+        session = self.session()
+        name = "desktop-colors-after-regression"
+        session.script = {
+            name: (
+                ("wait-printable", b"DCLR-L2"),
+                ("send", b"r"),
+            ),
+        }
+        session.result.screen = b"previous DCLR-L2"
+        session.offset = len(session.result.screen)
+        session.result.screen += (
+            b"\x1b[2Jnew unrelated frame"
+            b"\x1b[?1000l\x1b[?1002h"
+        )
+        session.deadline = 0
+
+        with mock.patch.object(session, "pump") as pump, \
+                mock.patch.object(session, "send") as send:
+            with self.assertRaises(self.harness.UiStepFailure):
+                session.stage(name)
+
+        pump.assert_not_called()
+        send.assert_not_called()
+        self.assertTrue(session.frame_complete)
+        self.assertEqual(
+            ["marker b'DCLR-L2' never appeared"],
+            session.result.problems,
+        )
+
+    def test_widget_frame_waits_for_fragmented_physical_completion(self) -> None:
+        session = self.session()
+        name = "desktop-choice-after-list-thumb-drag"
+        session.script = {
+            name: (
+                ("visible", b"RowA"),
+                ("visible", b"RowE"),
+                ("send", b"g"),
+            ),
+        }
+        session.result.screen = (
+            b"\x1b[2Jprevious RowA RowE"
+            b"\x1b[?1000l\x1b[?1002h"
+        )
+        session.offset = len(session.result.screen)
+
+        chunks = iter((
+            b"",
+            b"\x1b[",
+            b"2J>RowA",
+            b" RowE",
+            b"\x1b[?1000l",
+            b"\x1b[?1002h",
+        ))
+
+        def pump(wait):
+            session.result.screen += next(chunks, b"")
+
+        def send(data):
+            self.assertTrue(session.frame_complete)
+            self.assertTrue(session.result.screen.endswith(
+                b"\x1b[?1000l\x1b[?1002h"))
+            self.assertEqual(b"g", data)
+
+        with mock.patch.object(session, "pump", side_effect=pump) as drain, \
+                mock.patch.object(session, "exited", return_value=False), \
+                mock.patch.object(session, "settle"), \
+                mock.patch.object(session, "send", side_effect=send) as delivery:
+            session.stage(name)
+
+        self.assertTrue(session.frame_complete)
+        self.assertEqual([mock.call(0.1)] * 6, drain.call_args_list)
+        delivery.assert_called_once_with(b"g")
+        self.assertEqual([], session.result.problems)
+
+    def test_widget_frame_rejects_acquisition_trailer_before_clear(self) -> None:
+        session = self.session()
+        name = "desktop-choice-after-regression"
+        session.script = {
+            name: (
+                ("visible", b"RowA"),
+                ("send", b"g"),
+            ),
+        }
+        session.result.screen = (
+            b"\x1b[?1000l\x1b[?1002h"
+            b"\x1b[2J>RowA"
+        )
+        session.deadline = 0
+
+        with mock.patch.object(session, "pump") as pump, \
+                mock.patch.object(session, "send") as send:
+            with self.assertRaises(self.harness.UiStepFailure):
+                session.stage(name)
+
+        pump.assert_not_called()
+        send.assert_not_called()
+        self.assertFalse(session.frame_complete)
+        self.assertEqual(1, len(session.result.problems))
+
+    def test_decoding_reuses_unchanged_physical_snapshot_and_retains_sgr(self) -> None:
+        session = self.session()
+        session.result.screen = b"\x1b[31mfirst"
+        with mock.patch.object(self.harness, "rendition_bytes",
+                               wraps=self.harness.rendition_bytes) as decode:
+            self.assertEqual(b"first", session.decoded_since()[0])
+            self.assertEqual(b"first", session.decoded_since()[0])
+            session.mark = len(session.result.screen)
+            session.result.screen += b"second"
+            text, styles = session.decoded_since()
+            self.assertEqual(b"second", text)
+            self.assertEqual([(1, -1, False)] * 6, styles)
+            self.assertEqual(2, decode.call_count)
+
     def test_editor_keys_and_borrowed_redraw_are_in_both_real_plans(self) -> None:
         self.assertEqual(5, len(self.harness.EDITING_KEYS))
         self.assertEqual(self.harness.EDITING_KEYS, self.harness.KEYS[:5])
@@ -1131,7 +1354,9 @@ class TerminalUiHarnessTest(unittest.TestCase):
         expected = ["modal-plain", "modal-plain-closed", "modal-modern", "modal-modern-closed",
                     "appearance-measure", "appearance", "appearance-resize",
                     "appearance-redrawn", "appearance-closed"]
-        self.assertEqual(expected, list(stages[-len(expected):]))
+        start = stages.index(expected[0])
+        self.assertEqual(expected, list(stages[start:start + len(expected)]))
+        self.assertEqual("finite-modal-plain", stages[start + len(expected)])
         self.assertIn(("wait", b">[ OK ]<"), self.harness.UI_SCRIPT["modal-plain"])
         self.assertIn(("absent", b"UI-MODERN-PANEL-2K"), self.harness.UI_SCRIPT["appearance-measure"])
         self.assertIn(("family",), self.harness.UI_SCRIPT["appearance"])
@@ -1458,11 +1683,190 @@ class DesktopExtendedColorHarnessTest(unittest.TestCase):
     harness = validate_native.terminal_screen_pty
 
     def test_existing_desktop_stages_are_preserved(self) -> None:
-        self.assertEqual(52, len(self.harness.DESKTOP_SCRIPT))
+        previous = [
+            name for name in self.harness.DESKTOP_SCRIPT
+            if not name.startswith("desktop-choice-")
+        ]
+
+        self.assertEqual(52, len(previous))
+
+        added = tuple(self.harness.DESKTOP_WIDGET_SCRIPT)
+
+        self.assertEqual(
+            tuple(self.harness.DESKTOP_SCRIPT)[52:],
+            added,
+        )
         self.assertIn(
             ("size", self.harness.INITIAL_SIZE),
             self.harness.DESKTOP_SCRIPT["desktop-modern-splitter-size"],
         )
+
+
+    def test_reusable_widget_frames_preserve_physical_handshake(self) -> None:
+        script = self.harness.DESKTOP_WIDGET_SCRIPT
+
+        closed = (
+            "desktop-choice-finite-closed",
+            "desktop-choice-chooser-plain-closed",
+            "desktop-choice-chooser-modern-closed",
+            "desktop-choice-appearance-closed",
+        )
+
+        names = tuple(script)
+
+        self.assertEqual(
+            closed,
+            tuple(name for name in names if name.endswith("-closed")),
+        )
+
+        for name in closed:
+            self.assertEqual((("restored",),), script[name])
+
+        before_prefix = "desktop-choice-before-"
+        after_prefix = "desktop-choice-after-"
+
+        for index, name in enumerate(names):
+            if name.startswith(before_prefix):
+                frame = name[len(before_prefix):]
+                after = after_prefix + frame
+
+                self.assertEqual(after, names[index + 1])
+
+                self.assertEqual(
+                    (("begin-frame",), ("send", b"g")),
+                    script[name],
+                )
+
+                steps = script[after]
+
+                self.assertEqual("visible", steps[0][0])
+
+                self.assertIn(steps[-1][0], ("send", "size"))
+
+        for appearance in ("plain", "modern"):
+            prefix = after_prefix + "chooser-" + appearance + "-"
+
+            self.assertEqual(
+                ("size", (8, 24)),
+                script[prefix + "resize"][-1],
+            )
+
+            self.assertEqual(
+                ("size", self.harness.INITIAL_SIZE),
+                script[prefix + "restore-size"][-1],
+            )
+
+            self.assertEqual(
+                ("send", b"\x1b[<0;15;7M"),
+                script[prefix + "directory-press"][-1],
+            )
+
+            self.assertEqual(
+                ("send", b"\x1b[<0;15;7m"),
+                script[prefix + "directory-release"][-1],
+            )
+
+            self.assertEqual(
+                ("send", b"\x1b[<0;15;7m"),
+                script[prefix + "resize-late-release"][-1],
+            )
+
+    def test_appearance_frames_observe_complete_gate_before_glyphs(self) -> None:
+        prefix = "desktop-choice-after-appearance-"
+        frames = [steps for name, steps in
+                  self.harness.DESKTOP_WIDGET_SCRIPT.items()
+                  if name.startswith(prefix)]
+        self.assertEqual(24, len(frames))
+        for steps in frames:
+            self.assertEqual(("visible", b"PTY-AP-GATE-9Z"), steps[0])
+            self.assertEqual(("visible", b"END-AP-9Z"), steps[1])
+
+    def test_reusable_widget_pointer_encoding(self) -> None:
+        pointer = self.harness._widget_pointer
+
+        self.assertEqual(
+            b"\x1b[<0;4;5M",
+            pointer(3, 4, "press"),
+        )
+
+        self.assertEqual(
+            b"\x1b[<0;4;5m",
+            pointer(3, 4, "release"),
+        )
+
+        self.assertEqual(
+            b"\x1b[<32;39;6M",
+            pointer(38, 5, "drag"),
+        )
+
+        self.assertEqual(
+            b"\x1b[<65;4;4M",
+            pointer(3, 3, "wheel-down"),
+        )
+
+    def test_glyph_family_requires_physical_selected_glyphs(self) -> None:
+        harness = self.harness
+
+        unicode_glyph = "×".encode("utf-8")
+
+        script = {
+            "glyph-test": (
+                (
+                    "glyph-choice",
+                    b"GLY-WINDOW",
+                    (unicode_glyph,),
+                    (b"x",),
+                    None,
+                ),
+            ),
+        }
+
+        admitted = harness._UiSession(
+            harness.Result(), 10, script=script,
+        )
+
+        admitted.result.screen = (
+            unicode_glyph + b"GLY-WINDOW-U"
+        )
+
+        admitted.stage("glyph-test")
+
+        self.assertEqual([], admitted.result.problems)
+
+        refused = harness._UiSession(
+            harness.Result(), 10, script=script,
+        )
+
+        refused.result.screen = b"xGLY-WINDOW-A"
+
+        refused.stage("glyph-test")
+
+        self.assertEqual([], refused.result.problems)
+
+        contradictory = harness._UiSession(
+            harness.Result(), 10, script=script,
+        )
+
+        contradictory.result.screen = (
+            unicode_glyph + b"xGLY-WINDOW-A"
+        )
+
+        with self.assertRaises(harness.UiStepFailure):
+            contradictory.stage("glyph-test")
+
+        self.assertTrue(contradictory.result.problems)
+
+        missing = harness._UiSession(
+            harness.Result(), 10, script=script,
+        )
+
+        missing.result.screen = b"GLY-WINDOW-U"
+        missing.deadline = 0
+
+        with self.assertRaises(harness.UiStepFailure):
+            missing.stage("glyph-test")
+
+        self.assertTrue(missing.result.problems)
 
     def test_exact_profile_renditions(self) -> None:
         rendition = self.harness.desktop_color_rendition
@@ -1496,13 +1900,77 @@ class DesktopExtendedColorHarnessTest(unittest.TestCase):
             rendition("vt100", "64748b", "111827", True),
         )
 
+        # Black/white is an admitted early basic pair.
+        self.assertEqual(
+            (0, 7, False),
+            rendition("xterm-limited", "172c3c", "dce6ef"),
+        )
+
+        # The selected menu's complete pair exceeds capacity.
+        self.assertEqual(
+            (7, -1, False),
+            rendition("xterm-limited", "ffffff", "17567b"),
+        )
+
+        # Default-color reservations admit red/white at pair 32.
+        self.assertEqual(
+            (1, 7, False),
+            rendition("xterm-limited", "8c241b", "dce6ef"),
+        )
+
+        # Pair 48 is the final admitted complete basic pair.
+        self.assertEqual(
+            (3, 7, False),
+            rendition("xterm-limited", "808000", "c0c0c0"),
+        )
+
+        # Pair 49 is the first unavailable complete basic pair.
+        self.assertEqual(
+            (4, -1, False),
+            rendition("xterm-limited", "000080", "000000"),
+        )
+
+        # Reverse remains independent of pair availability.
+        self.assertEqual(
+            (3, 7, True),
+            rendition("xterm-limited", "808000", "c0c0c0", True),
+        )
+
+        self.assertEqual(
+            (4, -1, True),
+            rendition("xterm-limited", "000080", "000000", True),
+        )
+
+        self.assertEqual(
+            (0, 7, False),
+            rendition("xterm-limited", "111827", "82b3ff"),
+        )
+
+        self.assertEqual(
+            ((23, 44, 60), (220, 230, 239), False),
+            rendition("xterm-direct", "172c3c", "dce6ef"),
+        )
+
+        self.assertEqual(
+            (-1, -1, False),
+            rendition("vt100", "172c3c", "dce6ef"),
+        )
+
         # A tie between adjacent grayscale entries keeps the lower index.
         self.assertEqual(232, self.harness._desktop_indexed("0d0d0d"))
 
     def test_profiles_share_exact_stage_accounting(self) -> None:
         names = (
-            "horizontal", "menu", "windows",
-            "vertical", "adjusting", "overlay",
+            "horizontal", "menu",
+            "menu-separator-release",
+            "menu-next",
+            "menu-enabled",
+            "menu-shadow-release",
+            "menu-mnemonic",
+            "menu-reopen",
+            "menu-close",
+            "windows", "vertical",
+            "adjusting", "overlay",
         )
         expected = tuple(
             stage

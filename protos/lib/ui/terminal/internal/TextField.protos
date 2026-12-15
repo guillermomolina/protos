@@ -1,0 +1,406 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private single-line field interaction and reversible visual projection.
+//! Semantic text remains on its ordinary TextBox receiver. Caret and
+//! viewport positions belong exclusively to the presenting holder.
+
+Raw: import("./RawCaption.protos")
+Domains: import("../../internal/Domains.protos")
+Choosers: import("../../internal/FileChooser.protos")
+Index: import("../../../text/graphemes/internal/BoundaryIndex.protos")
+Segmentation: import("../../../text/graphemes/internal/Segmentation.protos")
+Builder: import("../../../source/internal/ArrayBuilder.protos")
+
+minimum: (left, right) => {
+    result: left
+    if(right < left) { result = right }
+    result
+}
+
+maximum: (left, right) => {
+    result: left
+    if(right > left) { result = right }
+    result
+}
+
+/// Lower-bound rank in the shared canonical boundary array.
+lower: (bounds, value) => {
+    first: 0
+    last: bounds.size()
+
+    while(first < last) {
+        middle: (first + last).div(2)
+
+        if(bounds[middle] < value) {
+            first = middle + 1
+        } else {
+            last = middle
+        }
+    }
+
+    first
+}
+
+/// Greatest real boundary not greater than the scalar offset.
+floor: (data, offset) => {
+    value: minimum(maximum(0, offset), data.text.size())
+    rank: lower(data.bounds, value)
+
+    if(data.bounds[rank] > value) {
+        rank = rank - 1
+    }
+
+    data.bounds[rank]
+}
+
+create: (text) => {
+    data: Raw.source(text)
+
+    {
+        data: data
+        caret: text.size()
+        offset: 0
+    }
+}
+
+/// External replacement clamps to the greatest surviving boundary.
+sync: (edit, text) => {
+    if(edit.data.text != text) {
+        data: Raw.source(text)
+
+        edit.caret = floor(data, edit.caret)
+        edit.offset = floor(data, edit.offset)
+        edit.data = data
+    }
+
+    null
+}
+
+/// Moves by whole graphemes, or reaches a field endpoint.
+navigate: (edit, key) => {
+    bounds: edit.data.bounds
+    rank: lower(bounds, edit.caret)
+
+    if(key == "left") {
+        rank = maximum(0, rank - 1)
+    }
+
+    if(key == "right") {
+        rank = minimum(bounds.size() - 1, rank + 1)
+    }
+
+    if(key == "home") {
+        rank = 0
+    }
+
+    if(key == "end") {
+        rank = bounds.size() - 1
+    }
+
+    edit.caret = bounds[rank]
+
+    null
+}
+
+/// Replaces the exact original scalar interval, without decoding
+/// displayed escape spelling or normalizing the resulting String.
+replaceText: (edit, widget, start, end, inserted,
+        afterInsertion: false) => {
+    before: edit.data.text
+
+    text: Index.scalarSlice(before, 0, start) +
+        inserted +
+        Index.scalarSlice(before, end, before.size())
+
+    admitted: true
+
+    if(edit.hasSlot("chooser")) {
+        admitted = Choosers.nameFits(text)
+    }
+
+    if(admitted) {
+        data: Raw.source(text)
+        position: start + inserted.size()
+
+        caret: floor(data, position)
+
+        if(afterInsertion) {
+            caret = data.bounds[lower(data.bounds, position)]
+        }
+
+        offset: floor(data, edit.offset)
+
+        widget.setText(text)
+
+        edit.data = data
+        edit.caret = caret
+        edit.offset = offset
+
+        if(edit.hasSlot("chooser")) {
+            edit.chooser.setMessage(null)
+        }
+    } else {
+        edit.chooser.setMessage(Choosers.NAME_TOO_LONG)
+    }
+
+    admitted
+}
+
+/// Admits one ordinary Screen text-event scalar.
+/// C0 and C1 controls, including LF, CR and HT, are not typed text.
+admitInput: (text) => {
+    values: Segmentation.scalars(text)
+
+    (values.size() == 1).ifFalse(() => Error().signal())
+
+    scalar: values[0]
+
+    ((scalar >= 32) &&
+        ((scalar < 127) || (scalar > 159)))
+        .ifFalse(() => Error().signal())
+
+    text
+}
+
+insert: (edit, widget, scalar) => {
+    admitInput(scalar)
+
+    replaceText(edit, widget, edit.caret, edit.caret,
+        scalar, afterInsertion: true)
+}
+
+/// Deletes one whole grapheme before or after the caret.
+erase: (edit, widget, backward) => {
+    bounds: edit.data.bounds
+    rank: lower(bounds, edit.caret)
+
+    start: rank
+    end: rank
+
+    if(backward) {
+        start = maximum(0, rank - 1)
+    } else {
+        end = minimum(bounds.size() - 1, rank + 1)
+    }
+
+    changed: false
+
+    if(start != end) {
+        changed = replaceText(edit, widget,
+            bounds[start], bounds[end], "")
+    }
+
+    changed
+}
+
+/// Preflights a visible token fragment. Only generated ASCII escape
+/// spelling can be sliced; an admitted grapheme is always indivisible.
+fragment: (screen, token, start, count) => {
+    text: token.text
+
+    if((start != 0) || (count != token.width)) {
+        token.escaped.ifFalse(() => Error().signal())
+
+        text = Index.scalarSlice(token.text,
+            start, start + count)
+
+        width: Domains.positiveInteger(
+            screen.textWidth(text))
+
+        (width == count)
+            .ifFalse(() => Error().signal())
+    }
+
+    {
+        text: text
+        width: count
+    }.freeze()
+}
+
+/// Finds the earliest visible boundary that can retain the caret.
+/// A long escaped cluster may contribute only its visible suffix.
+earliest: (screen, data, caret, capacity) => {
+    rank: caret
+    used: 0
+    skip: 0
+    done: false
+
+    while(!done && (rank > 0) && (used < capacity)) {
+        candidate: Raw.token(screen, data, rank - 1)
+        room: capacity - used
+
+        if(candidate.width <= room) {
+            rank = rank - 1
+            used = used + candidate.width
+        } else {
+            if(candidate.escaped) {
+                rank = rank - 1
+                skip = candidate.width - room
+            }
+
+            done = true
+        }
+    }
+
+    { rank: rank; skip: skip }
+}
+
+/// Measures the bounded visible field and its caret mapping before
+/// the first Screen contribution of the existing presentation.
+prepare: (screen, edit, cells, modern: false) => {
+    data: edit.data
+    bounds: data.bounds
+    caret: lower(bounds, edit.caret)
+
+    // Preserve the established reserved caret cell in both focus states.
+    capacity: maximum(0, cells - 1)
+    first: earliest(screen, data, caret, capacity)
+
+    start: first.rank
+    skip: first.skip
+
+    previous: lower(bounds, edit.offset)
+
+    // Keep an admitted previous raw boundary when possible.
+    // The necessary escape clipping belongs to this preparation,
+    // not to the geometry or classifier of an earlier draw.
+    if(previous > caret) {
+        start = caret
+        skip = 0
+    } else {
+        if(previous > start) {
+            start = previous
+            skip = 0
+        }
+    }
+
+    if(start == caret) {
+        skip = 0
+    }
+
+    before: Builder.create()
+    after: Builder.create()
+
+    used: 0
+    rank: start
+
+    while(rank < caret) {
+        token: Raw.token(screen, data, rank)
+
+        cut: 0
+
+        if((rank == start) && token.escaped) {
+            cut = minimum(skip, token.width)
+        }
+
+        count: token.width - cut
+
+        if(count > 0) {
+            before.add(fragment(screen, token, cut, count))
+            used = used + count
+        }
+
+        rank = rank + 1
+    }
+
+    leftWidth: used
+    done: false
+
+    while(!done && (rank < (bounds.size() - 1)) &&
+            (used < capacity)) {
+        token: Raw.token(screen, data, rank)
+        room: capacity - used
+
+        if(token.width <= room) {
+            after.add(fragment(screen, token, 0, token.width))
+            used = used + token.width
+        } else {
+            if(token.escaped) {
+                after.add(fragment(screen, token, 0, room))
+                used = used + room
+            }
+
+            done = true
+        }
+
+        rank = rank + 1
+    }
+
+    (used <= capacity).ifFalse(() => Error().signal())
+    markers: Array("|", "]", " ")
+    if(modern) { markers = Array("|", " ") }
+    for(marker in markers) {
+        width: Domains.positiveInteger(
+            screen.textWidth(marker))
+
+        (width == 1).ifFalse(() => Error().signal())
+    }
+
+    {
+        source: data
+        offset: bounds[start]
+        skip: skip
+        before: before.toArray().freeze()
+        after: after.toArray().freeze()
+        leftWidth: leftWidth
+        width: used
+        cells: cells
+    }.freeze()
+}
+
+/// Publishes only the viewport of a successfully painted field.
+commit: (edit, plan) => {
+    if(edit.data === plan.source) {
+        edit.offset = plan.offset
+    }
+
+    null
+}
+
+/// Paints prepared whole graphemes and generated ASCII fragments
+/// through the existing widget's complete style writer.
+paint: (row, column, plan, focused, write, modern: false) => {
+    at: column
+
+    for(piece in plan.before) {
+        write(row, at, piece.text)
+        at = at + piece.width
+    }
+
+    if(focused) {
+        write(row, at, "|")
+        at = at + 1
+    }
+
+    for(piece in plan.after) {
+        write(row, at, piece.text)
+        at = at + piece.width
+    }
+
+    stop: column + plan.cells
+    blank: ""
+
+    while(at < stop) {
+        blank = blank + " "
+        at = at + 1
+    }
+
+    ending: "]"
+    if(modern) { ending = " " }
+    write(row, stop - blank.size(), blank + ending)
+
+    null
+}

@@ -52,6 +52,379 @@ lines: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\n"
 status: (s) => S.line(s.screen, s.screen.rows - 1)
 
 tests: [
+
+    Test("Floating EditorView grip resizes the owning window", () => {
+        for(appearance in Array("plain", "modern")) {
+            for(extended in Array(false, true)) {
+                screen: S.screen(rows: 12, columns: 40)
+
+                editor: Editor("original")
+                view: EditorView(editor)
+                window: Window("Document", view)
+
+                desktop: Terminal.desktopOn(screen,
+                    mode: "windows",
+                    appearance: appearance,
+                    extendedColors: extended)
+
+                desktop.add(window)
+
+                render: () => require(
+                    desktop.draw(0, 0, 12, 40))
+
+                render()
+
+                glyph: "+"
+
+                if(appearance == "modern") {
+                    glyph = "◢"
+                }
+
+                // Initial outer frame: 12x40.
+                // Its inner EditorView corner is (10,38).
+                require(S.cell(screen, 10, 38) == glyph)
+
+                before: editor.selection()
+
+                // The old outer frame corner must no longer own
+                // a second resize gesture when the editor has
+                // supplied the actual visible grip.
+                require(desktop.handle(S.press(11, 39)))
+
+                render()
+
+                require(desktop.handle(S.drag(9, 35)) === false)
+
+                render()
+
+                require(desktop.handle(S.release(9, 35)) === false)
+
+                render()
+
+                require(S.cell(screen, 10, 38) == glyph)
+
+                // The actual visible grip still owns the original
+                // desktop resize mechanism.
+                require(desktop.handle(S.press(10, 38)))
+
+                render()
+
+                require(desktop.handle(S.drag(8, 34)))
+
+                render()
+
+                require(desktop.handle(S.release(8, 34)))
+
+                render()
+
+                // The actual resize capture reduces the outer frame
+                // by two rows and four columns.
+                require(S.cell(screen, 8, 34) == glyph)
+                require(S.cell(screen, 10, 38) != glyph)
+
+                require(desktop.active() === window)
+                require(desktop.windows().size() == 1)
+
+                require(editor.text() == "original")
+                require(editor.revision() == 0)
+
+                require(editor.selection().anchor == before.anchor)
+                require(editor.selection().caret == before.caret)
+            }
+        }
+
+        true
+    }),
+
+    Test("EditorView corner remains passive in nonfloating projections", () => {
+        screen: S.screen(rows: 12, columns: 40)
+
+        editor: Editor("original")
+        view: EditorView(editor)
+
+        desktop: Terminal.desktopOn(screen, mode: "windows")
+
+        desktop.add(Window("Document", view))
+
+        render: () => require(desktop.draw(0, 0, 12, 40))
+
+        render()
+        require(S.cell(screen, 10, 38) == "◢")
+
+        desktop.maximize()
+
+        render()
+        require(S.cell(screen, 10, 38) == " ")
+
+        desktop.restore()
+
+        render()
+        require(desktop.arrange("tileVertical"))
+
+        render()
+        require(S.cell(screen, 10, 38) == " ")
+
+        desktop.setMode("tabs")
+
+        render()
+        require(S.cell(screen, 11, 39) == " ")
+
+        // A separate editor model inside an overlay cannot resize
+        // the underlying membership.
+        prompt: Editor("prompt")
+
+        desktop.setOverlay(EditorView(prompt), title: "Input")
+
+        render()
+
+        require(!S.shows(screen, "◢"))
+        require(prompt.revision() == 0)
+        require(editor.revision() == 0)
+
+        true
+    }),
+
+    Test("Floating editor resize grip selects an ASCII fallback on refusal", () => {
+        for(width in Array(0, 2, 3)) {
+            screen: S.screen(rows: 12, columns: 40)
+            screen.widths["◢"] = width
+
+            desktop: Terminal.desktopOn(screen, mode: "windows")
+            editor: Editor("original")
+
+            desktop.add(Window("Document", EditorView(editor)))
+
+            require(desktop.draw(0, 0, 12, 40))
+            require(S.cell(screen, 10, 38) == "+")
+
+            require(desktop.handle(S.press(10, 38)))
+            require(desktop.draw(0, 0, 12, 40))
+
+            require(desktop.handle(S.drag(8, 34)))
+            require(desktop.draw(0, 0, 12, 40))
+
+            require(desktop.handle(S.release(8, 34)))
+            require(desktop.draw(0, 0, 12, 40))
+
+            require(S.cell(screen, 8, 34) == "+")
+            require(editor.revision() == 0)
+        }
+
+        true
+    }),
+
+    Test("Editor resize grip operational admission failure precedes painting", () => {
+        screen: S.screen(rows: 12, columns: 40)
+
+        failure: Marker {}
+
+        screen.failures["◢"] = failure
+
+        desktop: Terminal.desktopOn(screen, mode: "windows")
+
+        desktop.add(Window("Document", EditorView(Editor("abc"))))
+
+        require(Assertions.signals(Marker, () =>
+            desktop.draw(0, 0, 12, 40)) === failure)
+
+        require(screen.puts.size() == 0)
+
+        require(desktop.handle(S.press(10, 38)) === false)
+
+        screen.failures = Map()
+
+        require(desktop.draw(0, 0, 12, 40))
+        require(S.cell(screen, 10, 38) == "◢")
+
+        true
+    }),
+
+    Test("EditorView recovers one complete visible text row", () => {
+        s: setup("a\nb\nc\nd\ne\nf\ng",
+            rows: 8, columns: 20)
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 6, 2, "f"))
+        require(S.cell(s.screen, 6, 19) == "v")
+        require(S.at(status(s), 0, "  Ln 1 Col 1"))
+        require(S.cell(s.screen, 7, 13) == "<")
+        require(S.cell(s.screen, 7, 18) == ">")
+        require(S.cell(s.screen, 7, 19) == " ")
+
+        selection(s, 0, 0)
+        require(s.editor.revision() == 0)
+        true
+    }),
+
+    Test("Full editor status retains a minimum four-cell horizontal track", () => {
+        s: setup("abcdefghijklmnopqrstuvwxyz",
+            rows: 8, columns: 18)
+
+        draw(s)
+
+        // B=17, full status width=12, separator=1, track=4.
+        require(S.at(status(s), 0, "  Ln 1 Col 1"))
+        require(S.cell(s.screen, 7, 12) == " ")
+        require(S.cell(s.screen, 7, 13) == "<")
+        require(S.cell(s.screen, 7, 16) == ">")
+        require(S.cell(s.screen, 7, 17) == " ")
+
+        true
+    }),
+
+    Test("EditorView chooses complete compact status before hiding its track", () => {
+        s: setup("abcdefghijklmnopqrstuvwxyz",
+            rows: 8, columns: 13)
+
+        draw(s)
+
+        // B=12, compact status width=7, separator=1, track=4.
+        require(S.at(status(s), 0, "  L1:C1"))
+        require(S.cell(s.screen, 7, 7) == " ")
+        require(S.cell(s.screen, 7, 8) == "<")
+        require(S.cell(s.screen, 7, 11) == ">")
+        require(S.cell(s.screen, 7, 12) == " ")
+
+        true
+    }),
+
+    Test("EditorView hides the physical track but retains its logical range", () => {
+        s: setup("abcdefghijklmnopqrstuvwxyz",
+            rows: 8, columns: 12)
+
+        draw(s)
+
+        // B=11: compact status fits but its track would be too short.
+        require(S.at(status(s), 0, "  L1:C1"))
+        require(!S.contains(status(s), "<"))
+        require(!S.contains(status(s), ">"))
+
+        require(s.desktop.focus(s.view, part: "horizontal"))
+        require(step(s, S.key("end")))
+
+        draw(s)
+
+        require(S.at(status(s), 0, "H L1:C1"))
+        require(S.cell(s.screen, 1, 2) != "a")
+
+        selection(s, 0, 0)
+        require(s.editor.revision() == 0)
+
+        require(step(s, S.key("home")))
+        draw(s)
+
+        require(S.cell(s.screen, 1, 2) == "a")
+        true
+    }),
+
+    Test("Minimum editor status reports unavailable rather than partial numbers", () => {
+        s: setup("abc", rows: 2, columns: 4)
+
+        draw(s)
+
+        require(S.at(status(s), 0, "  ~"))
+        require(s.desktop.focus(s.view, part: "vertical"))
+
+        draw(s)
+
+        require(S.at(status(s), 0, "V ~"))
+        require(s.desktop.focus(s.view, part: "horizontal"))
+
+        draw(s)
+
+        require(S.at(status(s), 0, "H ~"))
+        selection(s, 0, 0)
+
+        true
+    }),
+
+    Test("Shared editor bottom row has no status or corner target", () => {
+        s: setup("abcdefghijklmnopqrstuvwxyz",
+            rows: 8, columns: 20)
+
+        draw(s)
+
+        // Status, separator and corner never set axis focus
+        // or position the model caret.
+        for(column in Array(0, 5, 12, 19)) {
+            step(s, S.press(7, column))
+            step(s, S.release(7, column))
+
+            draw(s)
+
+            require(S.at(status(s), 0, "  Ln 1 Col 1"))
+            selection(s, 0, 0)
+        }
+
+        require(s.editor.revision() == 0)
+        true
+    }),
+
+    Test("Editor horizontal forward arrow uses its actual bottom-row origin", () => {
+        s: setup("abcdefghijklmnopqrstuvwxyz",
+            rows: 8, columns: 20)
+
+        draw(s)
+
+        require(S.cell(s.screen, 1, 2) == "a")
+
+        require(step(s, S.press(7, 18)))
+        step(s, S.release(7, 18))
+
+        draw(s)
+
+        require(S.cell(s.screen, 1, 2) == "b")
+        require(S.at(status(s), 0, "H Ln 1 Col 1"))
+
+        selection(s, 0, 0)
+        require(s.editor.revision() == 0)
+        true
+    }),
+
+    Test("Editor horizontal thumb maps actual track travel to logical maximum", () => {
+        s: setup("abcdefghijklmnopqrstuvwxyz",
+            rows: 8, columns: 20)
+
+        draw(s)
+
+        // Logical extent=27, page=17, maximum=10.
+        // Physical length=6, four inner cells, two-cell thumb.
+        require(step(s, S.press(7, 14)))
+        require(step(s, S.drag(7, 16)))
+        require(step(s, S.release(7, 16)))
+
+        draw(s)
+
+        require(S.cell(s.screen, 1, 2) == "k")
+        require(S.at(status(s), 0, "H Ln 1 Col 1"))
+
+        selection(s, 0, 0)
+        require(s.editor.revision() == 0)
+        true
+    }),
+
+    Test("Editor track geometry change invalidates a captured thumb", () => {
+        s: setup("abcdefghijklmnopqrstuvwxyz",
+            rows: 8, columns: 20)
+
+        draw(s)
+
+        require(step(s, S.press(7, 14)))
+
+        // An external caret change changes the complete status width
+        // and therefore the actual horizontal track origin.
+        s.editor.select(10, 10)
+        draw(s)
+
+        require(S.at(status(s), 0, "H Ln 1 Col 11"))
+
+        require(s.desktop.handle(S.drag(7, 16)) === false)
+        selection(s, 10, 10)
+
+        require(s.editor.revision() == 0)
+        true
+    }),
     Test("EditorView edits exact shared model and undo redo history", () => {
         s: setup()
         require(step(s, S.text("Z")))
@@ -86,7 +459,7 @@ tests: [
         require(step(s, S.key("end")))
         draw(s)
         require(S.at(status(s), 0, "V "))
-        require(S.cell(s.screen, 1, 3) == "m")
+        require(S.cell(s.screen, 1, 3) == "l")
         require(step(s, S.key("down")))
         selection(s, 0, 0)
         require(s.editor.revision() == 0)
@@ -515,7 +888,7 @@ tests: [
         s.desktop.focus(s.view, part: "vertical")
         step(s, S.key("end"))
         draw(s)
-        require(S.cell(s.screen, 1, 3) == "m")
+        require(S.cell(s.screen, 1, 3) == "l")
         S.resize(s.screen, 30, 20)
         failure: Marker {}
         s.screen.putFailures["a"] = failure
@@ -524,7 +897,7 @@ tests: [
         s.screen.putFailures = Map()
         S.resize(s.screen, 8, 20)
         draw(s)
-        require(S.cell(s.screen, 1, 3) == "m")
+        require(S.cell(s.screen, 1, 3) == "l")
         selection(s, 0, 0)
     }),
     Test("failed preflight keeps explicit scroll and pending reveal for retry", () => {
@@ -549,22 +922,22 @@ tests: [
         s: setup(long + "\n" + lines)
         s.editor.select(2048, 2048)
         draw(s)
-        require(S.contains(status(s), "Col 2049"))
+        require(S.contains(status(s), "L1:C2049"))
         s.desktop.focus(s.view, part: "vertical")
         step(s, S.key("end"))
         draw(s)
-        require(S.cell(s.screen, 1, 3) == "m")
+        require(S.cell(s.screen, 1, 3) == "l")
         measured: s.screen.measurements
         draw(s)
         draw(s)
         require((s.screen.measurements - measured) < 100)
-        require(S.contains(status(s), "Col 2049"))
-        require(S.cell(s.screen, 1, 3) == "m")
+        require(S.contains(status(s), "L1:C2049"))
+        require(S.cell(s.screen, 1, 3) == "l")
         selection(s, 2048, 2048)
         s.desktop.reveal(s.view)
         draw(s)
         require(S.cell(s.screen, 1, 3) == "x")
-        require(S.contains(status(s), "Col 2049"))
+        require(S.contains(status(s), "L1:C2049"))
     })
 ]
 tests.freeze()

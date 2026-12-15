@@ -1,0 +1,1003 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! FileChooser overlay composition, ownership, ordinary child interaction,
+//! snapshot replacement, raw Name admission and terminal geometry.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+UiButton: UI.Button
+UiColumn: UI.Column
+Terminal: import("std:ui/terminal")
+Paths: import("std:io/paths")
+Arrays: import("std:collections/array")
+S: import("./DesktopScreenSupport.protos")
+
+FileChooser: UI.FileChooser
+Window: UI.Window
+Label: UI.Label
+Panel: UI.Panel
+Dialog: UI.Dialog
+
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+noop: () => null
+ignore: (event) => null
+root: Path.relative()
+
+entry: (name, kind) => {
+    { name: name; kind: kind }
+}
+
+fixture: (mode: "open", directory: root,
+        entries: null, name: "",
+        appearance: "plain", extended: false,
+        rows: 24, columns: 80) => {
+    screen: S.screen(rows: rows, columns: columns)
+
+    requests: Array()
+    cancellations: 0
+    background: S.counter()
+
+    chooser: FileChooser(mode, directory, entries,
+        (event) => {
+            requests = Arrays.append(requests, event)
+            null
+        },
+        () => {
+            cancellations = cancellations + 1
+            null
+        },
+        name: name)
+
+    desktop: Terminal.desktopOn(screen,
+        appearance: appearance,
+        extendedColors: extended)
+
+    desktop.add(Window("Document",
+        UiButton("Background", background.action)))
+
+    desktop.setOverlay(chooser)
+
+    {
+        screen: screen
+        desktop: desktop
+        chooser: chooser
+        parts: chooser.parts()
+        requests: () => requests
+        cancellations: () => cancellations
+        background: background
+    }
+}
+
+draw: (s) => require(s.desktop.draw(
+    0, 0, s.screen.rows, s.screen.columns))
+
+step: (s, event) => {
+    draw(s)
+    s.desktop.handle(event)
+}
+
+tests: [
+
+    Test("Disabled FileChooser Up preserves the previously focused Name", () => {
+        for(appearance in Array("plain", "modern")) {
+            s: fixture(appearance: appearance,
+                entries: Array(), name: "original")
+
+            draw(s)
+
+            // Up is visible but ineligible at the granted root.
+            require(step(s, S.press(3, 15)))
+            require(step(s, S.release(3, 15)))
+
+            require(s.requests().size() == 0)
+
+            require(step(s, S.text("X")))
+            require(s.parts.name.text() == "originalX")
+
+            // Name -> accept -> Name.
+            require(step(s, S.key("tab")))
+            require(step(s, S.key("backTab")))
+
+            require(step(s, S.text("Y")))
+            require(s.parts.name.text() == "originalXY")
+
+            // Name -> Files -> Cancel, skipping disabled Up.
+            require(step(s, S.key("backTab")))
+            require(step(s, S.key("backTab")))
+            require(step(s, S.key("enter")))
+
+            require(s.cancellations() == 1)
+            require(s.requests().size() == 0)
+        }
+
+        true
+    }),
+
+
+    Test("FileChooser Name admits the final navigation byte interactively", () => {
+        large: "x"
+        count: 0
+
+        while(count < 20) {
+            large = large + large
+            count = count + 1
+        }
+
+        s: fixture(entries: Array(), name: large)
+
+        snapshot: s.chooser.snapshot()
+        parts: s.parts
+
+        draw(s)
+
+        require(parts.name.text() == large)
+
+        // Ordinary input beyond the payload limit is consumed
+        // without changing the exact Name or its observation.
+        require(step(s, S.text("x")))
+
+        require(parts.name.text() == large)
+        require(s.chooser.message() !== null)
+        require(s.chooser.snapshot() === snapshot)
+        require(s.requests().size() == 0)
+
+        // The separately admitted final navigation marker.
+        require(step(s, S.text("/")))
+
+        require(parts.name.text() == large + "/")
+        require(s.chooser.message() === null)
+
+        require(Encoding.UTF8.encode(
+            parts.name.text()).size() == 1048577)
+
+        // Nothing may extend the admitted raw size further.
+        require(step(s, S.text("/")))
+
+        require(parts.name.text() == large + "/")
+        require(s.chooser.message() !== null)
+
+        require(step(s, S.text("x")))
+
+        require(parts.name.text() == large + "/")
+        require(s.chooser.message() !== null)
+
+        // Backspace removes the marker as one ordinary grapheme.
+        require(step(s, S.key("backspace")))
+
+        require(parts.name.text() == large)
+        require(s.chooser.message() === null)
+
+        // Re-add and explicitly submit directory intent.
+        require(step(s, S.text("/")))
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+        require(s.requests()[0].kind == "navigate")
+
+        require(s.requests()[0].snapshot === snapshot)
+
+        require(Paths.format(
+            s.requests()[0].path) == large)
+
+        require(s.chooser.parts() === parts)
+        require(s.cancellations() == 0)
+        require(s.background.calls == 0)
+
+        true
+    }),
+
+    Test("FileChooser Name size admission is independent of submission grammar", () => {
+        large: "x"
+        count: 0
+
+        while(count < 19) {
+            large = large + large
+            count = count + 1
+        }
+
+        // Two 524288-byte halves, followed by one marker,
+        // with a repeated separator already inside the payload.
+        invalid: large + "//" + large + "/"
+
+        // Reduce the two halves by one ASCII scalar each.
+        // The resulting raw Name contains exactly 1048577 bytes.
+        shorter: ""
+
+        index: 0
+
+        // Assemble the large prefix in bounded powers of two.
+        part: "x"
+        remaining: 524287
+
+        while(remaining > 0) {
+            if((remaining % 2) == 1) {
+                shorter = shorter + part
+            }
+
+            remaining = remaining.div(2)
+
+            if(remaining > 0) {
+                part = part + part
+            }
+        }
+
+        invalid = shorter + "//" + shorter + "/"
+
+        require(Encoding.UTF8.encode(invalid).size() == 1048577)
+
+        s: fixture(entries: Array(), name: invalid)
+
+        draw(s)
+
+        require(s.parts.name.text() == invalid)
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 0)
+        require(s.chooser.message() !== null)
+        require(s.parts.name.text() == invalid)
+
+        true
+    }),
+
+    Test("FileChooser observes an externally overlimit Name before painting", () => {
+        large: "x"
+        count: 0
+
+        while(count < 20) {
+            large = large + large
+            count = count + 1
+        }
+
+        s: fixture(entries: Array(), name: "original")
+
+        draw(s)
+
+        snapshot: s.chooser.snapshot()
+
+        s.parts.name.setText(large + "x")
+        s.screen.puts = Array()
+
+        rejects(() => draw(s))
+
+        require(s.screen.puts.size() == 0)
+
+        require(s.desktop.handle(S.key("enter")) === false)
+        require(s.requests().size() == 0)
+        require(s.chooser.snapshot() === snapshot)
+
+        // The generic TextBox setter preserved the exact value.
+        require(s.parts.name.text() == large + "x")
+
+        s.parts.name.setText("valid")
+
+        draw(s)
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+
+        require(Paths.format(s.requests()[0].path) == "valid")
+
+        true
+    }),
+
+    Test("Modern FileChooser renders its ordinary Up button as an arrow", () => {
+        for(extended in Array(false, true)) {
+            s: fixture(appearance: "modern",
+                extended: extended,
+                entries: Array())
+
+            up: s.parts.up
+
+            draw(s)
+
+            require(up.label() == "Up")
+            require(up.parent() === UI.Button)
+            require(s.chooser.parts().up === up)
+            require(S.showsAt(s.screen, 3, 13, " ↑ "))
+            require(!S.shows(s.screen, " Up "))
+            require(S.showsAt(s.screen, 3, 17, "Location: /"))
+            require(S.showsAt(s.screen, 19, 55, "   Cancel   "))
+            require(S.cell(s.screen, 19, 67) == " ")
+            require(S.cell(s.screen, 20, 58) == " ")
+
+            // At root the arrow is visible but cannot request a parent.
+            require(step(s, S.press(3, 15)))
+            require(step(s, S.release(3, 15)))
+
+            require(s.requests().size() == 0)
+
+            s.chooser.setDirectory(Paths.parse("a/b"), Array())
+
+            draw(s)
+
+            require(s.chooser.parts().up === up)
+            require(S.shows(s.screen, "↑"))
+
+            require(step(s, S.press(3, 15)))
+            require(step(s, S.release(3, 15)))
+
+            require(s.requests().size() == 1)
+            require(s.requests()[0].kind == "navigate")
+
+            require(Paths.format(s.requests()[0].path) == "a")
+            require(s.requests()[0].snapshot === s.chooser.snapshot())
+        }
+
+        true
+    }),
+
+    Test("Plain FileChooser arrow preserves disabled and focused marks", () => {
+        s: fixture(appearance: "plain",
+            entries: Array())
+
+        // Plain must never probe the modern arrow.
+        s.screen.failures["↑"] = Error()
+
+        draw(s)
+
+        require(S.shows(s.screen, "![ ^ ]!"))
+        require(s.parts.up.label() == "Up")
+
+        s.chooser.setDirectory(Paths.parse("docs"), Array())
+
+        draw(s)
+
+        require(!S.shows(s.screen, "![ ^ ]!"))
+        require(S.shows(s.screen, "[ ^ ]"))
+
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("backTab")))
+
+        draw(s)
+
+        require(S.shows(s.screen, ">[ ^ ]<"))
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+        require(s.requests()[0].kind == "navigate")
+        require(Paths.format(s.requests()[0].path) == "")
+
+        true
+    }),
+
+    Test("FileChooser refuses a non-unit arrow without changing its action", () => {
+        for(width in Array(0, 2, 3)) {
+            s: fixture(appearance: "modern",
+                directory: Paths.parse("docs"),
+                entries: Array())
+
+            s.screen.widths["↑"] = width
+
+            draw(s)
+
+            require(!S.shows(s.screen, "↑"))
+            require(S.showsAt(s.screen, 3, 13, " ^ "))
+
+            require(s.parts.up.label() == "Up")
+
+            require(step(s, S.key("backTab")))
+            require(step(s, S.key("backTab")))
+            require(step(s, S.key("enter")))
+
+            require(s.requests().size() == 1)
+            require(Paths.format(s.requests()[0].path) == "")
+        }
+
+        true
+    }),
+    Test("FileChooser is admitted only as the whole desktop overlay", () => {
+        chooser: FileChooser("open", root,
+            Array(), ignore, noop)
+
+        desktop: Terminal.desktopOn(S.forbidden())
+
+        rejects(() => desktop.add(
+            Window("Invalid", chooser)))
+
+        rejects(() => desktop.setOverlay(
+            Panel("Invalid", chooser)))
+
+        rejects(() => desktop.setOverlay(
+            UiColumn(Array(chooser))))
+
+        rejects(() => Terminal.presentationOn({}, chooser))
+
+        rejects(() => Terminal.showOn(
+            {}, Dialog("Invalid", chooser)))
+
+        require(desktop.setOverlay(chooser) === desktop)
+        true
+    }),
+
+    Test("FileChooser owns overlay callbacks and title", () => {
+        s: fixture(mode: "saveAs", entries: Array())
+
+        draw(s)
+
+        require(S.shows(s.screen, "Save As"))
+
+        rejects(() => s.desktop.setOverlay(
+            s.chooser, accept: noop))
+
+        rejects(() => s.desktop.setOverlay(
+            s.chooser, cancel: noop))
+
+        draw(s)
+        require(S.shows(s.screen, "Save As"))
+
+        s.desktop.setOverlay(s.chooser, title: "Export")
+
+        draw(s)
+        require(S.shows(s.screen, "Export"))
+
+        require(step(s, S.key("escape")))
+        require(s.cancellations() == 1)
+        require(s.requests().size() == 0)
+
+        true
+    }),
+
+    Test("FileChooser Name initially owns keyboard input and Enter", () => {
+        s: fixture(entries: Array())
+
+        require(step(s, S.text("a")))
+        require(step(s, S.text("界")))
+
+        require(s.parts.name.text() == "a界")
+        require(s.parts.files.selectedIndex() === null)
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+        require(s.requests()[0].kind == "accept")
+
+        require(Paths.format(s.requests()[0].path) == "a界")
+
+        require(s.requests()[0].snapshot ===
+            s.chooser.snapshot())
+
+        require(s.background.calls == 0)
+        require(s.cancellations() == 0)
+
+        true
+    }),
+
+    Test("FileChooser displays distinct empty and unavailable observations", () => {
+        for(appearance in Array("modern", "plain")) {
+            s: fixture(appearance: appearance)
+
+            draw(s)
+
+            require(S.shows(s.screen, "Listing unavailable"))
+            require(!S.shows(s.screen, "Empty directory"))
+
+            s.chooser.setDirectory(root, Array())
+
+            draw(s)
+
+            require(S.shows(s.screen, "Empty directory"))
+            require(!S.shows(s.screen, "Listing unavailable"))
+
+            require(s.requests().size() == 0)
+        }
+
+        true
+    }),
+
+    Test("FileChooser root Up is skipped in ordinary focus traversal", () => {
+        s: fixture(entries: Array(
+            entry("docs", "directory")))
+
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("enter")))
+
+        require(s.cancellations() == 1)
+        require(s.requests().size() == 0)
+
+        true
+    }),
+
+    Test("FileChooser nonroot Up requests the exact portable parent", () => {
+        s: fixture(directory: Paths.parse("project/docs"),
+            entries: Array(entry("file", "regular")))
+
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+        require(s.requests()[0].kind == "navigate")
+
+        require(Paths.format(s.requests()[0].path) ==
+            "project")
+
+        true
+    }),
+
+    Test("FileChooser ListBox selection and activation use ordinary callbacks", () => {
+        s: fixture(entries: Array(
+            entry("docs", "directory"),
+            entry("file", "regular")))
+
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("down")))
+
+        require(s.parts.files.selectedIndex() == 0)
+        require(s.parts.name.text() == "docs/")
+        require(s.requests().size() == 0)
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+        require(s.requests()[0].kind == "navigate")
+        require(Paths.format(s.requests()[0].path) == "docs")
+
+        require(step(s, S.key("down")))
+
+        require(s.parts.files.selectedIndex() == 1)
+        require(s.parts.name.text() == "file")
+        require(s.requests().size() == 1)
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 2)
+        require(s.requests()[1].kind == "accept")
+        require(Paths.format(s.requests()[1].path) == "file")
+
+        true
+    }),
+
+    Test("FileChooser mouse row selection never implicitly requests a file", () => {
+        s: fixture(entries: Array(
+            entry("docs", "directory"),
+            entry("file", "regular")))
+
+        draw(s)
+
+        // 24x80: outer 19x58, inner starts at (3,12).
+        // Files begins at row 5; its first item is on row 6.
+        require(step(s, S.press(6, 14)))
+        require(s.parts.files.selectedIndex() === null)
+
+        require(step(s, S.release(6, 14)))
+
+        require(s.parts.files.selectedIndex() == 0)
+        require(s.parts.name.text() == "docs/")
+        require(s.requests().size() == 0)
+
+        require(step(s, S.key("tab")))
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+        require(s.requests()[0].kind == "navigate")
+
+        true
+    }),
+
+    Test("FileChooser stale snapshot consumes its pending input exclusively", () => {
+        for(event in Array(
+                S.press(6, 14),
+                S.release(6, 14),
+                S.drag(6, 14),
+                S.key("enter"),
+                S.key("f6"),
+                S.key("escape"))) {
+            s: fixture(entries: Array(
+                entry("old", "regular")))
+
+            draw(s)
+
+            active: s.desktop.active()
+            before: s.chooser.snapshot()
+
+            s.chooser.setDirectory(Paths.parse("next"),
+                Array(entry("new", "regular")),
+                name: "new")
+
+            require(s.chooser.snapshot() !== before)
+
+            // No intervening draw: the event was addressed to
+            // the retired snapshot and cannot reach new targets.
+            require(s.desktop.handle(event))
+
+            require(s.requests().size() == 0)
+            require(s.cancellations() == 0)
+            require(s.background.calls == 0)
+            require(s.desktop.active() === active)
+            require(s.parts.files.selectedIndex() === null)
+            require(s.parts.name.text() == "new")
+
+            draw(s)
+
+            require(s.desktop.handle(S.key("enter")))
+            require(s.requests().size() == 1)
+            require(s.requests()[0].snapshot ===
+                s.chooser.snapshot())
+            require(Paths.format(s.requests()[0].path) ==
+                "next/new")
+        }
+
+        true
+    }),
+
+    Test("FileChooser thumb retains own offsets and retires on new snapshot", () => {
+        entries: Arrays.map(
+            Array("a", "b", "c", "d", "e",
+                "f", "g", "h", "i", "j",
+                "k", "l", "m", "n", "o",
+                "p", "q", "r", "s", "t"),
+            (name) => entry(name, "regular"))
+
+        s: fixture(entries: entries)
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 6, 14, "a"))
+
+        // Ten visible rows, eight track cells, four thumb
+        // cells, four travel cells and maximum offset ten.
+        require(step(s, S.press(7, 66)))
+
+        require(step(s, S.drag(9, 66)))
+
+        draw(s)
+        require(S.showsAt(s.screen, 6, 14, "f"))
+
+        require(step(s, S.drag(11, 66)))
+
+        draw(s)
+        require(S.showsAt(s.screen, 6, 14, "k"))
+
+        require(s.parts.files.selectedIndex() === null)
+        require(s.requests().size() == 0)
+
+        // Replace with equal names but a fresh exact snapshot.
+        // Old thumb geometry cannot mutate its replacement.
+        s.chooser.setDirectory(root, entries)
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 6, 14, "a"))
+
+        require(s.desktop.handle(S.drag(11, 66)))
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 6, 14, "a"))
+
+        require(s.desktop.handle(S.release(11, 66)))
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 6, 14, "a"))
+        require(s.parts.files.selectedIndex() === null)
+        require(s.requests().size() == 0)
+        require(s.cancellations() == 0)
+
+        true
+    }),
+
+    Test("FileChooser replacement retires stale rows and restores Name focus", () => {
+        s: fixture(entries: Array(
+            entry("old", "regular")))
+
+        draw(s)
+
+        require(step(s, S.press(6, 14)))
+
+        before: s.chooser.snapshot()
+
+        s.chooser.setDirectory(Paths.parse("next"),
+            Array(entry("new", "regular")),
+            name: "initial")
+
+        require(s.chooser.snapshot() !== before)
+        require(s.chooser.parts() === s.parts)
+
+        draw(s)
+
+        s.desktop.handle(S.release(6, 14))
+
+        require(s.parts.files.selectedIndex() === null)
+        require(s.requests().size() == 0)
+
+        require(step(s, S.text("X")))
+
+        require(s.parts.name.text() == "initialX")
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+
+        require(Paths.format(s.requests()[0].path) ==
+            "next/initialX")
+
+        true
+    }),
+
+    Test("FileChooser invalid Name shows diagnostic without implicit acceptance", () => {
+        s: fixture(entries: Array(), name: "../outside")
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 0)
+        require(s.chooser.message() !== null)
+
+        draw(s)
+
+        require(S.shows(s.screen, "portable relative path"))
+
+        require(s.parts.name.text() == "../outside")
+
+        s.parts.name.setText("inside")
+
+        require(step(s, S.key("end")))
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 1)
+        require(s.chooser.message() === null)
+
+        true
+    }),
+
+    Test("Structural FileChooser admits canonical order without replacing identities", () => {
+        for(reversed in Array(false, true)) {
+            source: FileChooser("open", root,
+                Array(entry("a", "regular"),
+                    entry("b", "regular")),
+                ignore, noop)
+
+            parts: source.parts()
+            observed: source.snapshot()
+
+            if(reversed) {
+                first: observed.entries[0]
+                second: observed.entries[1]
+
+                observed = {
+                    directory: root
+                    entries: Array(second, first).freeze()
+                }.freeze()
+
+                parts.files.setItems(Array(
+                    { label: second.name
+                        value: second
+                        enabled: true },
+                    { label: first.name
+                        value: first
+                        enabled: true }
+                ))
+            }
+
+            custom: {
+                role: () => "fileChooser"
+                mode: () => source.mode()
+                parts: () => parts
+                snapshot: () => observed
+                message: () => source.message()
+                submit: () => source.submit()
+                cancel: () => source.cancel()
+
+                request: (kind, path) =>
+                    source.request(kind, path)
+
+                setMessage: (value) => {
+                    source.setMessage(value)
+                    this
+                }
+
+                setDirectory: (directory, entries, name: "") => {
+                    source.setDirectory(
+                        directory, entries, name: name)
+
+                    observed = source.snapshot()
+                    this
+                }
+            }
+
+            screen: S.screen(rows: 24, columns: 80)
+
+            desktop: Terminal.desktopOn(
+                screen, appearance: "plain")
+
+            if(reversed) {
+                rejects(() => desktop.setOverlay(custom))
+                require(screen.puts.size() == 0)
+            } else {
+                snapshot: custom.snapshot()
+                items: parts.files.items()
+
+                require(desktop.setOverlay(custom) === desktop)
+                require(desktop.draw(0, 0, 24, 80))
+                require(desktop.draw(0, 0, 24, 80))
+
+                require(custom.snapshot() === snapshot)
+                require(custom.parts() === parts)
+                require(parts.files.items() === items)
+
+                require(items[0].value === snapshot.entries[0])
+                require(items[1].value === snapshot.entries[1])
+
+                custom.setDirectory(Paths.parse("docs"),
+                    Array(entry("next", "regular")))
+
+                require(desktop.draw(0, 0, 24, 80))
+                require(custom.snapshot() !== snapshot)
+                require(custom.parts() === parts)
+                require(parts.files.items() !== items)
+            }
+        }
+
+        true
+    }),
+
+    Test("FileChooser escaped component widths require exact positive Integers", () => {
+        for(width in Array(6.0, null, false, 0, -1)) {
+            s: fixture(entries: Array(
+                entry("a:b", "regular")))
+
+            s.screen.widths["\\u{3a}"] = width
+
+            rejects(() => draw(s))
+
+            require(s.screen.puts.size() == 0)
+            require(s.parts.files.selectedIndex() === null)
+            require(s.requests().size() == 0)
+
+            s.screen.widths = Map()
+
+            draw(s)
+
+            require(S.shows(s.screen, "\\u{3a}"))
+            require(s.parts.files.items()[0].value.name == "a:b")
+        }
+
+        true
+    }),
+
+    Test("FileChooser Name rejects malformed generated field widths before painting", () => {
+        for(marker in Array("|", "]", " ")) {
+            s: fixture(entries: Array(), name: "exact")
+
+            snapshot: s.chooser.snapshot()
+
+            s.screen.widths[marker] = 1.0
+
+            rejects(() => draw(s))
+
+            require(s.screen.puts.size() == 0)
+            require(s.parts.name.text() == "exact")
+            require(s.chooser.snapshot() === snapshot)
+            require(s.requests().size() == 0)
+
+            s.screen.widths = Map()
+
+            draw(s)
+
+            require(s.parts.name.text() == "exact")
+        }
+
+        true
+    }),
+
+    Test("FileChooser nonportable rows display reversible reserved scalars", () => {
+        s: fixture(entries: Array(
+            entry("a/b", "regular"),
+            entry("a:b", "regular"),
+            entry("a\\b", "regular"),
+            entry("docs", "directory")))
+
+        draw(s)
+
+        require(S.shows(s.screen, "\\u{2f}"))
+        require(S.shows(s.screen, "\\u{3a}"))
+        require(S.shows(s.screen, "\\\\"))
+        require(S.shows(s.screen, "docs/"))
+
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("down")))
+        require(step(s, S.key("down")))
+
+        require(s.parts.files.selectedIndex() == 0)
+        require(s.parts.name.text() == "docs/")
+        require(s.requests().size() == 0)
+
+        true
+    }),
+
+    Test("FileChooser incoherent external list replacement fails before drawing", () => {
+        s: fixture(entries: Array(entry("file", "regular")))
+
+        draw(s)
+
+        s.parts.files.setItems(Array("foreign"))
+
+        s.screen.puts = Array()
+
+        rejects(() => draw(s))
+
+        require(s.screen.puts.size() == 0)
+        require(s.desktop.handle(S.key("enter")) === false)
+        require(s.requests().size() == 0)
+
+        s.chooser.setDirectory(root,
+            Array(entry("file", "regular")))
+
+        draw(s)
+
+        true
+    }),
+
+    Test("FileChooser no-fit preserves exclusive input and cancellation", () => {
+        s: fixture(entries: Array(entry("file", "regular")),
+            rows: 8, columns: 24)
+
+        draw(s)
+
+        require(step(s, S.key("enter")))
+
+        require(s.requests().size() == 0)
+        require(s.background.calls == 0)
+
+        require(!S.shows(s.screen, "Files"))
+        require(!S.shows(s.screen, "Background"))
+
+        require(step(s, S.key("escape")))
+        require(s.cancellations() == 1)
+
+        true
+    }),
+
+    Test("FileChooser natural geometry is shared by both appearances and color modes", () => {
+        for(appearance in Array("modern", "plain")) {
+            for(extended in Array(false, true)) {
+                s: fixture(appearance: appearance,
+                    extended: extended,
+                    entries: Array(entry("file", "regular")))
+
+                draw(s)
+
+                require(S.showsAt(s.screen, 6, 14, "file") ||
+                    S.shows(s.screen, "file"))
+
+                require(S.shows(s.screen, "Location: /"))
+                require(S.shows(s.screen, "Name"))
+                require(S.shows(s.screen, "Cancel"))
+
+                require(s.requests().size() == 0)
+
+                for(record in s.screen.puts) {
+                    require(record.row >= 0)
+                    require(record.row < 24)
+                    require(record.column >= 0)
+
+                    require(record.column +
+                        s.screen.textWidth(record.text) <= 80)
+                }
+            }
+        }
+
+        true
+    })
+]
+
+tests.freeze()

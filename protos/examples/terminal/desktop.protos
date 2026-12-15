@@ -26,6 +26,8 @@ Window: UI.Window
 Label: UI.Label
 Button: UI.Button
 Column: UI.Column
+Row: UI.Row
+Separator: UI.Separator
 MenuBar: UI.MenuBar
 Menu: UI.Menu
 MenuItem: UI.MenuItem
@@ -88,13 +90,21 @@ screen: Screen.openControlling(mouse: mouse, keys: keys,
         null
     }
     add(); add(); add()
+    redraw: true
+
     while(!app.done) {
         app.current = desktop.active()
-        size: screen.size()
-        screen.clear()
-        desktop.draw(0, 0, size.rows, size.columns)
-        screen.present()
+
+        if(redraw) {
+            size: screen.size()
+            screen.clear()
+            desktop.draw(0, 0, size.rows, size.columns)
+            screen.present()
+        }
+
         event: screen.nextEvent(100)
+        redraw = event !== null
+
         if(event !== null) { desktop.handle(event) }
         // Every structural/focus/layout request runs after handle released guard.
         pending: app.pending
@@ -146,11 +156,31 @@ screen: Screen.openControlling(mouse: mouse, keys: keys,
                 if(kind == "edit") { desktop.focus(view) }
             }
             if(kind == "about") {
-                desktop.setOverlay(Column(Array(Label("In-memory desktop; no persistence"),
-                    Label("Vertical tabs: drag sidebar divider, or View/Resize sidebar:"),
-                    Label("Left/Right resize; Home/End reach limits;"),
-                    Label("Enter confirms; Escape cancels"),
-                    Button("OK", () => request("dismiss")))), cancel: () => request("dismiss"))
+                footer: Row(Array(
+                    Label(" "),
+                    Button("OK", () => request("dismiss"))
+                ), spacing: "none", weights: Array(1, 0))
+
+                body: Column(Array(
+                    Label(" "),
+                    Label("Protos Desktop"),
+                    Label("In-memory example. No files are saved."),
+                    Label(" "),
+                    Separator(),
+                    Label("Move or resize: Window menu or mouse."),
+                    Label("Resize sidebar: View menu or drag divider."),
+                    Label(" "),
+                    footer,
+                    Label(" ")
+                ), spacing: "none")
+
+                content: Row(Array(
+                    Label(" "), body, Label(" ")
+                ), spacing: "none", weights: Array(0, 1, 0))
+
+                desktop.setOverlay(content,
+                    cancel: () => request("dismiss"),
+                    title: "About")
             }
             if(kind == "dismiss") { desktop.clearOverlay() }
         }

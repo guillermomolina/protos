@@ -58,6 +58,12 @@ run: (screen, root, established, appearance, extendedColors: false) => {
             view: Structure.refresh(root, established)
             Interaction.sync(state, view)
             layout: Layout.compute(screen, view, decoration)
+
+            if(event.kind == "resize") {
+                Interaction.retirePopup(state)
+                Rendering.retireChoices(view, state)
+            }
+
             command: Interaction.handle(state, view, layout, event)
             if(is(command, "accept")) {
                 state.status = null

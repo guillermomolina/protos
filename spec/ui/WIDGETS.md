@@ -2,13 +2,15 @@
 
 Language version: 0.1
 Status: Draft
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 This document is the single normative owner of the ordinary Standard Library
-MODULEs `std:ui`, `std:ui/editor` and `std:ui/terminal` (D290-C1-R1, D293-C1-R1, D295-C1-R1). `std:ui` defines nine
-minimal legacy widgets and the additive desktop widgets of D300-C1-R2. `std:ui/terminal` presents a widget
-composition as a keyboard-only modal dialog or a borrowed non-modal region on a terminal Screen
-(`../io/TERMINAL.md`).
+MODULEs `std:ui`, `std:ui/editor` and `std:ui/terminal` (D290-C1-R1,
+D293-C1-R1, D295-C1-R1, D300-C1-R2, D301-C1-R1 and D302-C1-R2-R1).
+`std:ui` defines ordinary semantic widgets, including finite selection
+widgets, separators and an authority-free file chooser. `std:ui/terminal`
+presents compositions as keyboard-only modal dialogs, borrowed non-modal
+regions and borrowed desktops on a terminal Screen (`../io/TERMINAL.md`).
 
 None of these MODULEs adds a Core type, a Prelude binding, a terminal control
 protocol, a Screen operation or native authority. Existing contracts are not
@@ -38,6 +40,7 @@ Terminal: import("std:ui/terminal")
 ```text
 Label  Button  TextBox  CheckBox  Row  Column  Dialog  Panel  ProgressBar
 MenuBar  Menu  MenuItem  Window  ScrollBar
+ListBox  ComboBox  RadioGroup  Separator  FileChooser
 ```
 
 `std:ui/terminal` exports exactly:
@@ -83,6 +86,10 @@ trimmed, converted or replaced.
 - **Text.** A text value is a semantic String (`String.recognizes`) containing
   no scalar in U+0000–U+001F, U+007F–U+009F, U+2028 or U+2029. Where this
   document says *nonempty text*, the empty String is also rejected.
+- **Raw text.** Any exact semantic String, including controls and separators.
+  Raw text is data, not a fixed application caption. Its single-visual-line
+  projection (§7.4) never changes its stored value.
+
 - **Boolean.** Exactly canonical `true` or canonical `false`; truthiness is
   never consulted.
 - **Children.** A genuine standard Array (`Array.recognizes`).
@@ -140,15 +147,19 @@ when it is a Future. Errors and non-local returns propagate unchanged.
 ### 3.3 TextBox
 
 ```text
-TextBox(label, text: "")   label: nonempty text; text: text, possibly empty
-role()        -> "textBox"
-label()       -> String
-text()        -> String
+TextBox(label, text: "")
+role()         -> "textBox"
+label()        -> String
+text()         -> String
 setText(value) -> receiver
 ```
 
-The common TextBox stores any admitted Unicode text. The printable-ASCII
-restriction of §7.4 belongs only to the terminal presentation.
+The label is nonempty text (§2). The value is raw text, including the empty
+String. Construction and setText retain the exact admitted String. This is
+a single-visual-line widget, not a multiline editor. It has no generic byte
+limit, history, selection range or clipboard protocol. Terminal editing and
+reversible visual projection are defined in §7.4. FileChooser imposes its
+own compound Name constraint (§16), not a restriction on TextBox itself.
 
 ### 3.4 CheckBox
 
@@ -267,8 +278,10 @@ setEnabled(Boolean) -> receiver
 activate() -> exact normal callback result or null
 ```
 
-MenuBar accepts only structural Menu children; Menu accepts structural Menu
-and MenuItem children. Children are fixed, shallow snapshots as in §3.5.
+MenuBar accepts only structural Menu children; Menu accepts structural Menu,
+MenuItem and horizontal Separator children. A nonempty Menu must have at
+least one child other than a Separator; empty menus remain admitted.
+Leading, trailing and consecutive separators are permitted. Children are fixed, shallow snapshots as in §3.5.
 Validate the entire menu graph before mutation: reject malformed queries,
 cycles, repeated semantic identities, duplicate non-null sibling mnemonics
 and duplicate non-null keys anywhere in the complete composition.
@@ -323,12 +336,109 @@ setRange validates both values then clamps the old offset to the new maximum
 and replaces the whole record in one ordinary assignment. No callback,
 notification, observer or Screen reference exists.
 
+### 3.12 ListBox, ComboBox and RadioGroup (D302-C1-R2-R1)
+
+```text
+ListBox(items, label: "", selected: null, change: null, action: null)
+ComboBox(items, label: "", selected: null, change: null)
+RadioGroup(items, label: "", selected: null, change: null)
+
+role() -> "listBox" | "comboBox" | "radioGroup"
+label() -> String
+items() -> retained frozen Array
+selectedIndex() -> null or zero-based exact Integer
+setItems(items, selected: null) -> receiver
+select(index) -> receiver
+choose(index) -> exact normal callback result or null
+
+ListBox alone:
+activate() -> exact normal callback result or null
+```
+
+Each prototype immediately delegates to Object and follows §3's receiver-local
+initialization rules. Its fixed label admits §2 text, possibly empty.
+Items must be a genuine Array. Each supplied item is a nonempty semantic
+String (shorthand for the same exact label and value, enabled true), or a
+record immediately delegating to Object with exactly the local slots label,
+value and enabled. Label is nonempty raw text; value is any exact value,
+including null; enabled is a canonical Boolean.
+
+Every accepted construction or setItems retains a fresh frozen Array of
+fresh frozen canonical records in supplied order. Freezing is shallow; exact
+label/value identities are retained. Duplicate labels/values are permitted.
+There is no equality-based selection, conversion, sorting or normalization.
+Selection is null or an in-range nonnegative exact Integer identifying an
+enabled record. Empty/all-disabled snapshots admit only null. A selected item
+with value null is not absence of selection. Validate the entire candidate
+before mutation.
+
+setItems establishes a new snapshot even for equal data, with supplied
+selection (default null). select changes or clears selection silently.
+Neither implicitly selects the first option. choose requires a non-null
+enabled index; on change commit before invoking the exact optional change
+callback once with a fresh frozen `{items, index, item}` carrying the exact
+current snapshot and record. Same-index choose answers null without callback.
+ListBox.activate invokes the exact optional action once with the same argument
+shape for the current selection, without changing it; absent selection/action
+answers null. Repeated activation is permitted.
+
+Callbacks are ordinary optional invokables, without receiver rebinding or
+implicit await. Exact normal results including Futures are returned. Abnormal
+exits propagate unchanged, without rollback of committed selection. Presenters
+ignore normal results. Construction, measure, draw, focus, scrolling, setItems
+and select invoke neither callback. Callback effects on ordinary data are
+allowed; subsequent refresh validates them before interaction.
+
+Widgets retain no viewport, preview, capture, Screen or presentation focus.
+Selection identity is exact snapshot plus index, not label/value equality.
+Structural substitutes supply the same stable role/label, canonical immutable
+snapshot and query domains. Repeated validation may reuse exact snapshot
+identity. Arbitrary overriding objects remain responsible for stable,
+non-suspending queries and immutable snapshots; detection of every dishonest
+implementation is not promised.
+
+### 3.13 Separator (D302-C1-R2-R1)
+
+```text
+Separator(orientation: "horizontal")
+role() -> "separator"
+orientation() -> "horizontal" or "vertical"
+```
+
+Orientation is fixed. Separator obeys ordinary receiver-local initialization,
+has no focus, selection or action, and is admitted as ordinary content.
+Only horizontal Separator may also be a direct Menu child (§14.6).
+
+### 3.14 FileChooser (D302-C1-R2-R1)
+
+```text
+FileChooser(mode, directory, entries, action, cancel, name: "")
+role() -> "fileChooser"
+mode() -> "open" or "saveAs"
+snapshot() -> retained frozen {directory, entries}
+parts() -> retained frozen {up, files, name, accept, cancel}
+setDirectory(directory, entries, name: "") -> receiver
+message() -> null or String
+setMessage(value) -> receiver
+submit() -> exact normal request callback result or null
+request(kind, path) -> exact normal callback result
+cancel() -> exact normal callback result
+```
+
+This ordinary directly Object-delegating compound prototype owns only data,
+ordinary controls and explicit path-intent policy. Its exact domains,
+composition and exclusive desktop-overlay admission are defined in §16.
+It acquires no Filesystem or Screen authority.
+
 ## 4. Presentation protocol
 
 The legacy modal and regional presentations accept any ordinary object whose `role()` answers a
 recognized role and which implements that role's queries; prototype identity
 is never consulted. Recognized roles are exactly `label`, `button`,
-`textBox`, `checkBox`, `row`, `column`, `panel`, `progressBar` and `dialog`.
+`textBox`, `checkBox`, `row`, `column`, `panel`, `progressBar`,
+`listBox`, `comboBox`, `radioGroup`, `separator` and `dialog`. Desktop
+additionally admits its desktop-only roles (§14.2) and FileChooser solely
+as a whole overlay root (§16).
 
 | Role | Queries used | Interaction messages used |
 |---|---|---|
@@ -340,6 +450,9 @@ is never consulted. Recognized roles are exactly `label`, `button`,
 | `panel` | `title()`, `content()` | — |
 | `progressBar` | `value()`, `maximum()` | — |
 | `dialog` | `title()`, `body()`, `acceptLabel()`, `cancelLabel()` | `validate()` |
+| `listBox` | `label()`, `items()`, `selectedIndex()` | `choose(index)`, `activate()` |
+| `comboBox`, `radioGroup` | `label()`, `items()`, `selectedIndex()` | `choose(index)` |
+| `separator` | `orientation()` | — |
 
 Query answers must satisfy the domains of §2–§3. Queries must be
 non-suspending and structurally stable during a presentation; this is a
@@ -364,8 +477,11 @@ customizable equality: distinct objects that are `==` are distinct widgets.
 The presentation establishes a private snapshot of identities, roles,
 depth-first composition order and container structure. Whenever it re-reads
 state (§7.6) it verifies the observed composition against that snapshot and
-signals an ordinary `Error` on any difference; it never silently rebuilds,
-clones or reparents widgets.
+signals an ordinary `Error` on any structural difference; it never silently
+rebuilds, clones or reparents widgets. Fixed selection labels and separator
+orientations are stable; selection snapshots/indices are data rather than
+structural children. FileChooser's fixed five children participate in the
+same whole-graph identity validation (§16).
 
 ## 6. Terminal layout
 
@@ -384,8 +500,9 @@ intact.
 A TextBox measures as its visible label and decoration plus a horizontally
 shrinkable viewport whose natural width does not depend on the current text;
 its minimum admits at least one editable position and a visible insertion
-indicator. Space for a visible, color-independent focus indication is
-reserved for every focusable control.
+indicator. Focus reservations are stable between states. Plain retains
+textual indications independently of color and reverse; modern follows
+§6.4. Selection roles and Separator use §15's additional measurement rules.
 
 *Presentation policy:* except for the exact strings of §6.4, the
 decorations, focus and caret glyphs and the natural viewport width are not
@@ -394,9 +511,9 @@ standardized.
 Application text (titles, labels, captions, TextBox and CheckBox labels and
 status messages) is always admitted whole with the strict one-argument
 `screen.textWidth(text)`. It is never substituted, and an admitted visible
-prefix never stands in for the complete fixed text. Only the individual
-generated decoration glyphs of §6.4 are probed with
-`screen.textWidth(glyph, allowUnsupported: true)`.
+prefix never stands in for the complete fixed text. Generated decoration glyphs of §6.4 and complete raw-data graphemes of
+§7.4 may use `screen.textWidth(glyph, allowUnsupported: true)`. Fixed
+application captions remain strictly admitted.
 
 For a Row the main axis is horizontal; for a Column it is vertical. The
 main-axis minimum (natural) extent is the sum of the children's minimum
@@ -446,78 +563,92 @@ dialog is *undersized* (§7.7).
 
 ### 6.4 Appearance (D295-C1-R1)
 
-An appearance argument is validated inside the Actor-local guard (§8.1) before
-any widget construction, structural preflight, Screen query or acquisition.
-It admits exactly the Strings `"modern"` and `"plain"`; it is never trimmed,
-normalized, converted or compared case-insensitively, and every other value
-signals an ordinary `Error`. Each modal invocation and each regional
-presentation owns one private appearance state; it is not a public prototype,
-registry or theme.
+Appearance is validated inside the Actor-local guard (§8.1) before widget
+construction, structural preflight, Screen query or acquisition. It admits
+exactly the Strings "modern" (default) and "plain". Each presenter owns
+private appearance state; there is no public theme, registry or automatic
+profile switch.
 
-Two decoration families are selected independently:
+D302-C1-R2-R1 revises focus, selection, enablement and active-window visual
+states. Plain preserves textual distinctions independently of color and reverse.
+Modern uses complete styles instead of redundant synthetic punctuation. If
+physical colors and reverse collapse, modern need not distinguish all these
+states. Semantic state, keyboard access and custody are unchanged; the
+explicit modern FileChooser spacing of §16.3 is a presentation-only geometry
+refinement.
+
+Decoration families are selected independently:
 
 | Family | Modern glyphs, in probe order | Plain glyphs |
 |---|---|---|
 | Box | `┌ ┐ └ ┘ ─ │` | `+ + + + - \|` |
 | Progress | `█ ░` | `= -` |
+| ComboBox arrow | `▼` | `v` |
+| RadioGroup marks | `○ ●` | `( )`, `(*)` |
+| Window controls | `× □ ▣` | `x ^ v` |
+| Chooser parent arrow | `↑` | `^` |
+| EditorView resize grip | `◢` | `+` |
 
-The roles are top-left, top-right, bottom-left, bottom-right, horizontal and
-vertical, and filled and empty. `"plain"` always uses the plain families and
-never probes. `"modern"` selects a family lazily, only when structurally
-validated content needs it during measurement or drawing, by calling
-`screen.textWidth(glyph, allowUnsupported: true)` for each modern glyph in
-probe order:
+Plain uses ASCII families without modern-decoration probes. Modern lazily
+selects a needed family using `screen.textWidth(glyph, allowUnsupported: true)`:
+exact Integer 1 admits a glyph; all must pass. Null or any other valid
+nonnegative Integer selects the complete ASCII family immediately. Malformed
+normal results signal Error; operational failures and abnormal exits propagate
+unchanged. Retain the family only after normally completed selection. Failed
+or interrupted probes leave no partial selection; later need retries from the
+first glyph. Strict measurement of complete drawable strings still applies.
+Radio marks reserve the same three cells in both families.
 
-1. the exact Integer `1` proceeds to the next glyph; when every glyph answered
-   `1` the modern family is selected;
-2. canonical `null`, or any other valid nonnegative Integer, selects the plain
-   family immediately, without further probes;
-3. any other normal result signals an ordinary `Error`;
-4. every operational, argument, foreign, lifecycle or cancellation failure
-   propagates unchanged.
+The exact plain Button faces are:
 
-A family is retained only after a normally completed selection; a failed or
-interrupted probe leaves no committed or partial selection, so a later need
-probes again from the first glyph. Construction of a regional presentation
-calls no Screen operation. Application-text measurements are never cached.
+| State | Face |
+|---|---|
+| unfocused | `" [ caption ] "` |
+| focused | `">[ caption ]<"` |
+| disabled | `"![ caption ]!"` |
 
-Buttons and modal footer targets draw exactly these strings, preserving every
-literal space; disabled takes precedence over focused:
+Modern Button face is the exact caption padded by three spaces per side,
+except the generated FileChooser Up face (§16.3). The normal and focused
+faces have their own complete surface, distinct from their containing surface.
+Use complete normal, focused, armed-pressed and disabled styles. Precedence:
+disabled, actual matching armed capture, focused, normal. Keyboard activation
+does not invent an armed state. Reserve maximum measured width of eligible
+plain variants and, under modern, its complete face; changing focus/enablement
+cannot move hits. Modal footer follows the same face policy and existing
+validation/cancellation contracts. Modern TextBox and CheckBox leave reserved
+redundant focus markers blank; actual caret/check indication remains. Modern
+TextBox omits the generated square brackets and paints its whole value
+viewport, including reserved trailing padding, with a complete field style.
+The label stays on the containing surface. Modern ComboBox uses the same
+normal/focused value-surface policy, including its arrow, independently of
+its label. Plain retains its textual focus markers and TextBox brackets.
+Explicit regional styles still replace the complete automatic widget style. Meaningful checks, document dirty markers,
+error content, caret and selection, submenu/scrolling affordances, splitter
+adjustment and hidden-axis V/H status are preserved. Panel and ProgressBar
+extents are unchanged. Decorations stay within their rectangles.
 
-| State | Plain | Modern |
-|---|---|---|
-| unfocused | `" [ caption ] "` | `" [ caption ] "` |
-| focused | `">[ caption ]<"` | `" > caption < "` |
-| disabled | `"![ caption ]!"` | `" ( caption ) "` |
-
-A Button reserves the maximum Screen-measured width of every eligible complete
-variant, independently of its current focus and enablement: the unfocused and
-focused forms, plus the disabled form in regional presentation. Modal footer
-targets need only their enabled forms. CheckBox and TextBox keep their
-existing textual state markers, ASCII editing and measurement of their
-complete drawable Strings in both appearances. Panel and ProgressBar extents
-(§10.1) are identical in both appearances. Generated decorations are drawn
-only inside their allocated rectangles. Every focus, enablement, check and
-caret state remains distinguishable without color and without reverse video.
+Both extendedColors values have identical geometry and interaction for a given
+appearance. Explicit regional styles replace complete automatic styles and may
+obscure automatic visual distinctions.
 
 ## 7. Terminal presentation
 
 ### 7.1 Rendering
 
-The plain modal presentation draws only through `size()`, `textWidth(text)`,
-`clear()`, `put(row, column, text)` and `present()` of the Screen it was given,
-so a structural Screen offering only those operations and `nextEvent` and
-`close` suffices. The modern presentation additionally uses
-`textWidth(glyph, allowUnsupported: true)` for §6.4 decoration probes and the
-existing styled `put(row, column, text, foreground:, background:, reverse:)`
-(`../io/TERMINAL.md`). It
+Plain modal rendering uses `size()`, strict `textWidth(text)`, `clear()`,
+`put(row, column, text)` and `present()`. Raw-data projection in either
+appearance may require the existing `textWidth(glyph, allowUnsupported: true)`
+(§7.4). Modern additionally uses that operation for §6.4 decoration probes
+and existing styled `put(row, column, text, foreground:, background:, reverse:)`
+(`../io/TERMINAL.md`). The presenter
 recomposes the complete pending image from validated current state, then calls
 `present()`. Fixed controls never draw outside their allocated rectangles;
-`Screen.put` alone clips at the physical right edge. Focus, the TextBox caret
-and both check-box states are visible on a monochrome terminal. A non-null
+`Screen.put` alone clips at the physical right edge. Plain retains its non-color state indications; modern follows §6.4.
+Actual caret and check indications remain. A non-null
 status message is admitted whole with `textWidth` before the pending image is
 cleared or modified, never by its visible prefix only; an inadmissible message
-propagates the Screen's Error and is never substituted. The presentation does not depend on colors or reverse video.
+propagates the Screen's Error and is never substituted. Semantic behavior is independent of color and reverse video; modern visual
+state distinctions may depend on them (§6.4).
 
 Initial styles. `"plain"` draws every cell with the neutral style. `"modern"`
 with `extendedColors: false` (the default) uses these initial basic styles,
@@ -526,24 +657,28 @@ where every attribute not listed is `"default"` or `false`; `"modern"` with
 
 | Drawable | Initial style |
 |---|---|
-| ordinary content (Label, unfocused Button, TextBox, unchecked CheckBox) | neutral |
+| ordinary content (Label, TextBox/ComboBox label, unchecked CheckBox) | neutral |
+| unfocused TextBox viewport or ComboBox value face | foreground `"black"`, background `"white"` |
+| focused TextBox viewport or ComboBox value face | foreground `"white"`, background `"blue"` |
+| unfocused Button and footer target | foreground `"white"`, background `"blue"` |
 | Panel border and title | foreground `"cyan"` |
 | ProgressBar | foreground `"cyan"` |
 | modal title | foreground `"cyan"` |
 | checked CheckBox | foreground `"green"` |
-| focused Button, TextBox or CheckBox | reverse `true` |
+| focused Button or CheckBox | reverse `true` |
 | focused modal footer target | reverse `true` |
-| disabled Button | neutral |
+| disabled Button | foreground `"blue"`, background `"black"` |
+| actually armed Button | foreground `"black"`, background `"cyan"` |
 
-Focus takes precedence over checked styling, and a disabled Button stays
-neutral. Under the basic styles, status messages, the insufficient-size warning
+Focus takes precedence over checked styling; Button precedence follows §6.4.
+Selection widgets use §15's complete state styles. Under the basic styles, status messages, the insufficient-size warning
 and unused cells are neutral; under either style set the insufficient-size
 warning and unused cells are neutral. Regional style precedence is defined in §10.2.
 
 ### 7.2 Focus
 
-Focus targets are, in order, the body's `button`, `textBox` and `checkBox`
-widgets in depth-first child order, followed by the built-in Accept and Cancel
+Focus targets are, in order, the body's `button`, `textBox`, `checkBox`,
+`listBox`, `comboBox` and `radioGroup` widgets in depth-first child order, followed by the built-in Accept and Cancel
 targets. The acknowledgement-only `message` presentation has the body targets
 followed by one acknowledgement target. Labels and containers are never focus
 targets. Initial focus is the first target, and navigation wraps in both
@@ -551,43 +686,78 @@ directions. Focus, caret and viewport state are presentation-local.
 
 ### 7.3 Events and keys
 
-The presentation consumes exactly the existing Screen events
-(`../io/TERMINAL.md` §7); `null` means no recognized event. It recognizes:
+The presenter consumes existing Screen events (`../io/TERMINAL.md` §7).
+Null denotes no recognized event. Owned acquisition uses the existing editing
+key domain (§7.9); borrowed presenters admit BackTab when supplied. No native
+function-key or mouse prerequisite is added.
+
+An open ComboBox popup owns input (§15.3). Otherwise a focused selection widget
+consumes its own navigation and activation keys (§15). For ordinary targets:
 
 | Input | Effect |
 |---|---|
 | `tab`, `down` | next focus target |
-| `up` | previous focus target |
-| `left`, `right` | move the focused TextBox caret, clamped; no effect elsewhere |
-| `backspace` | delete the scalar before the focused TextBox caret; nothing at the start |
+| `up`, `backTab` | previous focus target |
+| `left`, `right` | move TextBox caret by complete grapheme |
+| `home`, `end` | move TextBox caret to endpoint |
+| `backspace`, `delete` | remove adjacent complete grapheme |
 | `escape` | Cancel (dialog) or dismiss (message) |
-| text `" "` | insert a space in a TextBox; toggle a CheckBox; activate a Button or footer target |
-| `enter` | activate a Button or footer target; toggle a CheckBox; attempt acceptance from a TextBox |
-| other text | insert into a focused TextBox (§7.4); otherwise no effect |
+| text `" "` | insert into TextBox; toggle CheckBox; activate Button or footer |
+| `enter` | activate Button or footer; toggle CheckBox; attempt acceptance from TextBox |
+| other admitted text | insert exact scalar into focused TextBox |
 
-Activating a custom Button invokes `activate()` and ignores its normal result,
-including a Future; it never accepts or closes the dialog. Other event
-categories have no effect.
+Navigation wraps. Custom Button activation invokes the exact operation once,
+ignores its normal result including a Future, and never implicitly accepts
+or closes the dialog. Mouse records have no action in keyboard-only modal or
+regional presentation. Resize and incompatible geometry retire popup preview;
+an event addressed to an invalidated popup cannot reach another target.
 
 ### 7.4 Terminal editing
 
-The terminal editing domain is exactly printable ASCII U+0020–U+007E; the
-empty String is admitted. A TextBox whose current text is outside that domain,
-initially or after any programmatic change, makes the presentation signal an
-ordinary `Error` when it is read; the text is never removed, replaced or
-normalized. A text event outside the domain on a focused TextBox leaves its
-text and caret unchanged and shows a fixed ASCII unsupported-input status.
+TextBox stores exact raw text (§2) on one visual line. Programmatic controls,
+separators and unsupported graphemes remain data. No trimming, escape parsing,
+normalization, substitution or generic size limit is introduced.
 
-The caret starts at the end of the text, is clamped to the current length
-after any external replacement, and is kept visible by moving a horizontal
-viewport. Editing is exact scalar insertion and removal through `setText`.
-Complete Unicode editing is not provided.
+Caret and viewport are local to the presenter and use canonical grapheme
+boundaries. Initially the caret is at the end. External replacement clamps its
+old scalar offset to the greatest real boundary not greater than that offset.
+Left/Right move whole graphemes; Home/End reach endpoints; Backspace/Delete
+remove adjacent whole graphemes with endpoint no-ops. An admitted ordinary
+Screen text event inserts its exact scalar through setText and places the caret
+at the first resulting boundary at or after insertion. Tab and Enter keep their
+presentation command behavior; no newline/Tab insertion, multiline editor,
+new history, undo, selection model or clipboard binding is added.
+
+Raw-data projection is shared by TextBox, option captions and FileChooser:
+
+- Preserve exact underlying String and its canonical grapheme boundaries.
+- Escape a raw backslash as two ASCII backslashes.
+- Escape C0/C1 controls, U+2028/U+2029 and bidi controls U+061C, U+200E/U+200F,
+  U+202A–U+202E and U+2066–U+2069. An escaped complete cluster is represented
+  by its scalars as literal ASCII `\u{hex}`, lowercase hexadecimal without
+  leading zero except zero itself.
+- Otherwise use the complete grapheme only when admitted as a drawable one-
+  or two-cell glyph. Null or another valid nonnegative Integer width denotes
+  display refusal and selects reversible scalar escaping. Malformed widths
+  and operational Errors propagate, never classified as unsupported.
+- Generated ASCII escape tokens require strict admission and exact width.
+  Never send controls or split an admitted wide glyph.
+
+Field viewport clipping may cut escaped ASCII tokens at ASCII boundaries,
+retaining mapping to the same original raw grapheme. Caret/edit offsets stay
+raw grapheme boundaries. Option captions clip by complete projected tokens
+plus ASCII tilde when necessary; if no token fits, show tilde when it fits.
+Identical display prefixes/spellings do not identify underlying items or data.
+Preflight visible content and caret mapping before drawing; never expand all
+list labels per frame. FileChooser's prospective Name bound (§16.2) consumes
+over-limit edits without mutation and produces a diagnostic. Standalone
+TextBox remains unbounded.
 
 ### 7.5 Validation and acceptance
 
 Each acceptance attempt invokes `validate()` exactly once. A `null` result
 permits acceptance; the presentation then re-reads all state, verifies the
-structure and editing domain (§7.6), recomputes the geometry with
+structure and raw-text domain (§7.6), recomputes the geometry with
 `textWidth` (propagating any domain or Screen Error) and answers `true` only
 when the dialog still fits. Otherwise the presentation remains active in
 insufficient-size mode (§7.7); that attempt does not validate again, and a
@@ -636,19 +806,19 @@ semantics. Callback Futures are never implicitly awaited.
 admitted, extended colors apply only under `"modern"`; `"plain"` stays neutral
 with either value. The editor of §12 has no `appearance` argument. The extended styles may use any color of
 `../io/TERMINAL.md` §6.1, may distinguish a Panel's border from its title, and
-may style the modal status message. Every extended style keeps the textual
-and structural indications of focus, checked, disabled, error and caret
-state, and reverse remains an independent decoration: no state depends on
-color alone. Layout, measurement, clipping, hit regions, events and results
+may style the modal status message. Extended styles follow §6.4's modern color-first policy. Plain preserves
+its textual indications. Meaningful check, error and caret indications and
+independent Editor selection/reverse decoration are unchanged. Layout, measurement, clipping, hit regions, events and results
 are identical for both values. *Presentation policy:* the concrete extended
 colors are private and not normative.
 
 `colorPairs(appearance: "modern")` validates `appearance` inside the guard and
 answers a fresh frozen Array of frozen two-element Arrays: the complete set of
 `(foreground, background)` declarations used by the extended initial styles of
-that appearance, including desktop surfaces and automatic widget styles
-composed on them (§14.9). Existing extended declarations retain their order;
-additional desktop declarations follow, deduplicated by first occurrence,
+that appearance, including desktop surfaces, composed automatic widget styles,
+menu mnemonic and selected-disabled styles, shadows, chrome, selection widgets
+and chooser states (§§14–16). Retain the existing declaration order and extend
+the complete plan, deduplicating by first occurrence,
 within the `colorPairs` limit of
 `../io/TERMINAL.md` §2.2, and empty for `"plain"`. It calls no Screen
 operation, acquires nothing and requires no native authority. Applications
@@ -656,9 +826,9 @@ compose it with their own declarations by ordinary Array construction and
 pass the result to `Screen.openControlling(colorPairs:)`.
 
 Owned presenters (§8.2) acquire their Screen with
-`Screen.openControlling(colorPairs: colorPairs(appearance))` exactly when
-`appearance` is `"modern"` and `extendedColors` is `true`, and with
-`Screen.openControlling()` otherwise. Borrowed presenters never acquire or
+`Screen.openControlling(keys: "editing", colorPairs: colorPairs(appearance))`
+exactly when `appearance` is `"modern"` and `extendedColors` is `true`, and
+with `Screen.openControlling(keys: "editing")` otherwise. Borrowed presenters never acquire or
 renegotiate the caller's Screen and do not probe its color capabilities;
 ordinary geometry, text-width, drawing and event operations retain their
 existing contracts. A Screen opened without the plan
@@ -739,8 +909,9 @@ callback captures unchanged (`../concurrency/ACTORS.md`,
 `../concurrency/PARALLEL_EXECUTION.md`).
 
 The common widget contract does not anticipate browser or GUI backends.
-Mouse input and independent scrolling belong to §14; multiline grapheme
-editing belongs to §§11–14. Legacy modal and regional role sets are unchanged.
+Mouse input belongs to §14; finite selection and scrolling use §15. Multiline
+grapheme editing belongs to §§11–14, single-line raw-text editing to §7.4.
+FileChooser conveys Path intent without acquiring authority (§16).
 
 ## 10. Borrowed regional presentation (D293-C1-R1)
 
@@ -828,17 +999,19 @@ acquisition, publication, polling and close responsibilities.
 resize invalidates geometry and answers `false`. A changed logical Screen size
 also invalidates it. Without a compatible successful draw there is no interaction.
 Before acting, `handle` refreshes and verifies structure and fit. It performs no
-drawing, polling or publication. Unsupported events, Escape, mouse, and absence
-of eligible targets answer `false` without implicit action.
+drawing, polling or publication. Popup ownership follows §15.3, including
+consumed cancellation and retirement on incompatible geometry. Without an
+owning popup, unsupported events, Escape, mouse and absence of eligible
+targets answer `false` without implicit action.
 
-Targets are Button, TextBox and CheckBox in depth-first order; Panel and
-ProgressBar contribute none. Initial focus is the first eligible target, or
-none. Tab/Down advance, Up retreats, with wrap and disabled Buttons skipped.
-Enter and Space activate a Button or toggle a CheckBox. TextBox uses the same
-ASCII editing, caret and viewport engine as modal presentation: Space inserts,
-Left/Right move, Backspace erases. Enter neither accepts nor consumes on a
-TextBox. Unsupported text leaves its value unchanged; no regional status row
-is created. A recognized consumed navigation, editing or activation answers
+Targets are Button, TextBox, CheckBox, ListBox, ComboBox and RadioGroup in
+depth-first order; Panel, ProgressBar and Separator contribute none. Initial
+focus is first eligible or none. Tab/BackTab traverse with wrap and disabled
+Buttons skipped. Focused selection roles consume their own keys (§15);
+otherwise Down advances and Up retreats. Enter/Space activate a Button or
+toggle a CheckBox. TextBox shares §7.4's Unicode editing, caret and viewport;
+Enter neither accepts nor consumes on a regional TextBox. No regional status
+row is created. A recognized consumed navigation, editing or activation answers
 `true`. A Button's ordinary `activate()` is invoked exactly once; its result,
 including a Future, is ignored without observation, waiting or transformation.
 Error, non-local return and cancellation propagate unchanged.
@@ -849,11 +1022,12 @@ the focused Button selects the next eligible target with wrap or removes focus;
 enabling when no focus exists selects the first eligible target.
 
 `setStyle` accepts only exact members with roles label, button, textBox,
-checkBox, panel or progressBar. It validates the complete palette and Boolean
+checkBox, panel, progressBar, listBox, comboBox, radioGroup or separator.
+A ComboBox's complete explicit style also applies to its own popup. It validates the complete palette and Boolean
 before mutation, using precisely Screen's foreground, background and reverse
 domains (`../io/TERMINAL.md` §6). Style belongs to this widget identity in this
-presentation, never inherits, draws nothing and invokes no callback. Disabled
-Buttons have a visible non-color indication included in measurement.
+presentation, never inherits, draws nothing and invokes no callback. Plain disabled Buttons retain a visible non-color indication included in
+measurement; modern uses the complete disabled style.
 
 An explicitly stored style always replaces the initial style of §7.1
 completely; attributes are never merged with initial ones and a Panel's style
@@ -1034,7 +1208,7 @@ setExtend(view, Boolean) -> receiver
 reveal(view) -> receiver
 maximize() -> receiver
 restore() -> receiver
-setOverlay(content, accept:null, cancel:null) -> receiver
+setOverlay(content, accept:null, cancel:null, title:null) -> receiver
 clearOverlay() -> receiver
 arrange(kind) -> Boolean
 beginMove() -> Boolean
@@ -1083,10 +1257,11 @@ identity and scrollbar orientation remain stable. Invalid structural queries
 signal ordinary Error with existing structural failure semantics. Candidate
 membership and overlay replacement are validated before commit.
 
-Content admits exactly the legacy regional roles plus desktop-only ScrollBar
-and EditorView leaves. No nested Window, Desktop, MenuBar or Dialog. Status is
-null or passive Label/Row/Column composition only. Legacy modal/regional readers
-continue rejecting the new roles. Structure is checked without Screen access.
+Content admits ordinary regional roles (§4) plus desktop-only ScrollBar and
+EditorView leaves. FileChooser is allowed solely as the whole overlay root.
+No nested Window, Desktop, MenuBar, Dialog or FileChooser. Status is null or
+passive Label/Row/Column only. Modal/regional readers reject desktop-only roles.
+Structure is checked without Screen access.
 setExtend/reveal require exact registered EditorView identity; setExtend admits
 only canonical Boolean. Reveal requests caret visibility on the next draw.
 
@@ -1137,8 +1312,10 @@ unchanged. Legacy fixed widget text policy remains intact.
 
 ### 14.4 Windows, arrangements and adaptive projection
 
-Window frames are opaque, with one-cell borders/title row, active marker,
-close control only when closable, and maximize/restore control where it fits.
+Window frames are opaque, with one-cell borders/title row, a reserved active
+indication cell, close control only when closable, and maximize/restore where
+it fits. Plain retains the active asterisk; modern leaves that cell blank
+and uses active style. Tabs follow the same policy.
 Body minimum derives from actual content. Membership order determines layout;
 stacking determines back-to-front drawing and active is raised.
 
@@ -1179,17 +1356,42 @@ writes. No hidden content targets remain. Empty desktop draws neutral workspace
 and fitting permanent chrome, with no tab strip, division or window targets.
 arrange/beginMove/beginResize answer false; maximize/restore return receiver.
 
+#### Window controls and shadows (D302-C1-R2-R1)
+
+Maximize/restore requires frame width at least 12; close requires closable and
+width at least 8. Each occupies its existing three-cell upper-right region,
+maximize/restore before close. Title captions fit after reserving controls.
+Modern uses §6.4's family padded one space on each side; plain retains brackets.
+Modern tab close uses the admitted close glyph in its existing one-cell region.
+Actual matching armed chrome controls have a distinct pressed style. Existing
+raising/non-raising rules remain. No invisible target, minimize, hover,
+double-click or implicit Window destruction is introduced.
+
+Modern floating cascade/free windows (not tiled or maximized), menu boxes and
+overlays may have a blank-cell opaque shadow extending one cell below and two
+cells right, clipped to permitted workspace/rectangle. Draw it behind its
+owner in stacking order; no extra layout extent or actionable target. Shadow
+cells occlude lower targets and consume pointer input without activation.
+Higher opaque surfaces win. Plain has no shadow. Existing whole-wide-grapheme
+overwrite semantics remain; no Screen readback, alpha blend, per-window buffer
+or clipping API is added.
+
 ### 14.5 Draw transaction and event ownership
 
 At draw entry invalidate event eligibility, validate the rectangle, revalidate
 the whole graph, choose effective layout, preflight all visible measurements
 and prepare hit targets before any put. Do not project hidden documents.
-Draw opaque bodies back-to-front, then permanent chrome, menu and modal overlay
-in stacking order, clipping complete grapheme footprints. No full-screen buffer
+Draw opaque bodies and admitted shadows back-to-front, then permanent chrome,
+menu, modal overlay and any eligible local ComboBox popup in stacking order,
+clipping complete grapheme footprints. No full-screen buffer
 per document or new Screen clipping operation. Commit visible geometry only on
 normal success. Failure/no-fit invalidates appropriate geometry and capture;
 abnormal exit rolls back provisional move/resize and propagates exact outcome.
-A compatible successful redraw preserves capture.
+A compatible successful redraw preserves capture. Compatibility includes
+exact visible owner/target, required snapshot/index/item identity, geometry
+and range. Fully occluded, externally retargeted or incompatible captures
+retire. A thumb's own committed drag may update its expected offset; unrelated
+external offset changes cancel capture.
 Compare the Screen rows/columns returned by regional validation with the prior
 successful frame even when the borrowed rectangle is unchanged. A change
 cancels capture, rolls back provisional geometry and requests strip following
@@ -1211,9 +1413,13 @@ invisible targets for the current input. Consumed input invalidates eligibility
 until a new draw without automatically cancelling compatible capture. Retain
 compatible successful layout separately for arrange/beginMove/beginResize/focus.
 
-Mouse order is overlay, open menu, capture/chrome, topmost opaque window,
-eligible contained target. Keyboard order is overlay, menu, active gesture,
-reserved shortcuts, focused target. One consumer and at most one callback per
+A local ComboBox popup owns input before underlying content and desktop menu
+commands, within the exclusive custody of its owning overlay if applicable.
+Otherwise mouse order is overlay, open menu, capture/chrome, topmost opaque
+window, eligible contained target. Keyboard order is overlay, menu, active
+gesture, reserved shortcuts, focused target. Shadow cells are opaque
+non-actionable hits. An invalidated popup cannot expose another consumer to
+its pending event. One consumer and at most one callback per
 event. Only left press activates/raises a window or positions an editor caret;
 other control activations require matching identified left press/release on
 the same armed visible target. A newly raised window may position a caret only
@@ -1266,7 +1472,8 @@ rectangle used by arrange.
 
 Permanent bar and bounded nested lists use fixed ordinary menus; no poll loop
 or Screen ownership. If the bar cannot fit, a single `Menu` entry opens the
-top-level list. Show disabled indication without relying on color. Arrows,
+top-level list. Plain retains explicit selected/disabled indications; modern
+uses the complete menu styles below. Arrows,
 Enter, Left-to-parent, Right/submenu, Escape-to-parent/close and ASCII sibling
 mnemonics reach all commands, including bounded overflow scrolling. Escape/F10
 opens the menu when no transient owns input. F6 cycles membership; other
@@ -1282,6 +1489,27 @@ selected parent row but shift upward within the outer list area when necessary.
 Keep at least one usable item row when it fits without both optional scroll
 controls; never activate an undrawable level. Open menus consume unmatched
 release/drag reports without exposing background targets.
+
+Modern headings retain one space each side and a complete selected surface
+instead of brackets. Menu rows reserve left/right padding cells; selected
+style fills the row including hints and padding. Normal, selected, disabled
+and selected-disabled styles are independent. Disabled precedence retains
+selected background but suppresses mnemonic accent. Plain keeps state marks.
+
+Admit whole fixed headings and labels before fitting, including collapsed
+menus. Modern accent may highlight the first complete grapheme consisting of
+one ASCII letter/digit matching the declared mnemonic under ASCII fold. Never
+accent a combining fragment or infer another binding. If absent, clipped or
+not safely separable into style runs, use a measured optional trailing mnemonic
+hint when it fits; plain uses the hint for every declared mnemonic when it fits.
+Reserve actual key/submenu hint first; optional hint requires a caption cell
+and padding. Preflight exact style fragments and complete-prefix offsets. If
+width cannot be preserved, omit accent; keyboard binding remains unchanged.
+
+Horizontal menu Separator occupies one row in scroll extent and has no
+mnemonic, key, selection or callback. Keyboard skips it; pointer input there
+is consumed without click-through. Disabled ordinary MenuItems remain
+navigable but cannot activate.
 
 A tab close press arms the exact Window without activating or raising it.
 Matching identified left release on that visible close target invokes
@@ -1310,10 +1538,12 @@ none of this. Reuse §12's observation, boundary checks, navigation, deletion,
 exact newline/HT insertion, highlighting, EOF and status kernels; editorOn
 keeps its existing unconditional draw reveal and incremental projection.
 
-Normal EditorView minimum is three rows/five columns, reserving vertical right
-track, horizontal bottom track, corner, existing status and optional gutter.
-Below normal but at least two rows/four columns, hide bars while retaining
-keyboard/wheel scrolling. Below compact minimum no fit. Vertical range is
+Normal EditorView minimum is three rows/five columns. For allocated H by W,
+reserve one bottom row shared by status and horizontal track, and one right
+column for vertical track over H-1 text rows and its bottom corner. Normal
+text area is H-1 rows by W-1 columns. Compact geometry below normal but at
+least two rows/four columns uses H-1 rows by W columns, one bottom status row
+and no physical tracks/corner. Below compact minimum there is no fit. Vertical range is
 logical line count including final empty line, page visible text rows, offset
 first visible line. Horizontal extent is maximum exact projected width plus
 one editable end cell across *currently visible* logical lines; page excludes
@@ -1323,6 +1553,27 @@ and binary visual-column searches. No full-document horizontal maximum or
 second full line representation. Width caches require exact text/model/revision
 and Screen compatibility. Changing vertical page/offset recomputes horizontal
 range and clamps left. Hidden views keep state without projection.
+
+Let B = W-1 normal and B = W compact. Reserve a two-cell status prefix: two
+spaces for content, `V ` or `H ` for axis focus. One-based exact decimal line
+and visual column use `Ln n Col m` or compact `L<n>:C<m>`.
+
+Measure complete strings. In normal geometry try full, then compact status;
+choose the first whose width S leaves one separator and at least four track
+cells. Track origin is column+S+1 and length B-S-1. Otherwise hide horizontal
+track and use full, compact or prefix plus `~`, in that order. Compact uses
+that latter status policy without tracks. Never show partially clipped digits.
+Plain retains axis prefix. Modern may leave it blank when both tracks are
+visible and the actual track indicates focus; retain V/H for hidden axes and
+compact geometry. No hidden physical hit; horizontal page/extent are independent
+of physical track length. Use actual origin and length for hits and thumb drag.
+Status and neutral corner are not scrollbar targets. Relevant rectangle/range
+changes retire incompatible capture.
+
+When Desktop already owns an eligible floating, non-maximized resize target
+at the editor corner, that cell may show the admitted `◢`/`+` grip, reusing
+existing resize ownership without a second grip, extra allocation or independent
+mechanism. The standalone editorOn (§12) is unaffected.
 
 Initial view reveals caret. Ordinary later draw does not reveal automatically;
 only actual caret-affecting input, observed external selection/revision change
@@ -1364,18 +1615,34 @@ neither mouse nor native F-keys/BackTab is required.
 
 ### 14.8 Modal overlay and no-fit exclusivity
 
-setOverlay validates the entire candidate composition and optional exact
-ordinary callbacks before replacement, cancels capture/menu and focuses overlay
-content. Center it within workspace, opaque above desktop. It owns every input;
+setOverlay validates the entire candidate composition, optional exact ordinary
+callbacks and title before replacement, cancels capture/menu and focuses
+overlay content. Title is null or nonempty §2 text, admitted whole strictly at
+draw preflight. Center it within workspace, opaque above desktop. It owns every input;
 outside mouse events, unmatched releases and uncaptured drags are consumed.
-Enter in content focus of a fitting EditorView prompt invokes accept
-once when provided. Escape from viewport focus first returns to content (§14.7);
+Enter in content focus of a fitting EditorView prompt or visible focused
+TextBox invokes accept once when provided and the exact drawn target remains
+eligible. Hidden or incompatible fields cannot accept. Escape from viewport focus first returns to content (§14.7);
 otherwise Escape invokes cancel once when provided, and is consumed without
 a callback when absent. Ordinary buttons keep activation semantics. Never implicitly clear
 overlay. clearOverlay cancels stale acceptance/capture and restores only
 still-eligible prior focus.
 Restore only the exact surviving prior membership, raising it through the same
 activation rule if active identity changes; removal/re-add is a fresh holder.
+
+Untitled ordinary overlays retain geometry. Titled overlays use the existing
+upper frame row as title band, with close at upper right only when cancel is
+present and width is at least eight. Matching identified left press/release
+in the existing three-cell region invokes exact cancel once; title fits after
+reserving close. Normal modern titled overlays omit redundant bottom `Esc Cancel`
+text while retaining Escape cancellation. Plain, untitled and no-fit cancellation
+retain their existing affordance policy. No-fit exposes no title-close hit.
+No callback result implicitly clears the overlay or affects another window.
+
+FileChooser overlay requires explicit accept and cancel arguments null. Its
+own submit/cancel supply those operations (§16). Default title is `Open file`
+or `Save As` by mode; supplied title overrides. An ordinary overlay's ComboBox
+popup retains transient input priority; Escape first cancels the popup.
 
 An installed overlay remains exclusive when resized below its minimum. Preserve
 exact content and callback identities, disable every background menu/window/tab/
@@ -1391,8 +1658,8 @@ outside the guard; no rollback of application callback effects is promised.
 ### 14.9 Desktop surfaces and color independence
 
 The desktop appearance (§6.4) also selects its surface presentation. `"plain"`
-keeps the neutral ASCII presentation of §§14.3–14.8 unchanged for either
-Boolean value. `"modern"`, the default, applies one fixed private surface
+keeps the neutral ASCII indications of §§14.3–14.8 for either Boolean value,
+with the shared additive geometry of D302. `"modern"`, the default, applies one fixed private surface
 policy selected by `extendedColors`. It is not a public style registry, theme,
 inheritance mechanism or configurable palette. The default `false` preserves
 the following basic-color styles exactly; the terminal chooses their shades.
@@ -1413,15 +1680,18 @@ the following basic-color styles exactly; the terminal chooses their shades.
 | editor status and desktop status | white | blue |
 | scrollbar track | blue | black |
 | scrollbar thumb | white | black |
-| overlay border | cyan | black |
+| overlay border | cyan | default |
 | vertical tab separator | white | black |
 
 With `extendedColors: true`, the same modern desktop selects extended
-foreground/background pairs for the workspace, opaque content, raised menu
+foreground/background pairs for the workspace, opaque content, menu
 bodies and bars, selected headings and entries, tab strip and tabs, continuous
 separator, active and inactive frames and title bands, editor gutters and
 status, desktop status, scrollbar tracks and thumbs, and overlay borders and
-content. The active logical editor line has a distinct gutter label style.
+content. In both modern color modes, the overlay border shares the content
+background; its line has a distinct foreground. A titled overlay retains its
+separate title band and the bounded shadow remains outside the overlay.
+The active logical editor line has a distinct gutter label style.
 These are fixed private presentation choices using the color domain of
 `../io/TERMINAL.md` §6.1; their concrete RGB values are not normative.
 `colorPairs()` includes all their pairs and the automatic composed widget
@@ -1445,7 +1715,8 @@ the adjustment ends.
 Ordinary widgets use the shared renderer. A neutral implicit style uses the
 complete enclosing surface; an implicit style with `"default"` background
 uses the surface background, while a non-default background is preserved.
-Focus precedes checked styling; disabled styling takes precedence over both.
+Focus precedes checked styling. Buttons follow §6.4; disabled menu items
+retain selected background while suppressing mnemonic accent.
 An extended desktop distinguishes muted disabled text and Panel border/title
 styles. An explicitly stored regional style still replaces the initial style
 whole; no style is inherited by a child. Passive status uses the complete
@@ -1468,9 +1739,273 @@ cannot move shows no thumb; a focused axis reverses its track and arrows and
 shows its track as `:`. Thumb length and position come only from the exact
 scrollbar geometry of §14.6.
 
-No state depends on color alone. The active window and tab keep `*`, selected
-menu entries keep `>` and headings `[...]`, disabled entries `!`, window
-controls and `x` close markers stay textual, and the no-fit warning and
-`Esc Cancel` affordance remain exact ASCII. The desktop's surface composition
-does not change the independent `editorOn`, `presentationOn` or modal
-contracts of §§7–12, including their previously selected extended styles.
+Plain retains active asterisks, selected/disabled menu markers and textual
+chrome controls independently of color and reverse. Modern uses approved
+complete surfaces and styles (§6.4) with redundant marker cells blank where
+specified. No-fit warning and its `Esc Cancel` affordance remain exact ASCII.
+
+Modern extended policy includes normal, selected, disabled, selected-disabled
+and mnemonic roles, opaque shadow, pressed controls, selection focus and
+chooser states. Nominal sRGB targets are 4.5:1 for ordinary logical text and
+3:1 for meaningful non-text boundaries. These are engineering targets, not WCAG
+conformance claims or physical guarantees. Exact RGB values remain private.
+All automatic pairs belong to §7.9's bounded acquisition plan; no draw-time
+allocation/redefinition, color capability probe or automatic plain switch.
+The independent editorOn contract is unchanged. Modal and regional presenters
+share the explicitly revised D302 ordinary-widget appearance, editing and
+selection contracts.
+
+## 15. Shared finite-selection presentation (D302-C1-R2-R1)
+
+### 15.1 Common ownership and projection
+
+ListBox, ComboBox, RadioGroup and Separator are ordinary content in modal,
+regional and desktop composition, including Row/Column/Panel. Reuse shared
+structural admission, layout, renderer, guard and exact Integer scroll kernel.
+No nested public presenter, independent loop, generic selection model or new
+Screen operation. Focus, viewport, preview, scroll and capture are local to the
+presenter/holder. Validate a new immutable snapshot before use; it resets
+viewport and retires preview/capture. External selection change requests reveal
+on next successful draw. Unchanged selection does not auto-follow after
+explicit scrolling. Removal/re-add establishes fresh holder-local state.
+
+Before dispatch validate exact current snapshot, index, item, selection and
+visible target/range as relevant. Only visible item captions are projected
+using §7.4. Fixed labels are admitted strictly whole. New snapshot validation
+is linear in records, excluding independent content cost. No widget per item,
+full rendered list image or arbitrary generic option count limit. A consumed
+event invokes at most one application callback, excluding nested calls by that
+callback. Ignore normal results without await; abnormal outcomes propagate and
+retire incompatible local state. Committed choice remains ordinary data.
+
+### 15.2 ListBox
+
+One bordered region, with nonempty fixed label in top border. Minimum five
+columns by three rows, enlarged to at least measured label width plus four;
+natural at least 26 by eight and never below minimum. One item per interior
+row, rightmost interior cell reserved for vertical scrollbar, even inactive.
+Range extent item count, page visible item rows, offset first visible row;
+use §14.6 geometry. Clip projected captions per visible row; generated empty
+notice if it fits is not selectable. Modern fills selected row, mutes disabled
+items and distinguishes focus border. Plain preserves explicit focus, selected
+and disabled indications. Empty/all-disabled remain focusable for inspection.
+
+Down/Up choose enabled next/previous without wrap; from null Down first and
+Up last. Home/End choose endpoints. PageDown/PageUp seek enabled near index
+plus/minus visible page, prefer requested direction then nearest enabled toward
+current. Endpoints consume as no-ops. Enter activates only enabled selection
+visible in the last successful compatible draw. Desktop matching left press/
+release on same visible enabled item chooses only; never activates. Wheel and
+track alter offset without selection/action. Thumb capture uses shared scroll
+geometry. No double-click, arbitrary item widgets, multicolumn rows or range
+selection.
+
+### 15.3 ComboBox
+
+Noneditable one-row face with fixed label prefix when nonempty, selected
+caption or blank for null, dedicated rightmost down-arrow cell. Minimum five
+cells plus measured prefix; natural at least 26. Plain uses `v`, modern uses
+§6.4 family. In modern appearance, the label remains on the containing
+surface and the value region (including blank selection, padding and arrow)
+uses the complete field style, focused or normal (§6.4). Closed Up/Down choose neighbors without wrap, Home/End endpoints;
+Enter/Space or matching desktop left release opens.
+
+One local popup per presenter, tied to exact owner/holder/snapshot/committed
+selection/geometry. No extra ListBox semantic state, overlay operation, Screen
+or loop. Preview starts at selected or first enabled (null if none); reveal
+it without selection change/callback. Prefer anchor side with most available
+rows in permitted presenter/holder rectangle, below on tie. Require at least
+one data row plus two borders, otherwise stay closed. Width at least five,
+face width when permitted, clipped/shifted within region. Max eight data rows,
+fewer when necessary. Use shared ListBox row/scroll kernel.
+
+Popup owns all input above underlying content/menu/shortcuts, within owning
+overlay custody if applicable. Up/Down/Home/End/Page move provisional enabled
+candidate; wheel/track inspect without committing. Enter or matching left
+release on visible enabled candidate closes then chooses once. Escape or
+outside click cancels without change/callback, consumes without click-through.
+Tab cancels and advances once; BackTab reverses where supplied. Resize, silent
+Screen dimension change, owner/geometry incompatibility, snapshot change,
+external selection change, hidden owner, failed draw or callback abnormal exit
+retire preview/capture. No invalidated event commits hidden data or activates
+underlying targets.
+
+### 15.4 RadioGroup
+
+One focus target, fixed header when label nonempty, all options displayed one
+per row. Minimum/natural height max(1,itemCount) plus optional heading; width
+at least five and fixed heading width. Clip option captions by full projected
+tokens. No scroll model, hidden rows, independent RadioButton Booleans or
+registry. Empty/all-disabled remain valid and focusable. If all rows cannot
+fit, content does not fit. Mutually exclusive marks use equal-width admitted
+modern circles or ASCII `( )`/`(*)`; plain explicit focus. Checked state is
+independent of focus, disabled item style does not erase group focus.
+
+Up/Left and Down/Right choose enabled previous/next with wrap; from null last/
+first respectively. Home/End endpoints. Enter/Space chooses first enabled if
+absent, otherwise retains selection. Desktop matching release chooses enabled
+visible option. User cannot toggle selected option off; select(null) is
+explicit programmatic clearing.
+
+### 15.5 Separator
+
+Minimum/natural one by one. Draw admitted box-family line along allocated
+orientation, centered on perpendicular axis; fill remaining area with enclosing
+surface. No new glyph family, focus or interaction. Menu use follows §14.6.
+
+## 16. Authority-free compound FileChooser (D302-C1-R2-R1)
+
+### 16.1 Directory observation and composition
+
+Mode exactly `"open"` or `"saveAs"`; action/cancel exact non-null ordinary
+invokables. Directory is a genuine portable Path, including empty relative
+root, admitted using std:io/paths operations. Formatted relative text at most
+1,048,576 UTF-8 bytes. Entries null denotes unavailable observation, distinct
+from empty, or a genuine Array of direct-child ordinary records containing
+exactly name and kind. Name nonempty semantic String other than `.` or `..`;
+kind exactly `"directory"`, `"regular"`, `"link"` or `"other"`. Reject duplicate
+exact names; preserve nonportable names as data and classify eligibility
+separately. At most 4096 records and 1,048,576 aggregate raw UTF-8 name bytes,
+inclusive. Reject whole invalid/oversized candidate without successful
+truncation or partial snapshot. This is retained observation budget, not a
+provider enumeration limit.
+
+Fresh frozen snapshot contains exact admitted directory and fresh frozen Array
+of fresh frozen name/kind records, or null entries. Order directory, regular,
+link, other; within kind exact Unicode scalar lexicographic name order. No
+normalization, locale folding, hidden-name filtering or projected-text sorting.
+Parts is a retained frozen record of five exact ordinary child identities:
+
+| Slot | Ordinary control |
+|---|---|
+| up | Button("Up") |
+| files | ListBox with label "Files" |
+| name | TextBox("Name") |
+| accept | Button("Open") or Button("Save As") |
+| cancel | Button("Cancel") |
+
+Mode and parts identities are fixed for life. Files items retain exact observed
+entry records as values; directory labels append slash. Links/other/nonportable
+components disabled, not discarded. setDirectory validates and prepares whole
+replacement observation, list and Name before non-suspending local commit.
+Retain children, establish fresh snapshot even for equal data, reset selection
+and message null, restore initial Name focus at refresh. No callback or Screen
+operation. Exact associated ListBox items snapshot must remain coherent with
+current directory snapshot. Direct mutation outside compound constraints is
+not a second replacement protocol; preflight/submit/request validate coherence
+and domains. Structural substitutes obey fixed identities, canonical ordering,
+immutable snapshots and stable non-suspending query contract. Message null or
+§2 text possibly empty; setMessage validates before mutation, returns receiver.
+Initial message null.
+
+### 16.2 Exact Name bound and editing
+
+Name stores an exact raw String intended as portable relative text.
+Constructor and setDirectory validate the String and the same raw size bound
+as editing; they do not interpret path grammar. Empty or temporarily invalid
+text may remain as field data, but cannot emit an intent through submit.
+A valid nonempty relative payload may end in one directory-intent slash.
+Payload bound 1,048,576 UTF-8 bytes inclusive. A final
+ASCII slash is counted separately: raw Name of 1,048,577 bytes passes the size
+predicate only when final byte is slash and preceding payload has exactly
+1,048,576 bytes. All larger values and other over-limit values fail. Grammar
+admission remains independent of the size predicate.
+
+Apply the same size predicate to initialization, setDirectory, internal
+selection-to-Name copy, external field validation and prospective user edits.
+Editing may contain temporary invalid grammar; over-limit edit consumes with
+diagnostic and no mutation of raw text/caret. Adding/removing single marker at
+payload boundary does not truncate or disable otherwise admitted directory.
+Repeated trailing slashes fail submission. Standalone TextBox is unbounded.
+
+### 16.3 Presentation and layout
+
+Only whole desktop-overlay root, one outer title frame. Plain natural inner
+extent is 56 columns by 17 rows, minimum 26 by ten subject to measured
+minimum. Modern adds one inner bottom padding row (natural height 18,
+minimum 11 subject to measured minimum). Let H be the usable content height:
+the full inner height in plain, the inner height minus one in modern. For
+content height H, zero-based rows:
+
+| Row | Content |
+|---|---|
+| 0 | Read-only Location and Up |
+| 1 | Separation |
+| 2 through H-4 inclusive | Bordered Files ListBox |
+| H-3 | Name TextBox |
+| H-2 | Diagnostic |
+| H-1 | Ordinary accept/Cancel Buttons |
+
+Files region H-5 rows including borders, H-7 visible rows. Reuse ordinary
+ListBox/TextBox/Button kernels. Read-only location/message fit via shared raw
+projection. Root display `/` is not a host absolute path. Empty/unavailable
+notices are distinct, never selectable entries or fake parent. Up retains
+ordinary semantic label/identity with visual `↑`/`^` arrow; its modern face
+is exactly one space, the admitted single-cell arrow and one space (three
+cells), inset one cell from the inner left edge. Modern accept and Cancel
+reserve one cell after the last Button and one blank inner row beneath them;
+width admission accounts for the required margins. Plain retains the
+previous Button faces and positioning. At root Up is disabled and excluded
+from focus/action using existing Button eligibility, no mandatory new enabled
+query. Initial Name focus; Tab cycles eligible Up, Files, Name,
+accept, Cancel. Directory replacement retires stale capture/viewport and
+restores Name focus.
+
+Choose enabled regular item copies raw name; choose enabled directory copies
+raw name plus slash. Internal change callback issues no application request.
+Activate visible enabled regular entry emits accept; directory emits navigate.
+Use exact portable child component, never displayed text. Disabled entries
+never choose/activate. Up requests exact parent only outside root. Nonportable
+component characters remain inspectable by reversible projection, not Path
+syntax inferred from escaped captions.
+
+### 16.4 Submission, callbacks and custody
+
+submit observes coherent exact current snapshot and raw Name. Nonempty valid
+portable relative path emits accept via Paths.parse and Paths.join(current
+directory, parsed path). One final slash instead emits navigate for its valid
+nonempty relative prefix. Marker not a component. Reject empty, absolute,
+repeated separators/trailing slashes, `.`/`..`, backslash, colon, NUL or other
+invalid portable grammar. Root reached via Up. Validate pure grammar before
+parse, never catch broad operational Error to classify invalid input. Invalid
+input updates diagnostic and answers null without action. Valid input invokes
+exact request once. No trimming, shell expansion, escape interpretation or
+normalization. A valid typed file intent is not rejected solely because stale
+listing reports directory/link/other; actual caller/provider determines kind
+and eligibility. List activation remains restricted to observed eligible items.
+
+request admits navigate or accept, genuine portable Path, root only for
+navigate. Invokes exact stored action locally once with fresh frozen
+`{kind, path, snapshot}` carrying exact current retained snapshot. Return exact
+normal result including Future without awaiting. cancel invokes exact stored
+cancel once with zero arguments and returns exact result. Abnormal exits
+propagate. Programmatic setDirectory, draw, focus, scroll and projection issue
+no request. Stale snapshot/holder invalidates hits before callbacks.
+
+For overlay install require both explicit accept/cancel arguments null; use
+chooser.submit()/cancel() and mode default title when title null (§14.8).
+Visible Name Enter and accept Button submit; Cancel Button, title close and
+eligible Escape cancel. No-fit retains exact visible cancellation affordance
+rule. No callback result implicitly clears, accepts another control or changes
+membership. No hidden acceptance or title close.
+
+### 16.5 Application authority boundary
+
+Caller owns explicit Filesystem and observes complete finite entries Future
+(FILESYSTEM §20.4.2) outside desktop guard. Record exact request during callback;
+process effects after handle returns. Verify current modal/session/snapshot
+before response/effect. Initial listing failure/oversize may show unavailable
+snapshot plus diagnostic; typed intent remains available. Navigation failure
+retains previous successful directory/field with diagnostic. Successful admitted
+listing uses setDirectory. No enumeration, stat per item, recursive traversal,
+hidden worker, refresh timer or new provider operation in chooser. Synchronous
+await outside guard does not promise responsive Escape.
+
+Intent is not existence, kind, access, reservation or overwrite authorization.
+Caller/provider authoritative checks remain. Editor can activate already-open
+exact Path before filesystem operation. Preserve bounded reads, missing-file
+in-memory creation only, Save As exclusive new-target publication, existing-open
+conflict, D296 assurance and D297 interruption/receipt/cleanup semantics. No
+implicit overwrite, broader grant or clipboard. No generic file manager,
+editable combo, typeahead, filtering, on-demand provider, multiselect or new
+framework is introduced.

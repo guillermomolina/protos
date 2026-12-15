@@ -19,6 +19,7 @@ Rendering: import("./Rendering.protos")
 ScrollBar: import("./ScrollBar.protos")
 Editors: import("./EditorPresentation.protos")
 Menu: import("./DesktopMenu.protos")
+Popup: import("./SelectionPopup.protos")
 
 State: import("./DesktopState.protos")
 larger: State.larger
@@ -50,6 +51,15 @@ activateRegion: (d, target) => {
         d.maximized = !d.maximized
         raise(d, target.ref)
     }
+
+    if(kind == "overlayClose") {
+        if(target.holder === d.overlay) {
+            if(d.overlay.cancel !== null) {
+                cancel: d.overlay.cancel
+                cancel()
+            }
+        }
+    }
     if(kind == "control") {
         node: target.target
         if(node.kind == "button") {
@@ -59,6 +69,23 @@ activateRegion: (d, target) => {
         }
         if(node.kind == "checkBox") { node.widget.toggle() }
     }
+    if(kind == "choiceRow") {
+        item: target.item
+
+        if(item.enabled) {
+            target.ref.choose(target.index)
+        }
+    }
+
+    if(kind == "comboFace") {
+        Popup.open(target.holder.interaction, target.target)
+    }
+
+    if(kind == "popupRow") {
+        Popup.confirmRow(target.holder.interaction,
+            target.choice.items, target.index, target.item)
+    }
+
     if(kind == "menuItem") {
         item: target.ref
         Menu.close(d.menu)
@@ -67,35 +94,78 @@ activateRegion: (d, target) => {
     null
 }
 
+// The exact local viewport corresponding to a published choice hit.
+choiceViewport: (target) => {
+    state: target.holder.interaction
+    result: null
+
+    if(isOne(target.kind,
+            Array("popupRow", "popupTrack", "popupFrame"))) {
+        result = state.popup.viewport
+    } else {
+        result = state.choices[target.ref]
+    }
+
+    result
+}
+
+// The same range contract used by the existing scrollbar capture.
+choiceScrollTarget: (target, row) => {
+    choice: target.choice
+    viewport: choiceViewport(target)
+
+    {
+        orientation: "vertical"
+        shape: choice.shape
+        position: row - choice.rect.row - 1
+        range: {
+            extent: choice.items.size()
+            page: choice.page
+            offset: viewport.offset
+        }.freeze()
+        apply: (offset) => {
+            viewport.offset = ScrollBar.clamp(offset,
+                ScrollBar.maximum(choice.items.size(), choice.page))
+            null
+        }
+    }
+}
+
 // The axis geometry of a scroll target at the last drawn frame:
 // { orientation, shape, position, range, apply(offset) }.
 scrollTarget: (d, target, row, column) => {
-    leaf: d.frame.plans[target.ref]
     result: null
-    if(target.kind == "scrollBar") {
-        node: leaf.node
-        widget: target.ref
-        position: row - node.rect.row
-        if(node.orientation == "horizontal") { position = column - node.rect.column }
-        result = { orientation: node.orientation; shape: leaf.shape; position: position
-            range: leaf.range; apply: (offset) => { widget.setOffset(offset); null } }
+
+    if(target.hasSlot("choice")) {
+        result = choiceScrollTarget(target, row)
     } else {
-        prepared: leaf.plan
-        v: leaf.viewport
-        vertical: target.axis == "vertical"
-        range: prepared.horizontal
-        position: column - prepared.column
-        length: prepared.columns
-        if(vertical) {
-            range = prepared.vertical
-            position = row - prepared.row
-            length = prepared.rows
+        leaf: d.frame.plans[target.ref]
+        if(target.kind == "scrollBar") {
+            node: leaf.node
+            widget: target.ref
+            position: row - node.rect.row
+            if(node.orientation == "horizontal") { position = column - node.rect.column }
+            result = { orientation: node.orientation; shape: leaf.shape; position: position
+                range: leaf.range; apply: (offset) => { widget.setOffset(offset); null } }
+        } else {
+            prepared: leaf.plan
+            v: leaf.viewport
+            vertical: target.axis == "vertical"
+            range: prepared.horizontal
+            position: column - target.area.column
+            shape: prepared.horizontalShape
+            if(vertical) {
+                range = prepared.vertical
+                position = row - target.area.row
+                shape = prepared.verticalShape
+            }
+            result = { orientation: target.axis
+                shape: shape
+                position: position; range: range
+                apply: (offset) => { Editors.scrollTo(v, vertical, offset); null } }
         }
-        result = { orientation: target.axis
-            shape: ScrollBar.geometry(length, range.extent, range.page, range.offset)
-            position: position; range: range
-            apply: (offset) => { Editors.scrollTo(v, vertical, offset); null } }
     }
+
     result
 }
 
@@ -109,6 +179,7 @@ pressScroll: (d, target, event) => {
             kind: "thumb"; button: event.button; widget: target.ref; target: target
             axis: target.axis; range: scroll.range; row: event.row; column: event.column
             length: scroll.shape.length
+            expectedOffset: scroll.range.offset
             grab: scroll.position - scroll.shape.first - scroll.shape.thumbStart }
     } else {
         range: scroll.range
@@ -148,10 +219,24 @@ pressRegion: (d, target, event) => {
     window: target.ref
     if(isOne(kind, Array("windowClose", "maximize", "grip", "title", "frame"))) { raise(d, window) }
     holder: target.holder
-    if((holder !== null) && (holder !== d.overlay) && (kind != "tabClose") && (kind != "tab")) {
-        if(holder.window !== d.active) { raise(d, holder.window) }
+    admitted: true
+
+    if(kind == "control") {
+        if(target.target.kind == "button") {
+            admitted = Rendering.buttonEnabled(
+                holder.interaction, target.ref)
+        }
     }
-    if(isOne(kind, Array("tab", "tabScroll", "tabClose", "windowClose", "maximize"))) {
+
+    if(admitted && (holder !== null) &&
+            (holder !== d.overlay) &&
+            (kind != "tabClose") && (kind != "tab")) {
+        if(holder.window !== d.active) {
+            raise(d, holder.window)
+        }
+    }
+    if(isOne(kind, Array("tab", "tabScroll", "tabClose",
+        "windowClose", "maximize", "overlayClose"))) {
         d.capture = { kind: "arm"; button: event.button; region: target }
     }
     if((kind == "title") || (kind == "grip")) {
@@ -162,12 +247,58 @@ pressRegion: (d, target, event) => {
             workspace: d.frame.workspace
             dRow: 0; dColumn: 0; keyboard: false }
     }
-    if(kind == "control") {
+    if((kind == "control") && admitted) {
         setFocus(holder, target.target)
+
         if(target.target.kind != "textBox") {
-            d.capture = { kind: "arm"; button: event.button; region: target }
+            d.capture = {
+                kind: "arm"
+                button: event.button
+                region: target
+            }
         }
     }
+    if(kind == "choiceRow") {
+        setFocus(holder, target.target)
+
+        if(target.item.enabled) {
+            d.capture = {
+                kind: "arm"
+                button: event.button
+                region: target
+            }
+        }
+    }
+
+    if(kind == "comboFace") {
+        setFocus(holder, target.target)
+
+        d.capture = {
+            kind: "arm"
+            button: event.button
+            region: target
+        }
+    }
+
+    if(kind == "popupRow") {
+        if(target.item.enabled) {
+            d.capture = {
+                kind: "arm"
+                button: event.button
+                region: target
+            }
+        }
+    }
+
+    if(kind == "choiceFrame") {
+        setFocus(holder, target.target)
+    }
+
+    if((kind == "choiceTrack") || (kind == "popupTrack")) {
+        setFocus(holder, target.target)
+        pressScroll(d, target, event)
+    }
+
     if((kind == "scrollBar") || (kind == "editorTrack")) {
         setFocus(holder, target.target)
         if(kind == "editorTrack") { viewport(holder, target.target).part = target.axis }
@@ -202,7 +333,21 @@ wheel: (d, target, event) => {
             }
             consumed = true
         }
-        if(kind == "menuItem") {
+        if(target.hasSlot("choice")) {
+            if(target.choice.shape !== null) {
+                axis: choiceScrollTarget(target, event.row)
+                range: axis.range
+                action: axis.apply
+
+                action(ScrollBar.wheelOffset(event.action,
+                    range.extent, range.page, range.offset))
+
+                consumed = true
+            }
+        }
+
+        if((kind == "menuItem") ||
+                (kind == "menuSeparator")) {
             delta: 1
             if(event.action == "scrollUp") { delta = 0 - 1 }
             Menu.press(d.menu, d.frame.menuBar,
@@ -230,10 +375,13 @@ drag: (d, capture, event) => {
     if(kind == "thumb") {
         target: capture.target
         axis: scrollTarget(d, target, event.row, event.column)
-        offset: ScrollBar.dragOffset(axis.shape, axis.position - axis.shape.first - capture.grab)
+        offset: ScrollBar.dragOffset(axis.shape,
+            axis.position - axis.shape.first - capture.grab)
+
         if(offset !== null) {
             action: axis.apply
             action(offset)
+            capture.expectedOffset = offset
         }
     }
     if(kind == "tabSplitter") {
@@ -289,6 +437,13 @@ mouse: (d, event) => {
             handled = true
         }
     }
+    if(!handled && (target !== null)) {
+        if(target.kind == "shadow") {
+            consumed = true
+            handled = true
+        }
+    }
+
     if(!handled) {
         if((action == "release") || (action == "drag")) {
             // A late release or an uncaptured drag never arms or activates.
@@ -304,7 +459,7 @@ mouse: (d, event) => {
             } else {
                 if(d.menu.open) {
                     if((target !== null) && isOne(target.kind,
-                            Array("menuHeading", "menuItem", "menuScroll"))) {
+                            Array("menuHeading", "menuItem", "menuScroll", "menuSeparator"))) {
                         pointer(d, target, event)
                     } else {
                         // Opaque menu borders consume without exposing parents.
@@ -325,25 +480,41 @@ mouse: (d, event) => {
 pointer: (d, target, event) => {
     consumed: false
     action: event.action
-    if((action == "scrollUp") || (action == "scrollDown")) {
-        consumed = wheel(d, target, event)
+    outside: false
+
+    if(target !== null) {
+        outside = target.kind == "popupOutside"
+    }
+
+    if(outside) {
+        if(action == "press") {
+            Popup.close(target.holder.interaction)
+        }
+
+        consumed = true
     } else {
-        // Only the left button activates or positions.
-        if((target !== null) && (event.button == "left")) {
-            kind: target.kind
-            if(isOne(kind, Array("menuHeading", "menuItem", "menuScroll"))) {
-                if(Menu.press(d.menu, d.frame.menuBar, target)) {
-                    d.capture = { kind: "arm"; button: event.button; region: target }
-                }
-                consumed = true
-            } else {
-                if((kind != "overlayFrame") && (kind != "overlayOutside")) {
-                    consumed = pressRegion(d, target, event)
-                } else {
+        if((action == "scrollUp") || (action == "scrollDown")) {
+            consumed = wheel(d, target, event)
+        } else {
+            // Only the left button activates or positions.
+            if((target !== null) && (event.button == "left")) {
+                kind: target.kind
+                if(isOne(kind, Array("menuHeading", "menuItem", "menuScroll", "menuSeparator"))) {
+                    if(Menu.press(d.menu, d.frame.menuBar, target)) {
+                        d.capture = { kind: "arm"; button: event.button; region: target }
+                    }
                     consumed = true
+                } else {
+                    if((kind != "overlayFrame") &&
+                            (kind != "overlayOutside")) {
+                        consumed = pressRegion(d, target, event)
+                    } else {
+                        consumed = true
+                    }
                 }
             }
         }
     }
+
     consumed
 }

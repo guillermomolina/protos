@@ -34,7 +34,9 @@ member: (view, widget) => {
 
 drawable: (role) => {
     (role == "label") || (role == "button") || (role == "textBox") ||
-        (role == "checkBox") || (role == "panel") || (role == "progressBar")
+        (role == "checkBox") || (role == "panel") || (role == "progressBar") ||
+        (role == "listBox") || (role == "comboBox") ||
+        (role == "radioGroup") || (role == "separator")
 }
 
 eventKind: (event) => {
@@ -73,15 +75,39 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
         /// Draws only the requested rectangle, answering false on no-fit.
         draw: (row, column, height, width) => guarded(() => {
             geometry.rectangle = null
-            rectangle: Layout.region(screen, row, column, height, width)
-            view: Structure.refresh(root, established)
-            layout: Layout.computeRegion(screen, view, rectangle, decoration)
-            if(layout.fits) {
+            finished: false
+            result: false
+
+            (() => {
+                rectangle: Layout.region(screen, row, column,
+                    height, width)
+
+                view: Structure.refresh(root, established)
                 Interaction.sync(state, view)
-                Rendering.composeRegion(screen, view, rectangle, state, decoration)
-                geometry.rectangle = rectangle
-            }
-            layout.fits
+
+                layout: Layout.computeRegion(screen, view,
+                    rectangle, decoration)
+
+                if(layout.fits) {
+                    Rendering.composeRegion(screen, view,
+                        rectangle, state, decoration)
+
+                    geometry.rectangle = rectangle
+                    result = true
+                } else {
+                    Rendering.retireChoices(view, state)
+                    Interaction.retirePopup(state)
+                }
+
+                finished = true
+            }).ensure(() => {
+                if(!finished) {
+                    Interaction.retirePopup(state)
+                    geometry.rectangle = null
+                }
+            })
+
+            result
         })
         /// Answers the current minimum and natural extents as a fresh frozen
         /// object without querying size, allocating, writing, presenting,
@@ -99,29 +125,58 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
         /// Handles one caller-supplied event; answers whether it was consumed.
         handle: (event) => guarded(() => {
             consumed: false
-            kind: null
-            if(event !== null) { kind = eventKind(event) }
-            if(kind == "resize") {
-                geometry.rectangle = null
-            } else {
-                rectangle: geometry.rectangle
-                if(rectangle !== null) {
-                    if(!compatible(screen, rectangle)) {
-                        geometry.rectangle = null
-                    } else {
-                        if(event !== null) {
-                            view: Structure.refresh(root, established)
-                            layout: Layout.computeRegion(screen, view, rectangle, decoration)
-                            if(layout.fits) {
+            finished: false
+
+            (() => {
+                kind: null
+
+                if(event !== null) {
+                    kind = eventKind(event)
+                }
+
+                if(kind == "resize") {
+                    geometry.rectangle = null
+                    Interaction.retirePopup(state)
+                } else {
+                    rectangle: geometry.rectangle
+
+                    if(rectangle !== null) {
+                        if(!compatible(screen, rectangle)) {
+                            consumed = state.popup !== null
+
+                            geometry.rectangle = null
+                            Interaction.retirePopup(state)
+                        } else {
+                            if(event !== null) {
+                                view: Structure.refresh(root, established)
                                 Interaction.sync(state, view)
-                                consumed = Interaction.handleRegion(state, view, layout, event)
-                            } else {
-                                geometry.rectangle = null
+
+                                layout: Layout.computeRegion(screen, view,
+                                    rectangle, decoration)
+
+                                if(layout.fits) {
+                                    consumed = Interaction.handleRegion(
+                                        state, view, layout, event)
+                                } else {
+                                    consumed = state.popup !== null
+
+                                    Rendering.retireChoices(view, state)
+                                    Interaction.retirePopup(state)
+                                    geometry.rectangle = null
+                                }
                             }
                         }
                     }
                 }
-            }
+
+                finished = true
+            }).ensure(() => {
+                if(!finished) {
+                    Interaction.retirePopup(state)
+                    geometry.rectangle = null
+                }
+            })
+
             consumed
         })
         /// Sets presentation-local enablement of an exact member Button.

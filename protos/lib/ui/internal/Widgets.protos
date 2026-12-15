@@ -22,6 +22,7 @@
 
 Domains: import("./Domains.protos")
 Menus: import("./Menus.protos")
+Selection: import("./Selection.protos")
 
 // Answers the receiver-local state slot `name`, or signals an ordinary Error
 // for a receiver whose own init never created it.
@@ -73,7 +74,7 @@ Button: {
 TextBox: {
     init: (label, text: "") => {
         caption: Domains.nonemptyText(label)
-        value: Domains.text(text)
+        value: Domains.rawText(text)
         this.textBoxLabel: caption
         this.textBoxText: value
     }
@@ -86,7 +87,7 @@ TextBox: {
     /// Replaces the text after validating it; answers the receiver.
     setText: (value) => {
         local(this, "textBoxText")
-        admitted: Domains.text(value)
+        admitted: Domains.rawText(value)
         this.textBoxText = admitted
         this
     }
@@ -253,7 +254,8 @@ MenuBar: {
     menus: () => local(this, "menuBarMenus")
 }
 
-/// A labelled list of Menu and MenuItem children with an optional mnemonic.
+/// A labelled list of Menu, MenuItem and horizontal Separator children
+/// with an optional mnemonic.
 Menu: {
     init: (label, items, mnemonic: null) => {
         caption: Domains.nonemptyText(label)
@@ -391,4 +393,135 @@ ScrollBar: {
         this.scrollRange = Domains.range(current.extent, current.page, offset)
         this
     }
+}
+
+// Validates the entire initial selection before creating receiver-local
+// slots. No callback is invoked during construction.
+initSelection: (receiver, items, label, selected, change) => {
+    caption: Domains.text(label)
+    snapshot: Selection.snapshot(items)
+    current: Selection.state(snapshot, selected)
+    Domains.optionalInvokable(change)
+
+    receiver.selectionLabel: caption
+    receiver.selectionState: current
+    receiver.selectionChange: change
+    null
+}
+
+// Ordinary object composition copies these method bindings into each
+// selection prototype without introducing another delegation parent.
+SelectionMethods: {
+    /// Answers the fixed label, possibly empty.
+    label: () => local(this, "selectionLabel")
+
+    /// Answers the exact retained immutable item snapshot.
+    items: () => local(this, "selectionState").items
+
+    /// Answers null or the current enabled zero-based index.
+    selectedIndex: () => local(this, "selectionState").index
+
+    /// Replaces the complete snapshot without notifying the callback.
+    setItems: (items, selected: null) => {
+        local(this, "selectionState")
+        snapshot: Selection.snapshot(items)
+        current: Selection.state(snapshot, selected)
+        this.selectionState = current
+        this
+    }
+
+    /// Changes or clears selection without invoking a callback.
+    select: (index) => {
+        current: local(this, "selectionState")
+        this.selectionState = Selection.state(current.items, index)
+        this
+    }
+
+    /// Commits an enabled item index and invokes change exactly once when
+    /// the index differs. Abnormal callback exits do not roll back state.
+    choose: (index) => {
+        current: local(this, "selectionState")
+        callback: local(this, "selectionChange")
+        admitted: Selection.index(current.items, index, allowNull: false)
+        result: null
+
+        if(current.index != admitted) {
+            next: Selection.state(current.items, admitted)
+            this.selectionState = next
+
+            if(callback !== null) {
+                result = callback(Selection.event(next))
+            }
+        }
+
+        result
+    }
+}
+
+/// A finite immutable option snapshot with explicit selection and
+/// independently invokable activation.
+ListBox: {
+    ...SelectionMethods
+
+    init: (items, label: "", selected: null, change: null, action: null) => {
+        Domains.optionalInvokable(action)
+        initSelection(this, items, label, selected, change)
+        this.selectionAction: action
+    }
+
+    /// Answers "listBox".
+    role: () => "listBox"
+
+    /// Invokes action with the exact current selected item, without
+    /// modifying selection. An absent action or selection answers null.
+    activate: () => {
+        current: local(this, "selectionState")
+        callback: local(this, "selectionAction")
+        result: null
+
+        if((current.index !== null) && (callback !== null)) {
+            result = callback(Selection.event(current))
+        }
+
+        result
+    }
+}
+
+/// A finite immutable option snapshot with one committed selection.
+/// Dropdown preview is exclusively presentation-local.
+ComboBox: {
+    ...SelectionMethods
+
+    init: (items, label: "", selected: null, change: null) => {
+        initSelection(this, items, label, selected, change)
+    }
+
+    /// Answers "comboBox".
+    role: () => "comboBox"
+}
+
+/// A finite mutually exclusive choice, allowing explicit absence.
+RadioGroup: {
+    ...SelectionMethods
+
+    init: (items, label: "", selected: null, change: null) => {
+        initSelection(this, items, label, selected, change)
+    }
+
+    /// Answers "radioGroup".
+    role: () => "radioGroup"
+}
+
+/// A passive separator with immutable orientation.
+Separator: {
+    init: (orientation: "horizontal") => {
+        axis: Domains.orientation(orientation)
+        this.separatorOrientation: axis
+    }
+
+    /// Answers "separator".
+    role: () => "separator"
+
+    /// Answers "horizontal" or "vertical".
+    orientation: () => local(this, "separatorOrientation")
 }

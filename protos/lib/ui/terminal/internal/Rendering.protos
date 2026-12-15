@@ -26,6 +26,12 @@
 Arrays: import("std:collections/array")
 Layout: import("./Layout.protos")
 Appearance: import("./Appearance.protos")
+Selection: import("../../internal/Selection.protos")
+ChoiceView: import("./SelectionView.protos")
+Fields: import("./TextField.protos")
+ChooserCaption: import("./RawCaption.protos")
+Popup: import("./SelectionPopup.protos")
+Scroll: import("./ScrollBar.protos")
 
 // Shown alone, clipped by Screen.put, while the dialog cannot fit. Its first
 // character keeps one ASCII marker visible even on a 1x1 Screen.
@@ -143,24 +149,6 @@ buttonEnabled: (state, widget) => {
     result
 }
 
-// The ASCII viewport of a focused or unfocused text box. The caret position
-// is kept visible by moving the presentation-local horizontal offset.
-field: (node, edit, focused, cells) => {
-    characters: scalars(node.text)
-    length: characters.size()
-    visible: cells - 1
-    if(edit.caret < edit.offset) { edit.offset = edit.caret }
-    if(edit.caret > (edit.offset + visible)) { edit.offset = edit.caret - visible }
-    end: edit.offset + visible
-    if(end > length) { end = length }
-    content: join(characters, edit.offset, end)
-    if(focused) {
-        content = join(characters, edit.offset, edit.caret) + "|" + join(characters, edit.caret, end)
-    }
-    // ASCII content: one scalar per cell, never wider than the viewport.
-    content + spaces(cells - content.size()) + "]"
-}
-
 // Resolve an automatic style before applying any explicit widget style.
 surfaceInitial: (appearance, name, surface) => {
     result: null
@@ -177,29 +165,495 @@ surfaceInitial: (appearance, name, surface) => {
 
 // Focus precedes checked styling. Disabled Buttons stay neutral except
 // under the extended desktop policy.
-implicitStyle: (node, view, state, appearance, surface) => {
+implicitStyle: (node, view, state, appearance, surface, armed: null) => {
     role: node.role
     widget: node.widget
     implicit: null
     if((role == "panel") || (role == "progressBar")) { implicit = "accent" }
     if((role == "checkBox") && node.checked) { implicit = "checked" }
-    if((role == "button") || (role == "checkBox") || (role == "textBox")) {
+    if((role == "button") || (role == "checkBox") ||
+            ((role == "textBox") && !appearance.modern)) {
         if(isFocused(view, state, widget)) { implicit = "focused" }
     }
     if(role == "button") {
-        if(!buttonEnabled(state, widget)) {
-            implicit = null
-            if((surface !== null) && appearance.extended) {
-                implicit = "disabled"
-            }
-        }
+        implicit = Appearance.buttonStyleName(
+            buttonEnabled(state, widget),
+            armed === widget,
+            isFocused(view, state, widget))
     }
     surfaceInitial(appearance, implicit, surface)
 }
 
+
+
+/// Plans all selection controls before the first Screen write.
+/// This does not publish their viewport state.
+prepareChoices: (screen, view, state, appearance) => {
+    if(view.body.role == "fileChooser") {
+        body: view.body
+
+        location: ChooserCaption.fit(
+            screen, "Location: " + body.chooserLocation,
+            body.locationRect.width)
+
+        if(body.hasSlot("locationPlan")) {
+            body.locationPlan = location
+        } else {
+            body.locationPlan: location
+        }
+
+        message: body.chooserMessage
+
+        if(message === null) {
+            message = ""
+
+            if(body.chooserSnapshot.entries === null) {
+                message = "Listing unavailable"
+            }
+        }
+
+        diagnostic: ChooserCaption.fit(
+            screen, message, body.diagnosticRect.width)
+
+        if(body.hasSlot("diagnosticPlan")) {
+            body.diagnosticPlan = diagnostic
+        } else {
+            body.diagnosticPlan: diagnostic
+        }
+    }
+
+    for(target in view.targets) {
+        if(target.kind == "textBox") {
+            node: target.node
+            cells: node.rect.width - node.prefixWidth - 1
+
+            prepared: Fields.prepare(screen,
+                state.edits[target.widget], cells, modern: appearance.modern)
+
+            if(node.hasSlot("fieldPlan")) {
+                node.fieldPlan = prepared
+            } else {
+                node.fieldPlan: prepared
+            }
+        }
+    }
+
+    for(target in view.targets) {
+        if(Selection.isRole(target.kind)) {
+            node: target.node
+            local: state.choices[target.widget]
+
+            plan: ChoiceView.prepare(screen, node, local, appearance)
+
+            if(node.hasSlot("choicePlan")) {
+                node.choicePlan = plan
+            } else {
+                node.choicePlan: plan
+            }
+        }
+    }
+
+    null
+}
+
+/// Prepares the presenter's one optional dropdown.
+preparePopup: (screen, view, state, appearance, area) => {
+    Popup.prepare(screen, state, view, area, appearance)
+}
+
+/// Publishes the dropdown only after the existing draw succeeds.
+commitPopup: (state, area, node) => {
+    Popup.commit(state, area, node)
+}
+
+/// Publishes the plans of a successfully drawn view.
+commitChoices: (view, state) => {
+    for(target in view.targets) {
+        if(target.kind == "textBox") {
+            node: target.node
+
+            if(node.hasSlot("fieldPlan")) {
+                Fields.commit(state.edits[target.widget],
+                    node.fieldPlan)
+            }
+        }
+    }
+
+    for(target in view.targets) {
+        if(Selection.isRole(target.kind)) {
+            node: target.node
+
+            if(node.hasSlot("choicePlan")) {
+                ChoiceView.commit(state.choices[target.widget],
+                    node.choicePlan)
+            }
+        }
+    }
+
+    null
+}
+
+/// Retires prior selection activation geometry on no-fit.
+retireChoices: (view, state) => {
+    for(target in view.targets) {
+        if(Selection.isRole(target.kind)) {
+            ChoiceView.retire(state.choices[target.widget])
+        }
+    }
+
+    null
+}
+
+/// Paint complete projected tokens at their prepared cell positions.
+drawCaption: (screen, row, column, caption, style) => {
+    position: column
+
+    for(part in caption.tokens) {
+        draw(screen, row, position, part.text, style: style)
+        position = position + part.width
+    }
+
+    null
+}
+
+// A complete automatic selection-row style. Explicit regional styles
+// replace the entire implicit style, including selection and enablement.
+choiceStyle: (state, node, appearance, surface, selected, enabled) => {
+    name: null
+
+    if(selected) {
+        name = "focused"
+    }
+
+    if(!enabled) {
+        name = "disabled"
+    }
+
+    styleOf(state, node.widget,
+        surfaceInitial(appearance, name, surface))
+}
+
+drawList: (screen, node, state, appearance, surface, focused) => {
+    plan: node.choicePlan
+    rect: plan.rect
+    widget: node.widget
+    box: Appearance.box(appearance, screen)
+
+    base: styleOf(state, widget,
+        surfaceInitial(appearance, null, surface))
+
+    borderName: "border"
+
+    if(focused) {
+        borderName = "focused"
+    }
+
+    border: styleOf(state, widget,
+        surfaceInitial(appearance, borderName, surface))
+
+    corner: box.topLeft
+
+    if(!appearance.modern && focused) {
+        corner = ">"
+    }
+
+    if(node.label.size() == 0) {
+        draw(screen, rect.row, rect.column,
+            corner + repeatMarker(box.horizontal, rect.width - 2) +
+                box.topRight, style: border)
+    } else {
+        draw(screen, rect.row, rect.column, corner + " ",
+            style: border)
+
+        draw(screen, rect.row, rect.column + 2,
+            node.label, style: base)
+
+        draw(screen, rect.row, rect.column + 2 + node.titleWidth,
+            " " + repeatMarker(box.horizontal,
+                rect.width - node.titleWidth - 4) + box.topRight,
+            style: border)
+    }
+
+    index: 0
+
+    while(index < plan.page) {
+        row: rect.row + 1 + index
+
+        draw(screen, row, rect.column, box.vertical,
+            style: border)
+
+        draw(screen, row, rect.column + rect.width - 1,
+            box.vertical, style: border)
+
+        rowStyle: base
+
+        if(index < plan.rows.size()) {
+            item: plan.rows[index]
+
+            rowStyle = choiceStyle(state, node, appearance, surface,
+                item.selected, item.enabled)
+        }
+
+        draw(screen, row, rect.column + 1,
+            spaces(rect.width - 3), style: rowStyle)
+
+        if(index < plan.rows.size()) {
+            item: plan.rows[index]
+            captionColumn: rect.column + 1
+
+            if(!appearance.modern) {
+                marker: " "
+
+                if(item.selected) {
+                    marker = ">"
+                }
+
+                if(!item.enabled) {
+                    marker = "!"
+                }
+
+                draw(screen, row, captionColumn, marker,
+                    style: rowStyle)
+
+                captionColumn = captionColumn + 1
+            }
+
+            drawCaption(screen, row, captionColumn,
+                item.caption, rowStyle)
+        } else {
+            if((index == 0) && (plan.notice !== null)) {
+                noticeColumn: rect.column + 1
+
+                if(!appearance.modern) {
+                    noticeColumn = noticeColumn + 1
+                }
+
+                draw(screen, row, noticeColumn, plan.notice,
+                    style: base)
+            }
+        }
+
+        glyph: Scroll.cell(plan.shape, "vertical", index, false)
+        trackStyle: base
+
+        if(plan.scrollbar !== null) {
+            part: Scroll.modernCell(plan.shape,
+                "vertical", index, false, plan.scrollbar)
+
+            glyph = part.glyph
+            trackStyle = styleOf(state, widget, part.style)
+        }
+
+        draw(screen, row, rect.column + rect.width - 2,
+            glyph, style: trackStyle)
+
+        index = index + 1
+    }
+
+    draw(screen, rect.row + rect.height - 1, rect.column,
+        box.bottomLeft +
+            repeatMarker(box.horizontal, rect.width - 2) +
+            box.bottomRight, style: border)
+
+    null
+}
+
+/// Paints the dropdown as the topmost opaque list region.
+drawPopup: (screen, node, state, appearance, surface: null) => {
+    if(node !== null) {
+        drawList(screen, node, state, appearance, surface, true)
+    }
+
+    null
+}
+
+// Only the value face receives the automatic field surface.
+fieldStyle: (state, widget, appearance, surface, focused) => {
+    name: "field"
+    if(focused) { name = "fieldFocused" }
+    styleOf(state, widget, surfaceInitial(appearance, name, surface))
+}
+
+drawCombo: (screen, node, state, appearance, surface, focused) => {
+    plan: node.choicePlan
+    rect: plan.rect
+    widget: node.widget
+
+    base: styleOf(state, widget,
+        surfaceInitial(appearance, null, surface))
+
+    face: null
+    if(appearance.modern) {
+        face = fieldStyle(state, widget, appearance, surface, focused)
+    } else {
+        face = choiceStyle(state, node, appearance, surface, focused, true)
+    }
+
+    draw(screen, rect.row, rect.column,
+        spaces(rect.width), style: base)
+
+    draw(screen, rect.row, rect.column,
+        node.labelPrefix, style: base)
+
+    start: rect.column + node.prefixWidth
+
+    draw(screen, rect.row, start,
+        spaces(rect.width - node.prefixWidth), style: face)
+
+    if(!appearance.modern && focused) {
+        draw(screen, rect.row, start, ">", style: face)
+    }
+
+    if(plan.caption !== null) {
+        drawCaption(screen, rect.row, start + 1,
+            plan.caption, face)
+    }
+
+    draw(screen, rect.row, rect.column + rect.width - 1,
+        plan.arrow, style: face)
+
+    null
+}
+
+drawRadio: (screen, node, state, appearance, surface, focused) => {
+    plan: node.choicePlan
+    rect: plan.rect
+    widget: node.widget
+
+    base: styleOf(state, widget,
+        surfaceInitial(appearance, null, surface))
+
+    if(node.headingRows == 1) {
+        heading: choiceStyle(state, node, appearance, surface,
+            focused, true)
+
+        draw(screen, rect.row, rect.column,
+            spaces(rect.width), style: base)
+
+        draw(screen, rect.row, rect.column, node.label,
+            style: heading)
+    }
+
+    index: 0
+    focusIndex: node.selectedIndex
+
+    if(focusIndex === null) {
+        focusIndex = 0
+    }
+
+    while(index < plan.page) {
+        row: rect.row + node.headingRows + index
+
+        draw(screen, row, rect.column,
+            spaces(rect.width), style: base)
+
+        if(index < plan.rows.size()) {
+            item: plan.rows[index]
+            focusRow: focused && (focusIndex == item.index)
+
+            rowStyle: choiceStyle(state, node, appearance, surface,
+                focusRow, item.enabled)
+
+            marker: " "
+
+            if(!appearance.modern && focusRow) {
+                marker = ">"
+            }
+
+            mark: plan.marks.unchecked
+
+            if(item.selected) {
+                mark = plan.marks.checked
+            }
+
+            if(!appearance.modern && !item.enabled) {
+                mark = "(!)"
+            }
+
+            draw(screen, row, rect.column, marker + mark,
+                style: rowStyle)
+
+            if(appearance.modern && focusRow && !item.enabled) {
+                focusStyle: choiceStyle(
+                    state, node, appearance,
+                    surface, true, true)
+
+                draw(screen, row, rect.column,
+                    " ", style: focusStyle)
+            }
+
+            drawCaption(screen, row, rect.column + 4,
+                item.caption, rowStyle)
+        } else {
+            if(index == 0) {
+                emptyStyle: base
+
+                if(focused) {
+                    emptyStyle = choiceStyle(
+                        state, node, appearance,
+                        surface, true, true)
+
+                    if(appearance.modern) {
+                        draw(screen, row, rect.column,
+                            spaces(rect.width),
+                            style: emptyStyle)
+                    } else {
+                        draw(screen, row, rect.column,
+                            ">", style: emptyStyle)
+                    }
+                }
+
+                if(plan.notice !== null) {
+                    draw(screen, row, rect.column + 4,
+                        plan.notice, style: emptyStyle)
+                }
+            }
+        }
+
+        index = index + 1
+    }
+
+    null
+}
+
+/// A passive line centred on its perpendicular allocated axis.
+drawSeparator: (screen, node, appearance, style) => {
+    rect: node.rect
+    family: Appearance.box(appearance, screen)
+    index: 0
+
+    while(index < rect.height) {
+        draw(screen, rect.row + index, rect.column,
+            spaces(rect.width), style: style)
+
+        index = index + 1
+    }
+
+    if(node.orientation == "horizontal") {
+        row: rect.row + (rect.height - 1).div(2)
+
+        draw(screen, row, rect.column,
+            repeatMarker(family.horizontal, rect.width),
+            style: style)
+    } else {
+        column: rect.column + (rect.width - 1).div(2)
+        index = 0
+
+        while(index < rect.height) {
+            draw(screen, rect.row + index, column,
+                family.vertical, style: style)
+
+            index = index + 1
+        }
+    }
+
+    null
+}
+
 // The enclosing desktop surface adjusts only automatic styles and
 // passes unchanged to children.
-drawNode: (screen, node, view, state, appearance, surface: null) => {
+drawNode: (screen, node, view, state, appearance,
+        surface: null, armed: null) => {
     rect: node.rect
     role: node.role
     widget: node.widget
@@ -208,7 +662,7 @@ drawNode: (screen, node, view, state, appearance, surface: null) => {
     frame: null
     if((role != "row") && (role != "column")) {
         style = styleOf(state, widget,
-            implicitStyle(node, view, state, appearance, surface))
+            implicitStyle(node, view, state, appearance, surface, armed: armed))
         frame = style
         if(role == "panel") {
             frame = styleOf(state, widget,
@@ -220,20 +674,42 @@ drawNode: (screen, node, view, state, appearance, surface: null) => {
     if(role == "label") { paint(rect.row, rect.column, node.text) }
     if(role == "button") {
         paint(rect.row, rect.column,
-            Layout.buttonText(node.label, isFocused(view, state, widget), appearance,
+            Layout.buttonFace(node,
+                isFocused(view, state, widget), appearance,
                 enabled: buttonEnabled(state, widget)))
     }
     if(role == "checkBox") {
         paint(rect.row, rect.column,
-            Layout.checkText(node.label, node.checked, isFocused(view, state, widget)))
+            Layout.checkText(node.label, node.checked,
+                isFocused(view, state, widget),
+                modern: appearance.modern))
     }
     if(role == "textBox") {
         focused: isFocused(view, state, widget)
-        paint(rect.row, rect.column, Layout.fieldPrefix(node.label, focused))
-        cells: rect.width - node.prefixWidth - 1
-        paint(rect.row, rect.column + node.prefixWidth,
-            field(node, state.edits[widget], focused, cells))
+        paint(rect.row, rect.column, Layout.fieldPrefix(node.label, focused, modern: appearance.modern))
+        writeValue: paint
+        if(appearance.modern) {
+            valueStyle: fieldStyle(state, widget, appearance, surface, focused)
+            writeValue = (row, column, text) =>
+                draw(screen, row, column, text, style: valueStyle)
+        }
+        Fields.paint(rect.row,
+            rect.column + node.prefixWidth,
+            node.fieldPlan, focused, writeValue, modern: appearance.modern)
     }
+    if(role == "fileChooser") {
+        paintChooserCaption(node.locationRect,
+            node.locationPlan, paint)
+
+        paintChooserCaption(node.diagnosticRect,
+            node.diagnosticPlan, paint)
+
+        for(child in node.children) {
+            drawNode(screen, child, view, state, appearance,
+                surface: surface, armed: armed)
+        }
+    }
+
     if(role == "panel") {
         box: Appearance.box(appearance, screen)
         paintFrame(rect.row, rect.column, box.topLeft + " ")
@@ -249,7 +725,23 @@ drawNode: (screen, node, view, state, appearance, surface: null) => {
         }
         paintFrame(bottom, rect.column,
             box.bottomLeft + repeatMarker(box.horizontal, rect.width - 2) + box.bottomRight)
-        drawNode(screen, node.children[0], view, state, appearance, surface: surface)
+        drawNode(screen, node.children[0], view, state, appearance,
+            surface: surface, armed: armed)
+    }
+    if(role == "listBox") {
+        drawList(screen, node, state, appearance, surface,
+            isFocused(view, state, widget))
+    }
+    if(role == "comboBox") {
+        drawCombo(screen, node, state, appearance, surface,
+            isFocused(view, state, widget))
+    }
+    if(role == "radioGroup") {
+        drawRadio(screen, node, state, appearance, surface,
+            isFocused(view, state, widget))
+    }
+    if(role == "separator") {
+        drawSeparator(screen, node, appearance, style)
     }
     if(role == "progressBar") {
         paint(rect.row, rect.column,
@@ -257,7 +749,8 @@ drawNode: (screen, node, view, state, appearance, surface: null) => {
     }
     if((role == "row") || (role == "column")) {
         for(child in node.children) {
-            drawNode(screen, child, view, state, appearance, surface: surface)
+            drawNode(screen, child, view, state, appearance,
+                surface: surface, armed: armed)
         }
     }
     // Desktop-only leaves use the prepared private presentation kernels.
@@ -270,6 +763,11 @@ drawNode: (screen, node, view, state, appearance, surface: null) => {
 
 /// Replaces only the region's pending image, without publication.
 composeRegion: (screen, view, rectangle, state, appearance) => {
+    prepareChoices(screen, view, state, appearance)
+
+    popup: preparePopup(screen, view, state,
+        appearance, rectangle)
+
     blank: spaces(rectangle.width)
     row: rectangle.row
     end: row + rectangle.height
@@ -278,6 +776,12 @@ composeRegion: (screen, view, rectangle, state, appearance) => {
         row = row + 1
     }
     drawNode(screen, view.body, view, state, appearance)
+
+    drawPopup(screen, popup, state, appearance)
+
+    commitChoices(view, state)
+    commitPopup(state, rectangle, popup)
+
     null
 }
 
@@ -291,14 +795,34 @@ compose: (screen, view, layout, state, appearance) => {
         // substituted or validated only by its visible prefix.
         screen.textWidth(status)
     }
+    area: {
+        row: 0
+        column: 0
+        width: layout.columns
+        height: layout.rows
+    }
+
+    popup: null
+
+    if(layout.fits) {
+        prepareChoices(screen, view, state, appearance)
+
+        popup = preparePopup(screen, view, state,
+            appearance, area)
+    } else {
+        retireChoices(view, state)
+        Popup.retire(state)
+    }
+
     screen.clear()
     if(layout.fits) {
         draw(screen, 0, 0, view.title, style: initial(appearance, "accent"))
         drawNode(screen, view.body, view, state, appearance)
         footer: (column, caption, kind) => {
             focused: isFooterFocused(view, state, kind)
-            style: null
-            if(focused) { style = initial(appearance, "focused") }
+            style: initial(appearance,
+                Appearance.buttonStyleName(true, false, focused))
+
             draw(screen, layout.footerRow, column,
                 Layout.buttonText(caption, focused, appearance), style: style)
         }
@@ -315,6 +839,45 @@ compose: (screen, view, layout, state, appearance) => {
     } else {
         draw(screen, 0, 0, WARNING)
     }
+    drawPopup(screen, popup, state, appearance)
+
     screen.present()
+
+    if(layout.fits) {
+        commitChoices(view, state)
+        commitPopup(state, area, popup)
+    }
+
+    null
+}
+
+
+/// Paints only the already clipped shadow cells of one surface.
+/// Shadows are opaque blank cells, not blended underlying content.
+drawShadow: (screen, rectangles, style) => {
+    for(area in rectangles) {
+        blank: spaces(area.width)
+        row: area.row
+        stop: row + area.height
+
+        while(row < stop) {
+            draw(screen, row, area.column, blank, style: style)
+            row = row + 1
+        }
+    }
+
+    null
+}
+
+
+/// Writes the exact preflighted tokens of a read-only chooser row.
+paintChooserCaption: (area, caption, write) => {
+    column: area.column
+
+    for(token in caption.tokens) {
+        write(area.row, column, token.text)
+        column = column + token.width
+    }
+
     null
 }

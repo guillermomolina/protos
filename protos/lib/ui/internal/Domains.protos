@@ -69,21 +69,9 @@ boolean: (value) => {
     value
 }
 
-/// Whether `value` is a String of printable ASCII scalars U+0020..U+007E only;
-/// the empty String qualifies.
-isEditable: (value) => {
-    admitted: String.recognizes(value)
-    if(admitted) {
-        for(octet in Encoding.UTF8.encode(value)) {
-            if((octet < 32) || (octet > 126)) { admitted = false }
-        }
-    }
-    admitted
-}
-
-/// Answers `value` when it is a terminal-editable printable ASCII String.
-editable: (value) => {
-    isEditable(value).ifFalse(() => fail())
+/// Admits an exact semantic String without interpreting its contents.
+rawText: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
     value
 }
 

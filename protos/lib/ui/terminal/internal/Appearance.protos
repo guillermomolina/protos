@@ -42,6 +42,7 @@ PALETTE: {
     muted: "#94a3b8"; accent: "#82b3ff"; success: "#86efac"; warning: "#fde68a"
     error: "#fca5a5"; literal: "#c4b5fd"
     workspace: "#111827"; secondaryBorder: "#64748b"
+    raisedMuted: "#a8b7c8"; track: "#8798ad"
 }.freeze()
 
 style: (foreground, background, reverse) => {
@@ -50,6 +51,13 @@ style: (foreground, background, reverse) => {
 
 /// Initial basic modern styles; null is the neutral three-argument put.
 BASIC: {
+    button: style("white", "blue", false)
+    buttonFocused: style("default", "default", true)
+    field: style("black", "white", false)
+    fieldFocused: style("white", "blue", false)
+    buttonDisabled: style("blue", "black", false)
+    pressed: style("black", "cyan", false)
+    disabled: style("blue", "default", false)
     accent: style("cyan", "default", false)
     checked: style("green", "default", false)
     focused: style("default", "default", true)
@@ -60,6 +68,13 @@ BASIC: {
 /// Initial extended modern styles. Editor and dashboard roles have their
 /// consumers in EditorPresentation and the Test Tool's interactive screen.
 STYLES: {
+    button: style("#172c3c", "#b7c8d8", false)
+    buttonFocused: style("#ffffff", "#17567b", false)
+    field: style("#172c3c", "#f1f5fa", false)
+    fieldFocused: style("#ffffff", "#17567b", false)
+    buttonDisabled: style(PALETTE.raisedMuted, PALETTE.raised, false)
+    pressed: style("#ffffff", "#123e5a", false)
+    disabled: style(PALETTE.muted, "default", false)
     accent: style(PALETTE.accent, "default", false)
     checked: style(PALETTE.success, "default", false)
     focused: style(PALETTE.text, PALETTE.active, false)
@@ -78,16 +93,23 @@ STYLES: {
     editorStatus: style(PALETTE.text, PALETTE.raised, false)
 }.freeze()
 
-STYLE_NAMES: Array("accent", "checked", "focused", "border", "status", "success",
+STYLE_NAMES: Array("button", "buttonDisabled", "pressed", "disabled", "accent", "checked", "focused", "border", "status", "success",
     "warning", "error", "editorText", "editorMuted", "editorAccent", "editorSuccess",
-    "editorWarning", "editorLiteral", "editorError", "editorStatus").freeze()
+    "editorWarning", "editorLiteral", "editorError", "editorStatus",
+    "buttonFocused", "field", "fieldFocused").freeze()
 
 SURFACES: {
     workspace: { foreground: "white"; background: "black"; reverse: false }.freeze()
+    shadow: style("black", "blue", false)
     content: { foreground: "default"; background: "default"; reverse: false }.freeze()
     menuBar: { foreground: "white"; background: "blue"; reverse: false }.freeze()
     menuBody: { foreground: "white"; background: "black"; reverse: false }.freeze()
     menuSelected: { foreground: "black"; background: "cyan"; reverse: false }.freeze()
+    menuDisabled: style("cyan", "black", false)
+    menuSelectedDisabled: style("blue", "cyan", false)
+    menuMnemonic: style("yellow", "black", false)
+    menuBarMnemonic: style("yellow", "blue", false)
+    menuSelectedMnemonic: style("red", "cyan", false)
     tabStrip: { foreground: "white"; background: "black"; reverse: false }.freeze()
     tabInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
     tabActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
@@ -102,37 +124,45 @@ SURFACES: {
     desktopStatus: { foreground: "white"; background: "blue"; reverse: false }.freeze()
     scrollTrack: { foreground: "blue"; background: "black"; reverse: false }.freeze()
     scrollThumb: { foreground: "white"; background: "black"; reverse: false }.freeze()
-    overlayBorder: { foreground: "cyan"; background: "black"; reverse: false }.freeze()
+    overlayBorder: { foreground: "cyan"; background: "default"; reverse: false }.freeze()
     overlayContent: { foreground: "default"; background: "default"; reverse: false }.freeze()
 }.freeze()
 
 EXTENDED_SURFACES: {
     workspace: style(PALETTE.text, PALETTE.workspace, false)
+    shadow: style("#080e17", "#080e17", false)
     content: style(PALETTE.text, PALETTE.surface, false)
-    menuBar: style(PALETTE.text, PALETTE.raised, false)
-    menuBody: style(PALETTE.text, PALETTE.raised, false)
-    menuSelected: style(PALETTE.text, PALETTE.active, false)
+    menuBar: style("#172c3c", "#dce6ef", false)
+    menuBody: style("#172c3c", "#dce6ef", false)
+    menuSelected: style("#ffffff", "#17567b", false)
+    menuDisabled: style("#526474", "#dce6ef", false)
+    menuSelectedDisabled: style("#b8cbd8", "#17567b", false)
+    menuMnemonic: style("#8c241b", "#dce6ef", false)
+    menuBarMnemonic: style("#8c241b", "#dce6ef", false)
+    menuSelectedMnemonic: style("#ffe29a", "#17567b", false)
     tabStrip: style(PALETTE.muted, PALETTE.workspace, false)
     tabInactive: style(PALETTE.muted, PALETTE.workspace, false)
     tabActive: style(PALETTE.text, PALETTE.active, false)
     tabSeparator: style(PALETTE.secondaryBorder, PALETTE.workspace, false)
     frameInactive: style(PALETTE.secondaryBorder, PALETTE.workspace, false)
     frameActive: style(PALETTE.accent, PALETTE.workspace, false)
-    titleInactive: style(PALETTE.muted, PALETTE.raised, false)
+    titleInactive: style(PALETTE.raisedMuted, PALETTE.raised, false)
     titleActive: style(PALETTE.text, PALETTE.active, false)
-    editorGutter: style(PALETTE.muted, PALETTE.raised, false)
+    editorGutter: style(PALETTE.raisedMuted, PALETTE.raised, false)
     editorGutterActive: style(PALETTE.accent, PALETTE.raised, false)
     editorStatus: style(PALETTE.text, PALETTE.raised, false)
     desktopStatus: style(PALETTE.text, PALETTE.raised, false)
-    scrollTrack: style(PALETTE.secondaryBorder, PALETTE.raised, false)
+    scrollTrack: style(PALETTE.track, PALETTE.raised, false)
     scrollThumb: style(PALETTE.accent, PALETTE.raised, false)
-    overlayBorder: style(PALETTE.accent, PALETTE.raised, false)
+    overlayBorder: style(PALETTE.accent, PALETTE.surface, false)
     overlayContent: style(PALETTE.text, PALETTE.surface, false)
 }.freeze()
 
 SURFACE_NAMES: Array(
-    "workspace", "content", "menuBar",
-    "menuBody", "menuSelected", "tabStrip",
+    "workspace", "shadow", "content", "menuBar",
+    "menuBody", "menuSelected", "menuDisabled",
+    "menuSelectedDisabled", "menuMnemonic",
+    "menuBarMnemonic", "menuSelectedMnemonic", "tabStrip",
     "tabInactive", "tabActive", "tabSeparator",
     "frameInactive", "frameActive", "titleInactive",
     "titleActive", "editorGutter", "editorGutterActive",
@@ -165,7 +195,9 @@ onSurface: (implicit, surface) => {
 
 // The automatic initial roles reachable in ordinary desktop content.
 DESKTOP_INITIAL_NAMES: Array(
-    "accent", "checked", "focused", "border", "disabled"
+    "accent", "checked", "focused", "border", "disabled",
+    "button", "buttonDisabled", "pressed", "buttonFocused",
+    "field", "fieldFocused"
 ).freeze()
 
 // Shared by extended desktop painting and acquisition-plan construction.
@@ -300,6 +332,11 @@ create: (appearance, extendedColors: false) => {
         extended: (appearance == "modern") && extendedColors
         box: null
         progress: null
+        choiceArrow: null
+        radioMarks: null
+        windowControls: null
+        parentArrow: null
+        resizeGrip: null
     }
     state
 }
@@ -359,4 +396,133 @@ progress: (state, screen) => {
         state.progress = family.freeze()
     }
     state.progress
+}
+
+
+/// The complete selected down-arrow cell of a noneditable choice face.
+/// Refusal chooses the admitted ASCII representation, not another renderer.
+choiceArrow: (state, screen) => {
+    if(state.choiceArrow === null) {
+        glyphs: select(state, screen, Array("▼"))
+        arrow: "v"
+
+        if(glyphs !== null) {
+            arrow = glyphs[0]
+        }
+
+        state.choiceArrow = arrow
+    }
+
+    state.choiceArrow
+}
+
+/// Equal-width unchecked and checked marks. The complete modern family
+/// must be admitted; otherwise both marks use the ASCII representation.
+radioMarks: (state, screen) => {
+    if(state.radioMarks === null) {
+        glyphs: select(state, screen, Array("○", "●"))
+
+        marks: {
+            unchecked: "( )"
+            checked: "(*)"
+        }
+
+        if(glyphs !== null) {
+            marks.unchecked = " " + glyphs[0] + " "
+            marks.checked = " " + glyphs[1] + " "
+        }
+
+        state.radioMarks = marks.freeze()
+    }
+
+    state.radioMarks
+}
+
+
+/// Resolves the complete button style in precedence order.
+buttonStyleName: (enabled, armed, focused) => {
+    name: "button"
+
+    if(focused) {
+        name = "buttonFocused"
+    }
+
+    if(armed) {
+        name = "pressed"
+    }
+
+    if(!enabled) {
+        name = "buttonDisabled"
+    }
+
+    name
+}
+
+
+/// The complete window-control family, in close, maximize and
+/// restore probe order. Every glyph must occupy exactly one cell.
+/// The admitted family is retained only after successful selection.
+windowControls: (state, screen) => {
+    if(state.windowControls === null) {
+        glyphs: select(state, screen, Array("×", "□", "▣"))
+
+        if(glyphs === null) {
+            glyphs = Array("x", "^", "v")
+        }
+
+        family: {
+            close: glyphs[0]
+            maximize: glyphs[1]
+            restore: glyphs[2]
+        }
+
+        state.windowControls = family.freeze()
+    }
+
+    state.windowControls
+}
+
+
+/// The directory-parent affordance of the ordinary chooser Up button.
+parentArrow: (state, screen) => {
+    if(state.parentArrow === null) {
+        glyphs: select(state, screen, Array("↑"))
+        glyph: "^"
+
+        if(glyphs !== null) {
+            glyph = glyphs[0]
+        }
+
+        width: Domains.positiveInteger(
+            screen.textWidth(glyph))
+
+        (width == 1)
+            .ifFalse(() => Error().signal())
+
+        state.parentArrow = glyph
+    }
+
+    state.parentArrow
+}
+
+/// The one-cell resize affordance selected by Desktop.
+resizeGrip: (state, screen) => {
+    if(state.resizeGrip === null) {
+        glyphs: select(state, screen, Array("◢"))
+        glyph: "+"
+
+        if(glyphs !== null) {
+            glyph = glyphs[0]
+        }
+
+        width: Domains.positiveInteger(
+            screen.textWidth(glyph))
+
+        (width == 1)
+            .ifFalse(() => Error().signal())
+
+        state.resizeGrip = glyph
+    }
+
+    state.resizeGrip
 }

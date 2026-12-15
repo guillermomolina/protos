@@ -41,6 +41,39 @@ rect: (row, column, height, width) => {
     result.freeze()
 }
 
+/// The opaque shadow of an admitted surface inside its permitted
+/// rectangle. The right strip and lower strip never overlap the
+/// owning surface, each other or the borrowed rectangle's exterior.
+shadow: (area, permitted) => {
+    result: Array()
+
+    right: area.column + area.width
+    bottom: area.row + area.height
+    limitRight: permitted.column + permitted.width
+    limitBottom: permitted.row + permitted.height
+
+    rightWidth: smaller(2, limitRight - right)
+
+    if((rightWidth > 0) && (area.height > 1)) {
+        result = Arrays.append(result,
+            rect(area.row + 1, right,
+                area.height - 1, rightWidth))
+    }
+
+    if(bottom < limitBottom) {
+        start: area.column + 2
+        end: smaller(limitRight, right + 2)
+        width: end - start
+
+        if(width > 0) {
+            result = Arrays.append(result,
+                rect(bottom, start, 1, width))
+        }
+    }
+
+    result.freeze()
+}
+
 /// Whether (row, column) lies inside `area`.
 contains: (area, row, column) => {
     (row >= area.row) && (row < (area.row + area.height)) &&

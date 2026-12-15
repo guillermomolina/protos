@@ -19,4 +19,173 @@
 // after this file to select that profile explicitly. The example owns one
 // Screen, an explicit draw/present/poll loop and ensure-close. Menu callbacks
 // record requests; the loop processes them after the shared guard is released.
-import("../../examples/terminal/desktop.protos")
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+Screen: import("std:terminal/screen")
+JSON: import("std:json/json")
+Window: UI.Window
+Label: UI.Label
+Button: UI.Button
+Column: UI.Column
+Row: UI.Row
+Separator: UI.Separator
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+Editor: Models.Editor
+EditorView: Models.EditorView
+
+decimal: (value) => JSON.encode(JSON.number(value, 0))
+keyboard: false
+for(argument in process.args()) {
+    (argument == "--keyboard-only").ifFalse(() => Error().signal())
+    keyboard = true
+}
+app: { pending: null; current: null; done: false; serial: 0; tabs: "horizontal" }
+request: (kind) => {
+    // Callback reads application state, never reenters the guarded desktop.
+    app.pending = { kind: kind; window: app.current }
+    null
+}
+command: (caption, kind, mnemonic: null, key: null) =>
+    MenuItem(caption, () => request(kind), mnemonic: mnemonic, key: key)
+bar: MenuBar(Array(
+    Menu("File", Array(command("New", "new", mnemonic: "n"),
+        command("Close", "close", mnemonic: "c"), command("Quit", "quit", mnemonic: "q")), mnemonic: "f"),
+    Menu("View", Array(command("Horizontal tabs", "horizontal", mnemonic: "h"),
+        command("Vertical tabs", "vertical", mnemonic: "v"),
+        command("Resize sidebar", "sidebar", mnemonic: "r"),
+        command("Scroll vertically", "scrollV"), command("Scroll horizontally", "scrollH"),
+        command("Return to editing", "edit")), mnemonic: "v"),
+    Menu("Window", Array(command("Next", "next", mnemonic: "n"),
+        command("Previous", "previous", mnemonic: "p"), command("Windows", "windows"),
+        command("Tile horizontally", "tileHorizontal"), command("Tile vertically", "tileVertical"),
+        command("Tile grid", "tileGrid"), command("Cascade", "cascade"),
+        command("Maximize", "maximize"), command("Restore", "restore"),
+        command("Move with arrows", "move"), command("Resize with arrows", "resize")), mnemonic: "w"),
+    Menu("Help", Array(command("About", "about", key: "f1")), mnemonic: "h")
+))
+status: Label("Escape: menu; Enter: choose; move/resize: arrows, Enter or Escape")
+mouse: "drag"
+keys: "desktop"
+if(keyboard) { mouse = "none"; keys = "basic" }
+screen: Screen.openControlling(mouse: mouse, keys: keys,
+    colorPairs: Terminal.colorPairs())
+(() => {
+    // The default modern appearance supplies the colored surfaces, tabs,
+    // title bands and scrollbars; this program defines no colors or drawing.
+    desktop: Terminal.desktopOn(screen, menuBar: bar, status: status,
+        extendedColors: true)
+    add: () => {
+        app.serial = app.serial + 1
+        editor: Editor("// Independent document " + decimal(app.serial) + "\n" +
+            "value: 42\n\tWide text: 界 e\u{301}\n" +
+            "A long line: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n" +
+            "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n")
+        window: null
+        window = Window("Document " + decimal(app.serial), EditorView(editor), close: () => {
+            app.pending = { kind: "close"; window: window }
+            null
+        })
+        desktop.add(window)
+        null
+    }
+    add(); add(); add()
+    redraw: true
+
+    while(!app.done) {
+        app.current = desktop.active()
+
+        if(redraw) {
+            size: screen.size()
+            screen.clear()
+            desktop.draw(0, 0, size.rows, size.columns)
+            screen.present()
+        }
+
+        event: screen.nextEvent(100)
+        redraw = event !== null
+
+        if(event !== null) { desktop.handle(event) }
+        // Every structural/focus/layout request runs after handle released guard.
+        pending: app.pending
+        app.pending = null
+        if(pending !== null) {
+            kind: pending.kind
+            target: pending.window
+            if(kind == "new") { add() }
+            if(kind == "quit") { app.done = true }
+            members: desktop.windows()
+            known: false
+            index: 0
+            at: 0
+            for(member in members) {
+                if(member === target) { known = true; index = at }
+                at = at + 1
+            }
+            if((kind == "close") && known) { desktop.remove(target) }
+            if((kind == "next") || (kind == "previous")) {
+                if(members.size() > 0) {
+                    delta: 1
+                    if(kind == "previous") { delta = members.size() - 1 }
+                    desktop.activate(members[(index + delta) % members.size()])
+                }
+            }
+            if((kind == "horizontal") || (kind == "vertical")) {
+                desktop.setMode("tabs").setTabs(kind)
+                app.tabs = kind
+            }
+            // The library owns the adjustment; it starts only for this request.
+            if((kind == "sidebar") && (app.tabs == "vertical")) { desktop.beginResize() }
+            if(kind == "windows") {
+                desktop.setMode("windows")
+                app.tabs = "windows"
+            }
+            for(arrangement in Array("tileHorizontal", "tileVertical", "tileGrid", "cascade")) {
+                if(kind == arrangement) {
+                    if(desktop.arrange(kind)) { app.tabs = "windows" }
+                }
+            }
+            if(kind == "maximize") { desktop.maximize() }
+            if(kind == "restore") { desktop.restore() }
+            if(kind == "move") { desktop.beginMove() }
+            if(kind == "resize") { desktop.beginResize() }
+            if(known) {
+                view: target.content()
+                if(kind == "scrollV") { desktop.focus(view, part: "vertical") }
+                if(kind == "scrollH") { desktop.focus(view, part: "horizontal") }
+                if(kind == "edit") { desktop.focus(view) }
+            }
+            if(kind == "about") {
+                footer: Row(Array(
+                    Label(" "),
+                    Button("OK", () => request("dismiss"))
+                ), spacing: "none", weights: Array(1, 0))
+
+                body: Column(Array(
+                    Label(" "),
+                    Label("Protos Desktop"),
+                    Label("In-memory example. No files are saved."),
+                    Label(" "),
+                    Separator(),
+                    Label("Move or resize: Window menu or mouse."),
+                    Label("Resize sidebar: View menu or drag divider."),
+                    Label(" "),
+                    footer,
+                    Label(" ")
+                ), spacing: "none")
+
+                content: Row(Array(
+                    Label(" "), body, Label(" ")
+                ), spacing: "none", weights: Array(0, 1, 0))
+
+                desktop.setOverlay(content,
+                    cancel: () => request("dismiss"),
+                    title: "About")
+            }
+            if(kind == "dismiss") { desktop.clearOverlay() }
+        }
+        // An empty desktop keeps File/New and File/Quit available.
+    }
+}).ensure(() => screen.close().value())

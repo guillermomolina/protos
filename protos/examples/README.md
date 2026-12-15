@@ -133,6 +133,8 @@ instead.
 | Edit and validate server settings in a modal form (`std:ui`, manual terminal) | [`ui/server-configuration.protos`](ui/server-configuration.protos) |
 | Present a dialog on a Screen the application owns (`showOn`, manual terminal) | [`ui/borrowed-screen.protos`](ui/borrowed-screen.protos) |
 | Compose non-modal Panel, ProgressBar and controls on a borrowed region (`presentationOn`, manual terminal) | [`ui/regional-presentation.protos`](ui/regional-presentation.protos) |
+| Select finite options, preview a combo, edit Unicode and use a separator (manual terminal) | [`ui/selection-form.protos`](ui/selection-form.protos) |
+| Browse an explicitly granted directory and report exact Path intent (manual terminal, Filesystem grant, no file open/write) | [`ui/file-chooser.protos`](ui/file-chooser.protos) |
 | Compose a real invoice across root and dependency MODULE exports | `modules/package-invoice/` (`protos run Main`) |
 
 The three matching examples above run through the normal CLI without imports
@@ -368,12 +370,17 @@ requests. Menu callbacks record requests; the application processes them after
 exits, while closing the last window leaves File/New available. With vertical
 tabs, drag the sidebar divider with the left button or choose View/Resize
 sidebar, then use Left/Right to resize, Home/End to reach the limits, Enter to
-confirm and Escape to cancel; Help/About repeats these controls.
+confirm and Escape to cancel; Help/About presents a titled overlay with a
+separator and an inset right-aligned OK button. The desktop redraws after
+input instead of recomposing an unchanged image on idle polls.
 
 [ui/log-viewer.protos](ui/log-viewer.protos) uses a generic ScrollBar with ordinary
-bounded log data and labels, without Editor or EditorView. Arrow/page/Home/End
-and wheel/thumb drag change its offset; File/First and File/Last are application
-requests. Both examples own one explicit clear/draw/present/poll loop and observe
+bounded log data and labels, without Editor or EditorView. Its page follows
+the available desktop height, preserving the same ScrollBar range on resize
+and clamping its offset. Arrow/page/Home/End on the focused range and
+wheel/thumb drag on the track change its offset; File/First and File/Last are
+application requests. The application redraws after input instead of idle
+polls. Both examples own one explicit clear/draw/present/poll loop and observe
 Screen.close in ensure. Both examples prepare `Terminal.colorPairs()` when
 opening the Screen and opt in to `extendedColors: true` on `desktopOn`.
 Their layout, keyboard/pointer controls and custody do not depend on colors;
@@ -383,3 +390,21 @@ portable JVM also requires its FFM provider. Add `--keyboard-only` after either
 program path to select none/basic explicitly. Default drag/desktop admission
 fails if unsupported, never automatically downgrades. They have no file/editing
 publication policy or dependency on protos-tools. See the [UI guide](../../docs/guide/library/ui.md).
+
+## Finite choices and explicit file intents
+
+[ui/selection-form.protos](ui/selection-form.protos) demonstrates ListBox
+selection versus activation, ComboBox preview/cancel, RadioGroup, Separator
+and reversible Unicode TextBox data using an owned modal. It accepts `--plain`
+after the path; otherwise it selects modern extended colors.
+
+[ui/file-chooser.protos](ui/file-chooser.protos) demonstrates the compound
+FileChooser with an explicit `--allow-filesystem=<directory>` grant in
+addition to the terminal library grants. It lists outside the shared guard,
+validates snapshot identity before effects, navigates directories, and prints
+the accepted portable Path intent after terminal close. It never opens or
+changes a file. Pass `--plain` or `--keyboard-only` after its path for explicit
+appearance or input selection. The example redraws after events rather than
+on idle polls. Modern uses a compact Up arrow, separate Name value surface
+and inset footer buttons within one continuous dialog surface. See lessons 12 and 13 in
+[terminal and UI](../tutorials/19-terminal-and-ui/README.md).

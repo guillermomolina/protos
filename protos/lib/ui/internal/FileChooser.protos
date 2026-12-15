@@ -1,0 +1,775 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Authority-free file chooser model. Directory observations are supplied
+//! by the caller. The chooser retains ordinary public controls and emits
+//! exact portable Path intents without performing filesystem operations.
+
+Arrays: import("std:collections/array")
+Paths: import("std:io/paths")
+Domains: import("./Domains.protos")
+Widgets: import("./Widgets.protos")
+Selection: import("./Selection.protos")
+Index: import("../../text/graphemes/internal/BoundaryIndex.protos")
+
+local: Widgets.local
+fail: Domains.fail
+
+NAME_LIMIT: 1048576
+ENTRY_LIMIT: 4096
+
+INVALID_NAME: "Enter a nonempty portable relative path"
+NAME_TOO_LONG: "Name exceeds the UTF-8 size limit"
+
+/// The same size rule is used for every chooser Name admission.
+/// One final ASCII slash may occupy a separate directory-intent byte.
+nameFits: (value) => {
+    Domains.rawText(value)
+
+    bytes: Encoding.UTF8.encode(value)
+    size: bytes.size()
+
+    result: size <= NAME_LIMIT
+
+    if(size == (NAME_LIMIT + 1)) {
+        result = bytes[size - 1] == 47
+    }
+
+    result
+}
+
+admitName: (value) => {
+    nameFits(value).ifFalse(() => fail())
+    value
+}
+
+/// Admits the exact fixed chooser mode.
+admitMode: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
+
+    ((value == "open") || (value == "saveAs"))
+        .ifFalse(() => fail())
+
+    value
+}
+
+/// Exact ordering of directory observation kinds.
+kindRank: (kind) => {
+    String.recognizes(kind).ifFalse(() => fail())
+
+    rank: null
+
+    if(kind == "directory") { rank = 0 }
+    if(kind == "regular") { rank = 1 }
+    if(kind == "link") { rank = 2 }
+    if(kind == "other") { rank = 3 }
+
+    (rank !== null).ifFalse(() => fail())
+
+    rank
+}
+
+/// Whether a complete nonempty String is a portable component.
+/// No normalization, case folding or host-native interpretation.
+portableComponent: (name) => {
+    Domains.rawText(name)
+
+    result: (name.size() > 0) &&
+        (name != ".") && (name != "..")
+
+    if(result) {
+        for(octet in Encoding.UTF8.encode(name)) {
+            if((octet == 0) || (octet == 47) ||
+                    (octet == 58) || (octet == 92)) {
+                result = false
+            }
+        }
+    }
+
+    result
+}
+
+/// Validates a genuine portable Path using the existing Paths module.
+/// The directory observation additionally has its own byte bound.
+portablePath: (path, bounded: false) => {
+    components: Paths.components(path)
+
+    for(component in components) {
+        portableComponent(component).ifFalse(() => fail())
+    }
+
+    if(bounded) {
+        text: Paths.format(path)
+
+        (Encoding.UTF8.encode(text).size() <= NAME_LIMIT)
+            .ifFalse(() => fail())
+    }
+
+    path
+}
+
+/// Strict comparison of valid UTF-8 byte sequences.
+/// Their order is the exact Unicode scalar lexicographic order.
+lessBytes: (left, right) => {
+    index: 0
+
+    while((index < left.size()) &&
+            (index < right.size()) &&
+            (left[index] == right[index])) {
+        index = index + 1
+    }
+
+    result: false
+
+    if(index == left.size()) {
+        result = index < right.size()
+    } else {
+        if(index < right.size()) {
+            result = left[index] < right[index]
+        }
+    }
+
+    result
+}
+
+lessEntry: (left, right) => {
+    result: left.rank < right.rank
+
+    if(left.rank == right.rank) {
+        result = lessBytes(left.bytes, right.bytes)
+    }
+
+    result
+}
+
+/// Admits a complete directory observation before retaining anything.
+/// Null represents an unavailable observation, not an empty directory.
+/// A retained structural observation must already have canonical order;
+/// its exact Array and record identities are never replaced.
+canonicalEntries: (entries, retained: false) => {
+    result: null
+
+    if(entries !== null) {
+        Array.recognizes(entries).ifFalse(() => fail())
+
+        (entries.size() <= ENTRY_LIMIT)
+            .ifFalse(() => fail())
+
+        names: Map()
+        budget: { bytes: 0 }
+
+        prepared: Arrays.map(entries, (entry) => {
+            (entry !== null).ifFalse(() => fail())
+            (entry.parent() === Object).ifFalse(() => fail())
+
+            ((entry.slotNames().size() == 2) &&
+                entry.hasSlot("name") &&
+                entry.hasSlot("kind"))
+                .ifFalse(() => fail())
+
+            name: Domains.rawText(entry.slotValue("name"))
+            kind: entry.slotValue("kind")
+            rank: kindRank(kind)
+
+            ((name.size() > 0) &&
+                (name != ".") && (name != ".."))
+                .ifFalse(() => fail())
+
+            names.containsKey(name).ifTrue(() => fail())
+
+            bytes: Encoding.UTF8.encode(name)
+
+            budget.bytes = budget.bytes + bytes.size()
+
+            (budget.bytes <= NAME_LIMIT)
+                .ifFalse(() => fail())
+
+            names[name] = true
+
+            observed: entry
+
+            if(!retained) {
+                observed = { name: name; kind: kind }.freeze()
+            }
+
+            {
+                entry: observed
+                rank: rank
+                bytes: bytes
+            }
+        })
+
+        if(retained) {
+            index: 1
+
+            while(index < prepared.size()) {
+                lessEntry(prepared[index - 1], prepared[index])
+                    .ifFalse(() => fail())
+
+                index = index + 1
+            }
+
+            result = entries
+        } else {
+            ordered: Arrays.sort(prepared, lessEntry)
+
+            result = Arrays.map(ordered,
+                (item) => item.entry).freeze()
+        }
+    }
+
+    result
+}
+
+/// Builds the complete replacement observation and the initial Name.
+candidate: (directory, entries, name) => {
+    admittedDirectory: portablePath(directory, bounded: true)
+    admittedName: admitName(name)
+    admittedEntries: canonicalEntries(entries)
+
+    {
+        snapshot: {
+            directory: admittedDirectory
+            entries: admittedEntries
+        }.freeze()
+        name: admittedName
+    }.freeze()
+}
+
+/// A list row is selectable only for a portable directory or regular file.
+/// The raw entry itself remains the exact value associated with the row.
+selectable: (entry) => {
+    ((entry.kind == "directory") ||
+        (entry.kind == "regular")) &&
+            portableComponent(entry.name)
+}
+
+captionOf: (entry) => {
+    text: entry.name
+
+    if(entry.kind == "directory") {
+        text = text + "/"
+    }
+
+    text
+}
+
+/// Produces ordinary ListBox option records. No separate list model.
+options: (snapshot) => {
+    result: Array()
+
+    if(snapshot.entries !== null) {
+        result = Arrays.map(snapshot.entries, (entry) => {
+            {
+                label: captionOf(entry)
+                value: entry
+                enabled: selectable(entry)
+            }
+        })
+    }
+
+    result
+}
+
+/// Pure Name grammar before Paths.parse. Returns null for invalid
+/// syntax; operational Errors from the existing Paths operations are
+/// not converted into validation messages.
+intent: (name) => {
+    result: null
+    bytes: Encoding.UTF8.encode(name)
+    size: bytes.size()
+    end: size
+    kind: "accept"
+
+    if(size > 0) {
+        if(bytes[size - 1] == 47) {
+            kind = "navigate"
+            end = end - 1
+        }
+    }
+
+    valid: end > 0
+    start: 0
+    index: 0
+
+    while(valid && (index <= end)) {
+        boundary: index == end
+
+        if(!boundary) {
+            octet: bytes[index]
+
+            if(octet == 47) {
+                boundary = true
+            } else {
+                if((octet == 0) || (octet == 58) ||
+                        (octet == 92)) {
+                    valid = false
+                }
+            }
+        }
+
+        if(valid && boundary) {
+            length: index - start
+
+            if(length == 0) {
+                valid = false
+            }
+
+            if(length == 1) {
+                if(bytes[start] == 46) {
+                    valid = false
+                }
+            }
+
+            if(length == 2) {
+                if((bytes[start] == 46) &&
+                        (bytes[start + 1] == 46)) {
+                    valid = false
+                }
+            }
+
+            start = index + 1
+        }
+
+        index = index + 1
+    }
+
+    if(valid) {
+        text: name
+
+        if(kind == "navigate") {
+            text = Index.scalarSlice(name, 0,
+                name.size() - 1)
+        }
+
+        result = {
+            kind: kind
+            text: text
+        }.freeze()
+    }
+
+    result
+}
+
+/// Validates the correspondence of exact retained entries and the
+/// ordinary selection snapshot, without comparing application values
+/// by display text or using prototype identity for the public widget.
+coherentItems: (snapshot, items) => {
+    Array.recognizes(items).ifFalse(() => fail())
+
+    entries: snapshot.entries
+    count: 0
+
+    if(entries !== null) {
+        count = entries.size()
+    }
+
+    (items.size() == count).ifFalse(() => fail())
+
+    index: 0
+
+    while(index < count) {
+        item: Selection.admitRecord(items[index])
+        entry: entries[index]
+
+        ((item.value === entry) &&
+            (item.label == captionOf(entry)) &&
+            (item.enabled === selectable(entry)))
+            .ifFalse(() => fail())
+
+        index = index + 1
+    }
+
+    items
+}
+
+/// Verifies the ordinary compound's current data association.
+/// External replacement of the exposed list is not a second
+/// supported directory update protocol.
+coherent: (chooser) => {
+    state: local(chooser, "chooserState")
+    parts: local(chooser, "chooserParts")
+
+    (parts.files.items() === state.items)
+        .ifFalse(() => fail())
+
+    admitName(parts.name.text())
+
+    state
+}
+
+/// Verifies the exact snapshot and canonical item of a ListBox event.
+eventEntry: (chooser, event) => {
+    state: coherent(chooser)
+
+    (event.items === state.items)
+        .ifFalse(() => fail())
+
+    index: Domains.nonnegativeInteger(event.index)
+
+    (index < state.items.size()).ifFalse(() => fail())
+
+    item: state.items[index]
+
+    ((event.item === item) && item.enabled)
+        .ifFalse(() => fail())
+
+    item.value
+}
+
+/// Internal selection changes copy raw data, never rendered spelling.
+/// No application callback is invoked by choosing an ordinary row.
+copySelection: (chooser, event) => {
+    entry: eventEntry(chooser, event)
+    parts: local(chooser, "chooserParts")
+    name: admitName(captionOf(entry))
+
+    parts.name.setText(name)
+    chooser.setMessage(null)
+
+    null
+}
+
+/// Explicit list activation emits the intent for its exact entry.
+activateSelection: (chooser, event) => {
+    entry: eventEntry(chooser, event)
+    snapshot: chooser.snapshot()
+
+    path: snapshot.directory.child(entry.name)
+    kind: "accept"
+
+    if(entry.kind == "directory") {
+        kind = "navigate"
+    }
+
+    chooser.request(kind, path)
+}
+
+/// Up uses the existing portable parent calculation.
+/// Root is an ordinary consumed no-op when directly activated.
+up: (chooser) => {
+    state: coherent(chooser)
+    parent: Paths.parent(state.snapshot.directory)
+    result: null
+
+    if(parent !== null) {
+        result = chooser.request("navigate", parent)
+    }
+
+    result
+}
+
+/// The ordinary compound prototype. No Screen or Filesystem authority
+/// is acquired, and none of its child identities change after init.
+FileChooser: {
+    init: (mode, directory, entries, action, cancel, name: "") => {
+        admittedMode: admitMode(mode)
+
+        Domains.invokable(action)
+        Domains.invokable(cancel)
+
+        prepared: candidate(directory, entries, name)
+        chooser: this
+
+        Button: Widgets.Button
+        ListBox: Widgets.ListBox
+        TextBox: Widgets.TextBox
+
+        upButton: Button("Up", () => up(chooser))
+
+        files: ListBox(options(prepared.snapshot),
+            label: "Files",
+            change: (event) => copySelection(chooser, event),
+            action: (event) => activateSelection(chooser, event))
+
+        nameField: TextBox("Name", text: prepared.name)
+
+        acceptLabel: "Open"
+
+        if(admittedMode == "saveAs") {
+            acceptLabel = "Save As"
+        }
+
+        acceptButton: Button(acceptLabel,
+            () => chooser.submit())
+
+        cancelButton: Button("Cancel",
+            () => chooser.cancel())
+
+        parts: {
+            up: upButton
+            files: files
+            name: nameField
+            accept: acceptButton
+            cancel: cancelButton
+        }.freeze()
+
+        state: {
+            snapshot: prepared.snapshot
+            items: files.items()
+        }.freeze()
+
+        this.chooserMode: admittedMode
+        this.chooserAction: action
+        this.chooserCancel: cancel
+        this.chooserParts: parts
+        this.chooserState: state
+        this.chooserMessage: null
+    }
+
+    /// Answers the exact compound role.
+    role: () => "fileChooser"
+
+    /// Answers the fixed open/saveAs mode.
+    mode: () => local(this, "chooserMode")
+
+    /// Answers the retained immutable directory observation.
+    snapshot: () => local(this, "chooserState").snapshot
+
+    /// Answers the retained immutable record of ordinary controls.
+    parts: () => local(this, "chooserParts")
+
+    /// Validates the complete replacement before changing the controls.
+    /// No application callback or Screen operation occurs here.
+    setDirectory: (directory, entries, name: "") => {
+        parts: local(this, "chooserParts")
+        prepared: candidate(directory, entries, name)
+        replacement: options(prepared.snapshot)
+
+        nextSelection: Selection.state(
+            Selection.snapshot(replacement), null)
+
+        nextState: {
+            snapshot: prepared.snapshot
+            items: nextSelection.items
+        }.freeze()
+
+        files: parts.files
+        field: parts.name
+
+        previousSelection: local(files, "selectionState")
+        previousText: local(field, "textBoxText")
+        previousState: local(this, "chooserState")
+        previousMessage: local(this, "chooserMessage")
+
+        // Admit every existing slot write before publishing any
+        // new value. Assigning the exact previous value retains
+        // observable state and respects ordinary object freezing.
+        this.chooserState = previousState
+        this.chooserMessage = previousMessage
+        files.selectionState = previousSelection
+        field.textBoxText = previousText
+
+        // All replacement records are prepared. These ordinary
+        // local assignments invoke no application code and do
+        // not suspend or change any child identity.
+        files.selectionState = nextSelection
+        field.textBoxText = prepared.name
+        this.chooserState = nextState
+        this.chooserMessage = null
+
+        this
+    }
+
+    /// Answers the current optional application/validation diagnostic.
+    message: () => local(this, "chooserMessage")
+
+    /// Replaces the optional strict single-line diagnostic.
+    setMessage: (value) => {
+        local(this, "chooserMessage")
+
+        if(value !== null) {
+            Domains.text(value)
+        }
+
+        this.chooserMessage = value
+
+        this
+    }
+
+    /// Validates the raw Name and emits one exact relative Path intent.
+    /// Invalid grammar changes only the diagnostic.
+    submit: () => {
+        state: coherent(this)
+        parts: local(this, "chooserParts")
+        name: parts.name.text()
+        prepared: intent(name)
+        result: null
+
+        if(prepared === null) {
+            this.setMessage(INVALID_NAME)
+        } else {
+            relative: Paths.parse(prepared.text)
+
+            path: Paths.join(
+                state.snapshot.directory, relative)
+
+            this.setMessage(null)
+
+            result = this.request(prepared.kind, path)
+        }
+
+        result
+    }
+
+    /// Emits one explicit request with the exact current snapshot.
+    /// No existence check, implicit await or filesystem access.
+    request: (kind, path) => {
+        state: coherent(this)
+
+        String.recognizes(kind).ifFalse(() => fail())
+
+        ((kind == "navigate") || (kind == "accept"))
+            .ifFalse(() => fail())
+
+        portablePath(path)
+
+        if(kind == "accept") {
+            (Paths.components(path).size() > 0)
+                .ifFalse(() => fail())
+        }
+
+        action: local(this, "chooserAction")
+
+        action({
+            kind: kind
+            path: path
+            snapshot: state.snapshot
+        }.freeze())
+    }
+
+    /// Invokes the exact cancellation callback with zero arguments.
+    cancel: () => {
+        action: local(this, "chooserCancel")
+        action()
+    }
+}
+
+
+/// Admits an exact ordinary record with the specified local slots.
+admitRecord: (record, names) => {
+    (record !== null).ifFalse(() => fail())
+    (record.parent() === Object).ifFalse(() => fail())
+
+    (record.slotNames().size() == names.size())
+        .ifFalse(() => fail())
+
+    for(name in names) {
+        record.hasSlot(name).ifFalse(() => fail())
+    }
+
+    record
+}
+
+/// Reads the public compound protocol without requiring a
+/// particular prototype identity. New directory observations
+/// undergo complete domain, order and association validation.
+admitView: (widget, previous) => {
+    mode: admitMode(widget.mode())
+
+    parts: admitRecord(widget.parts(),
+        Array("up", "files", "name", "accept", "cancel"))
+
+    snapshot: admitRecord(widget.snapshot(),
+        Array("directory", "entries"))
+
+    items: parts.files.items()
+
+    (parts.up.role() == "button").ifFalse(() => fail())
+    (parts.files.role() == "listBox").ifFalse(() => fail())
+    (parts.name.role() == "textBox").ifFalse(() => fail())
+    (parts.accept.role() == "button").ifFalse(() => fail())
+    (parts.cancel.role() == "button").ifFalse(() => fail())
+
+    (parts.up.label() == "Up").ifFalse(() => fail())
+    (parts.files.label() == "Files").ifFalse(() => fail())
+    (parts.name.label() == "Name").ifFalse(() => fail())
+    (parts.cancel.label() == "Cancel").ifFalse(() => fail())
+
+    acceptLabel: "Open"
+
+    if(mode == "saveAs") {
+        acceptLabel = "Save As"
+    }
+
+    (parts.accept.label() == acceptLabel)
+        .ifFalse(() => fail())
+
+    admitName(parts.name.text())
+
+    Domains.invokable(widget.submit)
+    Domains.invokable(widget.cancel)
+    Domains.invokable(widget.request)
+    Domains.invokable(widget.setMessage)
+    Domains.invokable(widget.setDirectory)
+
+    message: widget.message()
+
+    if(message !== null) {
+        Domains.text(message)
+    }
+
+    // The standard compound additionally knows its private exact
+    // retained association, even before its first presentation.
+    if(widget.parent() === FileChooser) {
+        coherent(widget)
+    }
+
+    fresh: true
+
+    if(previous !== null) {
+        (previous.chooserParts === parts)
+            .ifFalse(() => fail())
+
+        if(previous.chooserSnapshot === snapshot) {
+            (previous.chooserItems === items)
+                .ifFalse(() => fail())
+
+            fresh = false
+        } else {
+            (previous.chooserItems !== items)
+                .ifFalse(() => fail())
+        }
+    }
+
+    location: null
+
+    if(fresh) {
+        portablePath(snapshot.directory, bounded: true)
+
+        canonicalEntries(snapshot.entries, retained: true)
+        coherentItems(snapshot, items)
+
+        location = Paths.format(snapshot.directory)
+
+        if(location == "") {
+            location = "/"
+        }
+    } else {
+        location = previous.chooserLocation
+    }
+
+    {
+        mode: mode
+        parts: parts
+        snapshot: snapshot
+        items: items
+        message: message
+        location: location
+        // Only the granted root has this generated location.
+        // Portable relative components cannot contain a slash.
+        canUp: location != "/"
+    }.freeze()
+}

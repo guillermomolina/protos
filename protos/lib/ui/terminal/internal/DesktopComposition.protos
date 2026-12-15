@@ -34,6 +34,7 @@ memberIndex: State.memberIndex
 activeMember: State.activeMember
 viewport: State.viewport
 cancelCapture: State.cancelCapture
+retirePopups: State.retirePopups
 compatibleCapture: State.compatibleCapture
 
 WARNING: "! Terminal too small; enlarge it"
@@ -56,6 +57,88 @@ region: (area, kind, holder: null, ref: null, level: null, index: null, target: 
     result
 }
 
+// A choice hit retains the exact prepared finite snapshot and row.
+choiceRegion: (area, kind, holder, target, choice,
+        index: null, item: null, axis: null) => {
+    hit: region(area, kind, holder: holder,
+        ref: target.widget, index: index,
+        target: target, axis: axis)
+
+    hit.choice: choice
+    hit.item: item
+    hit
+}
+
+// The common visible row and scrollbar regions for a ListBox or popup.
+// RadioGroup uses the same item regions without a scroll track.
+choiceRegions: (holder, target, node, popup: false) => {
+    choice: node.choicePlan
+    rect: choice.rect
+    hits: Array()
+
+    if(node.role == "comboBox") {
+        area: Geometry.rect(rect.row, rect.column, 1, rect.width)
+
+        hits = Array(choiceRegion(area, "comboFace",
+            holder, target, choice))
+    } else {
+        rowKind: "choiceRow"
+        trackKind: "choiceTrack"
+        frameKind: "choiceFrame"
+
+        if(popup) {
+            rowKind = "popupRow"
+            trackKind = "popupTrack"
+            frameKind = "popupFrame"
+        }
+
+        row: rect.row + 1
+        column: rect.column + 1
+        width: rect.width - 3
+
+        if(node.role == "radioGroup") {
+            row = rect.row + node.headingRows
+            column = rect.column
+            width = rect.width
+        }
+
+        for(entry in choice.rows) {
+            area: Geometry.rect(row, column, 1, width)
+
+            hits = Arrays.append(hits,
+                choiceRegion(area, rowKind,
+                    holder, target, choice,
+                    index: entry.index, item: entry.item))
+
+            row = row + 1
+        }
+
+        if(node.role == "listBox") {
+            area: Geometry.rect(
+                rect.row + 1,
+                rect.column + rect.width - 2,
+                choice.page,
+                1)
+
+            hits = Arrays.append(hits,
+                choiceRegion(area, trackKind,
+                    holder, target, choice,
+                    axis: "vertical"))
+        }
+
+        // Borders, heading cells and empty rows are opaque. They do
+        // not expose a control belonging to a lower window.
+        area: Geometry.rect(rect.row, rect.column,
+            rect.height, rect.width)
+
+        hits = Arrays.append(hits,
+            choiceRegion(area, frameKind,
+                holder, target, choice))
+    }
+
+    hits
+}
+
 // Whether `holder` currently has interactive focus.
 interactive: (d, holder) => {
     eligible: !d.menu.open
@@ -69,12 +152,34 @@ interactive: (d, holder) => {
 
 // Allocates `holder`'s content in `area` and prepares its desktop leaves and
 // target regions; answers the regions, topmost first.
-prepareContent: (d, plan, holder, area) => {
+prepareContent: (d, plan, holder, area,
+        resizeCorner: false) => {
     view: holder.view
     body: view.body
     Layout.allocate(body, area.row, area.column, area.width, area.height)
+
+    Rendering.prepareChoices(d.screen, view, holder.interaction,
+        d.decoration)
+
     focused: Interaction.focused(holder.interaction, view)
     live: interactive(d, holder)
+
+    if(live) {
+        plan.choiceAreas[holder] = area
+
+        popup: Rendering.preparePopup(d.screen, view,
+            holder.interaction, d.decoration, area)
+
+        if(popup !== null) {
+            plan.popup = {
+                holder: holder
+                node: popup
+            }
+        }
+    } else {
+        Interaction.retirePopup(holder.interaction)
+    }
+
     regions: Array()
     for(target in view.targets) {
         node: target.node
@@ -102,6 +207,30 @@ prepareContent: (d, plan, holder, area) => {
             if(prepared === null) { fail() }
             prepared.row = rect.row
             prepared.column = rect.column
+
+            if(resizeCorner && prepared.normal) {
+                atRight: (rect.column + rect.width) ==
+                    (area.column + area.width)
+
+                atBottom: (rect.row + rect.height) ==
+                    (area.row + area.height)
+
+                if(atRight && atBottom) {
+                    prepared.cornerGlyph = Appearance.resizeGrip(
+                        d.decoration, d.screen)
+
+                    grip: Geometry.rect(
+                        rect.row + prepared.rows,
+                        rect.column + prepared.columns,
+                        1, 1)
+
+                    regions = Arrays.append(regions,
+                        region(grip, "grip",
+                            holder: holder,
+                            ref: holder.window))
+                }
+            }
+
             leaf: { kind: "editor"; holder: holder; viewport: v; plan: prepared
                 presentation: Appearance.editor(d.decoration, d.screen, prepared.normal) }
             plan.plans[target.widget] = leaf
@@ -114,21 +243,43 @@ prepareContent: (d, plan, holder, area) => {
                     Geometry.rect(rect.row, rect.column + prepared.columns, prepared.rows, 1),
                     "editorTrack", holder: holder, ref: target.widget, target: target,
                     axis: "vertical"))
-                regions = Arrays.append(regions, region(
-                    Geometry.rect(rect.row + prepared.rows, rect.column, 1, prepared.columns),
-                    "editorTrack", holder: holder, ref: target.widget, target: target,
-                    axis: "horizontal"))
+                if(prepared.horizontalLength > 0) {
+                    regions = Arrays.append(regions, region(
+                        Geometry.rect(
+                            rect.row + prepared.rows,
+                            rect.column + prepared.horizontalStart,
+                            1, prepared.horizontalLength),
+                        "editorTrack", holder: holder,
+                        ref: target.widget, target: target,
+                        axis: "horizontal"))
+                }
             }
         }
+        if((target.kind == "listBox") ||
+                (target.kind == "comboBox") ||
+                (target.kind == "radioGroup")) {
+            regions = Arrays.concat(regions,
+                choiceRegions(holder, target, node))
+        }
+
         if((target.kind == "button") || (target.kind == "checkBox") ||
                 (target.kind == "textBox")) {
             width: rect.width
             if(target.kind == "button") {
-                width = d.screen.textWidth(Layout.buttonText(node.label, isFocused, d.decoration,
-                    enabled: Rendering.buttonEnabled(holder.interaction, target.widget)))
+                if(d.decoration.modern) {
+                    width = node.minWidth
+                } else {
+                    width = d.screen.textWidth(Layout.buttonText(
+                        Layout.buttonCaption(node),
+                        isFocused, d.decoration,
+                        enabled: Rendering.buttonEnabled(
+                            holder.interaction, target.widget)))
+                }
             }
             if(target.kind == "checkBox") {
-                width = d.screen.textWidth(Layout.checkText(node.label, node.checked, isFocused))
+                width = d.screen.textWidth(Layout.checkText(
+                    node.label, node.checked, isFocused,
+                    modern: d.decoration.modern))
             }
             hit: Geometry.rect(rect.row, rect.column, 1, width)
             regions = Arrays.append(regions, region(hit, "control", holder: holder,
@@ -154,40 +305,118 @@ frameOf: (d, plan, member, area, movable) => {
     used: 0
     if(width >= 12) {
         glyph: "[^]"
-        if(d.maximized) { glyph = "[v]" }
-        controls = Arrays.append(controls, { text: glyph; kind: "maximize" })
+
+        if(d.maximized) {
+            glyph = "[v]"
+        }
+
+        if(d.decoration.modern) {
+            family: Appearance.windowControls(d.decoration, d.screen)
+            mark: family.maximize
+
+            if(d.maximized) {
+                mark = family.restore
+            }
+
+            glyph = " " + mark + " "
+
+            (d.screen.textWidth(glyph) == 3).ifFalse(() => fail())
+        }
+
+        controls = Arrays.append(controls,
+            { text: glyph; kind: "maximize" })
+
         used = used + 3
     }
+
     if(member.view.closable && (width >= 8)) {
-        controls = Arrays.append(controls, { text: "[x]"; kind: "windowClose" })
+        glyph: "[x]"
+
+        if(d.decoration.modern) {
+            family: Appearance.windowControls(d.decoration, d.screen)
+
+            glyph = " " + family.close + " "
+
+            (d.screen.textWidth(glyph) == 3).ifFalse(() => fail())
+        }
+
+        controls = Arrays.append(controls,
+            { text: glyph; kind: "windowClose" })
+
         used = used + 3
     }
     cells: width - 4 - used
     caption: Caption.fit(d.screen, member.view.title, larger(cells, 0))
     marker: " "
-    if(active) { marker = "*" }
+
+    if(active && !d.decoration.modern) {
+        marker = "*"
+    }
     regions: Array()
     column: area.column + width - 1 - used
     placed: Array()
     for(control in controls) {
-        placed = Arrays.append(placed, { text: control.text; column: column })
+        placed = Arrays.append(placed, {
+            text: control.text
+            column: column
+            kind: control.kind
+        })
         regions = Arrays.append(regions, region(Geometry.rect(area.row, column, 1, 3),
             control.kind, holder: member, ref: member.window))
         column = column + 3
     }
     if(movable) {
-        regions = Arrays.append(regions, region(Geometry.rect(area.row + area.height - 1,
-            area.column + area.width - 1, 1, 1), "grip", holder: member, ref: member.window))
         regions = Arrays.append(regions, region(Geometry.rect(area.row, area.column, 1, width),
             "title", holder: member, ref: member.window))
     }
     inner: Geometry.rect(area.row + 1, area.column + 1, area.height - 2, area.width - 2)
-    content: prepareContent(d, plan, member, inner)
+    floating: (d.arrangement == "cascade") ||
+        (d.arrangement == "free")
+
+    content: prepareContent(d, plan, member, inner,
+        resizeCorner: movable && floating && !d.maximized)
+
+    editorGrip: false
+
+    for(hit in content) {
+        if(hit.kind == "grip") {
+            editorGrip = true
+        }
+    }
+
+    // The visible EditorView corner owns the existing resize
+    // gesture when admitted. Otherwise keep the ordinary frame
+    // corner. Never publish two resize targets for one window.
+    if(movable && !editorGrip) {
+        regions = Arrays.append(regions, region(
+            Geometry.rect(area.row + area.height - 1,
+                area.column + area.width - 1, 1, 1),
+            "grip", holder: member, ref: member.window))
+    }
+
     regions = Arrays.concat(regions, content)
     regions = Arrays.append(regions, region(area, "frame", holder: member, ref: member.window))
+    shadow: Array().freeze()
+
+    if(d.decoration.modern && movable && floating &&
+            !d.maximized) {
+        shadow = Geometry.shadow(area, plan.workspace)
+    }
+
+    for(part in shadow) {
+        regions = Arrays.append(regions,
+            region(part, "shadow"))
+    }
+
     plan.frames = Arrays.append(plan.frames, {
-        member: member; area: area; marker: marker; caption: caption.text; controls: placed
-        active: active })
+        member: member
+        area: area
+        marker: marker
+        caption: caption.text
+        controls: placed
+        active: active
+        shadow: shadow
+    })
     plan.effective[member.window] = area
     regions
 }
@@ -375,17 +604,36 @@ stripPlan: (d, plan, workspace) => {
         }
         caption: Caption.fit(d.screen, member.view.title, width - 4)
         marker: " "
-        if(member.window === d.active) { marker = "*" }
+
+        if((member.window === d.active) && !d.decoration.modern) {
+            marker = "*"
+        }
+
         close: " "
+
         if(member.view.closable) {
             close = "x"
+
+            if(d.decoration.modern) {
+                family: Appearance.windowControls(
+                    d.decoration, d.screen)
+
+                close = family.close
+            }
             regions = Arrays.append(regions, region(Geometry.rect(row, column + width - 2, 1, 1),
                 "tabClose", holder: member, ref: member.window))
         }
         text: marker + caption.text + Rendering.spaces(width - 4 - caption.width) + " " +
             close + separator
-        items = Arrays.append(items, { row: row; column: column; text: text
-            active: member.window === d.active })
+        items = Arrays.append(items, {
+            row: row
+            column: column
+            text: text
+            active: member.window === d.active
+            member: member
+            close: close
+            closeColumn: column + width - 2
+        })
         regions = Arrays.append(regions, region(Geometry.rect(row, column, 1, width - reserved),
             "tab", holder: member, ref: member.window))
     }
@@ -421,6 +669,12 @@ stripPlan: (d, plan, workspace) => {
 overlayPlan: (d, plan, workspace) => {
     holder: d.overlay
     body: holder.view.body
+    title: holder.overlayTitle
+
+    if(title !== null) {
+        Caption.width(d.screen, title)
+    }
+
     Layout.measure(d.screen, body, d.decoration, regional: true)
     fits: false
     if(workspace !== null) {
@@ -430,9 +684,74 @@ overlayPlan: (d, plan, workspace) => {
             area: Geometry.centered(workspace, height, width)
             inner: Geometry.rect(area.row + 1, area.column + 1, height - 2, width - 2)
             regions: prepareContent(d, plan, holder, inner)
-            regions = Arrays.append(regions, region(area, "overlayFrame"))
-            plan.overlay = { holder: holder; area: area
-                cancel: (holder.cancel !== null) && (width >= 14) }
+            caption: null
+            control: null
+
+            if(title !== null) {
+                reserved: 0
+
+                if((holder.cancel !== null) && (width >= 8)) {
+                    glyph: "[x]"
+
+                    if(d.decoration.modern) {
+                        family: Appearance.windowControls(
+                            d.decoration, d.screen)
+
+                        glyph = " " + family.close + " "
+
+                        (d.screen.textWidth(glyph) == 3)
+                            .ifFalse(() => fail())
+                    }
+
+                    column: area.column + width - 4
+
+                    control = {
+                        text: glyph
+                        column: column
+                    }.freeze()
+
+                    reserved = 3
+
+                    regions = Arrays.append(regions,
+                        region(Geometry.rect(
+                            area.row, column, 1, 3),
+                            "overlayClose", holder: holder))
+                }
+
+                caption = Caption.fit(d.screen, title,
+                    larger(0, width - 4 - reserved))
+            }
+
+            regions = Arrays.append(regions,
+                region(area, "overlayFrame"))
+
+            shadow: Array().freeze()
+
+            if(d.decoration.modern) {
+                shadow = Geometry.shadow(area, workspace)
+            }
+
+            for(part in shadow) {
+                regions = Arrays.append(regions,
+                    region(part, "shadow"))
+            }
+
+            cancelHint: (holder.cancel !== null) &&
+                (width >= 14)
+
+            if(d.decoration.modern && (title !== null)) {
+                cancelHint = false
+            }
+
+            plan.overlay = {
+                holder: holder
+                area: area
+                cancel: cancelHint
+                caption: caption
+                control: control
+                shadow: shadow
+            }
+
             plan.overlayRegions = regions
             fits = true
         }
@@ -443,7 +762,8 @@ overlayPlan: (d, plan, workspace) => {
 // A warning plan: the bounded ASCII warning and, for an overlay, the exact
 // visible "Esc Cancel" affordance when it fits. Null when even the warning
 // cannot fit.
-warningPlan: (d, plan, top, height) => {
+warningPlan: (d, plan, top, height,
+        overlayWarning: false) => {
     outer: plan.outer
     result: null
     if((outer.width >= WARNING_MINIMUM) && (height >= 1)) {
@@ -451,7 +771,8 @@ warningPlan: (d, plan, top, height) => {
         text: Rendering.join(scalars, 0, smaller(scalars.size(), outer.width))
         lines: Array({ row: top; text: text })
         cancel: false
-        if((d.overlay !== null) && (d.overlay.cancel !== null) && (height >= 2) &&
+        if(overlayWarning && (d.overlay !== null) &&
+                (d.overlay.cancel !== null) && (height >= 2) &&
                 (outer.width >= d.screen.textWidth(CANCEL))) {
             lines = Arrays.append(lines, { row: top + 1; text: CANCEL })
             cancel = true
@@ -487,6 +808,8 @@ compose: (d, views, outer) => {
         overlay: null
         warning: null
         plans: IdentityMap()
+        choiceAreas: IdentityMap()
+        popup: null
         editors: Array()
         effective: IdentityMap()
         minima: IdentityMap()
@@ -504,7 +827,8 @@ compose: (d, views, outer) => {
             // R2: the installed overlay keeps exclusive input ownership while
             // it cannot fit; nothing underneath is drawn or eligible.
             exclusive = true
-            plan.warning = warningPlan(d, plan, outer.row, outer.height)
+            plan.warning = warningPlan(d, plan,
+                outer.row, outer.height, overlayWarning: true)
             if(plan.warning === null) { result = null }
             plan.projection = "warning"
         }
@@ -512,7 +836,9 @@ compose: (d, views, outer) => {
     if(!exclusive) {
         if(d.menuView !== null) {
             plan.menuBar = views.menu.body
-            plan.menu = Menu.plan(d.screen, views.menu.body, d.menu, outer, rows.menuRow)
+            plan.menu = Menu.plan(d.screen, views.menu.body,
+                d.menu, outer, rows.menuRow,
+                modern: d.decoration.modern)
         }
         if((d.statusView !== null) && (rows.statusRow !== null)) {
             body: views.status.body
@@ -559,6 +885,29 @@ compose: (d, views, outer) => {
             regions = Arrays.concat(regions, menuRegions)
         }
         plan.regions = Arrays.concat(regions, plan.windowRegions)
+
+        // The dropdown is painted last and owns the same topmost hit
+        // precedence. Its outside region prevents click-through.
+        if(plan.popup !== null) {
+            popup: plan.popup
+            holder: popup.holder
+            target: Interaction.focused(
+                holder.interaction, holder.view)
+
+            popupRegions: choiceRegions(
+                holder, target, popup.node, popup: true)
+
+            outside: region(
+                Geometry.rect(outer.row, outer.column,
+                    outer.height, outer.width),
+                "popupOutside",
+                holder: holder)
+
+            popupRegions = Arrays.append(popupRegions, outside)
+
+            plan.regions = Arrays.concat(
+                popupRegions, plan.regions)
+        }
     }
     result
 }
@@ -606,9 +955,29 @@ border: (screen, area, box, style: null) => {
 
 drawContent: (d, holder, surface: null) => {
     state: holder.passive
-    if(interactive(d, holder)) { state = holder.interaction }
-    Rendering.drawNode(d.screen, holder.view.body, holder.view, state, d.decoration,
-        surface: surface)
+    armed: null
+
+    if(interactive(d, holder)) {
+        state = holder.interaction
+        capture: d.capture
+
+        if(capture !== null) {
+            if(capture.kind == "arm") {
+                hit: capture.region
+
+                if((hit.kind == "control") &&
+                        (hit.holder === holder)) {
+                    if(hit.target.kind == "button") {
+                        armed = hit.ref
+                    }
+                }
+            }
+        }
+    }
+
+    Rendering.drawNode(d.screen, holder.view.body, holder.view,
+        state, d.decoration, surface: surface, armed: armed)
+
     null
 }
 
@@ -624,6 +993,29 @@ plainFrame: (d, plan, frame) => {
     for(control in frame.controls) { screen.put(area.row, control.column, control.text) }
     drawContent(d, frame.member)
     null
+}
+
+/// Resolves the style of an exact armed chrome control in the
+/// successfully preflighted frame. The existing capture compatibility
+/// check runs before painting and retires incompatible captures.
+chromeControlStyle: (d, holder, kind, row, column, normal) => {
+    result: normal
+    capture: d.capture
+
+    if(capture !== null) {
+        if(capture.kind == "arm") {
+            hit: capture.region
+
+            if((hit.kind == kind) &&
+                    (hit.holder === holder) &&
+                    (hit.area.row == row) &&
+                    (hit.area.column == column)) {
+                result = Appearance.styles(d.decoration).pressed
+            }
+        }
+    }
+
+    result
 }
 
 // The modern frame: opaque content surface, border in the active or
@@ -646,7 +1038,11 @@ modernFrame: (d, plan, frame) => {
     Rendering.draw(screen, area.row, area.column + 1, frame.marker, style: header)
     Rendering.draw(screen, area.row, area.column + 2, frame.caption, style: header)
     for(control in frame.controls) {
-        Rendering.draw(screen, area.row, control.column, control.text, style: header)
+        style: chromeControlStyle(d, frame.member,
+            control.kind, area.row, control.column, header)
+
+        Rendering.draw(screen, area.row,
+            control.column, control.text, style: style)
     }
     drawContent(d, frame.member, surface: surfaces.content)
     null
@@ -654,7 +1050,8 @@ modernFrame: (d, plan, frame) => {
 
 // The tab strip: under the modern appearance its whole band is filled first
 // and every item carries its complete active or inactive style.
-paintStrip: (screen, plan) => {
+paintStrip: (d, plan) => {
+    screen: d.screen
     strip: plan.strip
     surfaces: plan.surfaces
     if(surfaces === null) {
@@ -667,7 +1064,18 @@ paintStrip: (screen, plan) => {
         for(item in strip.items) {
             style: surfaces.tabInactive
             if(item.active) { style = surfaces.tabActive }
-            Rendering.draw(screen, item.row, item.column, item.text, style: style)
+            Rendering.draw(screen, item.row, item.column,
+                item.text, style: style)
+
+            if(item.member.view.closable) {
+                control: chromeControlStyle(d, item.member,
+                    "tabClose", item.row, item.closeColumn, style)
+
+                if(control !== style) {
+                    Rendering.draw(screen, item.row,
+                        item.closeColumn, item.close, style: control)
+                }
+            }
         }
         for(control in strip.controls) {
             Rendering.draw(screen, control.row, control.column, control.text,
@@ -727,9 +1135,16 @@ paint: (d, plan) => {
     } else {
         fill(screen, plan.outer)
     }
-    if(plan.strip !== null) { paintStrip(screen, plan) }
+    if(plan.strip !== null) { paintStrip(d, plan) }
     for(frame in plan.frames) {
-        if(modern) { modernFrame(d, plan, frame) } else { plainFrame(d, plan, frame) }
+        if(modern) {
+            Rendering.drawShadow(screen, frame.shadow,
+                surfaces.shadow)
+
+            modernFrame(d, plan, frame)
+        } else {
+            plainFrame(d, plan, frame)
+        }
     }
     for(member in plan.contents) {
         if(modern) {
@@ -753,9 +1168,58 @@ paint: (d, plan) => {
         Menu.paint(screen, plan.menu, plan.outer, plan.menuRow, box, surfaces: surfaces)
     }
     if(plan.overlay !== null) {
-        area: plan.overlay.area
+        overlay: plan.overlay
+        area: overlay.area
+
+        if(modern) {
+            Rendering.drawShadow(screen, overlay.shadow,
+                surfaces.shadow)
+        }
+
         fill(screen, area, style: overlayContent)
         border(screen, area, box, style: overlayBorder)
+
+        if(overlay.caption !== null) {
+            caption: overlay.caption
+
+            if(modern) {
+                header: surfaces.titleActive
+
+                Rendering.draw(screen, area.row,
+                    area.column + 1,
+                    Rendering.spaces(area.width - 2),
+                    style: header)
+
+                Rendering.draw(screen, area.row,
+                    area.column + 2, caption.text,
+                    style: header)
+
+                if(overlay.control !== null) {
+                    control: overlay.control
+
+                    style: chromeControlStyle(d, overlay.holder,
+                        "overlayClose", area.row,
+                        control.column, header)
+
+                    Rendering.draw(screen, area.row,
+                        control.column, control.text,
+                        style: style)
+                }
+            } else {
+                if(caption.text.size() > 0) {
+                    screen.put(area.row, area.column + 2,
+                        caption.text)
+                }
+
+                if(overlay.control !== null) {
+                    control: overlay.control
+
+                    screen.put(area.row, control.column,
+                        control.text)
+                }
+            }
+        }
+
         if(plan.overlay.cancel) {
             text: " " + CANCEL + " "
             if(modern) {
@@ -767,6 +1231,20 @@ paint: (d, plan) => {
         }
         drawContent(d, d.overlay, surface: overlayContent)
     }
+
+    if(plan.popup !== null) {
+        popup: plan.popup
+        surface: content
+
+        if(popup.holder === d.overlay) {
+            surface = overlayContent
+        }
+
+        Rendering.drawPopup(screen, popup.node,
+            popup.holder.interaction, d.decoration,
+            surface: surface)
+    }
+
     null
 }
 
@@ -777,6 +1255,58 @@ commit: (d, plan) => {
     d.leading = plan.leading
     if(plan.strip !== null) { d.follow = false }
     for(leaf in plan.editors) { Editors.commit(leaf.viewport, leaf.plan) }
+
+    for(frame in plan.frames) {
+        Rendering.commitChoices(frame.member.view,
+            frame.member.interaction)
+    }
+
+    for(member in plan.contents) {
+        Rendering.commitChoices(member.view, member.interaction)
+    }
+
+    if(plan.overlay !== null) {
+        holder: plan.overlay.holder
+
+        Rendering.commitChoices(holder.view, holder.interaction)
+    }
+    // Hidden and inactive holders cannot retain an opening rectangle.
+    for(holder in d.members) {
+        if(plan.choiceAreas.containsKey(holder)) {
+            popup: null
+
+            if(plan.popup !== null) {
+                if(plan.popup.holder === holder) {
+                    popup = plan.popup.node
+                }
+            }
+
+            Rendering.commitPopup(holder.interaction,
+                plan.choiceAreas[holder], popup)
+        } else {
+            Interaction.retirePopup(holder.interaction)
+        }
+    }
+
+    if(d.overlay !== null) {
+        holder: d.overlay
+
+        if(plan.choiceAreas.containsKey(holder)) {
+            popup: null
+
+            if(plan.popup !== null) {
+                if(plan.popup.holder === holder) {
+                    popup = plan.popup.node
+                }
+            }
+
+            Rendering.commitPopup(holder.interaction,
+                plan.choiceAreas[holder], popup)
+        } else {
+            Interaction.retirePopup(holder.interaction)
+        }
+    }
+
     if(plan.menu !== null) {
         if(d.menu.collapsed != plan.menu.collapsed) {
             d.menu.collapsed = plan.menu.collapsed
@@ -800,13 +1330,19 @@ drawDesktop: (d, row, column, height, width) => {
             if((outer.rows != previous.rows) || (outer.columns != previous.columns)) {
                 d.frame = null
                 cancelCapture(d)
+                retirePopups(d)
                 d.follow = true
             }
         }
         views: current(d)
         plan: compose(d, views, outer)
         if((plan !== null) && (d.capture !== null)) {
-            if((plan.projection == "warning") || !compatibleCapture(d.capture, plan)) {
+            // A background warning does not hide an independently
+            // fitting overlay or invalidate its exact capture.
+            hidden: (plan.projection == "warning") &&
+                (plan.overlay === null)
+
+            if(hidden || !compatibleCapture(d.capture, plan)) {
                 restoreLayout: (d.provisional !== null) || (d.capture.kind == "tabSplitter")
                 cancelCapture(d)
                 // Roll back before the first write, then preflight the actual
@@ -822,6 +1358,7 @@ drawDesktop: (d, row, column, height, width) => {
         if(plan === null) {
             d.frame = null
             cancelCapture(d)
+            retirePopups(d)
         } else {
             paint(d, plan)
             commit(d, plan)
@@ -833,6 +1370,7 @@ drawDesktop: (d, row, column, height, width) => {
             d.frame = null
             d.eligible = false
             cancelCapture(d)
+            retirePopups(d)
         }
     })
     drawn

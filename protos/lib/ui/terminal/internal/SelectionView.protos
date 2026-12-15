@@ -1,0 +1,283 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private selection viewport and visible-row planning.
+//! The semantic item snapshot belongs to the widget. Viewport offsets,
+//! published geometry and generated display tokens belong to the presenter.
+//! Only visible item captions are projected.
+
+Appearance: import("./Appearance.protos")
+Domains: import("../../internal/Domains.protos")
+Raw: import("./RawCaption.protos")
+Scroll: import("./ScrollBar.protos")
+Builder: import("../../../source/internal/ArrayBuilder.protos")
+
+/// Fresh holder-local selection presentation state.
+create: () => {
+    {
+        items: null
+        selectedIndex: null
+        offset: 0
+        drawn: null
+    }
+}
+
+/// Exact rectangle equality, independent of record identity.
+sameRect: (left, right) => {
+    (left.row == right.row) &&
+        (left.column == right.column) &&
+        (left.width == right.width) &&
+        (left.height == right.height)
+}
+
+/// Calculates a visible offset without changing previously committed state.
+/// A new snapshot resets the viewport. A changed selection is revealed on
+/// the next successful draw. Explicit scrolling is otherwise retained.
+offsetOf: (local, items, selected, page) => {
+    offset: local.offset
+    changed: local.items !== items
+
+    if(changed) {
+        offset = 0
+    }
+
+    limit: Scroll.maximum(items.size(), page)
+    offset = Scroll.clamp(offset, limit)
+
+    if(changed || (local.selectedIndex != selected)) {
+        if(selected !== null) {
+            if(selected < offset) {
+                offset = selected
+            }
+
+            if(selected >= (offset + page)) {
+                offset = selected - page + 1
+            }
+        }
+    }
+
+    Scroll.clamp(offset, limit)
+}
+
+/// Shared bounded row planner for ListBox and dropdown presentation.
+/// Never expands the entire retained item snapshot into display data.
+rows: (screen, items, selected, offset, page, cells,
+        chooserNames: false) => {
+    output: Builder.create()
+    index: offset
+    stop: offset + page
+
+    if(stop > items.size()) {
+        stop = items.size()
+    }
+
+    while(index < stop) {
+        item: items[index]
+
+        output.add({
+            index: index
+            item: item
+            enabled: item.enabled
+            selected: selected == index
+            caption: itemCaption(screen, item, cells, chooserNames)
+        }.freeze())
+
+        index = index + 1
+    }
+
+    output.toArray().freeze()
+}
+
+/// A generated empty notice is shown only when its whole width fits.
+notice: (screen, cells) => {
+    result: null
+
+    width: Domains.positiveInteger(
+        screen.textWidth("Empty"))
+
+    if(width <= cells) {
+        result = "Empty"
+    }
+
+    result
+}
+
+/// Prepares only the geometry and projected content of the visible control.
+/// Does not publish viewport state or invoke application callbacks.
+prepare: (screen, node, local, appearance) => {
+    rect: node.rect
+    items: node.items
+    selected: node.selectedIndex
+
+    plan: {
+        role: node.role
+        rect: rect
+        items: items
+        selectedIndex: selected
+        page: 1
+        offset: 0
+        rows: Array().freeze()
+        shape: null
+        scrollbar: null
+        marks: null
+        arrow: null
+        caption: null
+        notice: null
+    }
+
+    if(node.role == "listBox") {
+        plan.page = rect.height - 2
+        plan.offset = offsetOf(local, items, selected, plan.page)
+
+        cells: rect.width - 3
+
+        if(!appearance.modern) {
+            cells = cells - 1
+        }
+
+        chooserNames: false
+
+        if(node.hasSlot("chooserNames")) {
+            chooserNames = node.chooserNames
+        }
+
+        plan.rows = rows(screen, items, selected,
+            plan.offset, plan.page, cells,
+            chooserNames: chooserNames)
+
+        plan.shape = Scroll.geometry(plan.page,
+            items.size(), plan.page, plan.offset)
+
+        plan.scrollbar = Appearance.scroll(appearance, screen)
+
+        if(items.size() == 0) {
+            if(node.hasSlot("choiceNotice")) {
+            plan.notice = null
+
+            width: Domains.positiveInteger(
+                screen.textWidth(node.choiceNotice))
+
+            if(width <= cells) {
+                plan.notice = node.choiceNotice
+            }
+        } else {
+            plan.notice = notice(screen, cells)
+        }
+        }
+    }
+
+    if(node.role == "comboBox") {
+        plan.arrow = Appearance.choiceArrow(appearance, screen)
+
+        if(selected !== null) {
+            cells: rect.width - node.prefixWidth - 2
+
+            plan.caption = Raw.fit(screen, items[selected].label, cells)
+        }
+    }
+
+    if(node.role == "radioGroup") {
+        plan.page = rect.height - node.headingRows
+        plan.marks = Appearance.radioMarks(appearance, screen)
+
+        cells: rect.width - 4
+
+        plan.rows = rows(screen, items, selected, 0,
+            plan.page, cells)
+
+        if(items.size() == 0) {
+            plan.notice = notice(screen, cells)
+        }
+    }
+
+    plan.freeze()
+}
+
+/// Publishes only after successful drawing by the existing presenter.
+commit: (local, plan) => {
+    local.items = plan.items
+    local.selectedIndex = plan.selectedIndex
+    local.offset = plan.offset
+    local.drawn = plan
+    null
+}
+
+/// Retires activation geometry, retaining the committed logical viewport.
+retire: (local) => {
+    local.drawn = null
+    null
+}
+
+/// Page size used by keyboard navigation.
+page: (node, local) => {
+    result: 1
+
+    if(node.hasSlot("rect")) {
+        if(node.rect !== null) {
+            result = node.rect.height - 2
+        }
+    } else {
+        if(local.drawn !== null) {
+            result = local.drawn.page
+        }
+    }
+
+    if(result < 1) {
+        result = 1
+    }
+
+    result
+}
+
+/// Activation requires the exact selected item to belong to the last
+/// successfully drawn compatible visible list.
+visible: (node, local) => {
+    plan: local.drawn
+    selected: node.selectedIndex
+    result: false
+
+    if((plan !== null) && (selected !== null)) {
+        result = (plan.items === node.items) &&
+            (plan.selectedIndex == selected) &&
+            (selected >= plan.offset) &&
+            (selected < (plan.offset + plan.page))
+
+        if(result && node.hasSlot("rect")) {
+            if(node.rect !== null) {
+                result = sameRect(plan.rect, node.rect)
+            }
+        }
+
+        if(result) {
+            result = node.items[selected].enabled === true
+        }
+    }
+
+    result
+}
+
+
+/// Uses the common caption fitter for a visible option. The chooser
+/// supplies the exact raw component separately from its suffix.
+itemCaption: (screen, item, cells, chooserNames) => {
+    limit: null
+
+    if(chooserNames) {
+        limit = item.value.name.size()
+    }
+
+    Raw.fit(screen, item.label, cells,
+        escapeReservedUntil: limit)
+}

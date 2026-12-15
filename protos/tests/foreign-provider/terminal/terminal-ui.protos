@@ -23,6 +23,10 @@
 // repeated adjacent characters so they are emitted as contiguous text.
 
 UI: import("std:ui")
+UiComboBox: UI.ComboBox
+UiListBox: UI.ListBox
+UiRadioGroup: UI.RadioGroup
+UiSeparator: UI.Separator
 Label: UI.Label
 Button: UI.Button
 TextBox: UI.TextBox
@@ -408,6 +412,450 @@ go: Button("UI-GO-8B", () => { pressed.count = pressed.count + 1 })
     awaitKey(appearanceScreen)
 }).ensure(() => appearanceScreen.close().value())
 stage("appearance-closed")
+awaitRestored()
+
+
+// Finite choices, independent activation and grapheme editing
+// through the actual owned modal and native editing-key profile.
+// All three appearance configurations execute the same contract.
+
+selectionModal: (title, prefix, appearance, extended) => {
+    listChanges: 0
+    listActions: 0
+    comboChanges: 0
+    radioChanges: 0
+
+    listChange: null
+    listAction: null
+    comboChange: null
+    radioChange: null
+
+    list: UiListBox(Array(
+        prefix + "-RowA",
+        {
+            label: prefix + "-RowB"
+            value: null
+            enabled: false
+        },
+        prefix + "-RowC",
+        prefix + "-RowD"
+    ), label: "Rows", selected: 0,
+        change: (event) => {
+            listChanges = listChanges + 1
+            listChange = event
+            null
+        },
+        action: (event) => {
+            listActions = listActions + 1
+            listAction = event
+            null
+        })
+
+    combo: UiComboBox(Array(
+        prefix + "-PopA",
+        {
+            label: prefix + "-PopB"
+            value: null
+            enabled: false
+        },
+        prefix + "-PopC"
+    ), label: "Choice", selected: 0,
+        change: (event) => {
+            comboChanges = comboChanges + 1
+            comboChange = event
+            null
+        })
+
+    radio: UiRadioGroup(Array(
+        prefix + "-ModeA",
+        {
+            label: prefix + "-ModeB"
+            value: null
+            enabled: false
+        },
+        prefix + "-ModeC"
+    ), label: "Mode", selected: 0,
+        change: (event) => {
+            radioChanges = radioChanges + 1
+            radioChange = event
+            null
+        })
+
+    field: TextBox("Name", text: "Ae\u{301}界b")
+
+    listItems: list.items()
+    comboItems: combo.items()
+    radioItems: radio.items()
+
+    body: Column(Array(
+        list,
+        combo,
+        UiSeparator(),
+        radio,
+        field
+    ), spacing: "none",
+        weights: Array(1, 0, 0, 0, 0))
+
+    accepted: Terminal.showModal(
+        Dialog(title, body),
+        appearance: appearance,
+        extendedColors: extended)
+
+    check("finite modal accepted", accepted === true)
+
+    check("list exact selected index",
+        list.selectedIndex() == 2)
+
+    check("list change count", listChanges == 4)
+    check("list activation count", listActions == 1)
+
+    check("list snapshot retained",
+        list.items() === listItems)
+
+    check("list change snapshot identity",
+        listChange.items === listItems)
+
+    check("list change record identity",
+        listChange.item === listItems[2])
+
+    check("list change index",
+        listChange.index == 2)
+
+    check("list action snapshot identity",
+        listAction.items === listItems)
+
+    check("list action record identity",
+        listAction.item === listItems[2])
+
+    check("list action index",
+        listAction.index == 2)
+
+    check("combo committed index",
+        combo.selectedIndex() == 2)
+
+    // The cancelled preview and the Tab-retired preview must
+    // not produce semantic changes or extra notifications.
+    check("combo exactly one committed change",
+        comboChanges == 1)
+
+    check("combo retained snapshot",
+        combo.items() === comboItems)
+
+    check("combo event snapshot identity",
+        comboChange.items === comboItems)
+
+    check("combo event record identity",
+        comboChange.item === comboItems[2])
+
+    check("combo event index",
+        comboChange.index == 2)
+
+    check("radio final exclusive selection",
+        radio.selectedIndex() == 2)
+
+    check("radio change count",
+        radioChanges == 3)
+
+    check("radio snapshot retained",
+        radio.items() === radioItems)
+
+    check("radio event snapshot identity",
+        radioChange.items === radioItems)
+
+    check("radio event record identity",
+        radioChange.item === radioItems[2])
+
+    check("radio event index",
+        radioChange.index == 2)
+
+    // Home, Right, Delete removes e + combining acute.
+    // Right, Backspace removes the complete wide grapheme.
+    // End, Backspace removes b. The actual native text events
+    // then insert e and combining acute without normalization.
+    check("exact Unicode field value",
+        field.text() == "Ae\u{301}")
+}
+
+stage("finite-modal-plain")
+selectionModal("UI-FINITE-PLAIN-3A", "PA", "plain", false)
+stage("finite-modal-plain-closed")
+awaitRestored()
+
+stage("finite-modal-basic")
+selectionModal("UI-FINITE-BASIC-5B", "MB", "modern", false)
+stage("finite-modal-basic-closed")
+awaitRestored()
+
+stage("finite-modal-extended")
+selectionModal("UI-FINITE-EXTENDED-7C", "ME", "modern", true)
+stage("finite-modal-extended-closed")
+awaitRestored()
+
+
+// A borrowed real Screen supplies deterministic ListBox geometry,
+// physical resize and raw TextBox projection. No synthetic events,
+// private renderer access or replacement terminal implementation.
+
+regionListChanges: 0
+regionListActions: 0
+regionListEvent: null
+
+regionList: UiListBox(Array(
+    "Reg-A0",
+    {
+        label: "Reg-B1"
+        value: null
+        enabled: false
+    },
+    "Reg-C2",
+    "Reg-D3",
+    "Reg-E4",
+    "Reg-F5",
+    "Reg-G6"
+), label: "Region rows", selected: 0,
+    change: (event) => {
+        regionListChanges = regionListChanges + 1
+        null
+    },
+    action: (event) => {
+        regionListActions = regionListActions + 1
+        regionListEvent = event
+        null
+    })
+
+regionComboChanges: 0
+regionComboEvent: null
+
+regionCombo: UiComboBox(Array(
+    "RegPop-A",
+    {
+        label: "RegPop-B"
+        value: null
+        enabled: false
+    },
+    "RegPop-C"
+), label: "Choice", selected: 0,
+    change: (event) => {
+        regionComboChanges = regionComboChanges + 1
+        regionComboEvent = event
+        null
+    })
+
+regionRaw: TextBox("Raw", text: "R\\\u{9}\u{378}")
+
+choiceScreen: Screen.openControlling(keys: "editing")
+
+(() => {
+    listPresentation: Terminal.presentationOn(
+        choiceScreen, regionList, appearance: "plain")
+
+    popupPresentation: Terminal.presentationOn(
+        choiceScreen,
+        Column(Array(
+            regionCombo,
+            Label("Popup background")
+        ), spacing: "none", weights: Array(0, 1)))
+
+    rawPresentation: Terminal.presentationOn(
+        choiceScreen, regionRaw, appearance: "plain")
+
+    nextChoiceEvent: () => {
+        event: null
+        attempts: 0
+
+        while((event === null) && (attempts < 200)) {
+            event = choiceScreen.nextEvent(100)
+            attempts = attempts + 1
+        }
+
+        check("physical selection event received",
+            event !== null)
+
+        event
+    }
+
+    frame: (marker, presentation, height, width) => {
+        // The driver marks the stream before granting this frame.
+        gate: nextChoiceEvent()
+        check("regional frame gate",
+            (gate.kind == "text") && (gate.text == "g"))
+
+        choiceScreen.clear()
+
+        check("selection regional draw",
+            presentation.draw(2, 1, height, width))
+
+        size: choiceScreen.size()
+        check("regional witness outside content",
+            size.rows > (2 + height))
+        choiceScreen.put(size.rows - 1, 0, marker)
+
+        check("selection regional publication",
+            choiceScreen.present(forceRedraw: true) === choiceScreen)
+    }
+
+    retained: regionList.items()
+
+    // Five physical rows: two frame rows and exactly three
+    // visible list items. Page navigation is therefore exact.
+
+    stage("finite-region-page-down")
+    frame("UI-LIST-PAGE-DOWN-2A", listPresentation, 5, 40)
+    stage("finite-region-page-down-drawn")
+
+    check("regional PageDown consumed",
+        listPresentation.handle(nextChoiceEvent()))
+
+    check("regional PageDown advances three",
+        regionList.selectedIndex() == 3)
+
+    stage("finite-region-end")
+    frame("UI-LIST-END-3B", listPresentation, 5, 40)
+    stage("finite-region-end-drawn")
+
+    check("regional End consumed",
+        listPresentation.handle(nextChoiceEvent()))
+
+    check("regional End selects last",
+        regionList.selectedIndex() == 6)
+
+    stage("finite-region-page-up")
+    frame("UI-LIST-PAGE-UP-4C", listPresentation, 5, 40)
+    stage("finite-region-page-up-drawn")
+
+    check("regional PageUp consumed",
+        listPresentation.handle(nextChoiceEvent()))
+
+    check("regional PageUp retreats three",
+        regionList.selectedIndex() == 3)
+
+    stage("finite-region-home")
+    frame("UI-LIST-HOME-5D", listPresentation, 5, 40)
+    stage("finite-region-home-drawn")
+
+    check("regional Home consumed",
+        listPresentation.handle(nextChoiceEvent()))
+
+    check("regional Home selects first",
+        regionList.selectedIndex() == 0)
+
+    stage("finite-region-activate")
+    frame("UI-LIST-ACTIVATE-6E", listPresentation, 5, 40)
+    stage("finite-region-activate-drawn")
+
+    check("regional Enter consumed",
+        listPresentation.handle(nextChoiceEvent()))
+
+    check("regional navigation changes",
+        regionListChanges == 4)
+
+    check("regional independent activation",
+        regionListActions == 1)
+
+    check("regional activation exact snapshot",
+        regionListEvent.items === retained)
+
+    check("regional activation exact record",
+        regionListEvent.item === retained[0])
+
+    check("regional activation index",
+        regionListEvent.index == 0)
+
+    // Open a ComboBox in a region large enough to expose
+    // the complete popup. Preview skips the disabled item.
+
+    comboRetained: regionCombo.items()
+
+    stage("finite-region-popup-open")
+    frame("UI-POP-OPEN-7F", popupPresentation, 8, 40)
+    stage("finite-region-popup-open-drawn")
+
+    check("regional popup opens",
+        popupPresentation.handle(nextChoiceEvent()))
+
+    stage("finite-region-popup-preview")
+    frame("UI-POP-PREVIEW-8G", popupPresentation, 8, 40)
+    stage("finite-region-popup-preview-drawn")
+
+    check("regional preview navigation",
+        popupPresentation.handle(nextChoiceEvent()))
+
+    check("regional preview stays private",
+        regionCombo.selectedIndex() == 0)
+
+    check("regional preview does not notify",
+        regionComboChanges == 0)
+
+    // Actual SIGWINCH/native resize invalidates the borrowed
+    // presentation, including its previously drawn popup.
+
+    stage("finite-region-popup-resize")
+    frame("UI-POP-RESIZE-9H", popupPresentation, 8, 40)
+    stage("finite-region-popup-resize-drawn")
+
+    resized: nextChoiceEvent()
+
+    check("actual regional resize",
+        resized.kind == "resize")
+
+    check("resize invalidates popup geometry",
+        popupPresentation.handle(resized) === false)
+
+    check("resize preserves committed selection",
+        regionCombo.selectedIndex() == 0)
+
+    check("resize does not commit preview",
+        regionComboChanges == 0)
+
+    // After redraw, Down must use closed-face navigation.
+    // A surviving popup would only change private preview.
+
+    stage("finite-region-popup-redrawn")
+    frame("UI-POP-REDRAW-2J", popupPresentation, 8, 40)
+    stage("finite-region-popup-redrawn-drawn")
+
+    check("closed navigation after resize",
+        popupPresentation.handle(nextChoiceEvent()))
+
+    check("popup retired before navigation",
+        regionCombo.selectedIndex() == 2)
+
+    check("post-resize single notification",
+        regionComboChanges == 1)
+
+    check("post-resize exact snapshot",
+        regionComboEvent.items === comboRetained)
+
+    check("post-resize exact selected record",
+        regionComboEvent.item === comboRetained[2])
+
+    // The physical output contains reversible escapes while
+    // the ordinary TextBox retains the exact raw String.
+    // Home moves the caret without changing that String.
+
+    stage("finite-region-raw")
+    frame("UI-RAW-FIELD-3K", rawPresentation, 1, 65)
+    stage("finite-region-raw-drawn")
+
+    check("raw field Home consumed",
+        rawPresentation.handle(nextChoiceEvent()))
+
+    check("raw control and backslash preserved",
+        regionRaw.text() == "R\\\u{9}\u{378}")
+
+    stage("finite-region-raw-redrawn")
+    frame("UI-RAW-REDRAW-4L", rawPresentation, 1, 65)
+    stage("finite-region-raw-redrawn-drawn")
+
+    check("raw field End consumed",
+        rawPresentation.handle(nextChoiceEvent()))
+
+    check("raw field value remains exact",
+        regionRaw.text() == "R\\\u{9}\u{378}")
+
+}).ensure(() => choiceScreen.close().value())
+
+stage("finite-region-closed")
 awaitRestored()
 
 acknowledgement.close().value()
