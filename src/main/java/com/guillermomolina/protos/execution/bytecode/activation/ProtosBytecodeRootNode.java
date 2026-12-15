@@ -1134,6 +1134,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             ProtosLexicalCell lexicalCell = (ProtosLexicalCell) cell.getObject(bytecode, frame);
             Object value = lexicalCell.valueOrNullForRuntime();
             if (value == null) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw uninitializedCellError(frame.getArguments());
             }
             return value;

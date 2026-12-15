@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.296
+
+- Remove executing Closure identity from numeric operator selection and prioritize immutable primitive operator certificates, preserving dynamic operator redefinition and existing invalidation semantics.
+- Transfer execution to the interpreter and invalidate compiled code when reading an uninitialized lexical cell.
+- Add regression coverage for repeated Closure creation with standard and redefined numeric operators.
+
 ## 0.4.295
 
 - Add ordinary MenuBar, Menu, MenuItem, Window, ScrollBar and EditorView protocols and a borrowed terminal desktop with shared widget/editor kernels, fixed structural identity, tab/window layouts, menus, pointer capture, independent viewports and modal no-fit input exclusivity.
