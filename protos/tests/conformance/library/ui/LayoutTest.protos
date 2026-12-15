@@ -104,14 +104,133 @@ boxOnly: (glyph) => {
 captionWidths: () => {
     widths: Map()
     widths[" [ 界 ] "] = 8
-    widths[" > 界 < "] = 9
-    widths[" ( 界 ) "] = 10
+    widths["   界   "] = 8
     widths[">[ 界 ]<"] = 9
     widths["![ 界 ]!"] = 10
     widths
 }
 
 tests: [
+
+    Test("ListBox measures its minimum and natural extents", () => {
+        ListBox: UI.ListBox
+
+        empty: measured(ListBox(Array()))
+
+        Assertions.require(empty.minimumWidth == 5)
+        Assertions.require(empty.naturalWidth == 26)
+        Assertions.require(empty.minimumHeight == 3)
+        Assertions.require(empty.naturalHeight == 8)
+
+        titled: measured(ListBox(Array("A"), label: "Options"))
+
+        Assertions.require(titled.minimumWidth == 11)
+        Assertions.require(titled.naturalWidth == 26)
+
+        long: measured(ListBox(Array("A"),
+            label: "123456789012345678901234567890"))
+
+        Assertions.require(long.minimumWidth == 34)
+        Assertions.require(long.naturalWidth == 34)
+        true
+    }),
+
+    Test("ComboBox measures its fixed label and one-row face", () => {
+        ComboBox: UI.ComboBox
+
+        empty: measured(ComboBox(Array()))
+
+        Assertions.require(empty.minimumWidth == 5)
+        Assertions.require(empty.minimumHeight == 1)
+        Assertions.require(empty.naturalHeight == 1)
+        Assertions.require(empty.naturalWidth == 26)
+
+        titled: measured(ComboBox(Array("A"), label: "Mode"))
+
+        Assertions.require(titled.minimumWidth == 10)
+        Assertions.require(titled.naturalWidth == 26)
+        true
+    }),
+
+    Test("RadioGroup requires all option rows without hidden choices", () => {
+        RadioGroup: UI.RadioGroup
+
+        empty: measured(RadioGroup(Array()))
+
+        Assertions.require(empty.minimumWidth == 5)
+        Assertions.require(empty.minimumHeight == 1)
+        Assertions.require(empty.naturalHeight == 1)
+
+        group: measured(RadioGroup(
+            Array("One", "Two", "Three"), label: "Selection"))
+
+        Assertions.require(group.minimumHeight == 4)
+        Assertions.require(group.naturalHeight == 4)
+        Assertions.require(group.minimumWidth == 9)
+        true
+    }),
+
+    Test("Separator has one-cell minimum and natural extents", () => {
+        Separator: UI.Separator
+
+        for(axis in Array("horizontal", "vertical")) {
+            result: measured(Separator(orientation: axis))
+
+            Assertions.require(result.minimumWidth == 1)
+            Assertions.require(result.minimumHeight == 1)
+            Assertions.require(result.naturalWidth == 1)
+            Assertions.require(result.naturalHeight == 1)
+        }
+        true
+    }),
+
+    Test("Selection measurement does not project raw item captions", () => {
+        ListBox: UI.ListBox
+        ComboBox: UI.ComboBox
+        RadioGroup: UI.RadioGroup
+
+        raw: "line\n\t\u{0}界"
+
+        for(prototype in Array(ListBox, ComboBox, RadioGroup)) {
+            control: prototype(Array(raw), selected: 0)
+            fake: S.screen(20, 60, Array())
+
+            presenter: Terminal.presentationOn(fake, control,
+                appearance: "plain")
+
+            presenter.measure()
+
+            for(text in fake.measured) {
+                Assertions.require(text != raw)
+            }
+
+            Assertions.require(fake.probes.size() == 0)
+            Assertions.require(fake.puts.size() == 0)
+            Assertions.require(fake.presents == 0)
+        }
+
+        true
+    }),
+
+    Test("RadioGroup measurement follows an exact new item snapshot", () => {
+        RadioGroup: UI.RadioGroup
+        group: RadioGroup(Array("One"), label: "Options")
+
+        fake: S.screen(20, 60, Array())
+
+        presenter: Terminal.presentationOn(fake, group)
+
+        Assertions.require(presenter.measure().minimumHeight == 2)
+
+        group.setItems(Array("One", "Two", "Three"))
+
+        Assertions.require(presenter.measure().minimumHeight == 4)
+
+        group.setItems(Array())
+
+        Assertions.require(presenter.measure().minimumHeight == 2)
+        true
+    }),
     Test("Panel places content inside its one-cell border", () => {
         fake: show(Panel("Title", Label("child")), 6, 20)
         Assertions.require(columnOf(fake, "Title") == 2)
@@ -198,11 +317,15 @@ tests: [
         Assertions.require(columnOf(fake, " B [") == 20)
         // TextBox A: 19 cells = prefix 4 + 14 viewport cells + "]".
         Assertions.require(putOf(fake, ">A [").column == 0)
-        field: null
-        for(record in fake.puts) {
-            if((field === null) && (record.row == 1) && (record.column == 4)) { field = record }
+        line: S.frame(fake)[1]
+        Assertions.require(line[4] == "|")
+        column: 5
+        while(column < 18) {
+            Assertions.require(line[column] == " ")
+            column = column + 1
         }
-        Assertions.require(field.text.size() == 15)
+        Assertions.require(line[18] == "]")
+        Assertions.require(line[19] == " ")
     }),
     Test("natural fit leaves surplus unused without weights", () => {
         fake: show(Row(Array(TextBox("A"), TextBox("B"))), 6, 80)
@@ -355,13 +478,13 @@ tests: [
     }),
     Test("modern and plain button strings keep every literal space", () => {
         modern: showModern(Button("Go", () => null), 6, 40)
-        Assertions.require(S.showsAt(modern, 1, " > Go < "))
-        Assertions.require(putOf(modern, " [ Y ] ").row == 4)
-        Assertions.require(putOf(modern, " [ N ] ").column == 8)
+        Assertions.require(S.showsAt(modern, 1, "   Go   "))
+        Assertions.require(putOf(modern, "   Y   ").row == 4)
+        Assertions.require(putOf(modern, "   N   ").column == 8)
         plain: show(Button("Go", () => null), 6, 40)
         Assertions.require(S.showsAt(plain, 1, ">[ Go ]<"))
         Assertions.require(putOf(plain, " [ N ] ").column == 8)
-        for(pair in Array(Array("modern", " ( Go ) "), Array("plain", "![ Go ]!"))) {
+        for(pair in Array(Array("modern", "   Go   "), Array("plain", "![ Go ]!"))) {
             screen: S.screen(2, 40, Array())
             button: Button("Go", () => null)
             presentation: Terminal.presentationOn(screen, button, appearance: pair[0])
@@ -372,9 +495,9 @@ tests: [
         true
     }),
     Test("button width reserves every eligible variant independently of state", () => {
-        // Modal body buttons need only their enabled forms.
+        // Modern reserves its own face and every plain state.
         modal: showModern(Row(Array(Button("界", () => null), Label("z")), spacing: "none"), 6, 40, widths: captionWidths())
-        Assertions.require(columnOf(modal, "z") == 9)
+        Assertions.require(columnOf(modal, "z") == 10)
         plainModal: show(Row(Array(Button("界", () => null), Label("z")), spacing: "none"), 6, 40, widths: captionWidths())
         Assertions.require(columnOf(plainModal, "z") == 9)
         // Regional buttons also reserve the disabled form, focused or not.

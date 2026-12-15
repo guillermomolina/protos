@@ -42,7 +42,8 @@ isAscii: (text) => {
 }
 
 /// The generated decoration glyphs the scripted Screen draws as one cell each.
-DECORATIONS: Array("┌", "┐", "└", "┘", "─", "│", "█", "░").freeze()
+DECORATIONS: Array("┌", "┐", "└", "┘", "─", "│", "█", "░",
+    "▼", "○", "●").freeze()
 
 isDecoration: (scalar) => {
     found: false
@@ -129,7 +130,17 @@ screen: (rows, columns, script, widths: null, probe: null) => {
     known: widths
     if(known === null) { known = Map() }
     answer: probe
-    if(answer === null) { answer = refuseAll }
+    if(answer === null) {
+        answer = (value) => {
+            result: null
+
+            if(isAscii(value)) {
+                result = scalarCount(value)
+            }
+
+            result
+        }
+    }
     fake: {
         rows: rows
         columns: columns

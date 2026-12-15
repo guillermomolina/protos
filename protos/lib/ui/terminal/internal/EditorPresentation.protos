@@ -457,11 +457,86 @@ changed: (v, selection) => {
         (seen.anchor != selection.anchor) || (seen.caret != selection.caret)
 }
 
+/// Prepares the shared desktop bottom row. Logical text width and
+/// scrollbar range are independent of the physical track length.
+/// Every position is measured whole; decimal digits are never clipped.
+desktopStatus: (screen, caretLine, caretColumn,
+        part, usable, normal) => {
+    marker: "  "
+
+    if(part == "vertical") {
+        marker = "V "
+    }
+
+    if(part == "horizontal") {
+        marker = "H "
+    }
+
+    line: decimal(caretLine + 1)
+    column: decimal(caretColumn + 1)
+
+    full: marker + "Ln " + line + " Col " + column
+    compact: marker + "L" + line + ":C" + column
+
+    fullWidth: screen.textWidth(full)
+
+    text: full
+    width: fullWidth
+    visibleTrack: false
+
+    if(normal && ((fullWidth + 5) <= usable)) {
+        visibleTrack = true
+    } else {
+        compactWidth: null
+
+        if(normal || (fullWidth > usable)) {
+            compactWidth = screen.textWidth(compact)
+        }
+
+        if(normal && ((compactWidth + 5) <= usable)) {
+            text = compact
+            width = compactWidth
+            visibleTrack = true
+        } else {
+            if(fullWidth > usable) {
+                if(compactWidth <= usable) {
+                    text = compact
+                    width = compactWidth
+                } else {
+                    text = marker + "~"
+                    width = screen.textWidth(text)
+                }
+            }
+        }
+    }
+
+    (width <= usable).ifFalse(() => Error().signal())
+
+    start: 0
+    length: 0
+    span: usable
+
+    if(visibleTrack) {
+        start = width + 1
+        length = usable - start
+        span = start
+    }
+
+    {
+        text: text
+        width: width
+        span: span
+        horizontalStart: start
+        horizontalLength: length
+    }.freeze()
+}
+
 /// Prepares a desktop viewport of height x width: observation, reveal,
 /// clamps, the visible horizontal extent and complete preflight. Only Screen
 /// measurements occur. Answers null below the compact two-row, four-column
 /// minimum. The normal layout (at least three rows and five columns)
-/// reserves a right vertical track, a bottom horizontal track and a corner.
+/// reserves a right vertical track and one bottom row shared by
+/// the position status, an optional horizontal track and a corner.
 prepare: (screen, v, height, width, focused, validated: null, geometry: null) => {
     plan: null
     if((height >= 2) && (width >= 4)) {
@@ -477,7 +552,6 @@ prepare: (screen, v, height, width, focused, validated: null, geometry: null) =>
         rows: height - 1
         columns: width
         if(normal) {
-            rows = height - 2
             columns = width - 1
         }
         gutter: gutterFor(lines, columns)
@@ -499,9 +573,38 @@ prepare: (screen, v, height, width, focused, validated: null, geometry: null) =>
         extent: widest + 1
         candidate.left = minimum(candidate.left, maximum(0, extent - available))
         preflight(candidate, screen, candidate.top, last, candidate.left + available)
-        marker: "  "
-        if(v.part == "vertical") { marker = "V " }
-        if(v.part == "horizontal") { marker = "H " }
+        position: desktopStatus(screen, caretLine, caretColumn,
+            v.part, columns, normal)
+
+        vertical: {
+            extent: lines
+            page: rows
+            offset: candidate.top
+        }.freeze()
+
+        horizontal: {
+            extent: extent
+            page: available
+            offset: candidate.left
+        }.freeze()
+
+        verticalShape: null
+        horizontalShape: null
+
+        if(normal) {
+            verticalShape = ScrollBar.geometry(
+                rows, vertical.extent,
+                vertical.page, vertical.offset)
+        }
+
+        if(position.horizontalLength > 0) {
+            horizontalShape = ScrollBar.geometry(
+                position.horizontalLength,
+                horizontal.extent,
+                horizontal.page,
+                horizontal.offset)
+        }
+
         plan = {
             height: height
             width: width
@@ -516,9 +619,16 @@ prepare: (screen, v, height, width, focused, validated: null, geometry: null) =>
             selection: selection
             focused: focused
             caretLine: caretLine
-            status: marker + statusText(v, caretLine, caretColumn)
-            vertical: { extent: lines; page: rows; offset: candidate.top }.freeze()
-            horizontal: { extent: extent; page: available; offset: candidate.left }.freeze()
+            status: position.text
+            statusWidth: position.width
+            statusSpan: position.span
+            horizontalStart: position.horizontalStart
+            horizontalLength: position.horizontalLength
+            vertical: vertical
+            horizontal: horizontal
+            verticalShape: verticalShape
+            horizontalShape: horizontalShape
+            cornerGlyph: " "
             row: null
             column: null
         }
@@ -563,26 +673,60 @@ paint: (screen, v, plan, row, column, presentation: null) => {
     paintLines(screen, v, row, column, plan.top, plan.last, plan.gutter, plan.available,
         plan.selection, plan.focused && (v.part == "content"), plan.caretLine,
         preparedLeft: plan.left, surface: presentation)
+    bottom: row + plan.rows
+
+    bars: null
+
+    if(presentation !== null) {
+        bars = presentation.scroll
+    }
+
+    if(plan.verticalShape !== null) {
+        ScrollBar.draw(screen, row, column + plan.columns,
+            "vertical", plan.verticalShape,
+            plan.focused && (v.part == "vertical"),
+            presentation: bars)
+    }
+
+    // Fill only the status region, including its separator cell.
+    // The position itself is written whole, never clipped by a
+    // scalar-count loop or by the horizontal track.
+    if(presentation === null) {
+        screen.put(bottom, column, plan.status, reverse: true)
+    } else {
+        statusBlank: ""
+
+        while(statusBlank.size() < plan.statusSpan) {
+            statusBlank = statusBlank + " "
+        }
+
+        styled(screen, bottom, column,
+            statusBlank, presentation.status)
+
+        styled(screen, bottom, column,
+            plan.status, presentation.status)
+    }
+
+    if(plan.horizontalShape !== null) {
+        ScrollBar.draw(screen, bottom,
+            column + plan.horizontalStart,
+            "horizontal", plan.horizontalShape,
+            plan.focused && (v.part == "horizontal"),
+            presentation: bars)
+    }
+
     if(plan.normal) {
-        vertical: plan.vertical
-        horizontal: plan.horizontal
-        bars: null
-        if(presentation !== null) { bars = presentation.scroll }
-        ScrollBar.draw(screen, row, column + plan.columns, "vertical",
-            ScrollBar.geometry(plan.rows, vertical.extent, vertical.page, vertical.offset),
-            plan.focused && (v.part == "vertical"), presentation: bars)
-        ScrollBar.draw(screen, row + plan.rows, column, "horizontal",
-            ScrollBar.geometry(plan.columns, horizontal.extent, horizontal.page, horizontal.offset),
-            plan.focused && (v.part == "horizontal"), presentation: bars)
+        // Desktop supplies the corner affordance. It is never a
+        // text or scrollbar target.
         if(presentation === null) {
-            screen.put(row + plan.rows, column + plan.columns, "+")
+            screen.put(bottom, column + plan.columns,
+                plan.cornerGlyph)
         } else {
-            styled(screen, row + plan.rows, column + plan.columns, "+", presentation.corner)
+            styled(screen, bottom, column + plan.columns,
+                plan.cornerGlyph, presentation.corner)
         }
     }
-    status: null
-    if(presentation !== null) { status = presentation.status }
-    paintStatus(screen, row + plan.height - 1, column, plan.width, plan.status, style: status)
+
     null
 }
 
@@ -687,9 +831,14 @@ trackAt: (v, row, column) => {
                     (row < (frame.row + frame.rows))) {
                 result = "vertical"
             }
-            if((row == (frame.row + frame.rows)) && (column >= frame.column) &&
-                    (column < (frame.column + frame.columns))) {
-                result = "horizontal"
+            if(frame.horizontalLength > 0) {
+                start: frame.column + frame.horizontalStart
+
+                if((row == (frame.row + frame.rows)) &&
+                        (column >= start) &&
+                        (column < (start + frame.horizontalLength))) {
+                    result = "horizontal"
+                }
             }
         }
     }

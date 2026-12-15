@@ -41,7 +41,10 @@ space: S.text(" ")
 // Presents `dialog` with `events` on a rows x columns scripted Screen.
 run: (dialog, events, rows: 12, columns: 60) => {
     fake: S.screen(rows, columns, events)
-    outcome: { result: Terminal.showOn(fake, dialog); fake: fake }
+    outcome: {
+        result: Terminal.showOn(fake, dialog, appearance: "plain")
+        fake: fake
+    }
     outcome
 }
 
@@ -57,17 +60,406 @@ counter: () => {
 }
 
 tests: [
+
+    Test("TextBox Backspace and Delete remove complete graphemes", () => {
+        box: TextBox("Name", text: "ae\u{301}界b")
+
+        events: Array(
+            S.key("home"),
+            S.key("right"),
+            S.key("delete"),
+            S.key("right"),
+            S.key("backspace"),
+            enter
+        )
+
+        Assertions.require(run(
+            Dialog("Edit", box), events).result == true)
+
+        Assertions.require(box.text() == "ab")
+        true
+    }),
+
+    Test("TextBox movement treats emoji ZWJ sequences as one grapheme", () => {
+        box: TextBox("Name", text: "a👩\u{200d}💻b")
+
+        events: Array(
+            S.key("home"),
+            S.key("right"),
+            S.key("right"),
+            S.key("backspace"),
+            enter
+        )
+
+        Assertions.require(run(
+            Dialog("Edit", box), events).result == true)
+
+        Assertions.require(box.text() == "ab")
+        true
+    }),
+
+    Test("TextBox insertion rejoins combining clusters before moving again", () => {
+        box: TextBox("Name", text: "ab")
+
+        events: Array(
+            S.key("home"),
+            S.key("right"),
+            S.text("\u{301}"),
+            S.key("left"),
+            S.key("delete"),
+            enter
+        )
+
+        Assertions.require(run(
+            Dialog("Edit", box), events).result == true)
+
+        Assertions.require(box.text() == "b")
+        true
+    }),
+
+    Test("ComboBox preview is distinct from committed selection", () => {
+        ComboBox: UI.ComboBox
+        calls: 0
+        changed: null
+
+        combo: ComboBox(Array("Alpha", "Beta", "Gamma"),
+            selected: 0, change: (event) => {
+                calls = calls + 1
+                changed = event
+            })
+
+        events: Array(
+            enter,
+            S.key("down"),
+            S.step(() => {
+                Assertions.require(combo.selectedIndex() == 0)
+                Assertions.require(calls == 0)
+                enter
+            }),
+            escape
+        )
+
+        fake: S.screen(12, 40, events, probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("Choices", combo), appearance: "plain") == false)
+
+        Assertions.require(combo.selectedIndex() == 1)
+        Assertions.require(calls == 1)
+        Assertions.require(changed.item === combo.items()[1])
+        true
+    }),
+
+    Test("ComboBox Escape cancels preview without cancelling its dialog", () => {
+        ComboBox: UI.ComboBox
+        calls: 0
+
+        combo: ComboBox(Array("Alpha", "Beta"),
+            selected: 0, change: (event) => {
+                calls = calls + 1
+            })
+
+        events: Array(enter, S.key("down"), escape,
+            S.step(() => {
+                Assertions.require(combo.selectedIndex() == 0)
+                Assertions.require(calls == 0)
+                tab
+            }),
+            enter)
+
+        fake: S.screen(12, 40, events, probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("Choices", combo), appearance: "plain") == true)
+
+        Assertions.require(calls == 0)
+        true
+    }),
+
+    Test("ComboBox Tab cancels preview and advances focus once", () => {
+        ComboBox: UI.ComboBox
+
+        combo: ComboBox(Array("Alpha", "Beta"), selected: 0)
+
+        events: Array(space, S.key("down"), tab, enter)
+
+        fake: S.screen(12, 40, events, probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("Choices", combo), appearance: "plain") == true)
+
+        Assertions.require(combo.selectedIndex() == 0)
+        true
+    }),
+
+    Test("Modal ComboBox BackTab cancels preview and moves focus once", () => {
+        ComboBox: UI.ComboBox
+
+        previousCalls: 0
+        nextCalls: 0
+        changes: 0
+
+        previous: Button("Previous", () => {
+            previousCalls = previousCalls + 1
+            null
+        })
+
+        combo: ComboBox(Array("Alpha", "Beta"),
+            selected: 0,
+            change: (event) => {
+                changes = changes + 1
+                null
+            })
+
+        next: Button("Next", () => {
+            nextCalls = nextCalls + 1
+            null
+        })
+
+        dialog: Dialog("Choices",
+            Column(Array(previous, combo, next),
+                spacing: "none"))
+
+        events: Array(
+            tab,
+            enter,
+            S.key("down"),
+            S.key("backTab"),
+            enter,
+            escape
+        )
+
+        fake: S.screen(12, 40, events)
+
+        Assertions.require(
+            Terminal.showOn(fake, dialog,
+                appearance: "plain") == false)
+
+        Assertions.require(previousCalls == 1)
+        Assertions.require(nextCalls == 0)
+        Assertions.require(changes == 0)
+        Assertions.require(combo.selectedIndex() == 0)
+
+        true
+    }),
+
+    Test("Modal popup retires when Screen dimensions change without moving its face", () => {
+        ComboBox: UI.ComboBox
+
+        changes: 0
+
+        combo: ComboBox(Array(
+            "Alpha", "Beta", "Gamma", "Delta",
+            "Epsilon", "Zeta", "Eta", "Theta"
+        ), selected: 0,
+            change: (event) => {
+                changes = changes + 1
+                null
+            })
+
+        // The ordinary Column retains the natural height of
+        // its children when there are no surplus weights.
+        // Changing only Screen height therefore leaves the
+        // ComboBox face unchanged but invalidates popup bounds.
+        body: Column(Array(
+            combo,
+            Label("Body")
+        ), spacing: "none")
+
+        fake: null
+
+        events: Array(
+            enter,
+            S.key("down"),
+
+            S.step(() => {
+                Assertions.require(combo.selectedIndex() == 0)
+                Assertions.require(changes == 0)
+
+                fake.rows = 8
+
+                // No synthetic resize event: the current Screen
+                // observation alone reveals incompatible bounds.
+                enter
+            }),
+
+            escape
+        )
+
+        fake = S.screen(12, 40, events)
+
+        Assertions.require(Terminal.showOn(
+            fake, Dialog("Choices", body),
+            appearance: "plain") == false)
+
+        Assertions.require(combo.selectedIndex() == 0)
+        Assertions.require(changes == 0)
+
+        true
+    }),
+
+    Test("ComboBox popup skips disabled options in its preview", () => {
+        ComboBox: UI.ComboBox
+
+        combo: ComboBox(Array(
+            "Alpha",
+            { label: "Disabled"; value: null; enabled: false },
+            "Gamma"
+        ), selected: 0)
+
+        fake: S.screen(12, 40, Array(
+            enter, S.key("down"), enter, escape
+        ), probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("Choices", combo), appearance: "plain") == false)
+
+        Assertions.require(combo.selectedIndex() == 2)
+        true
+    }),
+
+    Test("ListBox skips disabled choices and activates separately", () => {
+        ListBox: UI.ListBox
+        changes: 0
+        actions: 0
+        observed: null
+
+        list: ListBox(Array(
+            "First",
+            { label: "Disabled"; value: null; enabled: false },
+            "Third"
+        ), change: (event) => {
+            changes = changes + 1
+            null
+        }, action: (event) => {
+            actions = actions + 1
+            observed = event
+            null
+        })
+
+        events: Array(
+            S.key("down"),
+            S.key("down"),
+            S.key("down"),
+            enter,
+            enter,
+            escape
+        )
+
+        fake: S.screen(8, 40, events, probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("Choices", list), appearance: "plain") == false)
+
+        Assertions.require(list.selectedIndex() == 2)
+        Assertions.require(changes == 2)
+        Assertions.require(actions == 2)
+        Assertions.require(observed.items === list.items())
+        Assertions.require(observed.item === list.items()[2])
+        true
+    }),
+
+    Test("ListBox page navigation uses the visible data rows", () => {
+        ListBox: UI.ListBox
+
+        list: ListBox(Array("A", "B", "C", "D", "E", "F", "G"),
+            selected: 0)
+
+        fake: S.screen(8, 40,
+            Array(S.key("pageDown"), escape),
+            probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("List", list), appearance: "plain") == false)
+
+        // Eight Screen rows, three modal rows, two list border rows.
+        Assertions.require(list.selectedIndex() == 3)
+        true
+    }),
+
+    Test("ListBox no enabled selection is a consumed activation no-op", () => {
+        ListBox: UI.ListBox
+        actions: 0
+
+        list: ListBox(Array(
+            { label: "Disabled"; value: null; enabled: false }
+        ), action: (event) => {
+            actions = actions + 1
+        })
+
+        fake: S.screen(8, 40, Array(
+            S.key("down"), S.key("up"), enter, escape
+        ), probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("Empty", list), appearance: "plain") == false)
+
+        Assertions.require(list.selectedIndex() === null)
+        Assertions.require(actions == 0)
+        true
+    }),
+
+    Test("RadioGroup wraps enabled choices and does not toggle off", () => {
+        RadioGroup: UI.RadioGroup
+        calls: 0
+
+        group: RadioGroup(Array(
+            "First",
+            { label: "Disabled"; value: 1; enabled: false },
+            "Third"
+        ), change: (event) => {
+            calls = calls + 1
+        })
+
+        fake: S.screen(10, 40, Array(
+            S.key("up"),
+            S.key("right"),
+            S.key("left"),
+            space,
+            enter,
+            escape
+        ), probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("Radio", group), appearance: "plain") == false)
+
+        Assertions.require(group.selectedIndex() == 2)
+        Assertions.require(calls == 3)
+        true
+    }),
+
+    Test("Closed ComboBox navigates without wrapping", () => {
+        ComboBox: UI.ComboBox
+        calls: 0
+
+        combo: ComboBox(Array("First", "Second"),
+            selected: 0, change: (event) => {
+                calls = calls + 1
+            })
+
+        fake: S.screen(8, 40, Array(
+            S.key("up"), S.key("down"), S.key("down"),
+            S.key("home"), S.key("end"), escape
+        ), probe: S.admitAll)
+
+        Assertions.require(Terminal.showOn(fake,
+            Dialog("Mode", combo), appearance: "plain") == false)
+
+        Assertions.require(combo.selectedIndex() == 1)
+        Assertions.require(calls == 3)
+        true
+    }),
     Test("initial focus is the first target and navigation wraps both ways", () => {
         dialog: Dialog("Wrap", Column(Array(Button("A", () => null), CheckBox("B"))))
         outcome: run(dialog, Array(S.key("up"), S.key("down"), S.key("down"), S.key("up"), tab, tab, escape))
         frames: outcome.fake
-        Assertions.require(frameHas(frames, 0, " > A < "))
-        Assertions.require(frameHas(frames, 1, " > Cancel < "))
-        Assertions.require(frameHas(frames, 2, " > A < "))
+        Assertions.require(frameHas(frames, 0, ">[ A ]<"))
+        Assertions.require(frameHas(frames, 1, ">[ Cancel ]<"))
+        Assertions.require(frameHas(frames, 2, ">[ A ]<"))
         Assertions.require(frameHas(frames, 3, ">[ ] B"))
-        Assertions.require(frameHas(frames, 4, " > A < "))
+        Assertions.require(frameHas(frames, 4, ">[ A ]<"))
         Assertions.require(frameHas(frames, 5, ">[ ] B"))
-        Assertions.require(frameHas(frames, 6, " > OK < "))
+        Assertions.require(frameHas(frames, 6, ">[ OK ]<"))
     }),
     Test("ASCII insertion and acceptance from a focused TextBox", () => {
         box: TextBox("Host")
@@ -145,26 +537,79 @@ tests: [
         Assertions.require(box.text() == "zQ")
         Assertions.require(outcome.result == false)
     }),
-    Test("unsupported Unicode input leaves text and caret unchanged", () => {
+    Test("Unicode input retains exact scalars and canonical caret boundaries", () => {
         box: TextBox("T", text: "ab")
-        events: Array(S.key("left"), S.text("é"), S.text("\u{301}"), S.text("界"), S.text("X"), enter)
-        outcome: run(Dialog("Ascii", box), events)
+
+        events: Array(
+            S.key("left"),
+            S.text("é"),
+            S.text("\u{301}"),
+            S.text("界"),
+            S.text("X"),
+            enter
+        )
+
+        outcome: run(Dialog("Unicode", box), events)
+
         Assertions.require(outcome.result == true)
-        Assertions.require(box.text() == "aXb")
-        Assertions.require(frameHas(outcome.fake, 2, "printable ASCII"))
-        Assertions.require(frameHas(outcome.fake, 4, "printable ASCII"))
-        // The following ASCII edit clears the status.
-        Assertions.require(!frameHas(outcome.fake, 5, "printable ASCII"))
+        Assertions.require(box.text() == "aé\u{301}界Xb")
+        true
     }),
-    Test("incompatible programmatic values are rejected, never normalized", () => {
+    Test("programmatic Unicode remains exact and non-String answers are rejected", () => {
         initial: S.screen(12, 60, Array(escape))
-        Assertions.signals(Error, () => Terminal.showOn(initial, Dialog("I", TextBox("T", text: "é"))))
-        Assertions.require(initial.presents == 0)
+        unicode: TextBox("T", text: "é")
+
+        Assertions.require(Terminal.showOn(initial,
+            Dialog("I", unicode)) === false)
+        Assertions.require(unicode.text() == "é")
+
         box: TextBox("T", text: "ok")
-        spoil: Button("Spoil", () => box.setText("naïve"))
+        update: Button("Update", () => box.setText("naïve"))
         later: S.screen(12, 60, Array(tab, enter, escape))
-        Assertions.signals(Error, () => Terminal.showOn(later, Dialog("L", Column(Array(box, spoil)))))
+
+        Assertions.require(Terminal.showOn(later,
+            Dialog("L", Column(Array(box, update)))) === false)
         Assertions.require(box.text() == "naïve")
+
+        invalid: { invalid: true }
+
+        Assertions.signals(Error, () => TextBox("T", text: invalid))
+        Assertions.signals(Error, () => box.setText(invalid))
+        Assertions.require(box.text() == "naïve")
+
+        current: { value: invalid }
+        custom: {
+            role: () => "textBox"
+            label: () => "T"
+            text: () => current.value
+            setText: (value) => {
+                current.value = value
+                this
+            }
+        }
+
+        rejected: S.screen(12, 60, Array(escape))
+
+        Assertions.signals(Error, () =>
+            Terminal.showOn(rejected, Dialog("I", custom)))
+        Assertions.require(rejected.presents == 0)
+        Assertions.require(rejected.puts.size() == 0)
+
+        current.value = "ok"
+
+        spoil: Button("Spoil", () => {
+            current.value = invalid
+            null
+        })
+
+        refreshed: S.screen(12, 60, Array(tab, enter, escape))
+
+        Assertions.signals(Error, () =>
+            Terminal.showOn(refreshed,
+                Dialog("L", Column(Array(custom, spoil)))))
+
+        Assertions.require(current.value === invalid)
+        true
     }),
     Test("Enter for every interactive role", () => {
         pressed: counter()
@@ -283,14 +728,14 @@ tests: [
         Assertions.require(presentation.handle(enter))
         Assertions.require(calls.last == "two")
     }),
-    Test("modern disabled Buttons stay ineligible and visibly marked", () => {
+    Test("modern disabled Buttons stay ineligible with a complete style", () => {
         fake: S.screen(4, 40, Array())
         calls: { count: 0 }
         button: Button("Off", () => { calls.count = calls.count + 1 })
         presentation: Terminal.presentationOn(fake, button)
         presentation.setEnabled(button, false)
         Assertions.require(presentation.draw(0, 0, 1, 40))
-        Assertions.require(S.has("".concat(...fake.lines[0]), " ( Off ) "))
+        Assertions.require(S.has("".concat(...fake.lines[0]), "   Off   "))
         for(event in Array(enter, space, tab)) {
             Assertions.require(presentation.handle(event) === false)
         }
@@ -310,8 +755,8 @@ tests: [
         Assertions.require(S.has("".concat(...fake.lines[1]), ">[ A ]<"))
         Assertions.require(S.has("".concat(...fake.lines[1]), " [x] Shared"))
         Assertions.require(modern.draw(0, 0, 1, 40))
-        Assertions.require(S.has("".concat(...fake.lines[0]), " [ A ] "))
-        Assertions.require(S.has("".concat(...fake.lines[0]), ">[x] Shared"))
+        Assertions.require(S.has("".concat(...fake.lines[0]), "   A   "))
+        Assertions.require(S.has("".concat(...fake.lines[0]), " [x] Shared"))
     })
 ]
 tests.freeze()

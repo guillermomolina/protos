@@ -37,12 +37,11 @@ while(index < 100) {
     index = index + 1
 }
 data.freeze()
-page: 6
+// The page follows the available desktop content height.
+// The same range survives viewport reconstruction on resize.
+page: 0
 labels: Array()
-index = 0
-while(index < page) { labels = Arrays.append(labels, Label("")); index = index + 1 }
 range: ScrollBar("vertical", extent: data.size(), page: page)
-content: Row(Array(Column(labels, spacing: "none"), range), weights: Array(1, 0))
 app: { quit: false; pending: null }
 bar: MenuBar(Array(Menu("File", Array(
     MenuItem("First", () => { app.pending = "first" }),
@@ -60,21 +59,77 @@ screen: Screen.openControlling(mouse: mouse, keys: keys,
     colorPairs: Terminal.colorPairs())
 (() => {
     desktop: Terminal.desktopOn(screen, menuBar: bar, extendedColors: true)
-    desktop.add(Window("Bounded log", content))
+    window: null
+    redraw: true
+
     while(!app.quit) {
-        index: 0
-        while(index < page) {
-            labels[index].setText(data[range.offset() + index])
-            index = index + 1
+        if(redraw) {
+            size: screen.size()
+
+            // One menu row and one horizontal tab row.
+            nextPage: size.rows - 2
+
+            if(nextPage < 1) {
+                nextPage = 1
+            }
+
+            if(nextPage > data.size()) {
+                nextPage = data.size()
+            }
+
+            if(nextPage != page) {
+                if(window !== null) {
+                    desktop.remove(window)
+                }
+
+                page = nextPage
+                range.setRange(data.size(), page)
+
+                labels = Array()
+                index: 0
+
+                while(index < page) {
+                    labels = Arrays.append(labels, Label(""))
+                    index = index + 1
+                }
+
+                content: Row(Array(
+                    Column(labels, spacing: "none"),
+                    range
+                ), weights: Array(1, 0))
+
+                window = Window("Bounded log", content)
+                desktop.add(window)
+            }
+
+            offset: range.offset()
+            index: 0
+
+            while(index < page) {
+                labels[index].setText(data[offset + index])
+                index = index + 1
+            }
+
+            screen.clear()
+            desktop.draw(0, 0, size.rows, size.columns)
+            screen.present()
         }
-        size: screen.size()
-        screen.clear()
-        desktop.draw(0, 0, size.rows, size.columns)
-        screen.present()
+
         event: screen.nextEvent(100)
-        if(event !== null) { desktop.handle(event) }
-        if(app.pending == "first") { range.setOffset(0) }
-        if(app.pending == "last") { range.setOffset(data.size() - page) }
+        redraw = event !== null
+
+        if(event !== null) {
+            desktop.handle(event)
+        }
+
+        if(app.pending == "first") {
+            range.setOffset(0)
+        }
+
+        if(app.pending == "last") {
+            range.setOffset(data.size() - page)
+        }
+
         app.pending = null
     }
 }).ensure(() => screen.close().value())

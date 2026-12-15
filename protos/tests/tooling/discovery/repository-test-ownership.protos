@@ -145,7 +145,9 @@ tests: Array(
                 "LayoutTest", "InteractionTest", "ModalTest", "PresentationTest", "EditorTest",
                 "EditorPresentationTest", "DesktopWidgetsTest", "DesktopLayoutTest",
                 "DesktopInteractionTest", "DesktopEditorTest", "DesktopAppearanceTest",
-                "DesktopSplitterTest", "DesktopExtendedColorsTest")) {
+                "DesktopSplitterTest", "DesktopExtendedColorsTest",
+                "SelectionWidgetsTest", "FileChooserTest",
+                "DesktopFileChooserTest")) {
             path: "library/ui/" + name + ".protos"
             Assertions.require(Ownership.classify(conformance, path) == "ui")
             for(scope in Array("all", "libraries", "library:ui")) {
@@ -174,6 +176,24 @@ tests: Array(
             "library/json/parser-positive.protos", "case") == libraryGroup("json"))
         Assertions.signals(Error, () => Suite.progressGroupName(
             conformanceLeaf, "library/ui/nested/a.protos", "case"))
+        finiteKeys: Array(
+            Array("library/ui/SelectionWidgetsTest.protos", "first"),
+            Array("library/ui/FileChooserTest.protos", "first"),
+            Array("library/ui/DesktopFileChooserTest.protos", "first"),
+            Array("library/ui/SelectionWidgetsTest.protos", "second")
+        )
+
+        selectionGroup: libraryGroup("ui") + "/SelectionWidgetsTest"
+        chooserGroup: libraryGroup("ui") + "/FileChooserTest"
+        desktopChooserGroup: libraryGroup("ui") + "/DesktopFileChooserTest"
+
+        requireAssignment(conformanceLeaf, finiteKeys,
+            Array(...coreGroupsBefore,
+                selectionGroup, chooserGroup, desktopChooserGroup,
+                ...coreGroupsAfter),
+            Array(selectionGroup, chooserGroup,
+                desktopChooserGroup, selectionGroup))
+
         Assertions.signals(Error, () => Ownership.normalizeScope("library:ui-extra"))
         Assertions.signals(Error, () => Ownership.classify(conformance, "library/ui-extra/a.protos"))
     }),

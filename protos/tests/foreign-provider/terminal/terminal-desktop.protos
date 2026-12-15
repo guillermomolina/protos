@@ -17,10 +17,18 @@
 // Every injected event is gated by a physical marker or delivered resize.
 // No synthetic Screen backend or desktop-private import is used.
 UI: import("std:ui")
+UiColumn: UI.Column
+UiComboBox: UI.ComboBox
+UiFileChooser: UI.FileChooser
+UiListBox: UI.ListBox
+UiRadioGroup: UI.RadioGroup
+UiSeparator: UI.Separator
 Models: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 Screen: import("std:terminal/screen")
 JSON: import("std:json/json")
+Paths: import("std:io/paths")
+Arrays: import("std:collections/array")
 Window: UI.Window
 Label: UI.Label
 Button: UI.Button
@@ -245,5 +253,1008 @@ CallbackFailure.handle(() => {
 }, (error) => { caught = error; null })
 check(caught === failure)
 restored("desktop-error-closed")
+
+// Reusable widgets over the same controlling PTY and public Desktop.
+// A two-stage frame handshake prevents witnesses from an earlier
+// presentation from satisfying the next physical-output observation.
+
+nextWidgetEvent: (screen) => {
+    event: null
+    polls: 0
+
+    while((event === null) && (polls < 200)) {
+        event = screen.nextEvent(100)
+        polls = polls + 1
+    }
+
+    check(event !== null)
+    event
+}
+
+widgetFrame: (screen, desktop, name,
+        rows: null, columns: null, witness: null) => {
+    stage("desktop-choice-before-" + name)
+
+    gate: nextWidgetEvent(screen)
+
+    check((gate.kind == "text") && (gate.text == "g"))
+
+    size: screen.size()
+
+    height: size.rows
+    width: size.columns
+
+    if(rows !== null) {
+        height = rows
+    }
+
+    if(columns !== null) {
+        width = columns
+    }
+
+    screen.clear()
+
+    check(desktop.draw(0, 0, height, width))
+
+    if(witness !== null) {
+        check(height < size.rows)
+        complete: witness + " END-AP-9Z"
+        check(screen.textWidth(complete) <= size.columns)
+        screen.put(size.rows - 1, 0, complete)
+    }
+
+    check(screen.present(forceRedraw: true) === screen)
+
+    stage("desktop-choice-after-" + name)
+
+    nextWidgetEvent(screen)
+}
+
+runFiniteDesktop: () => {
+    screen: Screen.openControlling(
+        mouse: "drag", keys: "desktop")
+
+    (() => {
+        size: screen.size()
+
+        check((size.rows == 24) && (size.columns == 80))
+
+        // ListBox: use the same contained 8x40 geometry as
+        // the logical pointer and scrollbar acceptance cases.
+
+        listChanges: 0
+        listActions: 0
+        lastChoice: null
+        lastAction: null
+
+        list: UiListBox(Array(
+            "RowA",
+            {
+                label: "RowB"
+                value: null
+                enabled: false
+            },
+            "RowC", "RowD", "RowE", "RowF",
+            "RowG", "RowH", "RowI", "RowJ",
+            "RowK", "RowL"
+        ), selected: 0,
+            change: (event) => {
+                listChanges = listChanges + 1
+                lastChoice = event
+                null
+            },
+            action: (event) => {
+                listActions = listActions + 1
+                lastAction = event
+                null
+            })
+
+        listItems: list.items()
+
+        listDesktop: Terminal.desktopOn(
+            screen, appearance: "plain")
+
+        listDesktop.add(Window("Document", list))
+
+        listEvent: (name) => {
+            widgetFrame(screen, listDesktop,
+                "list-" + name, rows: 8, columns: 40)
+        }
+
+        // Disabled row: neither press nor release chooses.
+
+        listDesktop.handle(listEvent("disabled-press"))
+        check(list.selectedIndex() == 0)
+        check(listChanges == 0)
+
+        listDesktop.handle(listEvent("disabled-release"))
+        check(list.selectedIndex() == 0)
+        check(listChanges == 0)
+        check(listActions == 0)
+
+        // Press one enabled row and release over another.
+
+        listDesktop.handle(listEvent("mismatch-press"))
+        check(list.selectedIndex() == 0)
+
+        listDesktop.handle(listEvent("mismatch-release"))
+        check(list.selectedIndex() == 0)
+        check(listChanges == 0)
+
+        // Matching physical release chooses exactly once.
+
+        check(listDesktop.handle(
+            listEvent("choose-press")))
+
+        check(list.selectedIndex() == 0)
+        check(listChanges == 0)
+
+        check(listDesktop.handle(
+            listEvent("choose-release")))
+
+        check(list.selectedIndex() == 2)
+        check(listChanges == 1)
+        check(listActions == 0)
+
+        check(lastChoice.items === listItems)
+        check(lastChoice.item === listItems[2])
+        check(lastChoice.index == 2)
+
+        // A release without an armed press must not repeat.
+
+        listDesktop.handle(listEvent("late-release"))
+        check(listChanges == 1)
+        check(listActions == 0)
+
+        check(listDesktop.handle(
+            listEvent("activate")))
+
+        check(listActions == 1)
+        check(lastAction.items === listItems)
+        check(lastAction.item === listItems[2])
+        check(lastAction.index == 2)
+
+        // A programmatic choice is silent and reveals index zero.
+        list.select(0)
+
+        check(listChanges == 1)
+        check(listDesktop.handle(listEvent("wheel")))
+
+        check(list.selectedIndex() == 0)
+        check(listChanges == 1)
+
+        // The first selected item is now outside the viewport.
+        // Enter cannot activate a hidden selection.
+
+        check(listDesktop.handle(
+            listEvent("hidden-enter")))
+
+        check(listActions == 1)
+
+        // A real Down chooses the next enabled row, skipping B,
+        // and reveals that newly committed selection.
+
+        check(listDesktop.handle(
+            listEvent("reveal")))
+
+        check(list.selectedIndex() == 2)
+        check(listChanges == 2)
+
+        check(listDesktop.handle(
+            listEvent("revealed-enter")))
+
+        check(listActions == 2)
+        check(lastAction.item === listItems[2])
+
+        // Thumb geometry: five data rows and three track cells.
+        // Drag from the first to the last available thumb offset.
+
+        list.select(0)
+
+        check(listDesktop.handle(
+            listEvent("thumb-press")))
+
+        check(listDesktop.handle(
+            listEvent("thumb-drag")))
+
+        check(listDesktop.handle(
+            listEvent("thumb-release")))
+
+        check(list.selectedIndex() == 0)
+        check(listChanges == 2)
+        check(listActions == 2)
+
+        // Observe the final viewport independently of the model.
+        check(listDesktop.handle(
+            listEvent("thumb-hidden-enter")))
+
+        check(listActions == 2)
+        check(list.items() === listItems)
+
+        // ComboBox: pointer opening, pointer confirmation and
+        // exclusive popup custody above the tab strip.
+
+        comboChanges: 0
+        comboChoice: null
+
+        combo: UiComboBox(Array(
+            "PopA", "PopB", "PopC"
+        ), selected: 0,
+            change: (event) => {
+                comboChanges = comboChanges + 1
+                comboChoice = event
+                null
+            })
+
+        comboItems: combo.items()
+
+        comboDesktop: Terminal.desktopOn(
+            screen, appearance: "plain")
+
+        owner: Window("Document", combo)
+        other: Window("Other", Label("Other content"))
+
+        comboDesktop.add(owner).add(other)
+        comboDesktop.activate(owner)
+
+        comboEvent: (name) => {
+            widgetFrame(screen, comboDesktop,
+                "combo-" + name, rows: 12, columns: 40)
+        }
+
+        comboDesktop.handle(comboEvent("open-press"))
+        check(comboChanges == 0)
+
+        comboDesktop.handle(comboEvent("open-release"))
+        check(combo.selectedIndex() == 0)
+        check(comboChanges == 0)
+
+        comboDesktop.handle(comboEvent("row-press"))
+        check(combo.selectedIndex() == 0)
+        check(comboChanges == 0)
+
+        check(comboDesktop.handle(
+            comboEvent("row-release")))
+
+        check(combo.selectedIndex() == 1)
+        check(comboChanges == 1)
+        check(comboChoice.items === comboItems)
+        check(comboChoice.item === comboItems[1])
+
+        // Open and preview C without changing the model.
+
+        check(comboDesktop.handle(comboEvent("open")))
+        check(comboDesktop.handle(comboEvent("preview")))
+
+        check(combo.selectedIndex() == 1)
+        check(comboChanges == 1)
+
+        // Click on another Window's tab while the popup owns
+        // input. The press cancels; the release cannot activate.
+
+        check(comboDesktop.handle(
+            comboEvent("outside-press")))
+
+        comboDesktop.handle(comboEvent("outside-release"))
+
+        check(comboDesktop.active() === owner)
+        check(combo.selectedIndex() == 1)
+        check(comboChanges == 1)
+
+        // Down now uses the closed ComboBox.
+
+        check(comboDesktop.handle(
+            comboEvent("closed-down")))
+
+        check(combo.selectedIndex() == 2)
+        check(comboChanges == 2)
+
+        check(comboDesktop.handle(
+            comboEvent("resize-open")))
+
+        resized: comboEvent("resize")
+
+        check(resized.kind == "resize")
+        check(comboDesktop.handle(resized) === false)
+
+        check(combo.selectedIndex() == 2)
+        check(comboChanges == 2)
+
+        // The physical dimensions changed, even though the
+        // borrowed 12x40 Desktop rectangle still fits.
+
+        check(comboDesktop.handle(
+            comboEvent("resize-redrawn")))
+
+        check(combo.selectedIndex() == 1)
+        check(comboChanges == 3)
+
+        restoredSize: comboEvent("restore-size")
+
+        check(restoredSize.kind == "resize")
+        check(comboDesktop.handle(restoredSize) === false)
+
+        size = screen.size()
+
+        check((size.rows == 24) && (size.columns == 80))
+
+        // Dispatch a physical event against a published popup
+        // whose exact items snapshot has become obsolete.
+
+        check(comboDesktop.handle(
+            comboEvent("stale-open")))
+
+        stale: comboEvent("stale-press")
+
+        combo.setItems(Array("NewA", "NewB"), selected: 0)
+
+        check(combo.items() !== comboItems)
+
+        check(comboDesktop.handle(stale))
+
+        comboDesktop.handle(comboEvent("stale-release"))
+
+        check(comboDesktop.active() === owner)
+        check(combo.selectedIndex() == 0)
+        check(comboChanges == 3)
+
+        check(comboDesktop.handle(
+            comboEvent("replacement-down")))
+
+        check(combo.selectedIndex() == 1)
+        check(comboChanges == 4)
+
+        check(comboChoice.items === combo.items())
+        check(comboChoice.item === combo.items()[1])
+
+        // RadioGroup: disabled rows, one committed choice,
+        // and a second matching click on the same option.
+
+        radioChanges: 0
+        radioChoice: null
+
+        radio: UiRadioGroup(Array(
+            "RadA",
+            {
+                label: "RadB"
+                value: null
+                enabled: false
+            },
+            "RadC"
+        ), selected: 0,
+            change: (event) => {
+                radioChanges = radioChanges + 1
+                radioChoice = event
+                null
+            })
+
+        radioItems: radio.items()
+
+        radioDesktop: Terminal.desktopOn(
+            screen, appearance: "plain")
+
+        radioDesktop.add(Window("Radio", radio))
+
+        radioEvent: (name) => {
+            widgetFrame(screen, radioDesktop,
+                "radio-" + name, rows: 12, columns: 40)
+        }
+
+        radioDesktop.handle(radioEvent("disabled-press"))
+        radioDesktop.handle(radioEvent("disabled-release"))
+
+        check(radio.selectedIndex() == 0)
+        check(radioChanges == 0)
+
+        radioDesktop.handle(radioEvent("choose-press"))
+        check(radio.selectedIndex() == 0)
+
+        radioDesktop.handle(radioEvent("choose-release"))
+
+        check(radio.selectedIndex() == 2)
+        check(radioChanges == 1)
+
+        check(radioChoice.items === radioItems)
+        check(radioChoice.item === radioItems[2])
+        check(radioChoice.index == 2)
+
+        radioDesktop.handle(radioEvent("repeat-press"))
+        radioDesktop.handle(radioEvent("repeat-release"))
+
+        check(radio.selectedIndex() == 2)
+        check(radioChanges == 1)
+
+    }).ensure(() => screen.close().value())
+
+    restored("desktop-choice-finite-closed")
+}
+
+runFiniteDesktop()
+
+
+// FileChooser is an ordinary compound, not filesystem authority.
+// The application supplies complete directory observations and
+// processes the exact recorded requests outside Desktop.handle.
+
+chooserEntry: (name, kind) => {
+    { name: name; kind: kind }
+}
+
+runChooserDesktop: (appearance) => {
+    requests: Array()
+    cancellations: 0
+    backgroundActions: 0
+
+    root: Path.relative()
+
+    rootEntries: Array(
+        chooserEntry("notes", "regular"),
+        chooserEntry("docs", "directory"),
+        chooserEntry("a:b", "regular"),
+        chooserEntry("alias", "link")
+    )
+
+    action: (event) => {
+        requests = Arrays.append(requests, event)
+        null
+    }
+
+    cancel: () => {
+        cancellations = cancellations + 1
+        null
+    }
+
+    verifyRequest: (index, kind, path, snapshot) => {
+        check(requests.size() == index + 1)
+        check(requests[index].kind == kind)
+        check(Paths.format(requests[index].path) == path)
+        check(requests[index].snapshot === snapshot)
+    }
+
+    chooser: UiFileChooser(
+        "open", root, rootEntries,
+        action, cancel, name: "original")
+
+    parts: chooser.parts()
+    firstSnapshot: chooser.snapshot()
+
+    screen: Screen.openControlling(
+        mouse: "drag", keys: "desktop")
+
+    (() => {
+        size: screen.size()
+
+        check((size.rows == 24) && (size.columns == 80))
+
+        desktop: Terminal.desktopOn(
+            screen, appearance: appearance)
+
+        background: Window("Background", Button("Background",
+            () => {
+                backgroundActions = backgroundActions + 1
+                null
+            }))
+
+        other: Window("Other", Label("Other body"))
+
+        desktop.add(background).add(other)
+        desktop.activate(background)
+
+        desktop.setOverlay(chooser)
+
+        chooserEvent: (name) => {
+            widgetFrame(screen, desktop,
+                "chooser-" + appearance + "-" + name)
+        }
+
+        // At the root, Up remains visible but disabled.
+        // Clicking it must not take focus away from Name.
+
+        desktop.handle(chooserEvent("root-up-press"))
+        desktop.handle(chooserEvent("root-up-release"))
+
+        check(requests.size() == 0)
+
+        check(desktop.handle(chooserEvent("root-name")))
+
+        check(parts.name.text() == "originalX")
+        check(chooser.snapshot() === firstSnapshot)
+
+        // First ListBox row is the directory docs/.
+        // Press and release are deliberately separated by redraws.
+
+        check(desktop.handle(
+            chooserEvent("directory-press")))
+
+        check(parts.files.selectedIndex() === null)
+        check(requests.size() == 0)
+
+        check(desktop.handle(
+            chooserEvent("directory-release")))
+
+        check(parts.files.selectedIndex() == 0)
+        check(parts.name.text() == "docs/")
+        check(requests.size() == 0)
+
+        check(parts.files.items()[0].value ===
+            firstSnapshot.entries[0])
+
+        // Explicit activation, not pointer selection,
+        // emits the directory navigation request.
+
+        check(desktop.handle(
+            chooserEvent("directory-enter")))
+
+        verifyRequest(0, "navigate", "docs", firstSnapshot)
+
+        check(chooser.snapshot() === firstSnapshot)
+
+        // Application observation, outside the presentation guard.
+
+        chooser.setDirectory(
+            Paths.parse("docs"),
+            Array(chooserEntry("paper", "regular")))
+
+        childSnapshot: chooser.snapshot()
+
+        check(childSnapshot !== firstSnapshot)
+        check(chooser.parts() === parts)
+        check(parts.files.selectedIndex() === null)
+        check(parts.name.text() == "")
+
+        // Unicode text is entered through Screen's physical
+        // UTF-8 input, not a synthetic guest event.
+
+        check(desktop.handle(chooserEvent("unicode-name")))
+
+        check(parts.name.text() == "界")
+
+        check(desktop.handle(chooserEvent("unicode-accept")))
+
+        verifyRequest(1, "accept", "docs/界", childSnapshot)
+
+        // Nonroot Up is the same ordinary Button instance.
+
+        check(desktop.handle(chooserEvent("parent-press")))
+
+        check(requests.size() == 2)
+
+        check(desktop.handle(chooserEvent("parent-release")))
+
+        verifyRequest(2, "navigate", "", childSnapshot)
+
+        chooser.setDirectory(root, rootEntries)
+
+        replaced: chooser.snapshot()
+
+        check(replaced !== firstSnapshot)
+        check(replaced !== childSnapshot)
+        check(chooser.parts() === parts)
+
+        // Arm a row, replace the observation, redraw and deliver
+        // the previous physical release at the same coordinates.
+
+        check(desktop.handle(chooserEvent("stale-row-press")))
+
+        chooser.setDirectory(
+            Paths.parse("next"),
+            Array(chooserEntry("fresh", "regular")),
+            name: "seed")
+
+        nextSnapshot: chooser.snapshot()
+
+        check(nextSnapshot !== replaced)
+        check(chooser.parts() === parts)
+
+        desktop.handle(chooserEvent("stale-row-release"))
+
+        check(parts.files.selectedIndex() === null)
+        check(parts.name.text() == "seed")
+        check(requests.size() == 3)
+
+        // A replacement restores initial Name focus.
+
+        check(desktop.handle(chooserEvent("replacement-name")))
+
+        check(parts.name.text() == "seedX")
+
+        check(desktop.handle(chooserEvent("file-press")))
+
+        check(parts.files.selectedIndex() === null)
+
+        check(desktop.handle(chooserEvent("file-release")))
+
+        check(parts.files.selectedIndex() == 0)
+        check(parts.name.text() == "fresh")
+        check(requests.size() == 3)
+
+        check(parts.files.items()[0].value ===
+            nextSnapshot.entries[0])
+
+        check(desktop.handle(chooserEvent("file-enter")))
+
+        verifyRequest(3, "accept", "next/fresh", nextSnapshot)
+
+        // A fresh snapshot with no selection permits an observable
+        // test of capture invalidation during a physical resize.
+
+        chooser.setDirectory(
+            Paths.parse("next"),
+            Array(chooserEntry("fresh", "regular")),
+            name: "seed")
+
+        resizeSnapshot: chooser.snapshot()
+
+        check(resizeSnapshot !== nextSnapshot)
+
+        check(desktop.handle(chooserEvent("resize-arm")))
+
+        resized: chooserEvent("resize")
+
+        check(resized.kind == "resize")
+        check(desktop.handle(resized) === false)
+
+        // No-fit retains exclusive overlay custody.
+        // Enter, F6 and pointer activity cannot reach the background.
+
+        check(desktop.handle(chooserEvent("hidden-enter")))
+
+        check(desktop.handle(chooserEvent("hidden-f6")))
+
+        check(desktop.handle(chooserEvent("hidden-press")))
+
+        desktop.handle(chooserEvent("hidden-release"))
+
+        check(requests.size() == 4)
+        check(backgroundActions == 0)
+        check(desktop.active() === background)
+        check(parts.files.selectedIndex() === null)
+
+        check(desktop.handle(chooserEvent("warning-cancel")))
+
+        check(cancellations == 1)
+
+        // Cancellation is a request, never implicit dismissal.
+
+        resized = chooserEvent("restore-size")
+
+        check(resized.kind == "resize")
+        check(desktop.handle(resized) === false)
+
+        size = screen.size()
+
+        check((size.rows == 24) && (size.columns == 80))
+
+        desktop.handle(chooserEvent("resize-late-release"))
+
+        check(parts.files.selectedIndex() === null)
+        check(parts.name.text() == "seed")
+        check(chooser.snapshot() === resizeSnapshot)
+        check(requests.size() == 4)
+
+        // A fitting dialog still owns Escape.
+
+        check(desktop.handle(chooserEvent("normal-cancel")))
+
+        check(cancellations == 2)
+        check(backgroundActions == 0)
+
+        // Save As with an unavailable observation. Its Name is
+        // retained exactly even while submission grammar rejects it.
+
+        save: UiFileChooser(
+            "saveAs", root, null, action, cancel,
+            name: "../outside")
+
+        saveParts: save.parts()
+
+        desktop.setOverlay(save)
+
+        check(desktop.handle(chooserEvent("save-invalid")))
+
+        check(requests.size() == 4)
+        check(save.message() !== null)
+        check(saveParts.name.text() == "../outside")
+
+        // Observe the actual diagnostic before the application
+        // supplies a replacement directory observation.
+
+        diagnosticEvent: chooserEvent("save-diagnostic")
+
+        check((diagnosticEvent.kind == "key") &&
+            (diagnosticEvent.key == "end"))
+
+        desktop.handle(diagnosticEvent)
+
+        save.setDirectory(root, Array(), name: "draft")
+
+        saveSnapshot: save.snapshot()
+
+        check(save.parts() === saveParts)
+        check(save.message() === null)
+
+        check(desktop.handle(chooserEvent("save-accept")))
+
+        verifyRequest(4, "accept", "draft", saveSnapshot)
+
+        check(desktop.handle(chooserEvent("save-cancel")))
+
+        check(cancellations == 3)
+        check(requests.size() == 5)
+        check(backgroundActions == 0)
+        check(desktop.active() === background)
+
+    }).ensure(() => screen.close().value())
+
+    restored("desktop-choice-chooser-" + appearance + "-closed")
+}
+
+runChooserDesktop("plain")
+runChooserDesktop("modern")
+
+
+// Independent family-admission oracle over the real public Screen.
+// No dependency on the presentation's private glyph selection.
+
+familyWitness: (screen, name, glyphs) => {
+    admitted: true
+
+    for(glyph in glyphs) {
+        if(admitted) {
+            width: screen.textWidth(
+                glyph, allowUnsupported: true)
+
+            admitted = (width !== null) && (width == 1)
+        }
+    }
+
+    suffix: "-A"
+
+    if(admitted) {
+        suffix = "-U"
+    }
+
+    name + suffix
+}
+
+runAppearanceDesktop: () => {
+    screen: Screen.openControlling(
+        mouse: "drag", keys: "desktop")
+
+    (() => {
+        closes: 0
+
+        model: Editor("Original")
+        view: EditorView(model)
+
+        window: Window("Document", view,
+            close: () => {
+                closes = closes + 1
+                null
+            })
+
+        desk: Terminal.desktopOn(
+            screen, mode: "windows")
+
+        desk.add(window)
+        desk.maximize()
+
+        chrome: familyWitness(screen,
+            "GLY-WINDOW", Array("×", "□", "▣"))
+
+        grip: familyWitness(screen,
+            "GLY-GRIP", Array("◢"))
+
+        witness: "PTY-AP-GATE-9Z " +
+            chrome + " " + grip
+
+        chromeEvent: (name) => {
+            widgetFrame(screen, desk,
+                "appearance-" + name,
+                rows: 12, columns: 40,
+                witness: witness)
+        }
+
+        // Maximized chrome: restore precedes close at the
+        // upper right. Press changes only the physical style.
+
+        check(desk.handle(
+            chromeEvent("restore-press")))
+
+        check(closes == 0)
+
+        check(desk.handle(
+            chromeEvent("restore-release")))
+
+        check(closes == 0)
+
+        // The restored floating window now has the maximize
+        // control and its existing EditorView resize grip.
+
+        check(desk.handle(
+            chromeEvent("close-press")))
+
+        check(closes == 0)
+
+        // Release outside the armed close target.
+        desk.handle(chromeEvent("close-mismatch"))
+
+        check(closes == 0)
+
+        check(desk.handle(
+            chromeEvent("close-again")))
+
+        check(closes == 0)
+
+        check(desk.handle(
+            chromeEvent("close-release")))
+
+        check(closes == 1)
+        check(desk.windows().size() == 1)
+        check(desk.windows()[0] === window)
+
+        // Real pointer movement of the existing resize
+        // mechanism. The view and model are never replaced.
+
+        check(desk.handle(
+            chromeEvent("grip-press")))
+
+        check(desk.handle(
+            chromeEvent("grip-drag")))
+
+        check(desk.handle(
+            chromeEvent("grip-release")))
+
+        // Shrinking by two rows and four columns moves
+        // the close control from column 37 to column 33.
+        // Its physical hit confirms the new frame geometry.
+
+        check(desk.handle(
+            chromeEvent("resized-close-press")))
+
+        check(closes == 1)
+
+        check(desk.handle(
+            chromeEvent("resized-close-release")))
+
+        check(closes == 2)
+
+        check(desk.active() === window)
+        check(desk.windows()[0] === window)
+        check(model.text() == "Original")
+        check(model.revision() == 0)
+        check(model.selection().caret == 0)
+
+        // Maximize the resized window through its newly
+        // positioned ordinary chrome control.
+
+        check(desk.handle(
+            chromeEvent("maximize-press")))
+
+        check(desk.handle(
+            chromeEvent("maximize-release")))
+
+        gate: chromeEvent("maximized")
+
+        check((gate.kind == "text") &&
+            (gate.text == "g"))
+
+        check(closes == 2)
+        check(model.revision() == 0)
+
+        // Public finite widgets select their independently
+        // measured arrow and complete radio-mark families.
+
+        combo: UiComboBox(Array("PickA", "PickB"),
+            selected: 0)
+
+        radio: UiRadioGroup(Array("ModeA", "ModeB"),
+            selected: 0)
+
+        choiceDesk: Terminal.desktopOn(screen)
+
+        choiceDesk.add(Window("Choices",
+            UiColumn(Array(combo, UiSeparator(), radio),
+                spacing: "none")))
+
+        choiceWitness: "PTY-AP-GATE-9Z " +
+            familyWitness(screen,
+                "GLY-COMBO", Array("▼")) + " " +
+            familyWitness(screen,
+                "GLY-RADIO", Array("○", "●"))
+
+        gate = widgetFrame(screen, choiceDesk,
+            "appearance-choice-glyphs",
+            rows: 12, columns: 40,
+            witness: choiceWitness)
+
+        check((gate.kind == "text") &&
+            (gate.text == "g"))
+
+        check(combo.selectedIndex() == 0)
+        check(radio.selectedIndex() == 0)
+
+        // Plain EditorView has exact inspectable textual
+        // status and scrollbar arrows. Use the same public
+        // geometry as the logical shared-row conformance.
+
+        editor: Editor(
+            "abcdefghijklmnopqrstuvwxyz\n" +
+            "RowB\nRowC\nRowD\nRowE\nRowF\nRowG")
+
+        editorView: EditorView(editor)
+
+        editorDesk: Terminal.desktopOn(
+            screen, appearance: "plain")
+
+        editorDesk.add(Window("Document", editorView))
+
+        editorEvent: (name, width: 20, height: 8) => {
+            widgetFrame(screen, editorDesk,
+                "appearance-editor-" + name,
+                rows: height, columns: width,
+                witness: "PTY-AP-GATE-9Z")
+        }
+
+        // At 8x20 the sixth document row is visible.
+        // Bottom row contains full status and a six-cell track.
+
+        check(editorDesk.handle(
+            editorEvent("thumb-press")))
+
+        check(editorDesk.handle(
+            editorEvent("thumb-drag")))
+
+        check(editorDesk.handle(
+            editorEvent("thumb-release")))
+
+        // Maximum logical horizontal offset is ten.
+        // The physical stream must now contain k..z.
+
+        check(editorDesk.handle(
+            editorEvent("home")))
+
+        // Width 13 uses the complete compact position
+        // and a minimum four-cell horizontal track.
+
+        check(editorDesk.handle(
+            editorEvent("compact-press", width: 13)))
+
+        editorDesk.handle(
+            editorEvent("compact-release", width: 13))
+
+        // Width 12 hides that physical track. Keyboard
+        // access still reaches the unchanged logical range.
+
+        check(editorDesk.handle(
+            editorEvent("hidden-end", width: 12)))
+
+        check(editorDesk.handle(
+            editorEvent("hidden-home", width: 12)))
+
+        // Minimum compact geometry reports unavailable
+        // position rather than a partially clipped number.
+
+        gate = editorEvent(
+            "minimum", width: 4, height: 2)
+
+        check((gate.kind == "text") &&
+            (gate.text == "g"))
+
+        check(editor.selection().anchor == 0)
+        check(editor.selection().caret == 0)
+        check(editor.revision() == 0)
+
+        check(editor.text() ==
+            ("abcdefghijklmnopqrstuvwxyz\n" +
+             "RowB\nRowC\nRowD\nRowE\nRowF\nRowG"))
+
+    }).ensure(() => screen.close().value())
+
+    restored("desktop-choice-appearance-closed")
+}
+
+runAppearanceDesktop()
+
 print("TERMINAL-DESKTOP-PASS")
 true

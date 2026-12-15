@@ -39,6 +39,110 @@ Marker: Error {}
 noop: () => null
 
 tests: [
+
+    Test("Menu retains leading trailing and consecutive separators", () => {
+        Separator: UI.Separator
+
+        first: Separator()
+        middle: Separator()
+        consecutive: Separator()
+        last: Separator()
+
+        command: MenuItem("Run", noop)
+
+        menu: Menu("File", Array(
+            first, command, middle, consecutive, last))
+
+        items: menu.items()
+
+        require(items.size() == 5)
+        require(items[0] === first)
+        require(items[1] === command)
+        require(items[2] === middle)
+        require(items[3] === consecutive)
+        require(items[4] === last)
+
+        require(MenuBar(Array(menu)).menus()[0] === menu)
+        true
+    }),
+
+    Test("Menu rejects a nonempty composition containing only separators", () => {
+        Separator: UI.Separator
+
+        require(Menu("Empty", Array()).items().size() == 0)
+
+        ordinary(() => Menu("Invalid", Array(Separator())))
+
+        ordinary(() => Menu("Invalid",
+            Array(Separator(), Separator())))
+
+        ordinary(() => Menu("Outer", Array(
+            Menu("Invalid", Array(Separator()))
+        )))
+        true
+    }),
+
+    Test("Menu rejects vertical separators and separators on MenuBar", () => {
+        Separator: UI.Separator
+        command: MenuItem("Run", noop)
+
+        ordinary(() => Menu("Invalid", Array(
+            command, Separator(orientation: "vertical")
+        )))
+
+        ordinary(() => MenuBar(Array(Separator())))
+
+        ordinary(() => MenuBar(Array(
+            Menu("File", Array(command)),
+            Separator()
+        )))
+        true
+    }),
+
+    Test("Menu separator identities participate in structural uniqueness", () => {
+        Separator: UI.Separator
+        divider: Separator()
+        command: MenuItem("Run", noop)
+
+        ordinary(() => Menu("Invalid",
+            Array(divider, command, divider)))
+
+        left: Menu("Left", Array(
+            divider, MenuItem("First", noop)
+        ))
+
+        right: Menu("Right", Array(
+            MenuItem("Second", noop), divider
+        ))
+
+        ordinary(() => MenuBar(Array(left, right)))
+        true
+    }),
+
+    Test("Structural horizontal menu separators need no command protocol", () => {
+        divider: {
+            role: () => "separator"
+            orientation: () => "horizontal"
+        }
+
+        command: MenuItem("Run", noop,
+            mnemonic: "r", key: "f2")
+
+        menu: Menu("File", Array(divider, command))
+
+        require(menu.items()[0] === divider)
+        require(menu.items()[1] === command)
+
+        malformed: {
+            role: () => "separator"
+            orientation: () => "diagonal"
+        }
+
+        ordinary(() => Menu("Invalid", Array(
+            malformed, command
+        )))
+        true
+    }),
     Test("every new role and exact public protocol", () => {
         item: MenuItem("Open", noop)
         menu: Menu("File", Array(item))

@@ -39,44 +39,101 @@ larger: (left, right) => {
 
 // Focus and enablement are marked with ASCII characters, so every state is
 // visible without color or reverse video. Disabled takes precedence.
+/// The prepared visual caption of an ordinary Button.
+/// Compound layout may supply a generated affordance without
+/// changing the public widget's semantic label or action.
+buttonCaption: (node) => {
+    caption: node.label
+
+    if(node.hasSlot("faceLabel")) {
+        caption = node.faceLabel
+    }
+
+    caption
+}
+
 /// The drawable String of a button or footer target.
 buttonText: (caption, focused, appearance, enabled: true) => {
     result: " [ " + caption + " ] "
+
     if(appearance.modern) {
-        if(focused) { result = " > " + caption + " < " }
-        if(!enabled) { result = " ( " + caption + " ) " }
+        result = "   " + caption + "   "
     } else {
-        if(focused) { result = ">[ " + caption + " ]<" }
-        if(!enabled) { result = "![ " + caption + " ]!" }
+        if(focused) {
+            result = ">[ " + caption + " ]<"
+        }
+
+        if(!enabled) {
+            result = "![ " + caption + " ]!"
+        }
     }
+
     result
 }
 
-/// The drawable String of a check box.
-checkText: (label, checked, focused) => {
+/// A generated compound Up face uses one padding cell per side.
+buttonFace: (node, focused, appearance, enabled: true) => {
+    caption: buttonCaption(node)
+    face: null
+    if(appearance.modern && node.hasSlot("faceLabel")) {
+        face = " " + caption + " "
+    } else {
+        face = buttonText(caption, focused, appearance, enabled: enabled)
+    }
+    face
+}
+
+/// The drawable String of a check box. Modern retains the reserved
+/// focus cell without the redundant textual marker.
+checkText: (label, checked, focused, modern: false) => {
     mark: " "
-    if(focused) { mark = ">" }
+
+    if(focused && !modern) {
+        mark = ">"
+    }
+
     box: "[ ] "
-    if(checked) { box = "[x] " }
+
+    if(checked) {
+        box = "[x] "
+    }
+
     mark + box + label
 }
 
-/// The drawable label prefix of a text box, ending where its viewport starts.
-fieldPrefix: (label, focused) => {
+/// The drawable label prefix of a text box.
+fieldPrefix: (label, focused, modern: false) => {
     mark: " "
-    if(focused) { mark = ">" }
-    mark + label + " ["
+
+    if(focused && !modern) {
+        mark = ">"
+    }
+
+    suffix: " ["
+    if(modern) { suffix = "  " }
+    mark + label + suffix
 }
 
-/// The width of the widest eligible drawable form of a button caption,
-/// independent of current focus and enablement.
+/// Reserves complete drawable faces, independent of current state.
+/// The modern reservation includes every plain state and its own face.
 buttonWidth: (screen, caption, appearance, regional: false) => {
-    width: larger(screen.textWidth(buttonText(caption, true, appearance)),
-        screen.textWidth(buttonText(caption, false, appearance)))
-    if(regional) {
+    plain: { modern: false }
+
+    width: larger(
+        screen.textWidth(buttonText(caption, true, plain)),
+        screen.textWidth(buttonText(caption, false, plain)))
+
+    if(regional || appearance.modern) {
         width = larger(width,
-            screen.textWidth(buttonText(caption, false, appearance, enabled: false)))
+            screen.textWidth(buttonText(caption, false,
+                plain, enabled: false)))
     }
+
+    if(appearance.modern) {
+        width = larger(width,
+            screen.textWidth(buttonText(caption, false, appearance)))
+    }
+
     width
 }
 
@@ -103,21 +160,142 @@ measure: (screen, node, appearance, regional: false) => {
         define(node, width, width, 1, 1)
     }
     if(role == "button") {
-        width: buttonWidth(screen, node.label, appearance, regional: regional)
+        width: null
+        if(appearance.modern && node.hasSlot("faceLabel")) {
+            width = screen.textWidth(buttonFace(node, false, appearance))
+            (width == 3).ifFalse(() => Error().signal())
+        } else {
+            width = buttonWidth(screen, buttonCaption(node),
+                appearance, regional: regional)
+        }
         define(node, width, width, 1, 1)
     }
     if(role == "checkBox") {
         width: larger(screen.textWidth(checkText(node.label, true, true)),
             screen.textWidth(checkText(node.label, false, false)))
+
+        if(appearance.modern) {
+            width = larger(width,
+                screen.textWidth(checkText(node.label, true, false)))
+        }
+
         define(node, width, width, 1, 1)
     }
     if(role == "textBox") {
-        prefix: larger(screen.textWidth(fieldPrefix(node.label, true)),
-            screen.textWidth(fieldPrefix(node.label, false)))
+        prefix: null
+        if(appearance.modern) {
+            prefix = screen.textWidth(fieldPrefix(node.label, false, modern: true))
+        } else {
+            prefix = larger(screen.textWidth(fieldPrefix(node.label, true)),
+                screen.textWidth(fieldPrefix(node.label, false)))
+        }
         node.prefixWidth: prefix
-        // The viewport is followed by the closing "]".
+        // Preserve the reserved trailing cell; only plain draws "]".
         define(node, prefix + MINIMUM_FIELD + 1, prefix + NATURAL_FIELD + 1, 1, 1)
     }
+    if(role == "listBox") {
+        Appearance.box(appearance, screen)
+
+        titleWidth: 0
+
+        if(node.label.size() > 0) {
+            titleWidth = screen.textWidth(node.label)
+        }
+
+        node.titleWidth: titleWidth
+
+        minimum: larger(5, titleWidth + 4)
+        define(node, minimum, larger(26, minimum), 3, 8)
+    }
+
+    if(role == "comboBox") {
+        prefix: ""
+
+        if(node.label.size() > 0) {
+            prefix = node.label + " "
+        }
+
+        node.labelPrefix: prefix
+        node.prefixWidth: screen.textWidth(prefix)
+
+        minimum: node.prefixWidth + 5
+
+        define(node, minimum, larger(26, minimum), 1, 1)
+    }
+
+    if(role == "radioGroup") {
+        heading: 0
+        titleWidth: 0
+
+        if(node.label.size() > 0) {
+            heading = 1
+            titleWidth = screen.textWidth(node.label)
+        }
+
+        node.headingRows: heading
+        node.titleWidth: titleWidth
+
+        minimum: larger(5, titleWidth)
+        rows: larger(1, node.items.size()) + heading
+
+        define(node, minimum, larger(26, minimum), rows, rows)
+    }
+
+    if(role == "separator") {
+        Appearance.box(appearance, screen)
+        define(node, 1, 1, 1, 1)
+    }
+
+    if(role == "fileChooser") {
+        up: node.children[0]
+        arrow: Appearance.parentArrow(appearance, screen)
+
+        if(up.hasSlot("faceLabel")) {
+            up.faceLabel = arrow
+        } else {
+            up.faceLabel: arrow
+        }
+
+        for(child in node.children) {
+            measure(screen, child, appearance, regional: true)
+        }
+
+        files: node.children[1]
+        name: node.children[2]
+        accept: node.children[3]
+        cancel: node.children[4]
+
+        padding: 0
+        if(appearance.modern) { padding = 1 }
+        if(node.hasSlot("chooserPadding")) {
+            node.chooserPadding = padding
+        } else {
+            node.chooserPadding: padding
+        }
+
+        prefix: screen.textWidth("Location: ")
+
+        width: larger(26,
+            padding + up.minWidth + 1 + prefix + 1)
+
+        width = larger(width, files.minWidth)
+        width = larger(width, name.minWidth)
+        width = larger(width,
+            accept.minWidth + 1 + cancel.minWidth + (2 * padding))
+
+        height: larger(10, files.minHeight + 5) + padding
+
+        if(node.hasSlot("locationPrefixWidth")) {
+            node.locationPrefixWidth = prefix
+        } else {
+            node.locationPrefixWidth: prefix
+        }
+
+        define(node,
+            width, larger(width, 56),
+            height, larger(height, 17 + padding))
+    }
+
     if(role == "panel") {
         child: node.children[0]
         measure(screen, child, appearance, regional: regional)
@@ -243,6 +421,62 @@ distribute: (minimums, naturals, weights, available) => {
 /// descendants inside it, leading-edge aligned on the cross axis.
 allocate: (node, row, column, width, height) => {
     node.rect = { row: row; column: column; width: width; height: height }
+    if(node.role == "fileChooser") {
+        up: node.children[0]
+        files: node.children[1]
+        name: node.children[2]
+        accept: node.children[3]
+        cancel: node.children[4]
+
+        padding: node.chooserPadding
+        allocate(up, row, column + padding, up.minWidth, 1)
+
+        locationColumn: column + padding + up.minWidth + 1
+
+        location: {
+            row: row
+            column: locationColumn
+            height: 1
+            width: width - padding - up.minWidth - 1
+        }
+
+        if(node.hasSlot("locationRect")) {
+            node.locationRect = location
+        } else {
+            node.locationRect: location
+        }
+
+        contentHeight: height - padding
+        allocate(files, row + 2, column,
+            width, contentHeight - 5)
+
+        allocate(name, row + contentHeight - 3,
+            column, width, 1)
+
+        diagnostic: {
+            row: row + contentHeight - 2
+            column: column
+            height: 1
+            width: width
+        }
+
+        if(node.hasSlot("diagnosticRect")) {
+            node.diagnosticRect = diagnostic
+        } else {
+            node.diagnosticRect: diagnostic
+        }
+
+        cancelColumn: column + width - padding - cancel.minWidth
+
+        acceptColumn: cancelColumn - 1 - accept.minWidth
+
+        allocate(accept, row + contentHeight - 1,
+            acceptColumn, accept.minWidth, 1)
+
+        allocate(cancel, row + contentHeight - 1,
+            cancelColumn, cancel.minWidth, 1)
+    }
+
     if(node.role == "panel") {
         allocate(node.children[0], row + 1, column + 1,
             width - 2, height - 2)

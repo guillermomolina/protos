@@ -17,6 +17,10 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 UI: import("std:ui")
+UiColumn: UI.Column
+UiComboBox: UI.ComboBox
+UiRadioGroup: UI.RadioGroup
+UiTextBox: UI.TextBox
 Model: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 S: import("./DesktopScreenSupport.protos")
@@ -50,6 +54,1046 @@ escapeHome: () => {
 }
 
 tests: [
+
+    Test("All-disabled RadioGroup keeps its independent modern focus", () => {
+        radio: UiRadioGroup(Array(
+            { label: "Disabled"; value: null; enabled: false }
+        ))
+
+        screen: S.screen(rows: 4, columns: 30)
+
+        presentation: Terminal.presentationOn(
+            screen, radio, appearance: "modern")
+
+        require(presentation.draw(0, 0, 1, 20))
+
+        require(S.reversed(screen, 0, 0))
+        require(!S.reversed(screen, 0, 1))
+        require(radio.selectedIndex() === null)
+
+        require(presentation.handle(S.key("enter")))
+
+        require(radio.selectedIndex() === null)
+        require(presentation.draw(0, 0, 1, 20))
+        require(S.reversed(screen, 0, 0))
+
+        true
+    }),
+
+
+    Test("External scrollbar offset change retires its captured thumb", () => {
+        bar: ScrollBar("vertical", extent: 100, page: 10)
+        s: setup(bar)
+
+        require(step(s, S.press(2, 0)))
+        require(bar.offset() == 0)
+
+        bar.setOffset(20)
+
+        draw(s)
+
+        s.desktop.handle(S.drag(10, 0))
+
+        require(bar.offset() == 20)
+
+        step(s, S.release(10, 0))
+        require(bar.offset() == 20)
+
+        true
+    }),
+
+    Test("Consecutive thumb drags retain their exact capture across redraws", () => {
+        bar: ScrollBar("vertical", extent: 100, page: 10)
+        s: setup(bar)
+
+        require(step(s, S.press(2, 0)))
+
+        require(step(s, S.drag(6, 0)))
+        require(bar.offset() == 45)
+
+        require(step(s, S.drag(10, 0)))
+        require(bar.offset() == 90)
+
+        require(step(s, S.release(10, 0)))
+        require(bar.offset() == 90)
+
+        true
+    }),
+
+    Test("External scrollbar range change retires an existing thumb capture", () => {
+        bar: ScrollBar("vertical", extent: 100, page: 10)
+        s: setup(bar)
+
+        require(step(s, S.press(2, 0)))
+
+        bar.setRange(200, 20)
+
+        draw(s)
+        s.desktop.handle(S.drag(10, 0))
+        require(bar.offset() == 0)
+
+        step(s, S.release(10, 0))
+        require(bar.offset() == 0)
+
+        true
+    }),
+
+    Test("Invalidated ComboBox owns the pointer event addressed to its popup", () => {
+        ComboBox: UI.ComboBox
+        calls: 0
+
+        combo: ComboBox(Array("Alpha", "Beta"),
+            selected: 0,
+            change: (event) => {
+                calls = calls + 1
+            })
+
+        s: setup(combo)
+        original: s.desktop.active()
+        other: Window("Other", Label("Other content"))
+
+        s.desktop.add(other)
+        s.desktop.activate(original)
+
+        require(step(s, S.key("enter")))
+
+        draw(s)
+        require(S.showsAt(s.screen, 4, 2, "Beta"))
+
+        combo.setItems(Array("New", "Other"), selected: 0)
+
+        // Dispatch against the published frame without redrawing.
+        require(s.desktop.handle(S.press(0, 20)))
+
+        require(s.desktop.active() === original)
+        require(combo.selectedIndex() == 0)
+        require(calls == 0)
+
+        draw(s)
+        s.desktop.handle(S.release(0, 20))
+
+        require(s.desktop.active() === original)
+        require(combo.selectedIndex() == 0)
+        require(calls == 0)
+
+        true
+    }),
+
+    Test("Desktop ComboBox popup Tab traverses once without committing", () => {
+        ComboBox: UI.ComboBox
+        changes: 0
+        calls: S.counter()
+
+        combo: ComboBox(Array("Alpha", "Beta"),
+            selected: 0,
+            change: (event) => {
+                changes = changes + 1
+            })
+
+        s: setup(UiColumn(Array(
+            combo,
+            Button("Next", calls.action)
+        )))
+
+        require(step(s, S.key("enter")))
+        require(step(s, S.key("down")))
+
+        require(combo.selectedIndex() == 0)
+
+        require(step(s, S.key("tab")))
+        require(step(s, S.key("enter")))
+
+        require(calls.calls == 1)
+        require(changes == 0)
+
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("enter")))
+
+        require(step(s, S.key("down")))
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("enter")))
+
+        require(calls.calls == 2)
+        require(combo.selectedIndex() == 0)
+        require(changes == 0)
+
+        true
+    }),
+
+
+    Test("Desktop overlay focused TextBox Enter invokes only explicit acceptance", () => {
+        s: setup(Label("body"))
+
+        field: UiTextBox("Name", text: "a")
+        accepted: S.counter()
+        cancelled: S.counter()
+
+        s.desktop.setOverlay(field,
+            accept: accepted.action,
+            cancel: cancelled.action,
+            title: "Input")
+
+        draw(s)
+
+        require(step(s, S.text("界")))
+        require(field.text() == "a界")
+
+        require(step(s, S.key("enter")))
+        require(accepted.calls == 1)
+        require(cancelled.calls == 0)
+        require(field.text() == "a界")
+
+        draw(s)
+        require(S.shows(s.screen, "Name"))
+
+        require(step(s, S.key("escape")))
+        require(cancelled.calls == 1)
+
+        true
+    }),
+
+    Test("Collapsed menu strictly admits its complete heading", () => {
+        failure: Marker {}
+
+        for(appearance in Array("plain", "modern")) {
+            screen: S.screen(rows: 8, columns: 12)
+
+            heading: "Long heading"
+
+            bar: MenuBar(Array(
+                Menu(heading, Array(
+                    MenuItem("Run", () => null)
+                ))
+            ))
+
+            desktop: Terminal.desktopOn(
+                screen,
+                menuBar: bar,
+                appearance: appearance)
+
+            desktop.add(Window("Document", Label("body")))
+
+            screen.failures[heading] = failure
+
+            require(Assertions.signals(Marker, () =>
+                desktop.draw(0, 0, 8, 12)) === failure)
+
+            require(screen.puts.size() == 0)
+
+            screen.failures = Map()
+
+            require(desktop.draw(0, 0, 8, 12))
+        }
+
+        true
+    }),
+
+    Test("Overlay title admission precedes replacement and Screen writes", () => {
+        s: setup(Label("body"))
+        previous: S.counter()
+        replacement: S.counter()
+
+        s.desktop.setOverlay(Label("original"),
+            cancel: previous.action, title: "Original")
+
+        draw(s)
+
+        for(bad in Array("", 1, "bad\nline", "bad\tlabel")) {
+            rejects(() => s.desktop.setOverlay(
+                Label("replacement"),
+                cancel: replacement.action,
+                title: bad))
+        }
+
+        draw(s)
+
+        require(S.shows(s.screen, "Origin~"))
+        require(S.shows(s.screen, "original"))
+        require(!S.shows(s.screen, "replacement"))
+
+        require(step(s, S.key("escape")))
+        require(previous.calls == 1)
+        require(replacement.calls == 0)
+        true
+    }),
+
+    Test("Plain titled overlay preserves close and Escape cancellation", () => {
+        s: setup(Label("body"))
+        calls: S.counter()
+
+        s.desktop.setOverlay(Label("prompt"),
+            cancel: calls.action, title: "Question")
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 4, 15, "Questi~"))
+        require(!S.shows(s.screen, "Question"))
+        require(S.shows(s.screen, "[x]"))
+        require(S.shows(s.screen, "Esc Cancel"))
+
+        // Centered 3x14 frame in the 12x40 workspace.
+        require(step(s, S.press(4, 24)))
+        require(calls.calls == 0)
+
+        require(step(s, S.release(4, 24)))
+        require(calls.calls == 1)
+
+        draw(s)
+        require(S.shows(s.screen, "prompt"))
+
+        require(step(s, S.key("escape")))
+        require(calls.calls == 2)
+
+        true
+    }),
+
+    Test("Overlay close cannot activate after mismatching release", () => {
+        s: setup(Label("body"))
+        calls: S.counter()
+
+        s.desktop.setOverlay(Label("prompt"),
+            cancel: calls.action, title: "Question")
+
+        require(step(s, S.press(4, 24)))
+        require(step(s, S.release(5, 24)))
+
+        require(calls.calls == 0)
+
+        require(step(s, S.release(4, 24)))
+        require(calls.calls == 0)
+
+        true
+    }),
+
+    Test("Modern real pointer capture paints a pressed button face", () => {
+        for(extended in Array(false, true)) {
+            screen: S.screen(rows: 12, columns: 40)
+            calls: S.counter()
+
+            desktop: Terminal.desktopOn(screen,
+                extendedColors: extended)
+
+            desktop.add(Window("Document", Button("Run", calls.action)))
+
+            require(desktop.draw(0, 0, 12, 40))
+            focused: S.styleAt(screen, 1, 3)
+
+            require(desktop.handle(S.press(1, 3)))
+            require(calls.calls == 0)
+
+            require(desktop.draw(0, 0, 12, 40))
+            pressed: S.styleAt(screen, 1, 3)
+
+            require(S.showsAt(screen, 1, 3, "Run"))
+            require((focused.foreground != pressed.foreground) ||
+                (focused.background != pressed.background) ||
+                (focused.reverse != pressed.reverse))
+
+            require(desktop.handle(S.release(1, 3)))
+            require(calls.calls == 1)
+
+            require(desktop.draw(0, 0, 12, 40))
+            restored: S.styleAt(screen, 1, 3)
+
+            require(restored.foreground == focused.foreground)
+            require(restored.background == focused.background)
+            require(restored.reverse == focused.reverse)
+        }
+
+        true
+    }),
+
+    Test("Modern mismatching release retires pressed style without activation", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        calls: S.counter()
+
+        desktop: Terminal.desktopOn(screen, extendedColors: true)
+
+        desktop.add(Window("Document", Button("Run", calls.action)))
+
+        require(desktop.draw(0, 0, 12, 40))
+        focused: S.styleAt(screen, 1, 3)
+
+        require(desktop.handle(S.press(1, 3)))
+        require(desktop.draw(0, 0, 12, 40))
+
+        require(desktop.handle(S.release(8, 30)))
+        require(calls.calls == 0)
+
+        require(desktop.draw(0, 0, 12, 40))
+        restored: S.styleAt(screen, 1, 3)
+
+        require(restored.foreground == focused.foreground)
+        require(restored.background == focused.background)
+        require(restored.reverse == focused.reverse)
+
+        true
+    }),
+
+    Test("Menu opens at the first command after leading separators", () => {
+        Separator: UI.Separator
+        calls: S.counter()
+
+        bar: MenuBar(Array(Menu("File", Array(
+            Separator(),
+            Separator(),
+            MenuItem("Alpha", calls.action),
+            Separator()
+        ))))
+
+        s: setup(Label("body"), bar: bar)
+
+        require(step(s, S.key("escape")))
+        draw(s)
+
+        require(S.showsAt(s.screen, 2, 1, "---"))
+        require(S.showsAt(s.screen, 3, 1, "---"))
+
+        require(step(s, S.key("enter")))
+        require(calls.calls == 1)
+        true
+    }),
+
+    Test("Menu arrows wrap over consecutive passive separator rows", () => {
+        Separator: UI.Separator
+
+        first: S.counter()
+        last: S.counter()
+
+        bar: MenuBar(Array(Menu("File", Array(
+            Separator(),
+            MenuItem("Alpha", first.action),
+            Separator(),
+            Separator(),
+            MenuItem("Omega", last.action),
+            Separator()
+        ))))
+
+        s: setup(Label("body"), bar: bar)
+
+        step(s, S.key("escape"))
+        step(s, S.key("down"))
+        step(s, S.key("enter"))
+
+        require(first.calls == 0)
+        require(last.calls == 1)
+
+        step(s, S.key("escape"))
+        step(s, S.key("up"))
+        step(s, S.key("enter"))
+
+        require(first.calls == 0)
+        require(last.calls == 2)
+
+        step(s, S.key("escape"))
+        step(s, S.key("down"))
+        step(s, S.key("down"))
+        step(s, S.key("enter"))
+
+        require(first.calls == 1)
+        require(last.calls == 2)
+        true
+    }),
+
+    Test("Menu Home End and page keys skip passive endpoint rows", () => {
+        Separator: UI.Separator
+
+        first: S.counter()
+        last: S.counter()
+
+        bar: MenuBar(Array(Menu("File", Array(
+            Separator(),
+            MenuItem("Alpha", first.action),
+            Separator(),
+            MenuItem("Omega", last.action),
+            Separator()
+        ))))
+
+        s: setup(Label("body"), bar: bar)
+
+        for(key in Array("end", "pageDown")) {
+            step(s, S.key("escape"))
+            step(s, S.key(key))
+            step(s, S.key("enter"))
+        }
+
+        require(last.calls == 2)
+        require(first.calls == 0)
+
+        for(key in Array("home", "pageUp")) {
+            step(s, S.key("escape"))
+            step(s, S.key("end"))
+            step(s, S.key(key))
+            step(s, S.key("enter"))
+        }
+
+        require(last.calls == 2)
+        require(first.calls == 2)
+        true
+    }),
+
+    Test("Disabled menu commands remain navigable across separators", () => {
+        Separator: UI.Separator
+
+        disabled: S.counter()
+        enabled: S.counter()
+
+        bar: MenuBar(Array(Menu("File", Array(
+            Separator(),
+            MenuItem("Disabled", disabled.action, enabled: false),
+            Separator(),
+            MenuItem("Run", enabled.action)
+        ))))
+
+        s: setup(Label("body"), bar: bar)
+
+        step(s, S.key("escape"))
+        step(s, S.key("enter"))
+
+        require(disabled.calls == 0)
+        require(enabled.calls == 0)
+
+        draw(s)
+        require(S.shows(s.screen, "!Disabled"))
+
+        step(s, S.key("down"))
+        step(s, S.key("enter"))
+
+        require(disabled.calls == 0)
+        require(enabled.calls == 1)
+        true
+    }),
+
+    Test("Menu separator pointer gesture does not activate or dismiss", () => {
+        Separator: UI.Separator
+
+        command: S.counter()
+        background: S.counter()
+
+        bar: MenuBar(Array(Menu("File", Array(
+            Separator(),
+            MenuItem("Run", command.action)
+        ))))
+
+        s: setup(Button("Background", background.action),
+            bar: bar)
+
+        step(s, S.key("escape"))
+
+        require(step(s, S.press(2, 2)))
+        require(step(s, S.release(2, 2)))
+
+        require(command.calls == 0)
+        require(background.calls == 0)
+
+        draw(s)
+        require(S.showsAt(s.screen, 2, 1, "---"))
+
+        step(s, S.key("enter"))
+
+        require(command.calls == 1)
+        require(background.calls == 0)
+        true
+    }),
+
+    Test("Menu nested separators do not interfere with shortcuts", () => {
+        Separator: UI.Separator
+        calls: S.counter()
+
+        nested: Menu("Sub", Array(
+            Separator(),
+            MenuItem("Run", calls.action,
+                mnemonic: "r", key: "f2"),
+            Separator()
+        ), mnemonic: "s")
+
+        bar: MenuBar(Array(Menu("File", Array(
+            Separator(), nested, Separator()
+        ))))
+
+        s: setup(Label("body"), bar: bar)
+
+        require(step(s, S.key("f2")))
+        require(calls.calls == 1)
+
+        step(s, S.key("escape"))
+        step(s, S.key("right"))
+        step(s, S.text("R"))
+
+        require(calls.calls == 2)
+        true
+    }),
+
+    Test("Menu scrolling includes physical separator rows", () => {
+        Separator: UI.Separator
+
+        first: S.counter()
+        last: S.counter()
+
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Alpha", first.action),
+            Separator(),
+            Separator(),
+            Separator(),
+            Separator(),
+            Separator(),
+            Separator(),
+            MenuItem("Omega", last.action),
+            Separator()
+        ))))
+
+        s: setup(Label("body"),
+            bar: bar, rows: 8, columns: 30)
+
+        step(s, S.key("escape"))
+        draw(s)
+
+        require(!S.shows(s.screen, "Omega"))
+
+        step(s, S.key("down"))
+        draw(s)
+
+        require(S.shows(s.screen, "Omega"))
+
+        step(s, S.key("enter"))
+
+        require(first.calls == 0)
+        require(last.calls == 1)
+        true
+    }),
+
+    Test("ListBox matching row release chooses but never activates", () => {
+        ListBox: UI.ListBox
+        changes: 0
+        actions: 0
+        observed: null
+
+        list: ListBox(Array("Alpha", "Beta", "Gamma"),
+            change: (event) => {
+                changes = changes + 1
+                observed = event
+            }, action: (event) => {
+                actions = actions + 1
+            })
+
+        s: setup(list)
+
+        require(step(s, S.press(3, 3)))
+        require(list.selectedIndex() === null)
+        require(changes == 0)
+
+        require(step(s, S.release(3, 3)))
+        require(list.selectedIndex() == 1)
+        require(changes == 1)
+        require(actions == 0)
+        require(observed.item === list.items()[1])
+
+        step(s, S.release(3, 3))
+        require(changes == 1)
+        require(actions == 0)
+
+        require(step(s, S.key("enter")))
+        require(actions == 1)
+        true
+    }),
+
+    Test("ListBox mismatching row release cannot choose", () => {
+        ListBox: UI.ListBox
+        calls: 0
+
+        list: ListBox(Array("Alpha", "Beta"),
+            change: (event) => { calls = calls + 1 })
+
+        s: setup(list)
+
+        step(s, S.press(2, 3))
+        step(s, S.release(3, 3))
+
+        require(list.selectedIndex() === null)
+        require(calls == 0)
+
+        step(s, S.press(2, 3))
+        step(s, S.release(2, 3, button: null))
+
+        require(list.selectedIndex() === null)
+        require(calls == 0)
+        true
+    }),
+
+    Test("Disabled ListBox rows cannot arm selection", () => {
+        ListBox: UI.ListBox
+
+        list: ListBox(Array(
+            "Alpha",
+            { label: "Disabled"; value: null; enabled: false }
+        ), selected: 0)
+
+        s: setup(list)
+
+        require(step(s, S.press(3, 3)))
+        step(s, S.release(3, 3))
+
+        require(list.selectedIndex() == 0)
+        true
+    }),
+
+    Test("ListBox replacement invalidates an armed visible row", () => {
+        ListBox: UI.ListBox
+        calls: 0
+
+        list: ListBox(Array("Alpha", "Beta"),
+            change: (event) => { calls = calls + 1 })
+
+        s: setup(list)
+
+        step(s, S.press(2, 3))
+
+        list.setItems(Array("Alpha", "Beta"))
+
+        draw(s)
+        s.desktop.handle(S.release(2, 3))
+
+        require(list.selectedIndex() === null)
+        require(calls == 0)
+        true
+    }),
+
+    Test("ListBox wheel scrolls independently of selection and activation", () => {
+        ListBox: UI.ListBox
+        changes: 0
+        actions: 0
+
+        list: ListBox(
+            Array("A", "B", "C", "D", "E", "F",
+                "G", "H", "I", "J", "K", "L"),
+            selected: 0,
+            change: (event) => { changes = changes + 1 },
+            action: (event) => { actions = actions + 1 })
+
+        s: setup(list, rows: 8, columns: 40)
+
+        draw(s)
+        require(S.showsAt(s.screen, 2, 2, "A"))
+
+        require(step(s, S.wheelDown(3, 3)))
+
+        draw(s)
+        require(S.showsAt(s.screen, 2, 2, "D"))
+
+        require(list.selectedIndex() == 0)
+        require(changes == 0)
+
+        require(step(s, S.key("enter")))
+        require(actions == 0)
+
+        // Repeated drawing must not reveal an unchanged selection.
+        draw(s)
+        require(S.showsAt(s.screen, 2, 2, "D"))
+
+        require(step(s, S.key("down")))
+        draw(s)
+
+        require(list.selectedIndex() == 1)
+        require(changes == 1)
+        require(S.showsAt(s.screen, 2, 2, "B"))
+        true
+    }),
+
+    Test("ListBox scrollbar arrows change only the viewport offset", () => {
+        ListBox: UI.ListBox
+
+        list: ListBox(Array(
+            "A", "B", "C", "D", "E", "F",
+            "G", "H", "I", "J", "K", "L"
+        ), selected: 0)
+
+        s: setup(list, rows: 8, columns: 40)
+
+        // The rightmost interior column is the scroll track.
+        require(step(s, S.press(6, 38)))
+        draw(s)
+
+        require(S.showsAt(s.screen, 2, 2, "B"))
+        require(list.selectedIndex() == 0)
+
+        require(step(s, S.press(2, 38)))
+        draw(s)
+
+        require(S.showsAt(s.screen, 2, 2, "A"))
+        require(list.selectedIndex() == 0)
+        true
+    }),
+
+    Test("ListBox thumb drag uses the shared exact scrollbar geometry", () => {
+        ListBox: UI.ListBox
+
+        list: ListBox(Array(
+            "A", "B", "C", "D", "E", "F",
+            "G", "H", "I", "J", "K", "L"
+        ), selected: 0)
+
+        s: setup(list, rows: 8, columns: 40)
+
+        // Five data rows, three track cells between the arrows.
+        require(step(s, S.press(3, 38)))
+        require(step(s, S.drag(5, 38)))
+        require(step(s, S.release(5, 38)))
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 2, 2, "H"))
+        require(list.selectedIndex() == 0)
+        true
+    }),
+
+    Test("RadioGroup pointer choice is exclusive and idempotent", () => {
+        RadioGroup: UI.RadioGroup
+        calls: 0
+
+        radio: RadioGroup(Array(
+            "Alpha",
+            { label: "Disabled"; value: null; enabled: false },
+            "Gamma"
+        ), selected: 0,
+            change: (event) => { calls = calls + 1 })
+
+        s: setup(radio)
+
+        step(s, S.press(2, 5))
+        step(s, S.release(2, 5))
+
+        require(radio.selectedIndex() == 0)
+        require(calls == 0)
+
+        step(s, S.press(3, 5))
+        step(s, S.release(3, 5))
+
+        require(radio.selectedIndex() == 2)
+        require(calls == 1)
+
+        step(s, S.press(3, 5))
+        step(s, S.release(3, 5))
+
+        require(radio.selectedIndex() == 2)
+        require(calls == 1)
+        true
+    }),
+
+    Test("ComboBox matching pointer release opens and chooses once", () => {
+        ComboBox: UI.ComboBox
+        calls: 0
+
+        combo: ComboBox(Array("Alpha", "Beta", "Gamma"),
+            selected: 0,
+            change: (event) => { calls = calls + 1 })
+
+        s: setup(combo)
+
+        step(s, S.press(1, 3))
+        require(calls == 0)
+
+        step(s, S.release(1, 3))
+        draw(s)
+
+        require(S.showsAt(s.screen, 4, 2, "Beta"))
+        require(combo.selectedIndex() == 0)
+
+        step(s, S.press(4, 3))
+        require(calls == 0)
+
+        step(s, S.release(4, 3))
+
+        require(combo.selectedIndex() == 1)
+        require(calls == 1)
+
+        step(s, S.release(4, 3))
+        require(calls == 1)
+        true
+    }),
+
+    Test("ComboBox outside press cancels without forwarding to tab", () => {
+        ComboBox: UI.ComboBox
+        calls: 0
+
+        combo: ComboBox(Array("Alpha", "Beta"),
+            selected: 0,
+            change: (event) => { calls = calls + 1 })
+
+        s: setup(combo)
+
+        original: s.desktop.active()
+        other: Window("Other", Label("Other content"))
+
+        s.desktop.add(other)
+        s.desktop.activate(original)
+
+        require(step(s, S.key("enter")))
+
+        // The tab strip is outside the owning dropdown rectangle.
+        require(step(s, S.press(0, 20)))
+        step(s, S.release(0, 20))
+
+        require(s.desktop.active() === original)
+        require(combo.selectedIndex() == 0)
+        require(calls == 0)
+
+        require(step(s, S.key("down")))
+        require(combo.selectedIndex() == 1)
+        require(calls == 1)
+        true
+    }),
+
+    Test("ComboBox popup thumb retains own drag and retires on wheel offset change", () => {
+        changes: 0
+
+        combo: UiComboBox(Array(
+            "A", "B", "C", "D", "E",
+            "F", "G", "H", "I", "J",
+            "K", "L", "M", "N", "O",
+            "P", "Q", "R", "S", "T"),
+            selected: 0,
+            change: (event) => {
+                changes = changes + 1
+            })
+
+        s: setup(combo, rows: 20, columns: 40)
+
+        require(step(s, S.key("enter")))
+
+        draw(s)
+        require(S.showsAt(s.screen, 3, 2, "A"))
+
+        // Eight visible rows. Six track cells, a two-cell
+        // thumb and maximum offset twelve.
+        require(step(s, S.press(4, 38)))
+
+        require(step(s, S.drag(6, 38)))
+
+        draw(s)
+        require(S.showsAt(s.screen, 3, 2, "G"))
+
+        require(step(s, S.drag(8, 38)))
+
+        draw(s)
+        require(S.showsAt(s.screen, 3, 2, "M"))
+
+        require(combo.selectedIndex() == 0)
+        require(changes == 0)
+
+        // Wheel modifies the offset independently of the
+        // captured thumb, so the subsequent draw retires
+        // that capture without dismissing the dropdown.
+        require(step(s, S.wheelUp(4, 3)))
+
+        draw(s)
+        require(S.showsAt(s.screen, 3, 2, "J"))
+
+        require(s.desktop.handle(S.drag(4, 38)))
+
+        draw(s)
+        require(S.showsAt(s.screen, 3, 2, "J"))
+
+        require(s.desktop.handle(S.release(4, 38)))
+
+        draw(s)
+        require(S.showsAt(s.screen, 3, 2, "J"))
+
+        require(combo.selectedIndex() == 0)
+        require(changes == 0)
+
+        require(s.desktop.handle(S.key("escape")))
+
+        draw(s)
+
+        require(!S.showsAt(s.screen, 3, 2, "J"))
+        require(combo.selectedIndex() == 0)
+        require(changes == 0)
+
+        true
+    }),
+
+    Test("ComboBox popup wheel moves visible rows without committing", () => {
+        ComboBox: UI.ComboBox
+        calls: 0
+
+        combo: ComboBox(Array(
+            "A", "B", "C", "D", "E", "F",
+            "G", "H", "I", "J", "K", "L"
+        ), selected: 0,
+            change: (event) => { calls = calls + 1 })
+
+        s: setup(combo, rows: 20, columns: 40)
+
+        require(step(s, S.key("enter")))
+        require(step(s, S.wheelDown(4, 3)))
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 3, 2, "D"))
+        require(combo.selectedIndex() == 0)
+        require(calls == 0)
+
+        // The provisional A is outside the visible popup page.
+        // Enter consumes without committing or dismissing it.
+        require(step(s, S.key("enter")))
+
+        require(combo.selectedIndex() == 0)
+        require(calls == 0)
+
+        draw(s)
+
+        require(S.showsAt(s.screen, 3, 2, "D"))
+
+        step(s, S.press(3, 3))
+        step(s, S.release(3, 3))
+
+        require(combo.selectedIndex() == 3)
+        require(calls == 1)
+        true
+    }),
+    Test("ComboBox Enter without an enabled candidate preserves popup custody", () => {
+        for(items in Array(
+                Array(),
+                Array(
+                    { label: "Alpha"; value: null; enabled: false },
+                    { label: "Beta"; value: null; enabled: false }
+                ))) {
+            calls: 0
+
+            combo: UiComboBox(items,
+                change: (event) => {
+                    calls = calls + 1
+                })
+
+            s: setup(combo)
+            original: s.desktop.active()
+            other: Window("Other", Label("Other content"))
+
+            s.desktop.add(other)
+            s.desktop.activate(original)
+
+            require(step(s, S.key("enter")))
+
+            // There is no enabled preview.
+            require(step(s, S.key("enter")))
+
+            require(combo.selectedIndex() === null)
+            require(calls == 0)
+
+            // The popup must still own this outside press.
+            // If Enter dismissed it, the tab would receive
+            // the press/release pair instead.
+            require(step(s, S.press(0, 20)))
+            step(s, S.release(0, 20))
+
+            require(s.desktop.active() === original)
+            require(combo.selectedIndex() === null)
+            require(calls == 0)
+        }
+
+        true
+    }),
+
     Test("events before draw are inert and resize before draw is valid", () => {
         c: S.counter()
         s: setup(Button("Go", c.action))

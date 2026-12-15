@@ -53,6 +53,160 @@ rejected: (dialog) => {
 }
 
 tests: [
+
+    Test("Selection controls and separators compose through ordinary roles", () => {
+        ListBox: UI.ListBox
+        ComboBox: UI.ComboBox
+        RadioGroup: UI.RadioGroup
+        Separator: UI.Separator
+
+        content: Column(Array(
+            ListBox(Array("A", "B")),
+            Separator(),
+            Row(Array(
+                ComboBox(Array("C")),
+                Separator(orientation: "vertical"),
+                RadioGroup(Array("D", "E"))
+            ))
+        ))
+
+        fake: S.screen(30, 80, Array())
+
+        presenter: Terminal.presentationOn(fake, content)
+
+        Assertions.require(presenter.measure().minimumHeight > 0)
+        Assertions.require(fake.puts.size() == 0)
+        Assertions.require(fake.presents == 0)
+        true
+    }),
+
+    Test("Selection roles reject invalid retained snapshot domains", () => {
+        ListBox: UI.ListBox
+
+        widget: ListBox(Array("Valid"))
+
+        for(items in Array(
+                null,
+                42,
+                Array("Noncanonical"),
+                Array({ label: ""; value: null; enabled: true }.freeze()),
+                Array({ label: "Bad"; value: null; enabled: 1 }.freeze()),
+                Array({ label: "Bad"; enabled: true }.freeze()))) {
+
+            custom: {
+                role: () => "listBox"
+                label: () => ""
+                items: () => items
+                selectedIndex: () => null
+                choose: (index) => null
+                activate: () => null
+            }
+
+            fake: S.screen(20, 60, Array())
+
+            Assertions.signals(Error, () =>
+                Terminal.presentationOn(fake, custom))
+
+            Assertions.require(fake.puts.size() == 0)
+            Assertions.require(fake.presents == 0)
+        }
+
+        Assertions.require(widget.items().size() == 1)
+        true
+    }),
+
+    Test("Structural selection keeps the exact admitted snapshot", () => {
+        ListBox: UI.ListBox
+
+        widget: ListBox(Array("One", "Two"), selected: 0)
+
+        current: {
+            items: widget.items()
+            index: 0
+        }
+
+        custom: {
+            role: () => "listBox"
+            label: () => "Custom"
+            items: () => current.items
+            selectedIndex: () => current.index
+            choose: (index) => {
+                current.index = index
+                null
+            }
+            activate: () => null
+        }
+
+        fake: S.screen(20, 60, Array())
+
+        presenter: Terminal.presentationOn(fake, custom)
+
+        retained: current.items
+        presenter.measure()
+
+        Assertions.require(current.items === retained)
+
+        current.index = 1
+        presenter.measure()
+
+        Assertions.require(current.items === retained)
+
+        current.index = 2
+
+        Assertions.signals(Error, () => presenter.measure())
+
+        current.index = 0
+        presenter.measure()
+
+        true
+    }),
+
+    Test("Duplicate selection and separator identities are rejected", () => {
+        ListBox: UI.ListBox
+        Separator: UI.Separator
+
+        for(widget in Array(ListBox(Array("A")), Separator())) {
+            fake: S.screen(20, 60, Array())
+
+            Assertions.signals(Error, () =>
+                Terminal.presentationOn(fake,
+                    Column(Array(widget, widget))))
+
+            Assertions.require(fake.puts.size() == 0)
+        }
+
+        true
+    }),
+
+    Test("Selection roles admit explicit styles but not Button enablement", () => {
+        ListBox: UI.ListBox
+        ComboBox: UI.ComboBox
+        RadioGroup: UI.RadioGroup
+        Separator: UI.Separator
+
+        controls: Array(
+            ListBox(Array("A")),
+            ComboBox(Array("B")),
+            RadioGroup(Array("C")),
+            Separator()
+        )
+
+        fake: S.screen(20, 60, Array())
+
+        presenter: Terminal.presentationOn(fake, Column(controls))
+
+        for(control in controls) {
+            Assertions.require(presenter.setStyle(control,
+                foreground: "cyan", background: "black") === presenter)
+
+            Assertions.signals(Error, () =>
+                presenter.setEnabled(control, false))
+        }
+
+        Assertions.require(fake.puts.size() == 0)
+        Assertions.require(fake.presents == 0)
+        true
+    }),
     Test("Panel and ProgressBar are recognized structurally", () => {
         Panel: UI.Panel
         ProgressBar: UI.ProgressBar
@@ -115,20 +269,21 @@ tests: [
             Button("First", noop),
             Row(Array(Label("label"), TextBox("Second"), CheckBox("Third"))),
             Button("Fourth", noop))))
-        outcome: present(dialog, events)
-        frames: outcome.fake.frames
+        fake: S.screen(12, 50, events)
+        result: Terminal.showOn(fake, dialog, appearance: "plain")
+        frames: fake.frames
         has: (index, part) => {
             found: false
             for(line in frames[index]) { if(S.has(line, part)) { found = true } }
             found
         }
-        Assertions.require(has(0, " > First < "))
+        Assertions.require(has(0, ">[ First ]<"))
         Assertions.require(has(1, ">Second ["))
         Assertions.require(has(2, ">[ ] Third"))
-        Assertions.require(has(3, " > Fourth < "))
-        Assertions.require(has(4, " > OK < "))
-        Assertions.require(has(5, " > Cancel < "))
-        Assertions.require(outcome.result == false)
+        Assertions.require(has(3, ">[ Fourth ]<"))
+        Assertions.require(has(4, ">[ OK ]<"))
+        Assertions.require(has(5, ">[ Cancel ]<"))
+        Assertions.require(result == false)
     }),
     Test("empty containers are admitted", () => {
         outcome: present(Dialog("Empty", Row(Array(Column(Array()), Row(Array())))), escape)

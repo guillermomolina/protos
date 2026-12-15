@@ -1,0 +1,305 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private noneditable choice dropdown owned by one existing presenter.
+//! The provisional index and viewport never become semantic widget state
+//! until explicit confirmation. No Screen custody, callbacks during drawing,
+//! public overlay, independent event loop or additional widget is introduced.
+
+ChoiceView: import("./SelectionView.protos")
+Navigation: import("./SelectionNavigation.protos")
+
+smaller: (left, right) => {
+    result: left
+    if(right < left) { result = right }
+    result
+}
+
+larger: (left, right) => {
+    result: left
+    if(right > left) { result = right }
+    result
+}
+
+/// Computes a bounded dropdown inside the owning presentation region.
+/// The anchor occupies one drawn face row, even when its allocated
+/// cross-axis rectangle is taller.
+geometry: (area, face, count) => {
+    result: null
+
+    above: face.row - area.row
+    below: area.row + area.height - face.row - 1
+    available: larger(above, below)
+
+    if((available >= 3) && (area.width >= 5)) {
+        page: smaller(8, available - 2)
+        page = smaller(page, larger(1, count))
+
+        height: page + 2
+        width: smaller(area.width, larger(5, face.width))
+
+        column: larger(area.column, face.column)
+        column = smaller(column,
+            area.column + area.width - width)
+
+        row: face.row + 1
+
+        if(above > below) {
+            row = face.row - height
+        }
+
+        result = {
+            row: row
+            column: column
+            height: height
+            width: width
+        }.freeze()
+    }
+
+    result
+}
+
+/// Cancels provisional selection without invoking a callback.
+close: (state) => {
+    state.popup = null
+    null
+}
+
+/// Retires the previous presentation geometry as well as its dropdown.
+retire: (state) => {
+    close(state)
+    state.choiceArea = null
+    null
+}
+
+/// The currently focused target, when it still owns the dropdown.
+target: (state, view) => {
+    result: null
+    popup: state.popup
+
+    if((popup !== null) && (state.focus !== null)) {
+        if((state.focus >= 0) &&
+                (state.focus < view.targets.size())) {
+            current: view.targets[state.focus]
+
+            if((current.kind == "comboBox") &&
+                    (current.widget === popup.widget)) {
+                result = current
+            }
+        }
+    }
+
+    result
+}
+
+/// Whether the exact owner, semantic snapshot, selection and geometry
+/// still describe this dropdown.
+compatible: (state, view, area) => {
+    result: false
+    popup: state.popup
+    current: target(state, view)
+
+    if((popup !== null) && (current !== null) &&
+            (area !== null)) {
+        node: current.node
+
+        result = (node.items === popup.items) &&
+            (node.selectedIndex == popup.selectedIndex) &&
+            ChoiceView.sameRect(area, popup.area)
+
+        if(result && node.hasSlot("rect")) {
+            if(node.rect !== null) {
+                result = ChoiceView.sameRect(node.rect, popup.face)
+            }
+        }
+    }
+
+    result
+}
+
+/// Opens over an exact successfully drawn face. Failure to fit is a
+/// consumed no-op at the caller; closed navigation remains available.
+open: (state, current) => {
+    opened: false
+    node: current.node
+    area: state.choiceArea
+
+    if((state.popup === null) && (area !== null) &&
+            (current.kind == "comboBox")) {
+        local: state.choices[current.widget]
+        drawn: local.drawn
+
+        valid: drawn !== null
+
+        if(valid) {
+            valid = (drawn.items === node.items) &&
+                (drawn.selectedIndex == node.selectedIndex)
+
+            if(valid && node.hasSlot("rect")) {
+                if(node.rect !== null) {
+                    valid = ChoiceView.sameRect(drawn.rect, node.rect)
+                }
+            }
+        }
+
+        if(valid) {
+            rect: geometry(area, drawn.rect, node.items.size())
+
+            if(rect !== null) {
+                preview: node.selectedIndex
+
+                if(preview === null) {
+                    preview = Navigation.first(node.items)
+                }
+
+                state.popup = {
+                    widget: current.widget
+                    items: node.items
+                    selectedIndex: node.selectedIndex
+                    preview: preview
+                    face: drawn.rect
+                    area: area
+                    rect: rect
+                    viewport: ChoiceView.create()
+                }
+
+                opened = true
+            }
+        }
+    }
+
+    opened
+}
+
+/// Prepares the common ListBox row plan for the provisional selection.
+/// The synthetic node is only a private presentation record: it has no
+/// semantic ListBox instance, independent selection or callbacks.
+prepare: (screen, state, view, area, appearance) => {
+    result: null
+
+    if(state.popup !== null) {
+        if(compatible(state, view, area)) {
+            popup: state.popup
+
+            node: {
+                widget: popup.widget
+                role: "listBox"
+                label: ""
+                titleWidth: 0
+                rect: popup.rect
+                items: popup.items
+                selectedIndex: popup.preview
+            }
+
+            node.choicePlan: ChoiceView.prepare(
+                screen, node, popup.viewport, appearance)
+
+            result = node
+        } else {
+            close(state)
+        }
+    }
+
+    result
+}
+
+/// Retains geometry only after the existing draw transaction succeeds.
+commit: (state, area, node) => {
+    state.choiceArea = area
+
+    if((state.popup !== null) && (node !== null)) {
+        ChoiceView.commit(state.popup.viewport, node.choicePlan)
+    }
+
+    null
+}
+
+/// Confirms only the last successfully drawn visible enabled candidate.
+/// Retires the dropdown before invoking the exact widget callback.
+confirm: (state) => {
+    popup: state.popup
+
+    if(popup !== null) {
+        candidate: popup.preview
+
+        node: {
+            items: popup.items
+            selectedIndex: candidate
+            rect: popup.rect
+        }
+
+        admitted: ChoiceView.visible(node, popup.viewport)
+
+        if(admitted) {
+            close(state)
+            popup.widget.choose(candidate)
+        }
+    }
+
+    null
+}
+
+/// Confirms the exact enabled item of a successfully drawn popup row.
+/// Pointer confirmation need not equal the keyboard preview.
+confirmRow: (state, items, index, item) => {
+    popup: state.popup
+    admitted: false
+
+    if(popup !== null) {
+        drawn: popup.viewport.drawn
+
+        if((drawn !== null) && (popup.items === items)) {
+            if(drawn.items === items) {
+                for(row in drawn.rows) {
+                    if((row.index == index) &&
+                            (row.item === item) && row.enabled) {
+                        admitted = true
+                    }
+                }
+            }
+        }
+
+        if(admitted) {
+            close(state)
+            popup.widget.choose(index)
+        }
+    }
+
+    null
+}
+
+/// Updates provisional selection only. An explicit scroll may hide the
+/// provisional index until a subsequent changed navigation candidate.
+navigate: (state, key) => {
+    popup: state.popup
+
+    popup.preview = Navigation.candidate(
+        popup.items,
+        popup.preview,
+        "comboBox",
+        key,
+        page: popup.rect.height - 2,
+        preview: true)
+
+    null
+}
+
+/// Exact containment of a point in the opaque dropdown rectangle.
+contains: (rect, row, column) => {
+    (row >= rect.row) &&
+        (column >= rect.column) &&
+        (row < (rect.row + rect.height)) &&
+        (column < (rect.column + rect.width))
+}

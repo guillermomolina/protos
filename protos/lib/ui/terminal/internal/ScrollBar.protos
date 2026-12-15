@@ -25,8 +25,6 @@
 //! range shows no thumb. Focus reverses the track and arrows and replaces
 //! the track glyph with ":", so it stays visible without color.
 
-Rendering: import("./Rendering.protos")
-
 WHEEL: 3
 
 larger: (left, right) => {
@@ -213,9 +211,15 @@ draw: (screen, row, column, orientation, shape, focused, presentation: null) => 
         while(index < shape.length) {
             part: modernCell(shape, orientation, index, focused, presentation)
             if(orientation == "vertical") {
-                Rendering.draw(screen, row + index, column, part.glyph, style: part.style)
+                screen.put(row + index, column, part.glyph,
+                    foreground: part.style.foreground,
+                    background: part.style.background,
+                    reverse: part.style.reverse)
             } else {
-                Rendering.draw(screen, row, column + index, part.glyph, style: part.style)
+                screen.put(row, column + index, part.glyph,
+                    foreground: part.style.foreground,
+                    background: part.style.background,
+                    reverse: part.style.reverse)
             }
             index = index + 1
         }

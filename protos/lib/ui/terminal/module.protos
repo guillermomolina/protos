@@ -17,7 +17,7 @@
 //! presentation of `std:ui` widgets on a terminal Screen.
 //! Importing this module acquires no terminal, loads no native library and
 //! grants no authority. showModal, confirm and message own the Screen they
-//! acquire with Screen.openControlling() (RootActor and the host-authorized
+//! acquire with Screen.openControlling(keys: "editing") (RootActor and the host-authorized
 //! ncursesw and libc libraries) and always observe its close; showOn borrows a
 //! caller-supplied Screen and never closes it. One Actor-local guard rejects
 //! nested or reentrant presentations, including during explicit callback
@@ -62,9 +62,11 @@ owned: (root, appearance, extendedColors) => {
     established: Structure.read(root)
     screen: null
     if((appearance == "modern") && extendedColors) {
-        screen = Screen.openControlling(colorPairs: pairsOf(appearance))
+        screen = Screen.openControlling(
+            keys: "editing",
+            colorPairs: pairsOf(appearance))
     } else {
-        screen = Screen.openControlling()
+        screen = Screen.openControlling(keys: "editing")
     }
     (() => Modal.run(screen, root, established, appearance,
             extendedColors: extendedColors)).ensure(() => {

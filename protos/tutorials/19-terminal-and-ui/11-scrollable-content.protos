@@ -14,8 +14,124 @@
 // the specific language governing rights and limitations under the License.
 
 // Lesson 11: the generic ScrollBar is an ordinary range model. The log viewer
-// renders six labels at range.offset(), never an Editor or implicit ScrollView.
+// renders a viewport of labels at range.offset(), never an Editor or implicit ScrollView.
 // Run with ncursesw/libc grants; --keyboard-only explicitly selects none/basic.
 // Arrow/page/Home/End and wheel/drag change the viewport range only. Escape
 // opens the ordinary File menu; Quit leaves and ensure observes Screen close.
-import("../../examples/ui/log-viewer.protos")
+UI: import("std:ui")
+Terminal: import("std:ui/terminal")
+Screen: import("std:terminal/screen")
+Arrays: import("std:collections/array")
+JSON: import("std:json/json")
+Label: UI.Label
+Column: UI.Column
+Row: UI.Row
+Window: UI.Window
+ScrollBar: UI.ScrollBar
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+
+data: Array()
+index: 0
+while(index < 100) {
+    data = Arrays.append(data, "Log record " + JSON.encode(JSON.number(index + 1, 0)))
+    index = index + 1
+}
+data.freeze()
+// The page follows the available desktop content height.
+// The same range survives viewport reconstruction on resize.
+page: 0
+labels: Array()
+range: ScrollBar("vertical", extent: data.size(), page: page)
+app: { quit: false; pending: null }
+bar: MenuBar(Array(Menu("File", Array(
+    MenuItem("First", () => { app.pending = "first" }),
+    MenuItem("Last", () => { app.pending = "last" }),
+    MenuItem("Quit", () => { app.quit = true }, mnemonic: "q")), mnemonic: "f")))
+keyboard: false
+for(argument in process.args()) {
+    (argument == "--keyboard-only").ifFalse(() => Error().signal())
+    keyboard = true
+}
+mouse: "drag"
+keys: "desktop"
+if(keyboard) { mouse = "none"; keys = "basic" }
+screen: Screen.openControlling(mouse: mouse, keys: keys,
+    colorPairs: Terminal.colorPairs())
+(() => {
+    desktop: Terminal.desktopOn(screen, menuBar: bar, extendedColors: true)
+    window: null
+    redraw: true
+
+    while(!app.quit) {
+        if(redraw) {
+            size: screen.size()
+
+            // One menu row and one horizontal tab row.
+            nextPage: size.rows - 2
+
+            if(nextPage < 1) {
+                nextPage = 1
+            }
+
+            if(nextPage > data.size()) {
+                nextPage = data.size()
+            }
+
+            if(nextPage != page) {
+                if(window !== null) {
+                    desktop.remove(window)
+                }
+
+                page = nextPage
+                range.setRange(data.size(), page)
+
+                labels = Array()
+                index: 0
+
+                while(index < page) {
+                    labels = Arrays.append(labels, Label(""))
+                    index = index + 1
+                }
+
+                content: Row(Array(
+                    Column(labels, spacing: "none"),
+                    range
+                ), weights: Array(1, 0))
+
+                window = Window("Bounded log", content)
+                desktop.add(window)
+            }
+
+            offset: range.offset()
+            index: 0
+
+            while(index < page) {
+                labels[index].setText(data[offset + index])
+                index = index + 1
+            }
+
+            screen.clear()
+            desktop.draw(0, 0, size.rows, size.columns)
+            screen.present()
+        }
+
+        event: screen.nextEvent(100)
+        redraw = event !== null
+
+        if(event !== null) {
+            desktop.handle(event)
+        }
+
+        if(app.pending == "first") {
+            range.setOffset(0)
+        }
+
+        if(app.pending == "last") {
+            range.setOffset(data.size() - page)
+        }
+
+        app.pending = null
+    }
+}).ensure(() => screen.close().value())

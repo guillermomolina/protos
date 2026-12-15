@@ -20,6 +20,7 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 UI: import("std:ui")
+UiComboBox: UI.ComboBox
 Models: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 S: import("./DesktopScreenSupport.protos")
@@ -49,12 +50,23 @@ WORKSPACE: "#111827"
 RAISED: "#334155"
 ACTIVE: "#475569"
 MUTED: "#94a3b8"
+RAISED_MUTED: "#a8b7c8"
+TRACK: "#8798ad"
 ACCENT: "#82b3ff"
 BORDER: "#64748b"
 SUCCESS: "#86efac"
 WARNING: "#fde68a"
 LITERAL: "#c4b5fd"
 INVALID: "#fca5a5"
+
+MENU_TEXT: "#172c3c"
+MENU_BODY: "#dce6ef"
+MENU_SELECTED_TEXT: "#ffffff"
+MENU_SELECTED: "#17567b"
+MENU_DISABLED: "#526474"
+MENU_SELECTED_DISABLED: "#b8cbd8"
+MENU_MNEMONIC: "#8c241b"
+MENU_SELECTED_MNEMONIC: "#ffe29a"
 
 desk: (screen, menuBar: null, status: null, appearance: "modern",
         mode: "tabs", tabs: "horizontal", extended: true) => {
@@ -193,6 +205,139 @@ editorDesk: (text, extended: true) => {
 }
 
 tests: [
+
+    Test("Modern menu mnemonic accents only its first matching grapheme", () => {
+        screen: S.screen(rows: 12, columns: 60)
+
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Save as", noop, mnemonic: "a", key: "f2")
+        ), mnemonic: "f")))
+
+        desktop: desk(screen, menuBar: bar)
+        desktop.add(win("Document"))
+
+        draw(screen, desktop)
+        styled(screen, 0, 1, MENU_MNEMONIC, MENU_BODY)
+
+        require(step(screen, desktop, S.key("f10")))
+
+        styled(screen, 0, 1,
+            MENU_SELECTED_MNEMONIC, MENU_SELECTED)
+
+        // One left padding cell, then S, a, v, e, space, a, s.
+        styled(screen, 2, 3,
+            MENU_SELECTED_MNEMONIC, MENU_SELECTED)
+
+        styled(screen, 2, 7,
+            MENU_SELECTED_TEXT, MENU_SELECTED)
+
+        require(S.showsAt(screen, 2, 2, "Save as"))
+        require(S.shows(screen, "F2"))
+        require(!S.shows(screen, "(a)"))
+
+        declared(screen)
+        true
+    }),
+
+    Test("Disabled selected menu item uses disabled foreground without accent", () => {
+        screen: S.screen(rows: 12, columns: 60)
+
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Alpha", noop, mnemonic: "a", enabled: false),
+            MenuItem("Beta", noop, mnemonic: "b")
+        ))))
+
+        desktop: desk(screen, menuBar: bar)
+        desktop.add(win("Document"))
+
+        require(step(screen, desktop, S.key("f10")))
+
+        captionStyle(screen, "Alpha",
+            MENU_SELECTED_DISABLED, MENU_SELECTED)
+
+        require(step(screen, desktop, S.key("down")))
+
+        captionStyle(screen, "Alpha",
+            MENU_DISABLED, MENU_BODY)
+
+        require(!S.shows(screen, "!Alpha"))
+
+        declared(screen)
+        true
+    }),
+
+    Test("Combining cluster cannot supply an ASCII mnemonic accent", () => {
+        screen: S.screen(rows: 12, columns: 60)
+
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("A\u{301}lph", noop,
+                mnemonic: "a", key: "f2")
+        ))))
+
+        desktop: desk(screen, menuBar: bar)
+        desktop.add(win("Document"))
+
+        require(step(screen, desktop, S.key("f10")))
+
+        require(S.shows(screen, "(a)"))
+        require(S.shows(screen, "F2"))
+
+        for(put in screen.puts) {
+            require(put.foreground != MENU_SELECTED_MNEMONIC)
+        }
+
+        declared(screen)
+        true
+    }),
+
+    Test("Missing mnemonic uses a measured hint before the function key", () => {
+        screen: S.screen(rows: 12, columns: 60)
+
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Run", noop, mnemonic: "z", key: "f12")
+        ))))
+
+        desktop: desk(screen, menuBar: bar)
+        desktop.add(win("Document"))
+
+        require(step(screen, desktop, S.key("f10")))
+
+        mnemonic: find(screen, "(z)")
+        shortcut: find(screen, "F12")
+
+        require(mnemonic !== null)
+        require(shortcut !== null)
+        require(mnemonic.row == shortcut.row)
+        require(mnemonic.column + 3 < shortcut.column)
+
+        declared(screen)
+        true
+    }),
+
+    Test("Plain menu preserves marks and shows declared mnemonic hints", () => {
+        screen: S.screen(rows: 12, columns: 60)
+
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Open", noop, mnemonic: "o", key: "f2"),
+            MenuItem("Disabled", noop, mnemonic: "d", enabled: false)
+        ), mnemonic: "f")))
+
+        desktop: desk(screen, menuBar: bar, appearance: "plain")
+        desktop.add(win("Document"))
+
+        require(step(screen, desktop, S.key("f10")))
+
+        require(S.shows(screen, "(f)"))
+        require(S.shows(screen, "> Open"))
+        require(S.shows(screen, "(o)"))
+        require(S.shows(screen, "F2"))
+        require(S.shows(screen, "!Disabled"))
+
+        require(step(screen, desktop, S.key("down")))
+
+        require(S.shows(screen, ">!Disabled"))
+        true
+    }),
     Test("omitted and explicit false retain identical basic cells and probes", () => {
         images: Array()
         for(extended in Array(null, false)) {
@@ -309,22 +454,22 @@ tests: [
         desktop: desk(screen, menuBar: fileBar())
         desktop.add(win("A"))
         draw(screen, desktop)
-        band(screen, 0, 0, 40, TEXT, RAISED)
+        band(screen, 0, 0, 40, MENU_TEXT, MENU_BODY)
         require(step(screen, desktop, S.key("f10")))
-        require(S.showsAt(screen, 0, 0, "[File]"))
-        band(screen, 0, 0, 6, TEXT, ACTIVE)
-        band(screen, 0, 6, 40, TEXT, RAISED)
-        band(screen, 1, 0, 9, TEXT, RAISED)
-        require(S.showsAt(screen, 2, 1, "> Open"))
-        band(screen, 2, 1, 8, TEXT, ACTIVE)
+        require(S.showsAt(screen, 0, 0, " File "))
+        band(screen, 0, 0, 6, MENU_SELECTED_TEXT, MENU_SELECTED)
+        band(screen, 0, 6, 40, MENU_TEXT, MENU_BODY)
+        band(screen, 1, 0, 9, MENU_TEXT, MENU_BODY)
+        require(S.showsAt(screen, 2, 1, " Open"))
+        band(screen, 2, 1, 8, MENU_SELECTED_TEXT, MENU_SELECTED)
         require(step(screen, desktop, S.key("down")))
-        require(S.showsAt(screen, 3, 1, "> Quit"))
-        band(screen, 3, 1, 8, TEXT, ACTIVE)
-        band(screen, 2, 1, 8, TEXT, RAISED)
+        require(S.showsAt(screen, 3, 1, " Quit"))
+        band(screen, 3, 1, 8, MENU_SELECTED_TEXT, MENU_SELECTED)
+        band(screen, 2, 1, 8, MENU_TEXT, MENU_BODY)
         declared(screen)
         true
     }),
-    Test("nested submenus preserve selected entries and disabled markers", () => {
+    Test("nested submenus preserve selected and disabled styles", () => {
         screen: S.screen(rows: 12, columns: 60)
         bar: MenuBar(Array(Menu("File", Array(
             MenuItem("Disabled", noop, enabled: false),
@@ -332,13 +477,15 @@ tests: [
         desktop: desk(screen, menuBar: bar)
         desktop.add(win("A"))
         require(step(screen, desktop, S.key("f10")))
-        require(S.shows(screen, "!Disabled"))
+        require(!S.shows(screen, "!Disabled"))
+        captionStyle(screen, "Disabled",
+            MENU_SELECTED_DISABLED, MENU_SELECTED)
         require(step(screen, desktop, S.key("down")))
         require(step(screen, desktop, S.key("right")))
-        require(S.shows(screen, "> Run"))
-        captionStyle(screen, "> Run", TEXT, ACTIVE)
-        at: find(screen, "> Run")
-        styled(screen, at.row - 1, at.column - 1, TEXT, RAISED)
+        require(S.shows(screen, " Run"))
+        captionStyle(screen, " Run", MENU_SELECTED_TEXT, MENU_SELECTED)
+        at: find(screen, " Run")
+        styled(screen, at.row - 1, at.column - 1, MENU_TEXT, MENU_BODY)
         declared(screen)
         true
     }),
@@ -348,7 +495,7 @@ tests: [
         a: win("A")
         desktop.add(a).add(win("B"))
         draw(screen, desktop)
-        require(S.showsAt(screen, 0, 0, " A   |*B   |"))
+        require(S.showsAt(screen, 0, 0, " A   | B   |"))
         band(screen, 0, 0, 6, MUTED, WORKSPACE)
         band(screen, 0, 6, 12, TEXT, ACTIVE)
         band(screen, 0, 12, 40, MUTED, WORKSPACE)
@@ -406,8 +553,8 @@ tests: [
         draw(screen, desktop)
         require(S.cell(screen, 0, 0) == "┌")
         styled(screen, 0, 0, BORDER, WORKSPACE)
-        styled(screen, 0, 1, MUTED, RAISED)
-        require(S.showsAt(screen, 1, 1, "┌*B"))
+        styled(screen, 0, 1, RAISED_MUTED, RAISED)
+        require(S.showsAt(screen, 1, 1, "┌ B"))
         styled(screen, 1, 1, ACCENT, WORKSPACE)
         styled(screen, 1, 2, TEXT, ACTIVE)
         styled(screen, 5, 5, TEXT, SURFACE)
@@ -417,7 +564,7 @@ tests: [
         require(S.cell(screen, 5, 40) == "│")
         styled(screen, 5, 0, BORDER, WORKSPACE)
         styled(screen, 5, 40, ACCENT, WORKSPACE)
-        styled(screen, 0, 1, MUTED, RAISED)
+        styled(screen, 0, 1, RAISED_MUTED, RAISED)
         styled(screen, 0, 41, TEXT, ACTIVE)
         styled(screen, 5, 5, TEXT, SURFACE)
         styled(screen, 5, 45, TEXT, SURFACE)
@@ -434,12 +581,12 @@ tests: [
         top: at.row - 1
         left: at.column - 1
         require(S.cell(screen, top, left) == "┌")
-        band(screen, top, left, left + 14, ACCENT, RAISED)
+        band(screen, top, left, left + 14, ACCENT, SURFACE)
         band(screen, at.row, at.column, left + 13, TEXT, SURFACE)
-        styled(screen, at.row, left, ACCENT, RAISED)
+        styled(screen, at.row, left, ACCENT, SURFACE)
         cancel: find(screen, "Esc Cancel")
         require(cancel.row == (top + 2))
-        styled(screen, cancel.row, cancel.column, ACCENT, RAISED)
+        styled(screen, cancel.row, cancel.column, ACCENT, SURFACE)
         desktop.clearOverlay()
         draw(screen, desktop)
         require(!S.shows(screen, "modal"))
@@ -455,6 +602,7 @@ tests: [
             Button("Go", noop),
             CheckBox("Agree", checked: true),
             TextBox("Name", text: "abc"),
+            UiComboBox(Array("Medium"), label: "Size", selected: 0),
             ProgressBar(3, 10)), spacing: "none"))
         desktop.add(Window("Widgets", body))
         draw(screen, desktop)
@@ -462,17 +610,26 @@ tests: [
         captionStyle(screen, "Group", ACCENT, SURFACE)
         title: find(screen, "Group")
         styled(screen, title.row, title.column - 2, MUTED, SURFACE)
-        captionStyle(screen, "Go", TEXT, ACTIVE)
-        require(S.shows(screen, "> Go <"))
+        captionStyle(screen, "Go", "#ffffff", "#17567b")
+        require(!S.shows(screen, "> Go <"))
         captionStyle(screen, "[x]", SUCCESS, SURFACE)
         captionStyle(screen, "Name", TEXT, SURFACE)
+        captionStyle(screen, "abc", "#172c3c", "#f1f5fa")
+        captionStyle(screen, "Size", TEXT, SURFACE)
+        captionStyle(screen, "Medium", "#172c3c", "#f1f5fa")
         captionStyle(screen, "%", ACCENT, SURFACE)
         require(step(screen, desktop, S.key("tab")))
         captionStyle(screen, "[x]", TEXT, ACTIVE)
-        require(S.shows(screen, ">[x]"))
-        captionStyle(screen, "Go", TEXT, SURFACE)
+        require(!S.shows(screen, ">[x]"))
+        captionStyle(screen, "Go", "#172c3c", "#b7c8d8")
         require(step(screen, desktop, S.key("tab")))
-        captionStyle(screen, "Name", TEXT, ACTIVE)
+        captionStyle(screen, "Name", TEXT, SURFACE)
+        captionStyle(screen, "abc", "#ffffff", "#17567b")
+        require(step(screen, desktop, S.key("tab")))
+        captionStyle(screen, "Name", TEXT, SURFACE)
+        captionStyle(screen, "abc", "#172c3c", "#f1f5fa")
+        captionStyle(screen, "Size", TEXT, SURFACE)
+        captionStyle(screen, "Medium", "#ffffff", "#17567b")
         declared(screen)
         true
     }),
@@ -487,20 +644,20 @@ tests: [
         title: find(screen, "Prompt")
         captionStyle(screen, "Prompt", ACCENT, SURFACE)
         styled(screen, title.row, title.column - 2, MUTED, SURFACE)
-        captionStyle(screen, "Proceed", TEXT, ACTIVE)
+        captionStyle(screen, "Proceed", "#ffffff", "#17567b")
         captionStyle(screen, "[x]", SUCCESS, SURFACE)
-        require(S.shows(screen, "> Proceed <"))
+        require(!S.shows(screen, "> Proceed <"))
         declared(screen)
         true
     }),
-    Test("standalone disabled buttons keep their existing neutral style", () => {
+    Test("standalone disabled buttons use their complete disabled style", () => {
         screen: S.screen(rows: 10, columns: 40)
         button: Button("Disabled", noop)
         presentation: Terminal.presentationOn(screen, button, extendedColors: true)
         presentation.setEnabled(button, false)
         require(presentation.draw(0, 0, 1, 40))
-        require(S.shows(screen, "( Disabled )"))
-        captionStyle(screen, "Disabled", "default", "default")
+        require(S.shows(screen, "   Disabled   "))
+        captionStyle(screen, "Disabled", RAISED_MUTED, RAISED)
         S.untouched(screen)
         true
     }),
@@ -510,18 +667,19 @@ tests: [
         require(S.cell(s.screen, 1, 0) == "1")
         require(S.cell(s.screen, 2, 0) == "2")
         styled(s.screen, 1, 0, ACCENT, RAISED)
-        styled(s.screen, 2, 0, MUTED, RAISED)
+        styled(s.screen, 2, 0, RAISED_MUTED, RAISED)
         row: 1
-        while(row < 8) {
-            styled(s.screen, row, 1, MUTED, RAISED)
+        while(row < 9) {
+            styled(s.screen, row, 1, RAISED_MUTED, RAISED)
             styled(s.screen, row, 20, TEXT, SURFACE)
             row = row + 1
         }
-        band(s.screen, 7, 0, 2, MUTED, RAISED)
-        band(s.screen, 9, 0, 40, TEXT, RAISED)
+        band(s.screen, 7, 0, 2, RAISED_MUTED, RAISED)
+        band(s.screen, 9, 0, 13, TEXT, RAISED)
+        styled(s.screen, 9, 39, TEXT, RAISED)
         s.editor.select(2, 2)
         draw(s.screen, s.desktop)
-        styled(s.screen, 1, 0, MUTED, RAISED)
+        styled(s.screen, 1, 0, RAISED_MUTED, RAISED)
         styled(s.screen, 2, 0, ACCENT, RAISED)
         declared(s.screen)
         true
@@ -589,17 +747,17 @@ tests: [
         require(S.cell(s.screen, 2, 39) == "█")
         styled(s.screen, 2, 39, ACCENT, RAISED)
         require(S.cell(s.screen, 6, 39) == "░")
-        styled(s.screen, 6, 39, BORDER, RAISED)
-        styled(s.screen, 8, 5, BORDER, RAISED)
-        require(S.cell(s.screen, 8, 39) == "+")
-        styled(s.screen, 8, 39, TEXT, RAISED)
+        styled(s.screen, 6, 39, TRACK, RAISED)
+        styled(s.screen, 9, 18, TRACK, RAISED)
+        require(S.cell(s.screen, 9, 39) == " ")
+        styled(s.screen, 9, 39, TEXT, RAISED)
         require(s.desktop.focus(s.view, part: "vertical"))
         draw(s.screen, s.desktop)
-        styled(s.screen, 1, 39, BORDER, RAISED, reverse: true)
+        styled(s.screen, 1, 39, TRACK, RAISED, reverse: true)
         require(!S.reversed(s.screen, 2, 39))
         require(s.desktop.focus(s.view, part: "horizontal"))
         draw(s.screen, s.desktop)
-        styled(s.screen, 8, 5, BORDER, RAISED, reverse: true)
+        styled(s.screen, 9, 18, TRACK, RAISED, reverse: true)
         require(S.showsAt(s.screen, 9, 0, "H "))
         declared(s.screen)
         true
@@ -610,11 +768,11 @@ tests: [
         desktop.add(Window("Bar", ScrollBar("vertical", extent: 100, page: 10)))
         draw(screen, desktop)
         require(S.cell(screen, 1, 0) == "^")
-        styled(screen, 1, 0, BORDER, RAISED, reverse: true)
+        styled(screen, 1, 0, TRACK, RAISED, reverse: true)
         require(S.cell(screen, 2, 0) == "█")
         styled(screen, 2, 0, ACCENT, RAISED)
         require(S.cell(screen, 3, 0) == ":")
-        styled(screen, 3, 0, BORDER, RAISED, reverse: true)
+        styled(screen, 3, 0, TRACK, RAISED, reverse: true)
         declared(screen)
         true
     }),
@@ -669,7 +827,7 @@ tests: [
             }
             row = row + 1
         }
-        styled(screen, 2, 5, TEXT, RAISED)
+        styled(screen, 2, 5, MENU_TEXT, MENU_BODY)
         styled(screen, 11, 34, TEXT, RAISED)
         for(put in screen.puts) {
             require((put.row >= 2) && (put.row < 12))

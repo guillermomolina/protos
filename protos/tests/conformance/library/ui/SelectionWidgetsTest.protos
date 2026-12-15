@@ -1,0 +1,391 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Ordinary selection widget semantics, independent of presentation,
+//! terminal authority, event handling and geometry.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+
+ListBox: UI.ListBox
+ComboBox: UI.ComboBox
+RadioGroup: UI.RadioGroup
+Separator: UI.Separator
+
+constructors: Array(ListBox, ComboBox, RadioGroup).freeze()
+
+rejects: (body) => {
+    Assertions.signals(Error, body)
+    true
+}
+
+tests: [
+    Test("selection prototypes delegate directly to Object", () => {
+        for(prototype in constructors) {
+            Assertions.require(prototype.parent() === Object)
+            widget: prototype(Array("one"))
+            Assertions.require(widget.parent() === prototype)
+        }
+
+        Assertions.require(Separator.parent() === Object)
+        Assertions.require(ListBox(Array()).role() == "listBox")
+        Assertions.require(ComboBox(Array()).role() == "comboBox")
+        Assertions.require(RadioGroup(Array()).role() == "radioGroup")
+        true
+    }),
+
+    Test("empty snapshots and absent selections are explicit", () => {
+        for(prototype in constructors) {
+            widget: prototype(Array())
+
+            Assertions.require(widget.label() == "")
+            Assertions.require(widget.items().size() == 0)
+            Assertions.require(widget.selectedIndex() === null)
+            Assertions.require(widget.select(null) === widget)
+
+            rejects(() => widget.select(0))
+            rejects(() => widget.choose(0))
+            rejects(() => widget.choose(null))
+        }
+
+        Assertions.require(ListBox(Array()).activate() === null)
+        true
+    }),
+
+    Test("item snapshots are fresh frozen and shallow", () => {
+        for(prototype in constructors) {
+            value: { count: 1 }
+            source: { label: "Original"; value: value; enabled: true }
+            supplied: Array(source, "Second")
+            widget: prototype(supplied, selected: 0)
+            items: widget.items()
+
+            Assertions.require(items !== supplied)
+            Assertions.require(items[0] !== source)
+            Assertions.require(items === widget.items())
+            Assertions.require(items[0].value === value)
+            Assertions.require(items[0].slotNames().size() == 3)
+
+            supplied[0] = "Replacement"
+            source.label = "Changed"
+            source.enabled = false
+            value.count = 2
+
+            Assertions.require(items[0].label == "Original")
+            Assertions.require(items[0].enabled === true)
+            Assertions.require(items[0].value.count == 2)
+
+            rejects(() => { items[0] = "Invalid" })
+            rejects(() => { items[0].label = "Invalid" })
+            rejects(() => { items[0].enabled = false })
+
+            Assertions.require(widget.selectedIndex() == 0)
+        }
+        true
+    }),
+
+    Test("String shorthand preserves semantic data", () => {
+        raw: "line\n\t\u{0}界"
+
+        for(prototype in constructors) {
+            widget: prototype(Array(raw, "Second"), label: "Choices")
+            first: widget.items()[0]
+
+            Assertions.require(widget.label() == "Choices")
+            Assertions.require(first.label === raw)
+            Assertions.require(first.value === raw)
+            Assertions.require(first.enabled === true)
+        }
+        true
+    }),
+
+    Test("duplicate labels and null values preserve indexed identity", () => {
+        supplied: Array(
+            { label: "Same"; value: null; enabled: true },
+            { label: "Same"; value: null; enabled: true }
+        )
+
+        for(prototype in constructors) {
+            widget: prototype(supplied)
+            items: widget.items()
+
+            Assertions.require(items[0] !== items[1])
+            Assertions.require(widget.selectedIndex() === null)
+
+            widget.select(0)
+            Assertions.require(widget.selectedIndex() == 0)
+            Assertions.require(items[0].value === null)
+
+            widget.select(1)
+            Assertions.require(widget.selectedIndex() == 1)
+
+            widget.select(null)
+            Assertions.require(widget.selectedIndex() === null)
+        }
+        true
+    }),
+
+    Test("invalid item domains are rejected", () => {
+        inherited: { label: "Inherited"; value: 1; enabled: true }
+        descendant: inherited {}
+
+        invalid: Array(
+            "",
+            null,
+            true,
+            1,
+            {},
+            Array(),
+            descendant,
+            { label: "Missing"; value: 1 },
+            { label: ""; value: 1; enabled: true },
+            { label: 1; value: 1; enabled: true },
+            { label: "Boolean"; value: 1; enabled: 1 },
+            { label: "Extra"; value: 1; enabled: true; extra: 2 }
+        )
+
+        for(prototype in constructors) {
+            for(value in invalid) {
+                rejects(() => prototype(Array(value)))
+            }
+
+            rejects(() => prototype(null))
+            rejects(() => prototype("Not an Array"))
+            rejects(() => prototype(Array(), label: "\n"))
+            rejects(() => prototype(Array(), change: { call: 42 }))
+        }
+
+        rejects(() => ListBox(Array(), action: { call: 42 }))
+        true
+    }),
+
+    Test("only enabled exact nonnegative indices are admitted", () => {
+        supplied: Array(
+            { label: "Disabled"; value: 0; enabled: false },
+            "Enabled"
+        )
+
+        for(prototype in constructors) {
+            widget: prototype(supplied, selected: 1)
+
+            for(index in Array(-1, 0, 2, 1.0, true, "1")) {
+                rejects(() => prototype(supplied, selected: index))
+                rejects(() => widget.select(index))
+                rejects(() => widget.choose(index))
+                Assertions.require(widget.selectedIndex() == 1)
+            }
+
+            widget.select(null)
+            Assertions.require(widget.selectedIndex() === null)
+        }
+
+        true
+    }),
+
+    Test("replacement validates before changing the retained state", () => {
+        for(prototype in constructors) {
+            widget: prototype(Array("old"), selected: 0)
+            previous: widget.items()
+
+            rejects(() => widget.setItems(Array("")))
+            rejects(() => widget.setItems(Array("new"), selected: 1))
+
+            Assertions.require(widget.items() === previous)
+            Assertions.require(widget.selectedIndex() == 0)
+
+            Assertions.require(widget.setItems(Array("old")) === widget)
+
+            current: widget.items()
+
+            Assertions.require(current !== previous)
+            Assertions.require(current[0] !== previous[0])
+            Assertions.require(widget.selectedIndex() === null)
+
+            widget.setItems(Array("new"), selected: 0)
+            Assertions.require(widget.selectedIndex() == 0)
+            Assertions.require(widget.items()[0].label == "new")
+        }
+        true
+    }),
+
+    Test("programmatic selection and replacement never notify", () => {
+        for(prototype in constructors) {
+            calls: 0
+
+            widget: prototype(
+                Array("first", "second"),
+                selected: 0,
+                change: (event) => { calls = calls + 1 }
+            )
+
+            widget.items()
+            widget.selectedIndex()
+            widget.select(1)
+            widget.select(null)
+            widget.setItems(Array("other"), selected: 0)
+
+            Assertions.require(calls == 0)
+        }
+        true
+    }),
+
+    Test("choose commits once and returns the exact callback result", () => {
+        for(prototype in constructors) {
+            calls: 0
+            observed: null
+            result: {}
+
+            widget: prototype(
+                Array("Same", "Same"),
+                change: (event) => {
+                    calls = calls + 1
+                    observed = event
+                    result
+                }
+            )
+
+            Assertions.require(widget.choose(0) === result)
+            Assertions.require(calls == 1)
+            Assertions.require(widget.selectedIndex() == 0)
+            Assertions.require(observed.items === widget.items())
+            Assertions.require(observed.item === widget.items()[0])
+            Assertions.require(observed.index == 0)
+
+            firstEvent: observed
+
+            rejects(() => { firstEvent.index = 1 })
+
+            Assertions.require(widget.choose(0) === null)
+            Assertions.require(calls == 1)
+
+            Assertions.require(widget.choose(1) === result)
+            Assertions.require(calls == 2)
+            Assertions.require(observed !== firstEvent)
+            Assertions.require(observed.item === widget.items()[1])
+            Assertions.require(observed.index == 1)
+        }
+        true
+    }),
+
+    Test("abnormal change callback leaves committed selection", () => {
+        for(prototype in constructors) {
+            widget: prototype(
+                Array("First", "Second"),
+                selected: 0,
+                change: (event) => Error().signal()
+            )
+
+            rejects(() => widget.choose(1))
+
+            Assertions.require(widget.selectedIndex() == 1)
+            Assertions.require(widget.choose(1) === null)
+        }
+        true
+    }),
+
+    Test("ListBox activation is separate and repeatable", () => {
+        changes: 0
+        actions: 0
+        observed: null
+        result: {}
+
+        widget: ListBox(
+            Array("First", "Second"),
+            change: (event) => { changes = changes + 1 },
+            action: (event) => {
+                actions = actions + 1
+                observed = event
+                result
+            }
+        )
+
+        Assertions.require(widget.activate() === null)
+        Assertions.require(actions == 0)
+
+        widget.choose(1)
+        Assertions.require(changes == 1)
+        Assertions.require(actions == 0)
+
+        Assertions.require(widget.activate() === result)
+        Assertions.require(observed.items === widget.items())
+        Assertions.require(observed.item === widget.items()[1])
+        Assertions.require(observed.index == 1)
+
+        firstEvent: observed
+
+        Assertions.require(widget.activate() === result)
+        Assertions.require(observed !== firstEvent)
+        Assertions.require(actions == 2)
+        Assertions.require(changes == 1)
+        Assertions.require(widget.selectedIndex() == 1)
+
+        widget.select(null)
+        Assertions.require(widget.activate() === null)
+        Assertions.require(actions == 2)
+
+        true
+    }),
+
+    Test("selection state belongs exclusively to initialized receivers", () => {
+        for(prototype in constructors) {
+            first: prototype(Array("First"), selected: 0)
+            second: prototype(Array("Second"))
+            child: first {}
+
+            rejects(() => prototype.items())
+            rejects(() => prototype.selectedIndex())
+            rejects(() => child.items())
+            rejects(() => child.select(null))
+            rejects(() => child.setItems(Array("Invalid")))
+            rejects(() => child.choose(0))
+
+            Assertions.require(first.selectedIndex() == 0)
+            Assertions.require(second.selectedIndex() === null)
+            Assertions.require(first.items() !== second.items())
+
+            first.freeze()
+            rejects(() => first.select(null))
+            rejects(() => first.setItems(Array("New")))
+
+            Assertions.require(first.selectedIndex() == 0)
+        }
+
+        rejects(() => ListBox.activate())
+        true
+    }),
+
+    Test("Separator retains only its admitted orientation", () => {
+        horizontal: Separator()
+        vertical: Separator(orientation: "vertical")
+
+        Assertions.require(horizontal.role() == "separator")
+        Assertions.require(horizontal.orientation() == "horizontal")
+        Assertions.require(vertical.orientation() == "vertical")
+
+        for(value in Array(null, true, 1, "", "Horizontal", "diagonal")) {
+            rejects(() => Separator(orientation: value))
+        }
+
+        child: vertical {}
+
+        rejects(() => Separator.orientation())
+        rejects(() => child.orientation())
+
+        true
+    })
+]
+
+tests.freeze()

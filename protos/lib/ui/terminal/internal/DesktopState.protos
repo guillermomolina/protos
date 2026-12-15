@@ -17,6 +17,7 @@
 Arrays: import("std:collections/array")
 Domains: import("../../internal/Domains.protos")
 Structure: import("./Structure.protos")
+Selection: import("../../internal/Selection.protos")
 Interaction: import("./Interaction.protos")
 Editors: import("./EditorPresentation.protos")
 Geometry: import("./DesktopLayout.protos")
@@ -60,11 +61,13 @@ owner: (d, view) => {
         // A non-focused rendering view of the same local control state.
         // Legacy presentations allocate neither this nor desktop leaf state.
         passive: { focus: null; edits: interaction.edits; enabled: interaction.enabled
+            choices: interaction.choices
             styles: interaction.styles; desktop: d.painter }
         viewports: IdentityMap()
         preferred: null
         accept: null
         cancel: null
+        overlayTitle: null
         prior: null
     }
     if(view.hasSlot("window")) { result.window = view.window }
@@ -95,14 +98,25 @@ readAll: (d, list, content) => {
     if(d.status !== null) { passive = Structure.readPart(d.status, readingContext, passive: true) }
     read: Arrays.map(list, (window) => Structure.readWindow(window, readingContext))
     overlay: null
-    if(content !== null) { overlay = Structure.readPart(content, readingContext) }
+    if(content !== null) {
+        overlay = Structure.readPart(
+            content, readingContext, overlay: true)
+    }
     views: { menu: menu; status: passive; windows: read; overlay: overlay }
     views
 }
 
 retainValidation: (readingContext, holder) => {
+    body: holder.view.body
+
+    if(body.role == "fileChooser") {
+        readingContext.previous[body.widget] = body
+    }
+
     for(target in holder.view.targets) {
-        if(target.kind == "editorView") { readingContext.previous[target.widget] = target.node }
+        if((target.kind == "editorView") || Selection.isRole(target.kind)) {
+            readingContext.previous[target.widget] = target.node
+        }
     }
     null
 }
@@ -168,8 +182,22 @@ holderCompatible: (d, holder) => {
     compatible
 }
 
+/// Retires all choice opening geometry when desktop custody changes.
+retirePopups: (d) => {
+    for(holder in d.members) {
+        Interaction.retirePopup(holder.interaction)
+    }
+
+    if(d.overlay !== null) {
+        Interaction.retirePopup(d.overlay.interaction)
+    }
+
+    null
+}
+
 // Keep the successful outer rectangle for arrange, but retire its targets.
 invalidateTargets: (d) => {
+    retirePopups(d)
     if(d.frame !== null) {
         frame: d.frame
         frame.plans = IdentityMap()
@@ -412,10 +440,38 @@ confirmSplitter: (d, capture) => {
 
 // Whether two regions denote the same visible target.
 same: (left, right) => {
-    (left.kind == right.kind) && (left.ref === right.ref) && (left.holder === right.holder) &&
-        (left.level == right.level) && (left.index == right.index) && (left.axis == right.axis) &&
-        (left.area.row == right.area.row) && (left.area.column == right.area.column) &&
-        (left.area.height == right.area.height) && (left.area.width == right.area.width)
+    result: (left.kind == right.kind) &&
+        (left.ref === right.ref) &&
+        (left.holder === right.holder) &&
+        (left.level == right.level) &&
+        (left.index == right.index) &&
+        (left.axis == right.axis) &&
+        (left.area.row == right.area.row) &&
+        (left.area.column == right.area.column) &&
+        (left.area.height == right.area.height) &&
+        (left.area.width == right.area.width)
+
+    if(result) {
+        if(left.hasSlot("choice") != right.hasSlot("choice")) {
+            result = false
+        } else {
+            if(left.hasSlot("choice")) {
+                before: left.choice
+                now: right.choice
+
+                result = (before.items === now.items) &&
+                    (before.selectedIndex == now.selectedIndex) &&
+                    (before.page == now.page) &&
+                    (left.item === right.item) &&
+                    (before.rect.row == now.rect.row) &&
+                    (before.rect.column == now.rect.column) &&
+                    (before.rect.height == now.rect.height) &&
+                    (before.rect.width == now.rect.width)
+            }
+        }
+    }
+
+    result
 }
 
 regionAt: (frame, row, column) => {
@@ -429,13 +485,92 @@ regionAt: (frame, row, column) => {
     found
 }
 
+// Tests a horizontal slice of an existing hit region. Each
+// obstructed interval advances directly to its right edge.
+visibleRegionRow: (plan, target, row) => {
+    area: target.area
+    column: area.column
+    end: area.column + area.width
+    visible: false
+
+    while((column < end) && !visible) {
+        hit: regionAt(plan, row, column)
+
+        if(hit === target) {
+            visible = true
+        } else {
+            if(hit === null) {
+                column = end
+            } else {
+                column = hit.area.column + hit.area.width
+            }
+        }
+    }
+
+    visible
+}
+
+// Determines whether an exact planned region owns at least one
+// visible cell. Coverage can decrease only at the lower edge of
+// an earlier opaque rectangle, so no per-cell scan is needed.
+// The existing region ordering remains the sole hit authority.
+visibleRegion: (plan, target) => {
+    area: target.area
+    bottom: area.row + area.height
+    right: area.column + area.width
+    visible: false
+
+    if((area.height > 0) && (area.width > 0)) {
+        visible = visibleRegionRow(plan, target, area.row)
+
+        index: 0
+        before: true
+
+        while(!visible && before &&
+                (index < plan.regions.size())) {
+            other: plan.regions[index]
+
+            if(other === target) {
+                before = false
+            } else {
+                edge: other.area
+                row: edge.row + edge.height
+
+                if((row > area.row) &&
+                        (row < bottom) &&
+                        (edge.column < right) &&
+                        ((edge.column + edge.width) >
+                            area.column)) {
+                    visible = visibleRegionRow(
+                        plan, target, row)
+                }
+            }
+
+            index = index + 1
+        }
+    }
+
+    visible
+}
+
 // Whether the capture remains compatible with a newly drawn plan.
 compatibleCapture: (capture, plan) => {
     kind: capture.kind
     result: false
     if(kind == "arm") {
         for(region in plan.regions) {
-            if(same(region, capture.region)) { result = true }
+            if(!result && same(region, capture.region)) {
+                admitted: true
+
+                if(region.kind == "control") {
+                    admitted = Interaction.eligible(
+                        region.holder.interaction,
+                        region.target)
+                }
+
+                result = admitted &&
+                    visibleRegion(plan, region)
+            }
         }
     }
     if((kind == "move") || (kind == "resize")) {
@@ -473,9 +608,43 @@ compatibleCapture: (capture, plan) => {
                 (now.row == before.row) && (now.column == before.column) &&
                 (now.rows == before.rows) && (now.columns == before.columns) &&
                 (now.top == before.top) && (now.left == before.left) && (now.gutter == before.gutter)
+
+            visible: false
+
+            if(result) {
+                for(region in plan.regions) {
+                    if(!visible &&
+                            (region.kind == "editorText") &&
+                            (region.ref === capture.widget) &&
+                            (region.holder === leaf.holder)) {
+                        visible = visibleRegion(plan, region)
+                    }
+                }
+            }
+
+            result = result && visible
         }
     }
-    if(kind == "thumb") {
+    if((kind == "thumb") &&
+            capture.target.hasSlot("choice")) {
+        // List and popup tracks use the same thumb capture. The
+        // immutable snapshot and range geometry must remain exact.
+        for(region in plan.regions) {
+            if(same(region, capture.target)) {
+                choice: region.choice
+
+                result = (choice.items.size() ==
+                    capture.range.extent) &&
+                    (choice.page == capture.range.page) &&
+                    (choice.shape.length == capture.length) &&
+                    (choice.offset == capture.expectedOffset) &&
+                    visibleRegion(plan, region)
+            }
+        }
+    }
+
+    if((kind == "thumb") &&
+            !capture.target.hasSlot("choice")) {
         if(plan.plans.containsKey(capture.widget)) {
             leaf: plan.plans[capture.widget]
             range: capture.range
@@ -486,7 +655,9 @@ compatibleCapture: (capture, plan) => {
             } else {
                 now = leaf.range
             }
-            result = (now.extent == range.extent) && (now.page == range.page)
+            result = (now.extent == range.extent) &&
+                (now.page == range.page) &&
+                (now.offset == capture.expectedOffset)
             if(leaf.kind == "editor") {
                 result = result && leaf.plan.focused
             } else {
@@ -495,7 +666,9 @@ compatibleCapture: (capture, plan) => {
             length: null
             if(leaf.kind == "editor") {
                 length = leaf.plan.rows
-                if(capture.axis == "horizontal") { length = leaf.plan.columns }
+                if(capture.axis == "horizontal") {
+                    length = leaf.plan.horizontalLength
+                }
             } else {
                 length = leaf.node.rect.height
                 if(leaf.node.orientation == "horizontal") { length = leaf.node.rect.width }
@@ -503,11 +676,29 @@ compatibleCapture: (capture, plan) => {
             result = result && (length == capture.length)
             visible: false
             for(region in plan.regions) {
-                if(same(region, capture.target)) { visible = true }
+                if(!visible && same(region, capture.target)) {
+                    visible = visibleRegion(plan, region)
+                }
             }
             result = result && visible
         }
     }
+    // No background gesture survives the acquisition of exclusive
+    // dropdown input ownership.
+    if(plan.popup !== null) {
+        belongs: false
+
+        if(kind == "arm") {
+            belongs = capture.region.kind == "popupRow"
+        }
+
+        if(kind == "thumb") {
+            belongs = capture.target.kind == "popupTrack"
+        }
+
+        result = result && belongs
+    }
+
     result
 }
 

@@ -15,14 +15,16 @@
 
 //! Minimal semantic widgets: ordinary prototypes for static text, commands,
 //! single-line text, Boolean choices, horizontal and vertical composition,
-//! titled panels, bounded progress, modal dialogs, menus, windows and scroll
-//! ranges. Importing this module grants no authority and depends on no
+//! titled panels, bounded progress, modal dialogs, menus, windows, scroll
+//! ranges, finite selection widgets and separators. Importing this module
+//! grants no authority and depends on no
 //! presentation backend; `std:ui/terminal` presents these widgets on a
 //! terminal Screen. Constructors are ordinary prototype invocation:
 //! `UI: import("std:ui")`, `Label: UI.Label`, `label: Label("Hello")`.
 //! Invalid argument domains signal an ordinary Error.
 
 Widgets: import("./internal/Widgets.protos")
+Chooser: import("./internal/FileChooser.protos")
 
 /// Label(text): static single-line text, possibly empty. Answers role
 /// "label", text() and setText(value) -> receiver.
@@ -33,8 +35,8 @@ this.Label: Widgets.Label
 /// exact normal result.
 this.Button: Widgets.Button
 
-/// TextBox(label, text: ""): a nonempty label and an admitted single-line
-/// Unicode text. Answers role "textBox", label(), text() and
+/// TextBox(label, text: ""): a nonempty single-line label and an exact
+/// semantic String. Answers role "textBox", label(), text() and
 /// setText(value) -> receiver.
 this.TextBox: Widgets.TextBox
 
@@ -96,3 +98,27 @@ this.Window: Widgets.Window
 /// offset <= max(0, extent - page). setRange(extent, page) clamps the current
 /// offset; setOffset(offset) rejects an offset outside the range.
 this.ScrollBar: Widgets.ScrollBar
+
+/// ListBox(items, label: "", selected: null, change: null, action: null):
+/// a finite frozen item snapshot and an optional enabled selected index.
+/// select() is silent, choose() notifies on change, and activate() invokes
+/// the independent action for the exact current selection.
+this.ListBox: Widgets.ListBox
+
+/// ComboBox(items, label: "", selected: null, change: null):
+/// a finite frozen item snapshot with one optional committed selection.
+/// Popup preview belongs to the presentation, not this ordinary object.
+this.ComboBox: Widgets.ComboBox
+
+/// RadioGroup(items, label: "", selected: null, change: null):
+/// a mutually exclusive choice over a finite frozen item snapshot.
+this.RadioGroup: Widgets.RadioGroup
+
+/// Separator(orientation: "horizontal"): a passive separator with
+/// immutable horizontal or vertical orientation.
+this.Separator: Widgets.Separator
+
+/// FileChooser(mode, directory, entries, action, cancel, name: ""):
+/// an authority-free compound of ordinary public controls. The caller
+/// supplies directory observations and processes explicit Path requests.
+this.FileChooser: Chooser.FileChooser

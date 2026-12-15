@@ -17,6 +17,7 @@
 // All drawing, input, color-pair acquisition and cleanup use public APIs.
 
 UI: import("std:ui")
+UiSeparator: UI.Separator
 Models: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 Screen: import("std:terminal/screen")
@@ -40,7 +41,13 @@ commands: 0
 cancels: 0
 
 bar: MenuBar(Array(Menu("File", Array(
-    MenuItem("Run", () => { commands = commands + 1 })
+    MenuItem("Disabled", () => {
+        CheckFailure().signal()
+    }, enabled: false, mnemonic: "d"),
+    UiSeparator(),
+    MenuItem("Run", () => {
+        commands = commands + 1
+    }, mnemonic: "r")
 ))))
 
 source: "// ColorNote\n42\n"
@@ -110,10 +117,49 @@ screen: Screen.openControlling(
     }
 
     check(desktop.handle(frame("horizontal", "DCLR-A1")))
-    menuClose: frame("menu", "DCLR-B2")
+    separatorPress: frame("menu", "DCLR-B2")
+    check(separatorPress.kind == "mouse")
+    check(separatorPress.action == "press")
+    check(desktop.handle(separatorPress))
+
+    separatorRelease: frame("menu-separator-release", "DCLR-G7")
+    check(separatorRelease.kind == "mouse")
+    check(separatorRelease.action == "release")
+    desktop.handle(separatorRelease)
+
+    check(commands == 0)
+
+    // Down skips the separator but retains ordinary disabled
+    // menu navigation semantics.
+
+    check(desktop.handle(frame("menu-next", "DCLR-H8")))
+
+    shadowPress: frame("menu-enabled", "DCLR-J9")
+    check(shadowPress.kind == "mouse")
+    check(shadowPress.action == "press")
+    check(desktop.handle(shadowPress))
+
+    shadowRelease: frame("menu-shadow-release", "DCLR-K1")
+    check(shadowRelease.kind == "mouse")
+    check(shadowRelease.action == "release")
+    check(desktop.handle(shadowRelease))
+
+    check(commands == 0)
+
+    // The matching visible mnemonic remains actionable after
+    // the passive separator and shadow input.
+
+    mnemonic: frame("menu-mnemonic", "DCLR-L2")
+    check((mnemonic.kind == "text") && (mnemonic.text == "r"))
+    check(desktop.handle(mnemonic))
+    check(commands == 1)
+
+    check(desktop.handle(frame("menu-reopen", "DCLR-M3")))
+
+    menuClose: frame("menu-close", "DCLR-N4")
     check((menuClose.kind == "key") && (menuClose.key == "f10"))
     check(desktop.handle(menuClose))
-    check(commands == 0)
+    check(commands == 1)
 
     desktop.setMode("windows")
     paint()
@@ -142,7 +188,7 @@ screen: Screen.openControlling(
 
     check(desktop.handle(frame("overlay", "DCLR-F6")))
     check(cancels == 1)
-    check(commands == 0)
+    check(commands == 1)
     check(editor.revision() == 0)
     check(editor.selection().caret == 0)
 }).ensure(() => screen.close().value())

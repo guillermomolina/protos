@@ -243,17 +243,46 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded,
             desktop
         })
         /// Installs the one modal overlay after validating the candidate.
-        setOverlay: (content, accept: null, cancel: null) => guarded(() => {
+        /// A nonnull title is drawn in the existing upper frame row.
+        setOverlay: (content, accept: null, cancel: null,
+                title: null) => guarded(() => {
             Domains.optionalInvokable(accept)
             Domains.optionalInvokable(cancel)
+
+            caption: null
+
+            if(title !== null) {
+                caption = Domains.nonemptyText(title)
+            }
             views: readAll(d, windowList(d), content)
             requireAll(d, views, d.members.size())
+
+            chosenAccept: accept
+            chosenCancel: cancel
+
+            if(views.overlay.body.role == "fileChooser") {
+                ((accept === null) && (cancel === null))
+                    .ifFalse(() => fail())
+
+                chosenAccept = () => content.submit()
+                chosenCancel = () => content.cancel()
+
+                if(caption === null) {
+                    caption = "Open file"
+
+                    if(views.overlay.body.chooserMode == "saveAs") {
+                        caption = "Save As"
+                    }
+                }
+            }
+
             prior: null
             if(d.active !== null) { prior = memberOf(d, d.active) }
             if(d.overlay !== null) { prior = d.overlay.prior }
             holder: owner(d, views.overlay)
-            holder.accept = accept
-            holder.cancel = cancel
+            holder.accept = chosenAccept
+            holder.cancel = chosenCancel
+            holder.overlayTitle = caption
             holder.prior = prior
             cancelCapture(d)
             invalidateTargets(d)

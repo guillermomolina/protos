@@ -90,6 +90,20 @@ putOf: (fake, text) => {
 decorated: () => Dialog("Deco", Column(Array(Panel("P", Label("x")), ProgressBar(1, 2)), spacing: "none"),
     acceptLabel: "Y", cancelLabel: "N")
 
+
+lastPut: (fake, text) => {
+    found: null
+
+    for(record in fake.puts) {
+        if(record.text == text) {
+            found = record
+        }
+    }
+
+    Assertions.require(found !== null)
+    found
+}
+
 tests: [
     Test("successful acceptance validates exactly once", () => {
         calls: counter()
@@ -214,12 +228,40 @@ tests: [
     }),
     Test("state is revalidated after callbacks and after validation", () => {
         box: TextBox("T", text: "ascii")
-        spoiling: Dialog("V", box, validate: () => {
+        calls: counter()
+
+        updating: Dialog("V", box, validate: () => {
+            calls.value = calls.value + 1
             box.setText("ünicode")
             null
         })
-        Assertions.signals(Error, () => Terminal.showOn(S.screen(12, 60, Array(enter)), spoiling))
+
+        Assertions.require(Terminal.showOn(
+            S.screen(12, 60, Array(enter)), updating) === true)
+        Assertions.require(calls.value == 1)
         Assertions.require(box.text() == "ünicode")
+
+        invalid: { invalid: true }
+        current: { value: "valid" }
+        custom: {
+            role: () => "textBox"
+            label: () => "T"
+            text: () => current.value
+            setText: (value) => {
+                current.value = value
+                this
+            }
+        }
+
+        spoiling: Dialog("V", custom, validate: () => {
+            current.value = invalid
+            null
+        })
+
+        Assertions.signals(Error, () => Terminal.showOn(
+            S.screen(12, 60, Array(enter)), spoiling))
+        Assertions.require(current.value === invalid)
+
         parts: Array(Label("a"))
         body: { role: () => "row"; children: () => parts; spacing: () => "none"; weights: () => null }
         reshaping: Dialog("R", body, validate: () => {
@@ -305,8 +347,8 @@ tests: [
         Assertions.require("".concat(...implicit.probes) == "┌┐└┘─│█░")
         Assertions.require(S.showsAt(implicit, 1, "┌ P "))
         Assertions.require(S.showsAt(implicit, 4, "[█"))
-        Assertions.require(S.showsAt(implicit, 6, " > Y < "))
-        Assertions.require(S.showsAt(implicit, 6, " [ N ] "))
+        Assertions.require(S.showsAt(implicit, 6, "   Y   "))
+        Assertions.require(S.showsAt(implicit, 6, "   N   "))
     }),
     Test("modern selects ASCII decoration when the Screen refuses a glyph", () => {
         fake: S.screen(8, 40, Array(escape))
@@ -337,12 +379,12 @@ tests: [
         fake: S.screen(8, 40, Array(tab, escape))
         Assertions.require(Terminal.showOn(fake, Dialog("Styled", CheckBox("C", checked: true), acceptLabel: "Y", cancelLabel: "N")) === false)
         Assertions.require(putOf(fake, "Styled").foreground == "cyan")
-        Assertions.require(putOf(fake, ">[x] C").reverse === true)
-        Assertions.require(putOf(fake, " [x] C").foreground == "green")
-        focused: putOf(fake, " > Y < ")
+        Assertions.require(putOf(fake, " [x] C").reverse === true)
+        Assertions.require(lastPut(fake, " [x] C").foreground == "green")
+        focused: lastPut(fake, "   Y   ")
         Assertions.require(focused.reverse === true)
         Assertions.require(focused.foreground == "default")
-        Assertions.require(putOf(fake, " [ N ] ").reverse === false)
+        Assertions.require(putOf(fake, "   N   ").reverse === false)
     }),
     Test("the complete modern status is admitted before the image changes", () => {
         // The unsupported scalar lies beyond the visible right edge, and no
@@ -419,9 +461,9 @@ tests: [
             validate: () => "Not yet")
         Assertions.require(Terminal.showOn(fake, dialog, extendedColors: true) === false)
         Assertions.require(putOf(fake, "Styled").foreground == "#82b3ff")
-        Assertions.require(putOf(fake, " [x] C").foreground == "#86efac")
-        focused: putOf(fake, " > Y < ")
-        Assertions.require((focused.foreground == "#e2e8f0") && (focused.background == "#475569"))
+        Assertions.require(lastPut(fake, " [x] C").foreground == "#86efac")
+        focused: lastPut(fake, "   Y   ")
+        Assertions.require((focused.foreground == "#ffffff") && (focused.background == "#17567b"))
         Assertions.require(putOf(fake, "Not yet").foreground == "#fca5a5")
         Assertions.require(S.declared(fake, plan))
         Assertions.require(fake.closes == 0)
@@ -431,7 +473,7 @@ tests: [
             acceptLabel: "Y", cancelLabel: "N", validate: () => "Not yet")) === false)
         Assertions.require(putOf(basic, "Styled").foreground == "cyan")
         Assertions.require(putOf(basic, "Not yet").foreground == "default")
-        Assertions.require(putOf(basic, " > Y < ").reverse === true)
+        Assertions.require(lastPut(basic, "   Y   ").reverse === true)
         // plain stays neutral under extended colors.
         neutral: S.legacy(S.screen(8, 40, Array(escape)))
         Assertions.require(Terminal.showOn(neutral, simple(), appearance: "plain",

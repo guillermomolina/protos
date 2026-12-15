@@ -110,7 +110,7 @@ tests: [
         }
         narrow: setup(columns: 29)
         require(width(narrow) === null)
-        require(S.showsAt(narrow.screen, 0, 0, " A   |*B   |"))
+        require(S.showsAt(narrow.screen, 0, 0, " A   | B   |"))
         true
     }),
     Test("press marks the separator and without drag keeps the preference", () => {
@@ -205,7 +205,7 @@ tests: [
         resize(s, 26, 36)
         s.desktop.activate(s.windows[0])
         require(width(s) == 36)
-        require(S.showsAt(s.screen, 0, 0, "*A"))
+        require(S.showsAt(s.screen, 0, 0, " A"))
         require(step(s, S.press(1, 2)))
         require(step(s, S.release(1, 2)))
         require(s.desktop.active() === s.windows[1])
@@ -252,7 +252,7 @@ tests: [
         s.desktop.handle(S.resize(s.screen, 24, 29))
         s.width = 29
         require(width(s) === null)
-        require(S.showsAt(s.screen, 0, 0, " A   |*B   |"))
+        require(S.showsAt(s.screen, 0, 0, " A   | B   |"))
         s.desktop.handle(S.resize(s.screen, 24, 80))
         s.width = 80
         require(width(s) == 36)
@@ -423,7 +423,7 @@ tests: [
         require(closes.calls == 0)
         // The close control keeps its column before the separator.
         draw(s)
-        require(S.cell(s.screen, 0, 24) == "x")
+        require(S.cell(s.screen, 0, 24) == "×")
         require(step(s, S.press(0, 24)))
         require(step(s, S.release(0, 24)))
         require(closes.calls == 1)

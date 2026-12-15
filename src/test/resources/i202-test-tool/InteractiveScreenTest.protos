@@ -23,6 +23,44 @@
 // exactly-once restoration, keyboard inspection, dismissal, tiny geometry
 // and the exact displayed escaped evidence.
 
+// Checks the complete modern basic control face and rendition.
+controlRow: (fake, caption, state) => {
+    face: "   " + caption + "   "
+    writes: Arrays.filter(fake.state.puts, (put) => put[2] == face)
+
+    require(writes.size() == 1)
+
+    put: writes[0]
+
+    foreground: "white"
+    background: "blue"
+    reverse: false
+
+    if(state == "focused") {
+        foreground = "default"
+        background = "default"
+        reverse = true
+    } else {
+        if(state == "disabled") {
+            foreground = "blue"
+            background = "black"
+        } else {
+            require(state == "normal")
+        }
+    }
+
+    require(put[3] == foreground)
+    require(put[4] == background)
+    require(put[5] == reverse)
+
+    row: rowOf(fake, face)
+
+    require(row !== null)
+    require(row == put[0])
+
+    row
+}
+
 tests: [
     Test("widget dashboards fit wide compact and minimal geometry", () => {
         model: createModel(3)
@@ -749,8 +787,8 @@ tests: [
         require(rowText(fake, 0) == "Protos Test Tool")
         require(rowOf(fake, "selected 8") == 2)
         require(rowOf(fake, "PASS 0") == 3)
-        require(rowOf(fake, " > Pause < ") == 5)
-        require(rowOf(fake, " ( Resume ) ") == 5)
+        require(controlRow(fake, "Pause", "focused") == 5)
+        require(controlRow(fake, "Resume", "disabled") == 5)
         require(rowOf(fake, "Running") == 6)
         require(rowOf(fake, "No running Cases.") == 7)
         require(rowOf(fake, "Recent failures") == 11)
@@ -762,12 +800,12 @@ tests: [
     Test("compact header and two-row controls follow measured minima", () => {
         compact: controlledAt(5, 60)
         require(rowText(compact.screen, 2) == "S 8 A 4 C 0 W 4 P 0 F 0 I 0 Q 4")
-        require(rowOf(compact.screen, " > Pause < ") == 4)
+        require(controlRow(compact.screen, "Pause", "focused") == 4)
         require(compact.visibleControls === compact.dashboard.controls)
         narrow: controlledAt(8, 40)
         require(rowText(narrow.screen, 0) == "Protos Test Tool")
-        require(rowOf(narrow.screen, " > Pause < ") == 4)
-        require(rowOf(narrow.screen, " [ Stop ] ") == 5)
+        require(controlRow(narrow.screen, "Pause", "focused") == 4)
+        require(controlRow(narrow.screen, "Stop", "normal") == 5)
         require(narrow.visibleControls === narrow.dashboard.stacked)
         require(!showsText(narrow.screen, "Running"))
     }),
@@ -806,8 +844,8 @@ tests: [
         require(fixture.confirmationGeometry !== null)
         require(fixture.visibleControls === fixture.dashboard.confirmation)
         require(rowOf(fake, "Stop admission? Admitted Cases will drain.") == 5)
-        require(rowOf(fake, " > Yes < ") == 6)
-        require(rowOf(fake, " [ No ] ") == 6)
+        require(controlRow(fake, "Yes", "focused") == 6)
+        require(controlRow(fake, "No", "normal") == 6)
         require(rowText(fake, 2) == "S 8 A 4 C 0 W 4 P 0 F 0 I 0 Q 4")
         fake.state.rows = 5
         InteractiveScreen.renderLive(fixture)
@@ -832,18 +870,18 @@ tests: [
     Test("Pause and Resume work with either control arrangement", () => {
         for(geometry in Array(Array(16, 100), Array(8, 40))) {
             fixture: controlledAt(geometry[0], geometry[1])
-            require(rowOf(fixture.screen, " > Pause < ") !== null)
+            require(controlRow(fixture.screen, "Pause", "focused") !== null)
             InteractiveScreen.routeLive(fixture, key("enter"))
             require(fixture.model.control.gate == "paused")
             InteractiveScreen.renderLive(fixture)
             // Pause is disabled before Resume is enabled, so focus has
             // already advanced to Stop and stays there.
-            require(rowOf(fixture.screen, " [ Resume ] ") !== null)
-            require(rowOf(fixture.screen, " ( Pause ) ") !== null)
-            require(rowOf(fixture.screen, " > Stop < ") !== null)
+            require(controlRow(fixture.screen, "Resume", "normal") !== null)
+            require(controlRow(fixture.screen, "Pause", "disabled") !== null)
+            require(controlRow(fixture.screen, "Stop", "focused") !== null)
             InteractiveScreen.routeLive(fixture, key("up"))
             InteractiveScreen.renderLive(fixture)
-            require(rowOf(fixture.screen, " > Resume < ") !== null)
+            require(controlRow(fixture.screen, "Resume", "focused") !== null)
             InteractiveScreen.routeLive(fixture, key("enter"))
             require(fixture.model.control.gate == "open")
             InteractiveScreen.routeLive(fixture, text("p"))
@@ -858,16 +896,16 @@ tests: [
         fake: fixture.screen
         InteractiveScreen.routeLive(fixture, key("tab"))
         InteractiveScreen.renderLive(fixture)
-        require(rowOf(fake, " > Stop < ") == 5)
+        require(controlRow(fake, "Stop", "focused") == 5)
         fake.state.rows = 8
         fake.state.columns = 40
         InteractiveScreen.renderLive(fixture)
         require(fixture.visibleControls === fixture.dashboard.stacked)
-        require(rowOf(fake, " > Pause < ") == 4)
+        require(controlRow(fake, "Pause", "focused") == 4)
         fake.state.rows = 16
         fake.state.columns = 100
         InteractiveScreen.renderLive(fixture)
-        require(rowOf(fake, " > Stop < ") == 5)
+        require(controlRow(fake, "Stop", "focused") == 5)
     }),
     Test("optional lists show actual references and truthful summaries", () => {
         fixture: controlledAt(12, 100)

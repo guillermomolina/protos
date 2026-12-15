@@ -364,6 +364,9 @@ library/source/ParserGrammar.protos	suite-native	-
 library/source/ParserLimits.protos	suite-native	-
 library/ui/ImportContractTest.protos	suite-native	-
 library/ui/WidgetsTest.protos	suite-native	-
+library/ui/SelectionWidgetsTest.protos	suite-native	-
+library/ui/FileChooserTest.protos	suite-native	-
+library/ui/DesktopFileChooserTest.protos	suite-native	-
 library/ui/CallbackTest.protos	suite-native	-
 library/ui/StructureTest.protos	suite-native	-
 library/ui/LayoutTest.protos	suite-native	-

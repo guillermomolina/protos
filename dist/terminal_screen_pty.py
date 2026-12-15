@@ -72,6 +72,7 @@ complete terminal attributes with those recorded before acquisition.
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left
 import errno
 import hashlib
 import fcntl
@@ -958,6 +959,76 @@ def _restored_step() -> tuple:
 # ("wait", marker) blocks until marker appears past the observation offset,
 # ("send", bytes) types, ("size", (rows, columns)) resizes physically,
 # ("settle", seconds) only drains output and ("restored",) compares attributes.
+
+def _finite_modal_steps(marker: bytes, prefix: bytes) -> tuple:
+    """Drive the same public widget contract in every appearance.
+
+    All keys are delivered through the existing controlling PTY.
+    Popup rows are physical-output witnesses, not synthetic state.
+    The acceptance program checks committed values, callback counts
+    and exact snapshot/record identity independently.
+    """
+    down = b"\x1bOB"
+    up = b"\x1bOA"
+    right = b"\x1bOC"
+    home = b"\x1bOH"
+    end = b"\x1bOF"
+    delete = b"\x1b[3~"
+
+    return (
+        ("wait-printable", marker),
+        ("visible", prefix + b"-RowA"),
+        ("visible", prefix + b"-RowB"),
+
+        # ListBox: choose C, activate C, choose D, A, C.
+        ("send", down),
+        ("send", ENTER),
+        ("send", end),
+        ("send", home),
+        ("send", down),
+        ("send", b"\t"),
+
+        # First preview is cancelled without notification.
+        ("mark",),
+        ("send", ENTER),
+        ("visible", prefix + b"-PopC"),
+        ("send", down),
+        ("send", ESCAPE),
+
+        # Second preview is explicitly committed.
+        ("mark",),
+        ("send", b" "),
+        ("visible", prefix + b"-PopC"),
+        ("send", down),
+        ("send", ENTER),
+
+        # Third preview is cancelled by Tab, which traverses
+        # focus exactly once to RadioGroup.
+        ("send", ENTER),
+        ("send", up),
+        ("send", b"\t"),
+
+        # RadioGroup: A -> C -> A -> C.
+        ("send", down),
+        ("send", right),
+        ("send", down),
+        ("send", b"\t"),
+
+        # TextBox: remove complete graphemes, then type the
+        # exact two scalars of a decomposed accented letter.
+        ("send", home),
+        ("send", right),
+        ("send", delete),
+        ("send", right),
+        ("send", b"\x7f"),
+        ("send", end),
+        ("send", b"\x7f"),
+        ("send", b"e"),
+        ("send", "\u0301".encode("utf-8")),
+        ("send", ENTER),
+    )
+
+
 UI_SCRIPT = {
     "confirm-yes": (("wait", b"UI-CONFIRM-YES-7K"), ("send", ENTER)),
     "confirm-yes-closed": _restored_step(),
@@ -1014,6 +1085,148 @@ UI_SCRIPT = {
     "appearance-resize": (("size", INITIAL_SIZE),),
     "appearance-redrawn": (("wait", b"UI-STYLE-RESIZED-8N"), ("send", b"g")),
     "appearance-closed": _restored_step(),
+
+    "finite-modal-plain": _finite_modal_steps(
+        b"UI-FINITE-PLAIN-3A", b"PA"),
+    "finite-modal-plain-closed": _restored_step(),
+
+    "finite-modal-basic": _finite_modal_steps(
+        b"UI-FINITE-BASIC-5B", b"MB"),
+    "finite-modal-basic-closed": _restored_step(),
+
+    "finite-modal-extended": _finite_modal_steps(
+        b"UI-FINITE-EXTENDED-7C", b"ME"),
+    "finite-modal-extended-closed": _restored_step(),
+
+    "finite-region-page-down": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-page-down-drawn": (
+        ("wait-printable", b"UI-LIST-PAGE-DOWN-2A"),
+        ("visible", b"Reg-A0"),
+        ("visible", b"Reg-B1"),
+        ("visible", b"Reg-C2"),
+        ("absent", b"Reg-G6"),
+        ("send", b"\x1b[6~"),
+    ),
+
+    "finite-region-end": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-end-drawn": (
+        ("wait-printable", b"UI-LIST-END-3B"),
+        ("visible", b"Reg-D3"),
+        ("send", b"\x1bOF"),
+    ),
+
+    "finite-region-page-up": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-page-up-drawn": (
+        ("wait-printable", b"UI-LIST-PAGE-UP-4C"),
+        ("visible", b"Reg-G6"),
+        ("send", b"\x1b[5~"),
+    ),
+
+    "finite-region-home": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-home-drawn": (
+        ("wait-printable", b"UI-LIST-HOME-5D"),
+        ("visible", b"Reg-D3"),
+        ("send", b"\x1bOH"),
+    ),
+
+    "finite-region-activate": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-activate-drawn": (
+        ("wait-printable", b"UI-LIST-ACTIVATE-6E"),
+        ("visible", b"Reg-A0"),
+        ("send", ENTER),
+    ),
+
+    "finite-region-popup-open": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-popup-open-drawn": (
+        ("wait-printable", b"UI-POP-OPEN-7F"),
+        ("visible", b"RegPop-A"),
+        ("send", ENTER),
+    ),
+
+    "finite-region-popup-preview": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-popup-preview-drawn": (
+        ("wait-printable", b"UI-POP-PREVIEW-8G"),
+        ("visible", b"RegPop-C"),
+        ("send", b"\x1bOB"),
+    ),
+
+    "finite-region-popup-resize": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-popup-resize-drawn": (
+        ("wait-printable", b"UI-POP-RESIZE-9H"),
+        ("visible", b"RegPop-C"),
+        ("size", RESIZED),
+    ),
+
+    "finite-region-popup-redrawn": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-popup-redrawn-drawn": (
+        ("wait-printable", b"UI-POP-REDRAW-2J"),
+        ("visible", b"RegPop-A"),
+        ("absent", b"RegPop-C"),
+        ("send", b"\x1bOB"),
+    ),
+
+    "finite-region-raw": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-raw-drawn": (
+        ("wait-printable", b"UI-RAW-FIELD-3K"),
+        ("visible", b"\\u{9}"),
+        ("visible", b"\\u{378}"),
+        ("absent", "\u0378".encode("utf-8")),
+        ("send", b"\x1bOH"),
+    ),
+
+    "finite-region-raw-redrawn": (
+        ("begin-frame",),
+        ("send", b"g"),
+    ),
+
+    "finite-region-raw-redrawn-drawn": (
+        ("wait-printable", b"UI-RAW-REDRAW-4L"),
+        ("visible", b"\\u{9}"),
+        ("visible", b"\\u{378}"),
+        ("send", b"\x1bOF"),
+    ),
+
+    "finite-region-closed": _restored_step(),
 }
 UI_STAGES = tuple(UI_SCRIPT)
 
@@ -1054,16 +1267,18 @@ DESKTOP_SCRIPT = {
     "desktop-modern": (("wait", b"DESK-modern-7Q"),
                        ("styled", b"DESK-modern-7Q", (WHITE, BLUE, False)),
                        ("styled", b"File", (WHITE, BLUE, False)),
-                       ("styled", b"*Modern", (WHITE, BLUE, False)),
+                       ("styled", b"Modern", (WHITE, BLUE, False)),
+                       ("absent", b"*Modern"),
                        ("styled", b"Alpha", (WHITE, BLACK, False)),
                        ("styled", b"^", (BLUE, BLACK, False)),
                        ("send", b"\x1b[17~")),
     "desktop-modern-windows": (("wait", b"DESK-modern-windows-7Q"),
-                               ("styled", b"*Alpha", (WHITE, BLUE, False)),
+                               ("styled", b"Alpha", (WHITE, BLUE, False)),
+                               ("absent", b"*Alpha"),
                                ("styled", b"Modern", (WHITE, BLACK, False)),
                                ("send", b"\x1b[17~")),
     "desktop-modern-overlay": (("wait", b"DESK-modern-overlay-7Q"),
-                               ("styled", b"Esc Cancel", (CYAN, BLACK, False)),
+                               ("styled", b"Esc Cancel", (CYAN, DEFAULT_COLOR, False)),
                                ("styled", b"DESK-modal-7Q", (DEFAULT_COLOR, DEFAULT_COLOR, False)),
                                ("send", ESCAPE)),
     # The vertical tab separator of the same modern session at 24x80: the
@@ -1137,6 +1352,566 @@ DESKTOP_SCRIPT = {
 }
 
 
+# The reusable-widget scenarios use the existing observation,
+# event, resize and restoration machinery. Each frame has a
+# physical output witness after a fresh before-frame offset.
+
+def _widget_pointer(column: int, row: int, event: str) -> bytes:
+    """Encode a physical SGR event from zero-based logical cells."""
+    codes = {
+        "press": (0, "M"),
+        "release": (0, "m"),
+        "drag": (32, "M"),
+        "wheel-down": (65, "M"),
+    }
+
+    code, suffix = codes[event]
+
+    return f"\x1b[<{code};{column + 1};{row + 1}{suffix}".encode(
+        "ascii"
+    )
+
+
+def _desktop_widget_script() -> dict:
+    script = {}
+
+    def frame(name, witnesses, event, *, absent=(), resize=None,
+              drag_profile=False, glyph_checks=()):
+        before = "desktop-choice-before-" + name
+        after = "desktop-choice-after-" + name
+
+        assert before not in script
+        assert after not in script
+
+        script[before] = (
+            ("begin-frame",),
+            ("send", b"g"),
+        )
+
+        steps = []
+
+        for witness in witnesses:
+            steps.append(("visible", witness))
+
+        for check in glyph_checks:
+            steps.append(("glyph-choice", *check))
+
+        for witness in absent:
+            steps.append(("absent", witness))
+
+        if drag_profile:
+            steps.append(("drag-profile",))
+
+        if resize is not None:
+            assert event is None
+            steps.append(("size", resize))
+        else:
+            assert event is not None
+            steps.append(("send", event))
+
+        script[after] = tuple(steps)
+
+    def point(column, row, event):
+        return _widget_pointer(column, row, event)
+
+    def press(column, row):
+        return point(column, row, "press")
+
+    def release(column, row):
+        return point(column, row, "release")
+
+    down = b"\x1bOB"
+    up = b"\x1bOA"
+    end = b"\x1bOF"
+    f6 = b"\x1b[17~"
+
+    # ListBox: contained Desktop 8x40, first item at row 2.
+    # Row B is disabled, C and D are independent enabled records.
+
+    frame("list-disabled-press", (b"RowA", b"RowB"),
+          press(3, 3), drag_profile=True)
+
+    frame("list-disabled-release", (b"RowB",),
+          release(3, 3))
+
+    frame("list-mismatch-press", (b"RowC",),
+          press(3, 4))
+
+    frame("list-mismatch-release", (b"RowD",),
+          release(3, 5))
+
+    frame("list-choose-press", (b"RowC",),
+          press(3, 4))
+
+    frame("list-choose-release", (b"RowC",),
+          release(3, 4))
+
+    frame("list-late-release", (b"RowC",),
+          release(3, 4))
+
+    frame("list-activate", (b"RowC",), ENTER)
+
+    frame("list-wheel", (b"RowA",),
+          point(3, 3, "wheel-down"))
+
+    frame("list-hidden-enter", (b"RowD",),
+          ENTER, absent=(b"RowA",))
+
+    frame("list-reveal", (b"RowD",),
+          down, absent=(b"RowA",))
+
+    frame("list-revealed-enter", (b"RowC",), ENTER)
+
+    # Existing shared scrollbar geometry: physical track
+    # at column 38, thumb moves from row 3 to row 5.
+
+    frame("list-thumb-press", (b"RowA",),
+          press(38, 3))
+
+    frame("list-thumb-drag", (b"RowA",),
+          point(38, 5, "drag"))
+
+    frame("list-thumb-release", (b"RowH",),
+          release(38, 5), absent=(b"RowA",))
+
+    frame("list-thumb-hidden-enter", (b"RowH",),
+          ENTER, absent=(b"RowA",))
+
+    # ComboBox: contained Desktop 12x40. Face row 1,
+    # popup item B row 4, other tab at column 20.
+
+    frame("combo-open-press", (b"PopA",),
+          press(3, 1), absent=(b"PopC",))
+
+    frame("combo-open-release", (b"PopA",),
+          release(3, 1))
+
+    frame("combo-row-press", (b"PopB", b"PopC"),
+          press(3, 4))
+
+    frame("combo-row-release", (b"PopB", b"PopC"),
+          release(3, 4))
+
+    frame("combo-open", (b"PopB",),
+          ENTER, absent=(b"PopC",))
+
+    frame("combo-preview", (b"PopC",), down)
+
+    frame("combo-outside-press", (b"PopC", b"Other"),
+          press(20, 0))
+
+    frame("combo-outside-release", (b"PopB",),
+          release(20, 0), absent=(b"PopC",))
+
+    frame("combo-closed-down", (b"PopB",), down)
+
+    frame("combo-resize-open", (b"PopC",), ENTER)
+
+    frame("combo-resize", (b"PopA", b"PopC"),
+          None, resize=(20, 70))
+
+    frame("combo-resize-redrawn", (b"PopC",),
+          up, absent=(b"PopA", b"PopB"))
+
+    frame("combo-restore-size", (b"PopB",),
+          None, resize=INITIAL_SIZE)
+
+    frame("combo-stale-open", (b"PopB",), ENTER)
+
+    frame("combo-stale-press", (b"PopA", b"PopC"),
+          press(20, 0))
+
+    frame("combo-stale-release", (b"NewA",),
+          release(20, 0), absent=(b"PopC", b"NewB"))
+
+    frame("combo-replacement-down", (b"NewA",), down)
+
+    # RadioGroup: the disabled second option is row 2.
+    # The third option is row 3.
+
+    frame("radio-disabled-press", (b"RadB",),
+          press(5, 2))
+
+    frame("radio-disabled-release", (b"RadB",),
+          release(5, 2))
+
+    frame("radio-choose-press", (b"RadC",),
+          press(5, 3))
+
+    frame("radio-choose-release", (b"RadC",),
+          release(5, 3))
+
+    frame("radio-repeat-press", (b"RadC",),
+          press(5, 3))
+
+    frame("radio-repeat-release", (b"RadC",),
+          release(5, 3))
+
+    script["desktop-choice-finite-closed"] = _restored_step()
+
+    # FileChooser uses the ratified natural geometry at 24x80:
+    # outer 19x58, inner origin (3,12), Up row 3,
+    # first Files data row 6. Identical in both appearances.
+
+    for appearance in ("plain", "modern"):
+        prefix = "chooser-" + appearance + "-"
+
+        def chooser_frame(name, witnesses, event, **options):
+            frame(prefix + name, witnesses, event, **options)
+
+        chooser_frame(
+            "root-up-press",
+            (b"Location:", b"docs/", b"Name", b"Cancel",
+             b"\\u{3a}"),
+            press(15, 3), drag_profile=True)
+
+        chooser_frame(
+            "root-up-release", (b"docs/",),
+            release(15, 3))
+
+        chooser_frame(
+            "root-name", (b"Name",), b"X")
+
+        chooser_frame(
+            "directory-press", (b"docs/",),
+            press(14, 6))
+
+        chooser_frame(
+            "directory-release", (b"docs/",),
+            release(14, 6))
+
+        chooser_frame(
+            "directory-enter", (b"docs/",), ENTER)
+
+        chooser_frame(
+            "unicode-name", (b"paper", b"Name"),
+            "界".encode("utf-8"))
+
+        chooser_frame(
+            "unicode-accept", ("界".encode("utf-8"),),
+            ENTER)
+
+        chooser_frame(
+            "parent-press", (b"paper",),
+            press(15, 3))
+
+        chooser_frame(
+            "parent-release", (b"paper",),
+            release(15, 3))
+
+        chooser_frame(
+            "stale-row-press", (b"docs/",),
+            press(14, 6))
+
+        chooser_frame(
+            "stale-row-release", (b"fresh",),
+            release(14, 6))
+
+        chooser_frame(
+            "replacement-name", (b"fresh", b"Name"),
+            b"X")
+
+        chooser_frame(
+            "file-press", (b"fresh",),
+            press(14, 6))
+
+        chooser_frame(
+            "file-release", (b"fresh",),
+            release(14, 6))
+
+        chooser_frame(
+            "file-enter", (b"fresh",), ENTER)
+
+        chooser_frame(
+            "resize-arm", (b"fresh",),
+            press(14, 6))
+
+        chooser_frame(
+            "resize", (b"fresh",),
+            None, resize=(8, 24))
+
+        chooser_frame(
+            "hidden-enter", (b"Terminal",), ENTER)
+
+        chooser_frame(
+            "hidden-f6", (b"Terminal",), f6)
+
+        chooser_frame(
+            "hidden-press", (b"Terminal",),
+            press(0, 0))
+
+        chooser_frame(
+            "hidden-release", (b"Terminal",),
+            release(0, 0))
+
+        chooser_frame(
+            "warning-cancel", (b"Esc Cancel",), ESCAPE)
+
+        chooser_frame(
+            "restore-size", (b"Terminal",),
+            None, resize=INITIAL_SIZE)
+
+        chooser_frame(
+            "resize-late-release", (b"fresh", b"Name"),
+            release(14, 6))
+
+        chooser_frame(
+            "normal-cancel", (b"fresh", b"Name"),
+            ESCAPE)
+
+        chooser_frame(
+            "save-invalid", (b"Save As", b"unavailable"),
+            ENTER)
+
+        chooser_frame(
+            "save-diagnostic", (b"portable relative path",),
+            end)
+
+        chooser_frame(
+            "save-accept", (b"Empty", b"draft"),
+            ENTER)
+
+        chooser_frame(
+            "save-cancel", (b"draft",), ESCAPE)
+
+        script[
+            "desktop-choice-chooser-" + appearance + "-closed"
+        ] = _restored_step()
+
+
+    # Real modern chrome: public Screen measurement chooses
+    # a whole glyph family. The physical witnesses then
+    # require the expected glyph with its exact rendition.
+
+    gate = b"PTY-AP-GATE-9Z"
+
+    normal = (WHITE, BLUE, False)
+    pressed = (BLACK, CYAN, False)
+
+    def chrome_family(modern, ascii_form, style):
+        return (
+            b"GLY-WINDOW",
+            tuple(value.encode("utf-8") for value in modern),
+            tuple(value.encode("ascii") for value in ascii_form),
+            style,
+        )
+
+    restore_normal = chrome_family("▣×", "vx", normal)
+    maximize_normal = chrome_family("□×", "^x", normal)
+
+    restore_pressed = (
+        chrome_family("▣", "v", pressed),
+        chrome_family("×", "x", normal),
+    )
+
+    close_pressed = (
+        chrome_family("□", "^", normal),
+        chrome_family("×", "x", pressed),
+    )
+
+    maximize_pressed = (
+        chrome_family("□", "^", pressed),
+        chrome_family("×", "x", normal),
+    )
+
+    grip_family = (
+        b"GLY-GRIP",
+        ("◢".encode("utf-8"),),
+        (b"+",),
+        (WHITE, BLUE, False),
+    )
+
+    def appearance_frame(
+        name, witnesses, event, *,
+        families=(), absent=(), drag_profile=False,
+    ):
+        frame(
+            "appearance-" + name,
+            (gate, b"END-AP-9Z", *witnesses),
+            event,
+            glyph_checks=families,
+            absent=absent,
+            drag_profile=drag_profile,
+        )
+
+    appearance_frame(
+        "restore-press", (b"Document",),
+        press(34, 0),
+        families=(restore_normal,),
+        absent=(b"*Document", "◢".encode("utf-8")),
+        drag_profile=True,
+    )
+
+    appearance_frame(
+        "restore-release", (b"Document",),
+        release(34, 0),
+        families=restore_pressed,
+    )
+
+    appearance_frame(
+        "close-press", (b"Document",),
+        press(37, 0),
+        families=(maximize_normal, grip_family),
+    )
+
+    appearance_frame(
+        "close-mismatch", (b"Document",),
+        release(5, 5),
+        families=close_pressed,
+    )
+
+    appearance_frame(
+        "close-again", (b"Document",),
+        press(37, 0),
+        families=(maximize_normal,),
+    )
+
+    appearance_frame(
+        "close-release", (b"Document",),
+        release(37, 0),
+        families=close_pressed,
+    )
+
+    appearance_frame(
+        "grip-press", (b"Original",),
+        press(38, 10),
+        families=(grip_family,),
+    )
+
+    appearance_frame(
+        "grip-drag", (b"Original",),
+        point(34, 8, "drag"),
+        families=(grip_family,),
+    )
+
+    appearance_frame(
+        "grip-release", (b"Original",),
+        release(34, 8),
+        families=(grip_family,),
+    )
+
+    appearance_frame(
+        "resized-close-press", (b"Document",),
+        press(33, 0),
+        families=(maximize_normal, grip_family),
+    )
+
+    appearance_frame(
+        "resized-close-release", (b"Document",),
+        release(33, 0),
+        families=close_pressed,
+    )
+
+    appearance_frame(
+        "maximize-press", (b"Document",),
+        press(30, 0),
+        families=(maximize_normal,),
+    )
+
+    appearance_frame(
+        "maximize-release", (b"Document",),
+        release(30, 0),
+        families=maximize_pressed,
+    )
+
+    appearance_frame(
+        "maximized", (b"Document",), b"g",
+        families=(restore_normal,),
+        absent=("◢".encode("utf-8"),),
+    )
+
+    combo_family = (
+        b"GLY-COMBO",
+        ("▼".encode("utf-8"),),
+        (b"v",),
+        None,
+    )
+
+    radio_family = (
+        b"GLY-RADIO",
+        ("○".encode("utf-8"), "●".encode("utf-8")),
+        (b"( )", b"(*)"),
+        None,
+    )
+
+    appearance_frame(
+        "choice-glyphs",
+        (b"PickA", b"ModeA", b"ModeB"),
+        b"g",
+        families=(combo_family, radio_family),
+    )
+
+    # Physical EditorView scrollbar input. Exact row
+    # coordinates are witnessed independently by the
+    # resulting visible document substring.
+
+    appearance_frame(
+        "editor-thumb-press",
+        (b"abcdef", b"RowF", b"Ln 1 Col 1"),
+        press(14, 7),
+    )
+
+    appearance_frame(
+        "editor-thumb-drag",
+        (b"abcdef", b"Ln 1 Col 1"),
+        point(16, 7, "drag"),
+    )
+
+    appearance_frame(
+        "editor-thumb-release",
+        (b"klmnop", b"Ln 1 Col 1"),
+        release(16, 7),
+        absent=(b"abcdef",),
+    )
+
+    appearance_frame(
+        "editor-home",
+        (b"klmnop", b"Ln 1 Col 1"),
+        b"\x1bOH",
+        absent=(b"abcdef",),
+    )
+
+    appearance_frame(
+        "editor-compact-press",
+        (b"abcdef", b"L1:C1"),
+        press(11, 7),
+    )
+
+    appearance_frame(
+        "editor-compact-release",
+        (b"bcdefg", b"L1:C1"),
+        release(11, 7),
+    )
+
+    appearance_frame(
+        "editor-hidden-end",
+        (b"L1:C1",),
+        b"\x1bOF",
+    )
+
+    appearance_frame(
+        "editor-hidden-home",
+        (b"stuvwxyz", b"L1:C1"),
+        b"\x1bOH",
+        absent=(b"abcdef",),
+    )
+
+    appearance_frame(
+        "editor-minimum",
+        (b"~",),
+        b"g",
+    )
+
+    script["desktop-choice-appearance-closed"] = _restored_step()
+
+    return script
+
+
+DESKTOP_WIDGET_SCRIPT = _desktop_widget_script()
+
+DESKTOP_SCRIPT.update(DESKTOP_WIDGET_SCRIPT)
+
+
 def run_desktop(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
                 timeout: float = 240) -> Result:
     """Reuse the existing PTY runner for desktop input, modal safety and cleanup."""
@@ -1204,6 +1979,33 @@ class _UiSession(_Session):
         self.offset = 0
         # Raw output offset from which decoded-cell checks of a stage start.
         self.mark = 0
+        self.frame_complete = False
+        self._decoded_screen = None
+        self._decoded_data = None
+
+    def decoded_stream(self):
+        """Reuse decoding until another physical byte changes the snapshot."""
+        screen = self.result.screen
+        if self._decoded_screen is not screen:
+            self._decoded_data = rendition_bytes(screen)
+            self._decoded_screen = screen
+        return self._decoded_data
+
+    def drain_frame(self) -> None:
+        """The guest has completed present and waits for its next event.
+
+        Drain queued PTY output before examining positive or negative evidence.
+        The separate stdout stage cannot itself prove the master is drained.
+        """
+        while True:
+            before = len(self.result.screen)
+            self.pump(0)
+            if len(self.result.screen) == before:
+                self.frame_complete = True
+                return
+            if self.expired():
+                self.problem("timed out draining completed UI frame")
+                raise UiStepFailure("frame drain")
 
     def decoded_since(self) -> tuple[bytes, list[tuple[Color, Color, bool]]]:
         """Printable stream text and its SGR renditions emitted since the mark.
@@ -1212,9 +2014,8 @@ class _UiSession(_Session):
         replayed, so it is not the final terminal image. Output emitted before
         the mark (earlier frames and stages) never satisfies a check.
         """
-        text, styles, offsets = rendition_bytes(self.result.screen)
-        start = next((index for index, offset in enumerate(offsets)
-                      if offset >= self.mark), len(text))
+        text, styles, offsets = self.decoded_stream()
+        start = bisect_left(offsets, self.mark)
         return text[start:], styles[start:]
 
     def styled(self, marker: bytes, rendition: tuple[Color, Color, bool] | None) -> None:
@@ -1230,7 +2031,7 @@ class _UiSession(_Session):
                 if rendition is None or all(style == rendition for style in styles[found:found + len(marker)]):
                     return
                 found = text.find(marker, found + 1)
-            if self.expired() or self.exited():
+            if self.frame_complete or self.expired() or self.exited():
                 self.problem(f"marker {marker!r} never appeared with rendition {rendition}")
                 raise UiStepFailure(marker)
             self.pump(0.1)
@@ -1239,10 +2040,8 @@ class _UiSession(_Session):
         """Observe a fresh marker, optionally across terminal control sequences."""
         while True:
             if printable:
-                text, _, offsets = rendition_bytes(self.result.screen)
-                start = next(
-                    (index for index, offset in enumerate(offsets)
-                     if offset >= self.offset), len(text))
+                text, _, offsets = self.decoded_stream()
+                start = bisect_left(offsets, self.offset)
                 found = text.find(marker, start)
                 if found >= 0:
                     self.offset = offsets[found + len(marker) - 1] + 1
@@ -1252,7 +2051,7 @@ class _UiSession(_Session):
                 if found >= 0:
                     self.offset = found + len(marker)
                     return
-            if self.expired() or self.exited():
+            if self.frame_complete or self.expired() or self.exited():
                 self.problem(f"marker {marker!r} never appeared")
                 raise UiStepFailure(marker)
             self.pump(0.1)
@@ -1292,10 +2091,32 @@ class _UiSession(_Session):
             self.pump(0)
             self.editor_start = len(self.result.screen)
         self.mark = self.offset
+        self.frame_complete = False
         steps = self.script.get(name)
         if steps is None:
             self.problem("unexpected stage " + name)
             raise UiStepFailure(name)
+        if name.startswith(("desktop-choice-after-", "desktop-colors-after-")):
+            # These controlled xterm profiles force a complete redraw.
+            # The clear separates it from acquisition output. Screen
+            # reestablishes and flushes drag reporting after refresh.
+            # Observe both physical boundaries before inspecting the
+            # frame; stdout completion alone cannot prove PTY delivery.
+            frame_offset = self.offset
+            self.wait_for(b"\x1b[2J")
+            self.wait_for(b"\x1b[?1000l\x1b[?1002h")
+            self.offset = frame_offset
+            self.frame_complete = True
+        elif name.startswith("finite-region-") and name.endswith("-drawn"):
+            # Regional fixtures have no drag reporting. Their own
+            # physical marker is drawn below the tested content.
+            first = steps[0]
+            if first[0] != "wait-printable":
+                self.problem("missing regional frame marker")
+                raise UiStepFailure(name)
+            self.wait_for(first[1], printable=True)
+            self.drain_frame()
+            steps = steps[1:]
         for step in steps:
             kind = step[0]
             if kind == "wait":
@@ -1342,6 +2163,38 @@ class _UiSession(_Session):
                             f"was published by {name}")
                         break
                     found = text.find(marker, found + 1)
+            elif kind == "glyph-choice":
+                # A fixture-owned marker records an independent
+                # public Screen.textWidth probe. The rendering
+                # must exhibit the selected complete family.
+                prefix, modern, ascii_form, rendition = step[1:]
+
+                text, _ = self.decoded_since()
+
+                unicode_marker = prefix + b"-U"
+                ascii_marker = prefix + b"-A"
+
+                if (unicode_marker in text) == (ascii_marker in text):
+                    self.problem(
+                        f"missing or ambiguous glyph admission {prefix!r}"
+                    )
+                    raise UiStepFailure(prefix)
+
+                admitted = unicode_marker in text
+                expected = modern if admitted else ascii_form
+
+                for glyph in expected:
+                    self.styled(glyph, rendition)
+
+                if not admitted:
+                    text, _ = self.decoded_since()
+
+                    for glyph in modern:
+                        if glyph in text:
+                            self.problem(
+                                f"refused glyph {glyph!r} in {name}"
+                            )
+                            raise UiStepFailure(glyph)
             elif kind == "family":
                 text, _ = self.decoded_since()
                 for problem in decoration_problems(text):
@@ -1714,18 +2567,68 @@ _DC_MUTED = "94a3b8"
 _DC_ACCENT = "82b3ff"
 _DC_BORDER = "64748b"
 _DC_LITERAL = "c4b5fd"
+_DC_RAISED_MUTED = "a8b7c8"
+_DC_TRACK = "8798ad"
 
-# In the controlled eight-color limited profile, every foreground below
-# approximates to white or cyan. Their complete combinations with the
-# expected black/cyan backgrounds are late basic pairs, beyond the
-# restricted capacity, so the established foreground/default pair wins.
-_DC_LIMITED_FOREGROUNDS = {
-    _DC_TEXT: 7,
-    _DC_MUTED: 7,
-    _DC_ACCENT: 7,
-    _DC_BORDER: 6,
-    _DC_LITERAL: 7,
-}
+_DC_MENU_TEXT = "172c3c"
+_DC_MENU_BODY = "dce6ef"
+_DC_MENU_SELECTED_TEXT = "ffffff"
+_DC_MENU_SELECTED = "17567b"
+_DC_MENU_DISABLED = "526474"
+_DC_MENU_SELECTED_DISABLED = "b8cbd8"
+_DC_MENU_MNEMONIC = "8c241b"
+_DC_MENU_SELECTED_MNEMONIC = "ffe29a"
+
+# Independent oracle for the controlled eight-color, 32-pair
+# profile. Acquisition establishes eight foreground/default and
+# eight default/background pairs before the complete basic pairs.
+# With ncurses default colors enabled, these sixteen pairs extend
+# the admitted identifiers through 48 inclusive.
+# An unavailable full pair degrades to foreground/default.
+
+def _desktop_basic(rgb: str) -> int:
+    components = tuple(bytes.fromhex(rgb))
+
+    palette = (
+        (0, 0, 0),
+        (128, 0, 0),
+        (0, 128, 0),
+        (128, 128, 0),
+        (0, 0, 128),
+        (128, 0, 128),
+        (0, 128, 128),
+        (192, 192, 192),
+    )
+
+    return min(
+        range(len(palette)),
+        key=lambda index: (
+            sum(
+                (left - right) ** 2
+                for left, right in zip(
+                    components, palette[index])
+            ),
+            index,
+        ),
+    )
+
+
+def _desktop_limited(
+    foreground: str, background: str, reverse: bool,
+) -> tuple[Color, Color, bool]:
+    fg = _desktop_basic(foreground)
+    bg = _desktop_basic(background)
+
+    pair = 17 + fg * 8 + bg
+
+    reported_pairs = 32
+    default_pairs = 16
+    last_admitted_pair = reported_pairs + default_pairs
+
+    if pair > last_admitted_pair:
+        bg = -1
+
+    return fg, bg, reverse
 
 
 def _desktop_indexed(rgb: str) -> int:
@@ -1775,7 +2678,7 @@ def desktop_color_rendition(
             reverse,
         )
     if term == "xterm-limited":
-        return (_DC_LIMITED_FOREGROUNDS[foreground], -1, reverse)
+        return _desktop_limited(foreground, background, reverse)
     if term == "vt100":
         return (-1, -1, reverse)
     raise ValueError("unknown desktop color profile " + term)
@@ -1787,61 +2690,151 @@ DESKTOP_COLOR_FRAMES = {
     "horizontal": (
         b"DCLR-A1",
         (
-            (b"File", _DC_TEXT, _DC_RAISED, False),
+            (b"File", _DC_MENU_TEXT, _DC_MENU_BODY, False),
             (b"Alpha", _DC_MUTED, _DC_WORKSPACE, False),
-            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
+            (b"Doc", _DC_TEXT, _DC_ACTIVE, False),
             (b"ColorNote", _DC_MUTED, _DC_SURFACE, False),
             (b"42", _DC_LITERAL, _DC_SURFACE, False),
             (b"Ln 1", _DC_TEXT, _DC_RAISED, False),
-            (b"^", _DC_BORDER, _DC_RAISED, False),
+            (b"^", _DC_TRACK, _DC_RAISED, False),
             ("█".encode("utf-8"), _DC_ACCENT, _DC_RAISED, False),
         ),
         b"\x1b[21~",
     ),
+
     "menu": (
         b"DCLR-B2",
         (
-            (b"[File]", _DC_TEXT, _DC_ACTIVE, False),
-            (b"Run", _DC_TEXT, _DC_ACTIVE, False),
-            ("┌".encode("utf-8"), _DC_TEXT, _DC_RAISED, False),
+            (b"File", _DC_MENU_SELECTED_TEXT,
+             _DC_MENU_SELECTED, False),
+            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+             _DC_MENU_SELECTED, False),
+            (b"R", _DC_MENU_MNEMONIC,
+             _DC_MENU_BODY, False),
+            (b"un", _DC_MENU_TEXT,
+             _DC_MENU_BODY, False),
+            ("┌".encode("utf-8"), _DC_MENU_TEXT,
+             _DC_MENU_BODY, False),
+            ("─".encode("utf-8"), _DC_MENU_TEXT,
+             _DC_MENU_BODY, False),
         ),
-        # F10 closes every menu level; Escape only pops one level.
+        b"\x1b[<0;4;4M",
+    ),
+
+    "menu-separator-release": (
+        b"DCLR-G7",
+        (
+            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+             _DC_MENU_SELECTED, False),
+        ),
+        b"\x1b[<0;4;4m",
+    ),
+
+    "menu-next": (
+        b"DCLR-H8",
+        (
+            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+             _DC_MENU_SELECTED, False),
+        ),
+        b"\x1bOB",
+    ),
+
+    "menu-enabled": (
+        b"DCLR-J9",
+        (
+            (b"Disabled", _DC_MENU_DISABLED,
+             _DC_MENU_BODY, False),
+            (b"R", _DC_MENU_SELECTED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"un", _DC_MENU_SELECTED_TEXT,
+             _DC_MENU_SELECTED, False),
+        ),
+        b"\x1b[<0;4;7M",
+    ),
+
+    "menu-shadow-release": (
+        b"DCLR-K1",
+        (
+            (b"R", _DC_MENU_SELECTED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"un", _DC_MENU_SELECTED_TEXT,
+             _DC_MENU_SELECTED, False),
+        ),
+        b"\x1b[<0;4;7m",
+    ),
+
+    "menu-mnemonic": (
+        b"DCLR-L2",
+        (
+            (b"R", _DC_MENU_SELECTED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"un", _DC_MENU_SELECTED_TEXT,
+             _DC_MENU_SELECTED, False),
+        ),
+        b"r",
+    ),
+
+    "menu-reopen": (
+        b"DCLR-M3",
+        (
+            (b"File", _DC_MENU_TEXT, _DC_MENU_BODY, False),
+        ),
         b"\x1b[21~",
     ),
+
+    "menu-close": (
+        b"DCLR-N4",
+        (
+            (b"File", _DC_MENU_SELECTED_TEXT,
+             _DC_MENU_SELECTED, False),
+            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+             _DC_MENU_SELECTED, False),
+        ),
+        b"\x1b[21~",
+    ),
+
     "windows": (
         b"DCLR-C3",
         (
-            (b"Alpha", _DC_MUTED, _DC_RAISED, False),
-            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
+            (b"Alpha", _DC_RAISED_MUTED, _DC_RAISED, False),
+            (b"Doc", _DC_TEXT, _DC_ACTIVE, False),
             (b"ClrBody", _DC_TEXT, _DC_SURFACE, False),
-            ("┌".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, False),
-            ("┌".encode("utf-8"), _DC_ACCENT, _DC_WORKSPACE, False),
+            ("┌".encode("utf-8"), _DC_BORDER,
+             _DC_WORKSPACE, False),
+            ("┌".encode("utf-8"), _DC_ACCENT,
+             _DC_WORKSPACE, False),
         ),
         b"g",
     ),
+
     "vertical": (
         b"DCLR-D4",
         (
             (b"Alpha", _DC_MUTED, _DC_WORKSPACE, False),
-            (b"*Doc", _DC_TEXT, _DC_ACTIVE, False),
-            ("│".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, False),
+            (b"Doc", _DC_TEXT, _DC_ACTIVE, False),
+            ("│".encode("utf-8"), _DC_BORDER,
+             _DC_WORKSPACE, False),
         ),
         b"\x1b[<0;26;12M",
     ),
+
     "adjusting": (
         b"DCLR-E5",
         (
             (b"+", _DC_BORDER, _DC_WORKSPACE, True),
-            ("│".encode("utf-8"), _DC_BORDER, _DC_WORKSPACE, True),
+            ("│".encode("utf-8"), _DC_BORDER,
+             _DC_WORKSPACE, True),
         ),
         b"\x1b[<0;26;12m",
     ),
+
     "overlay": (
         b"DCLR-F6",
         (
             (b"ClrOverlay", _DC_TEXT, _DC_SURFACE, False),
-            ("┌".encode("utf-8"), _DC_ACCENT, _DC_RAISED, False),
-            (b"Esc Cancel", _DC_ACCENT, _DC_RAISED, False),
+            ("┌".encode("utf-8"), _DC_ACCENT,
+             _DC_SURFACE, False),
+            (b"Esc Cancel", _DC_ACCENT, _DC_SURFACE, False),
         ),
         ESCAPE,
     ),
@@ -1874,8 +2867,9 @@ def desktop_color_script(term: str) -> dict:
                         term, foreground, background, reverse),
                 )
             )
-        if name in ("windows", "vertical"):
-            steps.append(("absent", b"[File]"))
+        steps.append(("absent", b"*Doc"))
+        steps.append(("absent", b"[File]"))
+        steps.append(("absent", b"!Disabled"))
         if name == "vertical":
             steps.append(
                 (

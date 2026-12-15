@@ -23,7 +23,8 @@ Test: import("std:test/test")
 Support: import("./Support.protos")
 
 common: Array("Label", "Button", "TextBox", "CheckBox", "Row", "Column",
-    "Dialog", "Panel", "ProgressBar", "MenuBar", "Menu", "MenuItem", "Window", "ScrollBar")
+    "Dialog", "Panel", "ProgressBar", "MenuBar", "Menu", "MenuItem", "Window", "ScrollBar",
+    "ListBox", "ComboBox", "RadioGroup", "Separator", "FileChooser")
 terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn",
     "editorOn", "desktopOn", "colorPairs")
 
@@ -62,7 +63,7 @@ tests: [
         Assertions.signals(SlotNotFound, () => { desktopOn })
         Assertions.signals(SlotNotFound, () => { EditorView })
     }),
-    Test("common import is cached and exports exactly fourteen widgets", () => {
+    Test("common import is cached and exports exactly nineteen widgets", () => {
         first: import("std:ui")
         second: import("std:ui")
         Assertions.require(first === second)
@@ -81,7 +82,8 @@ tests: [
     Test("private implementation state is not exported", () => {
         UI: import("std:ui")
         Terminal: import("std:ui/terminal")
-        for(name in Array("Widgets", "Domains", "local", "initContainer")) {
+        for(name in Array("Chooser", "Widgets", "Domains", "local", "initContainer",
+                "Selection", "SelectionMethods", "initSelection")) {
             Assertions.require(UI.hasSlot(name) == false)
         }
         for(name in Array("UI", "Screen", "Structure", "Modal", "presenting", "guarded",
@@ -186,9 +188,20 @@ tests: [
                 Array("#94a3b8", "#111827"),
                 Array("#64748b", "#111827"),
                 Array("#82b3ff", "#111827"),
-                Array("#94a3b8", "#334155"),
+                Array("#a8b7c8", "#334155"),
                 Array("#82b3ff", "#334155"),
-                Array("#64748b", "#334155"),
+                Array("#8798ad", "#334155"),
+                Array("#172c3c", "#dce6ef"),
+                Array("#ffffff", "#17567b"),
+                Array("#526474", "#dce6ef"),
+                Array("#b8cbd8", "#17567b"),
+                Array("#8c241b", "#dce6ef"),
+                Array("#ffe29a", "#17567b"),
+                Array("#080e17", "#080e17"),
+                Array("#172c3c", "#b7c8d8"),
+                Array("#172c3c", "#f1f5fa"),
+                Array("#ffffff", "#123e5a"),
+                Array("#82b3ff", "#1e293b"),
                 Array("#e2e8f0", "#475569"),
                 Array("#86efac", "#1e293b"),
                 Array("#94a3b8", "#1e293b"))) {

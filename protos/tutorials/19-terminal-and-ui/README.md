@@ -90,8 +90,8 @@ What to observe:
   validation message and keeps the dialog open; Apply with a name commits it;
   Discard or Escape keeps the original preferences, and the closing message
   shows both the kept value and the discarded draft. The dialog uses the
-  default modern appearance (focused buttons read `" > Apply < "` in reverse
-  video, Unicode borders when the terminal measures them as one cell); the
+  default modern appearance (padded button faces with complete focus styles,
+  Unicode borders when the terminal measures them as one cell); the
   closing message passes `appearance: "plain"` and keeps the historical
   `">[ OK ]<"` ASCII strings and neutral colors.
 
@@ -283,17 +283,23 @@ autosave or guarantee restoration under forced termination.
 
 ## Borrowed desktop and independent scrolling
 
-[10-terminal-desktop.protos](10-terminal-desktop.protos) runs the complete
-[desktop example](../../examples/terminal/desktop.protos): independent models,
-menus, horizontal/vertical tabs, overlapping windows, tiling/cascade and explicit
-close requests. [11-scrollable-content.protos](11-scrollable-content.protos)
-runs the [generic log viewer](../../examples/ui/log-viewer.protos) without an
-Editor. Both desktop examples acquire their Screen with
+[10-terminal-desktop.protos](10-terminal-desktop.protos) is the standalone
+lesson corresponding to the [desktop example](../../examples/terminal/desktop.protos):
+independent models, menus, horizontal/vertical tabs, overlapping windows,
+tiling/cascade and explicit close requests.
+[11-scrollable-content.protos](11-scrollable-content.protos) implements the
+[generic log viewer](../../examples/ui/log-viewer.protos) without an Editor.
+Its adaptive page follows the desktop content height. Resize preserves the
+range and clamps its offset; Tab and arrow/page/Home/End operate the focused
+range, wheel and drag operate on the scrollbar, and File/First and File/Last
+move to the ends. Both lessons execute directly without importing SOURCE
+files outside their authorized direct-file root. Both desktop examples acquire their Screen with
 `colorPairs: Terminal.colorPairs()` and use `extendedColors: true` on the
 borrowed desktop. This applies the extended policy to the menu, workspace,
 tabs, frames, editor, scrollbar, status and overlay without changing input
 or layout. Omit the Boolean to retain the basic modern desktop. Plain stays
-neutral; limited terminals keep textual markers and reverse decoration.
+neutral with textual state markers; modern may lose distinctions when colors
+and reverse collapse physically.
 The [10-extended-colors.protos](10-extended-colors.protos) lesson remains the
 separate exercise for Screen color declarations and degradation.
 Use the same ncursesw/libc grants as lessons 02–09 (and the JVM FFM
@@ -319,3 +325,44 @@ requests after handle. No widget publishes or closes implicitly. These lessons
 are manual terminal exercises, not print-based regression fixtures. No emulator
 compatibility or benchmark result is inferred; record actual terminal/profile
 and JVM/Native acceptance separately as described above.
+
+## Finite choices, Unicode fields and FileChooser
+
+[12-selection-form.protos](12-selection-form.protos) is a standalone lesson
+corresponding to the reusable [selection form](../../examples/ui/selection-form.protos). Use the same
+ncursesw/libc grants as lesson 05. Choose ListBox rows with arrows/page keys;
+Enter activates separately. Open ComboBox with Enter, preview with arrows,
+cancel with Escape or Tab, or commit with Enter. RadioGroup wraps and skips
+disabled options. Edit the raw Unicode Name with Home/End, Left/Right,
+Backspace/Delete; combining graphemes stay whole and escaped controls remain
+exact data. Notice the separate value surfaces of TextBox and ComboBox:
+labels remain on the containing surface and modern TextBox has no brackets.
+The example uses extended modern colors; pass `--plain` after the
+path to choose plain explicitly. The owned modal uses editing keys, not mouse.
+
+[13-file-chooser.protos](13-file-chooser.protos) is a standalone lesson
+corresponding to the [FileChooser example](../../examples/ui/file-chooser.protos)
+in a borrowed desktop. Grant a directory explicitly, for example:
+
+```sh
+protos --allow-filesystem=protos/examples --allow-library ncursesw=libncursesw.so.6 \
+       --allow-library libc=libc.so.6 protos/tutorials/19-terminal-and-ui/13-file-chooser.protos
+```
+
+The example also accepts `--plain` and `--keyboard-only` after its path.
+The keyboard-only profile uses none/editing; the default uses drag/desktop,
+without automatic downgrade. Tab reaches Files, Name, accept and Cancel;
+Up is skipped at root. In modern appearance the three-cell Up face and the
+inset footer buttons belong to one continuous dialog surface. Choose a
+directory then accept its trailing slash,
+or activate it with Enter in Files. Navigate back with Up. Typed relative
+paths and explicit trailing slash are intents, not filesystem authority.
+The example records a request inside the callback, enumerates outside the
+presentation guard, checks the exact snapshot and reports the final accept
+intent after closing Screen. It performs no file open/write/delete. A failed
+listing or oversized observation is explicit; no silent truncation occurs.
+Shrink and recover the same overlay, and cancel with Escape or a visible
+Cancel/close control. No implicit dismissal happens inside callbacks.
+
+These are manual exercises. Portable JVM also needs the FFM provider;
+physical visual acceptance and executable regressions are separate checks.

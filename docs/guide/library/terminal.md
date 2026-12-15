@@ -455,13 +455,15 @@ operations described here. Its default modern appearance uses
 `textWidth(glyph, allowUnsupported: true)` to decide, glyph by glyph, whether
 generated box and progress decorations such as `┌` or `█` occupy exactly one
 cell; `null` or any other width selects their ASCII fallback for that family.
-That fallback applies only to decorations the presentation generates. Your
-application text is always admitted whole with strict `textWidth(text)`, so an
-unsupported title or label still signals the Screen's Error instead of being
-substituted. Modern styling uses the ordinary styled
+Generated choice arrows, radio marks and desktop chrome also use complete
+family admission. Fixed application titles and labels are still admitted
+whole with strict `textWidth(text)`. Raw TextBox values and option captions
+are different: the shared projection probes complete graphemes and displays
+refused or unsafe ones as reversible ASCII escapes without changing the value. Modern styling uses the ordinary styled
 `put(row, column, text, foreground:, background:, reverse:)`. Plain modal
-presentations, and plain regional rendering without explicit styles, use only
-`textWidth(text)` and the three-argument `put`; an explicit regional
+presentations, and plain regional rendering without explicit styles, use the
+three-argument `put`; raw-data grapheme probes can still use the opt-in width
+query. An explicit regional
 `setStyle` still uses the styled `put`, even under the plain appearance.
 Screen acquisition, publication, polling and close are unchanged.
 
@@ -476,7 +478,11 @@ screen: Screen.openControlling(colorPairs: Array(...Terminal.colorPairs(),
 ```
 
 `showModal`, `confirm` and `message` do this themselves when called with
-`extendedColors: true`.
+`extendedColors: true`. Their owned Screen uses `keys: "editing"` in either
+color mode. The automatic plan includes selection, mnemonic, pressed, shadow
+and composed chooser pairs, including normal/focused field faces, button
+surfaces and continuous overlay border/content backgrounds; it remains
+bounded to 256 declarations.
 
 ## Native editing keys
 
@@ -510,7 +516,8 @@ extended desktop surfaces and composed widget styles as well as the existing
 extended widget/editor styles. The desktop borrows without probing color
 capability, allocating pairs or changing the Screen's admitted profile.
 Omitting the opt-in keeps the historical basic modern desktop; `"plain"`
-remains neutral and all non-color indicators remain usable. The Screen handles
+retains textual state indicators independently of color and reverse. Modern
+may lose visual distinctions when both physical styles collapse. The Screen handles
 indexed, direct, limited-pair and monochrome rendition as described above.
 Both examples select `mouse:"drag",keys:"desktop"`; `--keyboard-only` after
 the program path explicitly selects none/basic instead. Acquisition never
@@ -519,6 +526,7 @@ Escape/arrows/Enter menus provide ordinary keyboard access. Caller clears,
 draws once, presents and handles one event, then processes application requests
 outside the shared guard and closes in ensure. Resize invalidates input until
 redraw; overlays keep exclusive input even while their warning cannot expose
-acceptance or cancellation controls. Existing modal/regional/editor APIs and
-Screen custody are unchanged. Supported input still depends on the admitted
+acceptance or cancellation controls. A local ComboBox popup owns input ahead
+of its underlying desktop; stale preview is retired without click-through.
+The existing Screen and standalone editorOn APIs and custody are unchanged. Supported input still depends on the admitted
 terminal/terminfo profile; PTY results are not KDE/Konsole verification.

@@ -1,0 +1,212 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Compound FileChooser using an explicitly granted Filesystem.
+// The example processes directory observations outside the guard
+// and reports a Path intent without opening or changing a file.
+UI: import("std:ui")
+Terminal: import("std:ui/terminal")
+Screen: import("std:terminal/screen")
+Paths: import("std:io/paths")
+JSON: import("std:json/json")
+
+FileChooser: UI.FileChooser
+Window: UI.Window
+Label: UI.Label
+
+appearance: "modern"
+mouse: "drag"
+keys: "desktop"
+
+for(argument in process.args()) {
+    if(argument == "--plain") {
+        appearance = "plain"
+    } else {
+        (argument == "--keyboard-only")
+            .ifFalse(() => Error().signal())
+
+        mouse = "none"
+        keys = "editing"
+    }
+}
+
+context.hasSlot("filesystem").ifFalse(() => Error().signal())
+
+// The provider returns a complete observation. Apply the chooser's
+// retention budget without pretending enumeration itself is bounded.
+fitsObservation: (entries) => {
+    fits: entries.size() <= 4096
+    bytes: 0
+    index: 0
+
+    while(fits && (index < entries.size())) {
+        bytes = bytes + Encoding.UTF8.encode(
+            entries[index].name).size()
+
+        fits = bytes <= 1048576
+        index = index + 1
+    }
+
+    fits
+}
+
+// This function is called only outside presentation operations.
+// Handle actual I/O failures separately from the retention budget.
+observe: (directory) => {
+    entries: null
+    message: null
+
+    IOError.handle(() => {
+        entries = filesystem.entries(directory).value()
+        null
+    }, (error) => {
+        message = "Directory observation unavailable"
+        null
+    })
+
+    if(entries !== null) {
+        if(!fitsObservation(entries)) {
+            entries = null
+            message = "Directory exceeds the chooser retention limit"
+        }
+    }
+
+    {
+        entries: entries
+        message: message
+    }.freeze()
+}
+
+root: Path.relative()
+initial: observe(root)
+
+app: {
+    pending: null
+    done: false
+    accepted: null
+}
+
+chooser: FileChooser("open", root,
+    initial.entries,
+    (request) => {
+        // This callback runs inside the existing presentation guard.
+        // Record the exact request; do not enumerate or reenter Desktop.
+        app.pending = {
+            kind: "request"
+            request: request
+        }.freeze()
+
+        null
+    },
+    () => {
+        app.pending = {
+            kind: "cancel"
+            request: null
+        }.freeze()
+
+        null
+    })
+
+chooser.setMessage(initial.message)
+
+screen: Screen.openControlling(
+    mouse: mouse,
+    keys: keys,
+    colorPairs: Terminal.colorPairs(appearance: appearance))
+
+(() => {
+    desktop: Terminal.desktopOn(
+        screen,
+        appearance: appearance,
+        extendedColors: true)
+
+    desktop.add(Window("Path intent example",
+        Label("The chooser never opens or changes a file")))
+
+    desktop.setOverlay(chooser)
+
+    redraw: true
+
+    while(!app.done) {
+        if(redraw) {
+            geometry: screen.size()
+
+            screen.clear()
+
+            desktop.draw(0, 0,
+                geometry.rows, geometry.columns)
+
+            screen.present()
+        }
+
+        event: screen.nextEvent(100)
+        redraw = event !== null
+
+        if(event !== null) {
+            desktop.handle(event)
+        }
+
+        // Every external effect occurs after handle returned and
+        // released the shared presentation guard.
+        pending: app.pending
+        app.pending = null
+
+        if(pending !== null) {
+            if(pending.kind == "cancel") {
+                desktop.clearOverlay()
+                app.done = true
+            } else {
+                request: pending.request
+
+                // This example has exactly one fixed chooser session.
+                // Its current snapshot must still own the request.
+                if(request.snapshot === chooser.snapshot()) {
+                    if(request.kind == "navigate") {
+                        observed: observe(request.path)
+
+                        // Recheck identity after observing the Future.
+                        if(request.snapshot === chooser.snapshot()) {
+                            if(observed.entries === null) {
+                                // Retain the previous successful directory
+                                // and exact Name on a failed navigation.
+                                chooser.setMessage(observed.message)
+                            } else {
+                                chooser.setDirectory(
+                                    request.path,
+                                    observed.entries)
+                            }
+                        }
+                    } else {
+                        // Only report intent. An actual application would
+                        // perform its authoritative access/kind checks.
+                        app.accepted = request.path
+
+                        desktop.clearOverlay()
+                        app.done = true
+                    }
+                }
+            }
+        }
+    }
+}).ensure(() => screen.close().value())
+
+if(app.accepted !== null) {
+    print("Accepted Path intent (not opened):")
+
+    print(JSON.encode(JSON.string(
+        Paths.format(app.accepted))))
+} else {
+    print("File chooser cancelled")
+}

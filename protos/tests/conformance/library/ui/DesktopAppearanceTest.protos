@@ -21,6 +21,7 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 UI: import("std:ui")
+UiButton: UI.Button
 Models: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 S: import("./DesktopScreenSupport.protos")
@@ -144,6 +145,462 @@ editorDesk: (text, appearance: "modern") => {
 lines: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\n"
 
 tests: [
+
+    Test("Modern titled overlay draws one title band and no redundant cancel hint", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        calls: S.counter()
+
+        desktop: desk(screen)
+        desktop.add(win("Document"))
+
+        desktop.setOverlay(Label("prompt"),
+            cancel: calls.action, title: "Question")
+
+        draw(screen, desktop)
+
+        require(S.showsAt(screen, 4, 15, "Questi~"))
+        require(!S.shows(screen, "Question"))
+        require(S.shows(screen, "×"))
+        require(!S.shows(screen, "Esc Cancel"))
+
+        initial: S.styleAt(screen, 4, 24)
+
+        require(step(screen, desktop, S.press(4, 24)))
+        require(calls.calls == 0)
+
+        pressed: S.styleAt(screen, 4, 24)
+
+        require((initial.foreground != pressed.foreground) ||
+            (initial.background != pressed.background) ||
+            (initial.reverse != pressed.reverse))
+
+        require(step(screen, desktop, S.release(4, 24)))
+        require(calls.calls == 1)
+
+        // Callback return does not remove the overlay.
+        require(S.shows(screen, "prompt"))
+
+        require(step(screen, desktop, S.key("escape")))
+        require(calls.calls == 2)
+        true
+    }),
+
+    Test("Background warning preserves visible titled overlay capture", () => {
+        for(extended in Array(false, true)) {
+            screen: S.screen(rows: 12, columns: 40)
+
+            accepted: S.counter()
+            cancelled: S.counter()
+
+            desktop: Terminal.desktopOn(screen,
+                extendedColors: extended)
+
+            desktop.add(Window("Document", Label("body")))
+
+            desktop.setOverlay(UiButton("Go", accepted.action),
+                cancel: cancelled.action, title: "Question")
+
+            draw(screen, desktop)
+
+            require(desktop.handle(S.press(5, 15)))
+            require(accepted.calls == 0)
+
+            // The new active background cannot fit even without
+            // its tab strip. The overlay still fits unchanged.
+            desktop.add(Window("Wide", Label(
+                "01234567890123456789012345678901234567890123456789")))
+
+            draw(screen, desktop)
+
+            require(S.showsAt(screen, 0, 0,
+                "! Terminal too small"))
+
+            require(S.showsAt(screen, 4, 15, "Questi~"))
+            require(!S.shows(screen, "Question"))
+            require(S.shows(screen, "Go"))
+            require(!S.shows(screen, "Esc Cancel"))
+
+            require(desktop.handle(S.release(5, 15)))
+            require(accepted.calls == 1)
+            require(cancelled.calls == 0)
+
+            draw(screen, desktop)
+
+            require(desktop.handle(S.key("escape")))
+            require(cancelled.calls == 1)
+            require(accepted.calls == 1)
+        }
+
+        true
+    }),
+
+    Test("Modern overlay shadow is bounded and passive", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        calls: S.counter()
+
+        desktop: Terminal.desktopOn(screen,
+            extendedColors: true)
+
+        desktop.add(Window("Document", UiButton(
+            "Background", calls.action)))
+
+        desktop.setOverlay(Label("prompt"),
+            cancel: calls.action, title: "Question")
+
+        draw(screen, desktop)
+
+        // Overlay area: row 4, column 13, height 3, width 14.
+        // Right strip: rows 5..6, columns 27..28.
+        // Bottom strip: row 7, columns 15..28.
+        for(row in Array(5, 6)) {
+            for(column in Array(27, 28)) {
+                require(S.cell(screen, row, column) == " ")
+
+                styled(screen, row, column,
+                    "#080e17", "#080e17")
+            }
+        }
+
+        for(column in Array(15, 20, 28)) {
+            styled(screen, 7, column,
+                "#080e17", "#080e17")
+        }
+
+        require(step(screen, desktop, S.press(5, 27)))
+        require(step(screen, desktop, S.release(5, 27)))
+
+        require(calls.calls == 0)
+        require(S.shows(screen, "prompt"))
+
+        require(desktop.clearOverlay() === desktop)
+        draw(screen, desktop)
+
+        require(!S.shows(screen, "prompt"))
+        true
+    }),
+
+    Test("Modern overlay border and content share one background", () => {
+        for(extended in Array(false, true)) {
+            for(title in Array(null, "About")) {
+                screen: S.screen(rows: 12, columns: 40)
+
+                desktop: Terminal.desktopOn(screen,
+                    extendedColors: extended)
+
+                desktop.add(win("Document"))
+
+                desktop.setOverlay(Label("prompt"),
+                    cancel: noop, title: title)
+
+                draw(screen, desktop)
+
+                at: find(screen, "prompt")
+                left: at.column - 1
+                top: at.row - 1
+
+                interior: S.styleAt(
+                    screen, at.row, at.column)
+
+                border: S.styleAt(
+                    screen, at.row, left)
+
+                corner: S.styleAt(
+                    screen, top, left)
+
+                require(border.background ==
+                    interior.background)
+
+                require(corner.background ==
+                    interior.background)
+
+                require(border.foreground !=
+                    interior.foreground)
+
+                if(extended) {
+                    require(interior.background ==
+                        "#1e293b")
+                } else {
+                    require(interior.background ==
+                        "default")
+                }
+            }
+        }
+
+        true
+    }),
+
+    Test("Modern menu shadow consumes a press without dismissing or activating", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        calls: S.counter()
+
+        desktop: Terminal.desktopOn(screen,
+            menuBar: MenuBar(Array(Menu("File", Array(
+                MenuItem("Open", calls.action)
+            )))),
+            extendedColors: true)
+
+        desktop.add(win("Document"))
+
+        require(step(screen, desktop, S.key("f10")))
+
+        // One-row command list: top border at row 1,
+        // command at row 2, bottom border at row 3.
+        // Its lower shadow occupies row 4.
+        styled(screen, 4, 3, "#080e17", "#080e17")
+
+        require(step(screen, desktop, S.press(4, 3)))
+        require(step(screen, desktop, S.release(4, 3)))
+
+        require(calls.calls == 0)
+        require(S.shows(screen, "Open"))
+
+        require(step(screen, desktop, S.key("enter")))
+        require(calls.calls == 1)
+        true
+    }),
+
+    Test("Modern tiled and maximized windows introduce no shadows", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: Terminal.desktopOn(screen,
+            mode: "windows", extendedColors: true)
+
+        desktop.add(win("First")).add(win("Second"))
+
+        draw(screen, desktop)
+        require(desktop.arrange("tileVertical"))
+        draw(screen, desktop)
+
+        noShadow: () => {
+            for(row in Range(0, 12)) {
+                for(column in Range(0, 40)) {
+                    style: S.styleAt(screen, row, column)
+
+                    require(style.background != "#080e17")
+                }
+            }
+        }
+
+        noShadow()
+
+        desktop.maximize()
+        draw(screen, desktop)
+        noShadow()
+
+        true
+    }),
+
+    Test("Modern overlay shadows stay inside a nonzero borrowed rectangle", () => {
+        screen: S.screen(rows: 16, columns: 50)
+
+        desktop: Terminal.desktopOn(screen,
+            extendedColors: true)
+
+        desktop.add(win("Document"))
+        desktop.setOverlay(Label("prompt"), title: "Title")
+
+        require(desktop.draw(3, 5, 8, 24))
+
+        for(record in screen.puts) {
+            require(record.row >= 3)
+            require(record.row < 11)
+            require(record.column >= 5)
+            require(record.column +
+                screen.textWidth(record.text) <= 29)
+        }
+
+        true
+    }),
+
+    Test("Modern window controls are grouped at the upper right", () => {
+        for(extended in Array(false, true)) {
+            screen: S.screen(rows: 12, columns: 40)
+            calls: S.counter()
+
+            desktop: Terminal.desktopOn(screen,
+                mode: "windows", extendedColors: extended)
+
+            desktop.add(Window("Document", Label("body"),
+                close: calls.action))
+
+            desktop.maximize()
+            draw(screen, desktop)
+
+            require(S.showsAt(screen, 0, 0, "┌ Document"))
+            require(S.showsAt(screen, 0, 33, " ▣  × ┐"))
+
+            desktop.restore()
+            draw(screen, desktop)
+
+            require(S.showsAt(screen, 0, 33, " □  × ┐"))
+            require(calls.calls == 0)
+        }
+
+        true
+    }),
+
+    Test("Window control family refusal selects every ASCII glyph", () => {
+        screen: S.screen(rows: 12, columns: 40)
+
+        // The middle glyph is representable, but not in one cell.
+        screen.widths["□"] = 2
+
+        desktop: desk(screen, mode: "windows")
+        desktop.add(Window("Document", Label("body"), close: noop))
+
+        desktop.maximize()
+        draw(screen, desktop)
+
+        require(S.showsAt(screen, 0, 33, " v  x ┐"))
+        require(!S.shows(screen, "×"))
+        require(!S.shows(screen, "▣"))
+
+        desktop.restore()
+        draw(screen, desktop)
+
+        require(S.showsAt(screen, 0, 33, " ^  x ┐"))
+
+        desktop.setMode("tabs")
+        draw(screen, desktop)
+
+        require(S.shows(screen, "x|"))
+        require(!S.shows(screen, "×"))
+
+        true
+    }),
+
+    Test("Window control family operational error precedes painting", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        failure: Marker {}
+
+        screen.failures["□"] = failure
+
+        desktop: desk(screen, mode: "windows")
+        desktop.add(Window("Document", Label("body"), close: noop))
+
+        require(Assertions.signals(Marker, () =>
+            desktop.draw(0, 0, 12, 40)) === failure)
+
+        require(screen.puts.size() == 0)
+        require(desktop.handle(S.key("enter")) === false)
+
+        screen.failures = Map()
+        draw(screen, desktop)
+
+        require(S.shows(screen, "□"))
+        require(S.shows(screen, "×"))
+        true
+    }),
+
+    Test("Plain chrome keeps exact historical controls without modern probes", () => {
+        screen: S.screen(rows: 12, columns: 40)
+
+        // Plain must never consult this glyph.
+        screen.failures["×"] = Marker {}
+
+        desktop: desk(screen, mode: "windows",
+            appearance: "plain")
+
+        desktop.add(Window("Document", Label("body"), close: noop))
+        desktop.maximize()
+
+        draw(screen, desktop)
+
+        require(S.showsAt(screen, 0, 0, "+*Document"))
+        require(S.showsAt(screen, 0, 33, "[v][x]+"))
+
+        desktop.restore()
+        draw(screen, desktop)
+
+        require(S.showsAt(screen, 0, 33, "[^][x]+"))
+
+        for(measurement in screen.measured) {
+            require(measurement.allowUnsupported === false)
+        }
+
+        true
+    }),
+
+    Test("Window close control paints only the actual matching capture", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        calls: S.counter()
+
+        desktop: desk(screen, mode: "windows")
+
+        window: Window("Document", Label("body"),
+            close: calls.action)
+
+        desktop.add(window)
+        desktop.maximize()
+
+        draw(screen, desktop)
+        initial: S.styleAt(screen, 0, 37)
+
+        require(step(screen, desktop, S.press(0, 37)))
+
+        require(calls.calls == 0)
+
+        pressed: S.styleAt(screen, 0, 37)
+
+        require((pressed.foreground != initial.foreground) ||
+            (pressed.background != initial.background) ||
+            (pressed.reverse != initial.reverse))
+
+        require(step(screen, desktop, S.release(5, 5)))
+        require(calls.calls == 0)
+
+        restored: S.styleAt(screen, 0, 37)
+
+        require(restored.foreground == initial.foreground)
+        require(restored.background == initial.background)
+        require(restored.reverse == initial.reverse)
+
+        require(step(screen, desktop, S.press(0, 37)))
+        require(step(screen, desktop, S.release(0, 37)))
+
+        require(calls.calls == 1)
+        require(desktop.windows().size() == 1)
+        require(desktop.windows()[0] === window)
+
+        true
+    }),
+
+    Test("Inactive modern tab close does not activate that window", () => {
+        screen: S.screen(rows: 12, columns: 40)
+        calls: S.counter()
+
+        desktop: desk(screen)
+
+        first: Window("A", Label("alpha"), close: calls.action)
+        second: Window("B", Label("beta"))
+
+        desktop.add(first).add(second)
+
+        draw(screen, desktop)
+
+        require(S.cell(screen, 0, 4) == "×")
+        require(desktop.active() === second)
+
+        initial: S.styleAt(screen, 0, 4)
+
+        require(step(screen, desktop, S.press(0, 4)))
+
+        pressed: S.styleAt(screen, 0, 4)
+
+        require((initial.foreground != pressed.foreground) ||
+            (initial.background != pressed.background) ||
+            (initial.reverse != pressed.reverse))
+
+        require(desktop.active() === second)
+        require(calls.calls == 0)
+
+        require(step(screen, desktop, S.release(0, 4)))
+
+        require(calls.calls == 1)
+        require(desktop.active() === second)
+        require(desktop.windows().size() == 2)
+
+        true
+    }),
     Test("default appearance is exactly the explicit modern appearance", () => {
         images: Array()
         for(appearance in Array(null, "modern")) {
@@ -171,7 +628,7 @@ tests: [
         desktop: desk(screen, menuBar: fileBar())
         desktop.add(win("A"))
         require(step(screen, desktop, S.key("f10")))
-        require(S.showsAt(screen, 0, 0, "[File]"))
+        require(S.showsAt(screen, 0, 0, " File "))
         band(screen, 0, 0, 6, "black", "cyan")
         band(screen, 0, 6, 40, "white", "blue")
         // Box rows 1..4, columns 0..8: border and every body cell.
@@ -186,12 +643,12 @@ tests: [
         desktop: desk(screen, menuBar: fileBar())
         desktop.add(win("A"))
         require(step(screen, desktop, S.key("f10")))
-        require(S.showsAt(screen, 2, 1, "> Open"))
+        require(S.showsAt(screen, 2, 1, " Open"))
         band(screen, 2, 1, 8, "black", "cyan")
         styled(screen, 2, 0, "white", "black")
         styled(screen, 2, 8, "white", "black")
         require(step(screen, desktop, S.key("down")))
-        require(S.showsAt(screen, 3, 1, "> Quit"))
+        require(S.showsAt(screen, 3, 1, " Quit"))
         band(screen, 3, 1, 8, "black", "cyan")
         band(screen, 2, 1, 8, "white", "black")
         true
@@ -201,7 +658,7 @@ tests: [
         desktop: desk(screen)
         desktop.add(win("A")).add(win("B"))
         draw(screen, desktop)
-        require(S.showsAt(screen, 0, 0, " A   |*B   |"))
+        require(S.showsAt(screen, 0, 0, " A   | B   |"))
         band(screen, 0, 0, 6, "white", "black")
         band(screen, 0, 6, 12, "white", "blue")
         band(screen, 0, 12, 40, "white", "black")
@@ -216,7 +673,7 @@ tests: [
         require(step(screen, desktop, S.press(0, 1)))
         require(step(screen, desktop, S.release(0, 1)))
         require(desktop.active() === a)
-        require(S.showsAt(screen, 0, 0, "*A   | B   |"))
+        require(S.showsAt(screen, 0, 0, " A   | B   |"))
         band(screen, 0, 0, 6, "white", "blue")
         band(screen, 0, 6, 12, "white", "black")
         true
@@ -231,8 +688,8 @@ tests: [
         // separator, outside every tab item.
         band(screen, 0, 0, 12, "white", "black")
         band(screen, 1, 0, 12, "white", "blue")
-        require(S.cell(screen, 0, 11) == "x")
-        require(S.cell(screen, 1, 11) == "x")
+        require(S.cell(screen, 0, 11) == "×")
+        require(S.cell(screen, 1, 11) == "×")
         separator(screen, 0, 10, 12, "│")
         row: 2
         while(row < 10) {
@@ -252,7 +709,7 @@ tests: [
         // separator.
         require(S.showsAt(screen, 0, 0, "^" + "           " + "│"))
         require(S.showsAt(screen, 5, 0, "v" + "           " + "│"))
-        require(S.showsAt(screen, 4, 0, "*H"))
+        require(S.showsAt(screen, 4, 0, " H"))
         band(screen, 4, 0, 12, "white", "blue")
         separator(screen, 0, 6, 12, "│")
         true
@@ -308,7 +765,7 @@ tests: [
         band(screen, 0, 1, 4, "white", "black")
         require(S.cell(screen, 1, 1) == "┌")
         styled(screen, 1, 1, "cyan", "black")
-        require(S.showsAt(screen, 1, 2, "*B "))
+        require(S.showsAt(screen, 1, 2, " B "))
         band(screen, 1, 2, 60, "white", "blue")
         // No horizontal line crosses the header band.
         require(S.cell(screen, 1, 10) == " ")
@@ -342,18 +799,18 @@ tests: [
         require(desktop.beginMove())
         require(step(screen, desktop, S.key("left")))
         require(step(screen, desktop, S.key("enter")))
-        require(S.showsAt(screen, 1, 0, "┌*B"))
+        require(S.showsAt(screen, 1, 0, "┌ B"))
         styled(screen, 1, 0, "cyan", "black")
         styled(screen, 1, 1, "white", "blue")
         desktop.maximize()
         draw(screen, desktop)
-        require(S.showsAt(screen, 0, 0, "┌*B"))
+        require(S.showsAt(screen, 0, 0, "┌ B"))
         styled(screen, 0, 0, "cyan", "black")
         band(screen, 0, 1, 40, "white", "blue")
         desktop.restore()
         desktop.activate(a)
         draw(screen, desktop)
-        require(S.showsAt(screen, 0, 0, "┌*A"))
+        require(S.showsAt(screen, 0, 0, "┌ A"))
         styled(screen, 0, 0, "cyan", "black")
         styled(screen, 0, 1, "white", "blue")
         true
@@ -361,12 +818,12 @@ tests: [
     Test("editor gutter fills its whole width including empty rows", () => {
         s: editorDesk("a\nb")
         draw(s.screen, s.desktop)
-        // Editor rows 1..9: seven text rows, track row 8, status row 9;
+        // Editor rows 1..8: eight text rows; shared bottom row 9.
         // two-line documents have a two-column gutter.
         require(S.cell(s.screen, 1, 0) == "1")
         require(S.cell(s.screen, 2, 0) == "2")
         row: 1
-        while(row < 8) {
+        while(row < 9) {
             band(s.screen, row, 0, 2, "cyan", "black")
             row = row + 1
         }
@@ -416,19 +873,19 @@ tests: [
     Test("EditorView tracks share the scrollbar glyphs and styles", () => {
         s: editorDesk(lines)
         draw(s.screen, s.desktop)
-        // Vertical track at column 39 over rows 1..7; 17 lines, page 7.
+        // Vertical track at column 39 over rows 1..8; page 8.
         require(S.cell(s.screen, 1, 39) == "^")
-        require(S.cell(s.screen, 7, 39) == "v")
+        require(S.cell(s.screen, 8, 39) == "v")
         require(S.cell(s.screen, 2, 39) == "█")
         styled(s.screen, 2, 39, "white", "black")
         require(S.cell(s.screen, 6, 39) == "░")
         styled(s.screen, 6, 39, "blue", "black")
         // The short horizontal range cannot move: no thumb glyph.
-        require(S.cell(s.screen, 8, 0) == "<")
-        require(S.cell(s.screen, 8, 5) == "░")
-        styled(s.screen, 8, 5, "blue", "black")
-        require(S.cell(s.screen, 8, 39) == "+")
-        styled(s.screen, 8, 39, "white", "blue")
+        require(S.cell(s.screen, 9, 13) == "<")
+        require(S.cell(s.screen, 9, 18) == "░")
+        styled(s.screen, 9, 18, "blue", "black")
+        require(S.cell(s.screen, 9, 39) == " ")
+        styled(s.screen, 9, 39, "white", "blue")
         true
     }),
     Test("full range scrollbar is distinguishable from an active range", () => {
@@ -510,12 +967,12 @@ tests: [
         top: at.row - 1
         left: at.column - 1
         require(S.cell(screen, top, left) == "┌")
-        band(screen, top, left, left + 14, "cyan", "black")
+        band(screen, top, left, left + 14, "cyan", "default")
         band(screen, at.row, at.column, left + 13, "default", "default")
-        styled(screen, at.row, left, "cyan", "black")
+        styled(screen, at.row, left, "cyan", "default")
         cancel: find(screen, "Esc Cancel")
         require(cancel.row == (top + 2))
-        styled(screen, cancel.row, cancel.column, "cyan", "black")
+        styled(screen, cancel.row, cancel.column, "cyan", "default")
         desktop.clearOverlay()
         draw(screen, desktop)
         require(!S.shows(screen, "modal"))

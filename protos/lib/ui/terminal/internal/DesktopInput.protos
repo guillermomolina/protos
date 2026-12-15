@@ -33,6 +33,7 @@ activeMember: State.activeMember
 raise: State.raise
 viewport: State.viewport
 cancelCapture: State.cancelCapture
+retirePopups: State.retirePopups
 gesture: State.gesture
 holderCompatible: State.holderCompatible
 activateItem: State.activateItem
@@ -100,6 +101,7 @@ compatibleFrame: (d) => {
             d.frame = null
             d.eligible = false
             cancelCapture(d)
+            retirePopups(d)
             d.follow = true
         }
     }
@@ -236,8 +238,33 @@ targetKey: (d, holder, event) => {
                         }
                     }
                 } else {
-                    consumed = Interaction.handleRegion(holder.interaction, holder.view,
-                        { fits: true }, event)
+                    accepts: false
+
+                    if((target.kind == "textBox") &&
+                            (key == "enter") &&
+                            (holder === d.overlay) &&
+                            (d.frame.overlay !== null) &&
+                            (holder.accept !== null)) {
+                        if(holderCompatible(d, holder)) {
+                            for(region in d.frame.regions) {
+                                if((region.kind == "control") &&
+                                        (region.holder === holder) &&
+                                        (region.ref === target.widget)) {
+                                    accepts = true
+                                }
+                            }
+                        }
+                    }
+
+                    if(accepts) {
+                        accept: holder.accept
+                        accept()
+                        consumed = true
+                    } else {
+                        consumed = Interaction.handleRegion(
+                            holder.interaction, holder.view,
+                            { fits: true }, event)
+                    }
                 }
             }
         }
@@ -445,6 +472,7 @@ dispatchEvent: (d, event) => {
         kind: eventKind(event)
         if(kind == "resize") {
             cancelCapture(d)
+            retirePopups(d)
             d.frame = null
             d.eligible = false
             d.follow = true
@@ -452,6 +480,13 @@ dispatchEvent: (d, event) => {
             if(compatibleFrame(d) && d.eligible) {
                 finished: false
                 (() => {
+                    holder: focusHolder(d)
+                    hadPopup: false
+
+                    if(holder !== null) {
+                        hadPopup = holder.interaction.popup !== null
+                    }
+
                     views: current(d)
                     if(published(d, views)) {
                         if(kind == "mouse") {
@@ -459,18 +494,79 @@ dispatchEvent: (d, event) => {
                             (event.column < d.frame.outer.columns).ifFalse(() => fail())
                         }
                         if(d.frame.menu !== null) { d.frame.menuBar = views.menu.body }
-                        if(kind == "mouse") { consumed = mouse(d, event) }
-                        if(kind == "key") { consumed = keyboard(d, event) }
-                        if(kind == "text") { consumed = textInput(d, event) }
+                        if(hadPopup) {
+                            // The event belonged to the dropdown before
+                            // refreshing the graph. Invalidating it must
+                            // not expose another target to this event.
+                            consumed = true
+
+                            if(!Interaction.popupCompatible(
+                                    holder.interaction, holder.view)) {
+                                cancelCapture(d)
+                                Interaction.retirePopup(
+                                    holder.interaction)
+                            } else {
+                                if(kind == "mouse") {
+                                    mouse(d, event)
+                                } else {
+                                    traversal: false
+
+                                    if(kind == "key") {
+                                        cancelCapture(d)
+
+                                        traversal =
+                                            (event.key == "tab") ||
+                                            (event.key == "backTab")
+                                    }
+
+                                    if(traversal) {
+                                        delta: 1
+
+                                        if(event.key == "backTab") {
+                                            delta = 0 - 1
+                                        }
+
+                                        Interaction.closePopup(
+                                            holder.interaction)
+
+                                        traverse(d, holder, delta)
+                                    } else {
+                                        Interaction.popupInput(
+                                            holder.interaction,
+                                            holder.view, event)
+                                    }
+                                }
+                            }
+                        } else {
+                            if(kind == "mouse") {
+                                consumed = mouse(d, event)
+                            }
+
+                            if(kind == "key") {
+                                consumed = keyboard(d, event)
+                            }
+
+                            if(kind == "text") {
+                                consumed = textInput(d, event)
+                            }
+                        }
                     } else {
                         d.eligible = false
                         cancelCapture(d)
+                        retirePopups(d)
+
+                        // An invalidated dropdown or installed overlay
+                        // still owns this event. Retiring stale geometry
+                        // cannot expose another consumer or invoke an
+                        // action on replacement data.
+                        consumed = hadPopup || (d.overlay !== null)
                     }
                     finished = true
                 }).ensure(() => {
                     if(!finished) {
                         d.eligible = false
                         cancelCapture(d)
+                        retirePopups(d)
                     }
                 })
                 if(consumed) { d.eligible = false }
@@ -533,6 +629,7 @@ handleEvent: (d, event) => {
             d.frame = null
             d.eligible = false
             cancelCapture(d)
+            retirePopups(d)
         }
     })
     result

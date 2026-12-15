@@ -22,6 +22,7 @@
 //! Errors propagate unchanged. The caption value itself is never changed.
 
 Graphemes: import("std:text/graphemes")
+Domains: import("../../internal/Domains.protos")
 Rendering: import("./Rendering.protos")
 
 MARKER: "~"
@@ -55,5 +56,118 @@ fit: (screen, text, cells) => {
             index = index - 1
         }
     }
+    result
+}
+
+
+/// The first complete ASCII grapheme matching the declared mnemonic.
+/// The exact original label, including combining clusters, is retained.
+mnemonicRange: (text, mnemonic) => {
+    result: null
+
+    if(mnemonic !== null) {
+        folded: Domains.fold(mnemonic)
+        boundaries: Graphemes.boundaries(text)
+        scalars: Rendering.scalars(text)
+        rank: 0
+
+        while((result === null) &&
+                (rank < (boundaries.size() - 1))) {
+            start: boundaries[rank]
+            end: boundaries[rank + 1]
+
+            if((end - start) == 1) {
+                grapheme: Rendering.join(scalars, start, end)
+
+                if(Domains.fold(grapheme) == folded) {
+                    result = { start: start; end: end }.freeze()
+                }
+            }
+
+            rank = rank + 1
+        }
+    }
+
+    result
+}
+
+/// Tests an exact scalar boundary against the existing grapheme index.
+hasBoundary: (boundaries, position) => {
+    result: false
+
+    for(boundary in boundaries) {
+        if(boundary == position) {
+            result = true
+        }
+    }
+
+    result
+}
+
+/// Preflights the exact three style runs of a fitted label's mnemonic.
+/// Returns null when clipping or non-additive widths prevent a safe split.
+mnemonicRuns: (screen, original, fitted, mnemonic,
+        prefix, suffix) => {
+    result: null
+    range: mnemonicRange(original, mnemonic)
+
+    if(range !== null) {
+        fittedScalars: Rendering.scalars(fitted)
+        originalScalars: Rendering.scalars(original)
+
+        visible: range.end <= fittedScalars.size()
+
+        if(visible) {
+            visible = Rendering.join(fittedScalars, 0, range.end) ==
+                Rendering.join(originalScalars, 0, range.end)
+        }
+
+        if(visible) {
+            boundaries: Graphemes.boundaries(fitted)
+
+            visible = hasBoundary(boundaries, range.start) &&
+                hasBoundary(boundaries, range.end)
+        }
+
+        if(visible) {
+            before: prefix + Rendering.join(
+                fittedScalars, 0, range.start)
+
+            middle: Rendering.join(
+                fittedScalars, range.start, range.end)
+
+            after: Rendering.join(
+                fittedScalars, range.end,
+                fittedScalars.size()) + suffix
+
+            full: before + middle + after
+            bounds: Graphemes.boundaries(full)
+
+            start: before.size()
+            end: start + middle.size()
+
+            if(hasBoundary(bounds, start) &&
+                    hasBoundary(bounds, end)) {
+                leftWidth: screen.textWidth(before)
+                middleWidth: screen.textWidth(middle)
+                throughWidth: screen.textWidth(before + middle)
+                rightWidth: screen.textWidth(after)
+                fullWidth: screen.textWidth(full)
+
+                if((middleWidth == 1) &&
+                        (throughWidth == leftWidth + middleWidth) &&
+                        (fullWidth == throughWidth + rightWidth)) {
+                    result = {
+                        before: before
+                        middle: middle
+                        after: after
+                        middleColumn: leftWidth
+                        afterColumn: throughWidth
+                    }.freeze()
+                }
+            }
+        }
+    }
+
     result
 }
