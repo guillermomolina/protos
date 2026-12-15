@@ -1,3 +1,0 @@
-- Remove executing Closure identity from numeric operator selection and prioritize immutable primitive operator certificates, preserving dynamic operator redefinition and existing invalidation semantics.
-- Transfer execution to the interpreter and invalidate compiled code when reading an uninitialized lexical cell.
-- Add regression coverage for repeated Closure creation with standard and redefined numeric operators.
