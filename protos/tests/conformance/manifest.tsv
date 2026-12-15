@@ -373,11 +373,13 @@ library/ui/LayoutTest.protos	suite-native	-
 library/ui/InteractionTest.protos	suite-native	-
 library/ui/ModalTest.protos	suite-native	-
 library/ui/PresentationTest.protos	suite-native	-
+library/ui/RegionalControlPresentationTest.protos	suite-native	-
 library/ui/EditorTest.protos	suite-native	-
 library/ui/EditorPresentationTest.protos	suite-native	-
 library/ui/DesktopWidgetsTest.protos	suite-native	-
 library/ui/DesktopLayoutTest.protos	suite-native	-
 library/ui/DesktopInteractionTest.protos	suite-native	-
+library/ui/DesktopControlInteractionTest.protos	suite-native	-
 library/ui/DesktopEditorTest.protos	suite-native	-
 library/ui/DesktopAppearanceTest.protos	suite-native	-
 library/ui/DesktopSplitterTest.protos	suite-native	-

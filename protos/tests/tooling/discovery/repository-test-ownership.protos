@@ -147,7 +147,8 @@ tests: Array(
                 "DesktopInteractionTest", "DesktopEditorTest", "DesktopAppearanceTest",
                 "DesktopSplitterTest", "DesktopExtendedColorsTest",
                 "SelectionWidgetsTest", "FileChooserTest",
-                "DesktopFileChooserTest")) {
+                "DesktopFileChooserTest", "RegionalControlPresentationTest",
+                "DesktopControlInteractionTest")) {
             path: "library/ui/" + name + ".protos"
             Assertions.require(Ownership.classify(conformance, path) == "ui")
             for(scope in Array("all", "libraries", "library:ui")) {

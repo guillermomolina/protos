@@ -45,6 +45,24 @@ import org.junit.jupiter.api.TestFactory;
 final class ProtosCliLearningMaterialsTest {
     private static final List<Path> LEARNING_ROOTS =
             List.of(Path.of("protos", "examples"), Path.of("protos", "tutorials"));
+    // These programs print their result after interactive terminal use.
+    // Their successful executions require explicitly granted authorities
+    // and a real terminal, not the headless print-output harness.
+    private static final List<Path> INTERACTIVE_LEARNING_MATERIALS =
+            List.of(
+                    Path.of("protos", "examples", "ui", "selection-form.protos"),
+                    Path.of("protos", "examples", "ui", "file-chooser.protos"),
+                    Path.of(
+                            "protos",
+                            "tutorials",
+                            "19-terminal-and-ui",
+                            "12-selection-form.protos"),
+                    Path.of(
+                            "protos",
+                            "tutorials",
+                            "19-terminal-and-ui",
+                            "13-file-chooser.protos"));
+
     private static final Duration PROGRAM_TIMEOUT = Duration.ofSeconds(15);
 
     @Test
@@ -64,6 +82,7 @@ final class ProtosCliLearningMaterialsTest {
                 for (Path path :
                         paths.filter(Files::isRegularFile)
                                 .filter(candidate -> candidate.toString().endsWith(".protos"))
+                                .filter(candidate -> !INTERACTIVE_LEARNING_MATERIALS.contains(candidate))
                                 .sorted()
                                 .toList()) {
                     if (Files.readString(path, StandardCharsets.UTF_8).contains("print(")) {
@@ -86,6 +105,32 @@ final class ProtosCliLearningMaterialsTest {
                                                         PROGRAM_TIMEOUT,
                                                         () -> assertRuns(path))))
                 .toList();
+    }
+
+    @TestFactory
+    List<DynamicTest> interactiveLearningMaterialsRejectMissingAuthority() {
+        return INTERACTIVE_LEARNING_MATERIALS.stream()
+                .map(
+                        path ->
+                                dynamicTest(
+                                        path.toString(),
+                                        () ->
+                                                assertTimeoutPreemptively(
+                                                        PROGRAM_TIMEOUT,
+                                                        () -> assertInteractiveDenied(path))))
+                .toList();
+    }
+
+    private static void assertInteractiveDenied(Path path) throws Exception {
+        String program = Files.readString(path, StandardCharsets.UTF_8);
+        assertTrue(program.contains("print("), path::toString);
+        assertTrue(program.contains("import(\"std:ui/terminal\")"), path::toString);
+
+        Result result = run(path.toString());
+
+        assertEquals(1, result.code(), result.stderr());
+        assertTrue(result.stdout().isEmpty(), result.stdout());
+        assertFalse(result.stderr().isBlank(), path::toString);
     }
 
     private static void assertRuns(Path path) throws Exception {
