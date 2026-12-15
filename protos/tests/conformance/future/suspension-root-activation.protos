@@ -27,6 +27,61 @@ work: () => {
     0
 }
 
+dynamicSuspensionWork: (log, marker) => {
+    dispatch: (f, value) => { f(value) }
+
+    Assertions.require(dispatch((x) => { x + 0 }, 1) == 1)
+    Assertions.require(dispatch((x) => { x + 1 }, 1) == 2)
+    Assertions.require(dispatch((x) => { x + 2 }, 1) == 3)
+    Assertions.require(dispatch((x) => { x + 3 }, 1) == 4)
+    Assertions.require(dispatch((x) => { x + 4 }, 1) == 5)
+    Assertions.require(dispatch((x) => { x + 5 }, 1) == 6)
+    Assertions.require(dispatch((x) => { x + 6 }, 1) == 7)
+    Assertions.require(dispatch((x) => { x + 7 }, 1) == 8)
+    Assertions.require(dispatch((x) => { x + 8 }, 1) == 9)
+    Assertions.require(dispatch((x) => { x + 9 }, 1) == 10)
+    Assertions.require(dispatch((x) => { x + 10 }, 1) == 11)
+    Assertions.require(dispatch((x) => { x + 11 }, 1) == 12)
+
+    captured: 40
+
+    escape: (increment) => {
+        log.trace = log.trace * 10 + 1
+
+        first: (() => {
+            log.trace = log.trace * 10 + 2
+            7
+        }).future()
+
+        Assertions.require(first.value() == 7)
+
+        captured = captured + increment
+        log.trace = log.trace * 10 + 3
+
+        second: (() => {
+            log.trace = log.trace * 10 + 4
+            9
+        }).future()
+
+        Assertions.require(second.value() == 9)
+
+        readCaptured: () => { captured }
+        Assertions.require(readCaptured() == 42)
+
+        log.trace = log.trace * 10 + 5
+
+        ^marker
+    }
+
+    (() => {
+        dispatch(escape, 2)
+    }).ensure(() => {
+        log.trace = log.trace * 10 + 6
+    })
+
+    null
+}
+
 tests: [
     Test("root activation preserves local binding across suspension", () => {
         tool009LegacyCase: () => {
@@ -43,6 +98,18 @@ tests: [
     }),
     Test("root activation preserves return home across suspension", () => {
         Assertions.require(work.future().value() == 42)
+    }),
+
+    Test("dynamic callbacks preserve lexical state and return home across repeated suspension", () => {
+        log: { trace: 0 }
+        marker: {}
+
+        result: (() => {
+            dynamicSuspensionWork(log, marker)
+        }).future().value()
+
+        Assertions.require(result === marker)
+        Assertions.require(log.trace == 123456)
     })
 ]
 tests.freeze()

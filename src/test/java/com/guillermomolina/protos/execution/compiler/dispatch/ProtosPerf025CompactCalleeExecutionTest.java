@@ -2776,7 +2776,6 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 Object[] indirect = ProtosFrameArguments.functionCallArguments(new Object[] {token});
                 Object result = ProtosFunctionCallDispatchersFactory.FunctionIndirectInvokeNodeGen
                         .getUncached().execute(null, null, entry.target(),
-                                (ProtosBytecodeRootNode) entry.target().getRootNode(),
                                 source, indirect, module);
                 assertSame(token, result);
                 assertInstanceOf(com.guillermomolina.protos.runtime.control.ProtosReturnHome.class,

@@ -65,8 +65,8 @@ import java.util.Optional;
  * its immediate physical caller is a {@link ContinuationRootNode} whose
  * source root is the semantic caller. The continuation root's own arguments
  * belong to the continuation calling convention; the caller is the saved
- * source interpreter frame carried among them, admitted only when its
- * descriptor matches the semantic source root. A continuation root that
+ * source interpreter frame in the first continuation argument, admitted
+ * only when its descriptor matches the semantic source root. A continuation root that
  * cannot supply such a frame fails closed and never lends its resumer.
  */
 final class ProtosReadCallerFrameNode {
@@ -720,12 +720,13 @@ final class ProtosReadCallerFrameNode {
                 || !semantic.isSemanticActivationRoot()) {
             return null;
         }
-        for (Object argument : continuationFrame.getArguments()) {
-            if (argument instanceof MaterializedFrame candidate
-                    && candidate.getFrameDescriptor() == semantic.getFrameDescriptor()) {
-                return ProtosFrameArguments.hasActivation(candidate) ? candidate : null;
-            }
+        Object[] arguments = continuationFrame.getArguments();
+        if (arguments.length != 2
+                || !(arguments[0] instanceof MaterializedFrame candidate)
+                || candidate.getFrameDescriptor() != semantic.getFrameDescriptor()) {
+            return null;
         }
-        return null;
+        return ProtosFrameArguments.hasActivation(candidate)
+                ? candidate : null;
     }
 }

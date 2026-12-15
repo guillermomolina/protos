@@ -832,7 +832,6 @@ final class ProtosFunctionCallDispatchers {
             }
             return invoke.execute(
                     frame, inliningTarget, target,
-                    calleeRootOrNull(target.getRootNode()),
                     closure, arguments, callerReference);
         }
 
@@ -961,7 +960,7 @@ final class ProtosFunctionCallDispatchers {
                 @Exclusive @Cached FunctionIndirectInvokeNode invoke) {
             return invoke.execute(
                     frame, inliningTarget,
-                    builtinCallTarget(closure, enteredContext), null,
+                    builtinCallTarget(closure, enteredContext),
                     closure, arguments, callerReference);
         }
 
@@ -1073,7 +1072,7 @@ final class ProtosFunctionCallDispatchers {
                 @Exclusive @Cached FunctionIndirectInvokeNode invoke) {
             return invoke.execute(
                     frame, inliningTarget,
-                    builtinCallTarget(closure, enteredContext), null,
+                    builtinCallTarget(closure, enteredContext),
                     closure, arguments, callerReference);
         }
 
@@ -1725,7 +1724,7 @@ final class ProtosFunctionCallDispatchers {
         }
     }
 
-    /** {@code CallDispatchers.FunctionIndirectInvokeNode}. */
+    /** Invokes the effective dynamic call target. */
     @GenerateInline
     @GenerateCached(false)
     @GenerateUncached
@@ -1735,7 +1734,6 @@ final class ProtosFunctionCallDispatchers {
                 VirtualFrame frame,
                 Node inliningTarget,
                 RootCallTarget target,
-                ProtosBytecodeRootNode callee,
                 ProtosClosureValue closure,
                 Object[] arguments,
                 Object explicitCaller);
@@ -1745,7 +1743,6 @@ final class ProtosFunctionCallDispatchers {
                 VirtualFrame frame,
                 Node inliningTarget,
                 RootCallTarget target,
-                ProtosBytecodeRootNode callee,
                 ProtosClosureValue closure,
                 Object[] arguments,
                 Object explicitCaller,
@@ -1757,18 +1754,20 @@ final class ProtosFunctionCallDispatchers {
                 @Cached InlinedConditionProfile callerActivationPresence,
                 @Cached InlinedConditionProfile suspensionPresence) {
             boolean methodInvocation = !ProtosFrameArguments.isFunctionCall(arguments);
+            RootNode effectiveRoot = target.getRootNode();
+            ProtosBytecodeRootNode effectiveCallee =
+                    calleeRootOrNull(effectiveRoot);
             ProtosBuiltinCallRootNode builtin =
-                    callee == null
-                            && target.getRootNode() instanceof ProtosBuiltinCallRootNode effective
+                    effectiveRoot instanceof ProtosBuiltinCallRootNode effective
                             ? effective : null;
             boolean deferredCaller =
                     defersBuiltinCaller(frame, inliningTarget, builtin, explicitCaller);
             Object caller = builtin == null
-                    ? prepareCallerForCallee(frame, callee, closure, explicitCaller)
+                    ? prepareCallerForCallee(frame, effectiveCallee, closure, explicitCaller)
                     : prepareCallerForBuiltin(
                             frame, inliningTarget, builtin, closure, explicitCaller,
                             methodInvocation, deferredCaller);
-            ProtosReturnHome home = invocationHome(closure, calleeRootOrNull(target), methodInvocation);
+            ProtosReturnHome home = invocationHome(closure, effectiveCallee, methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
             ProtosTask task = prepareInvocationTask(
                     frame, arguments, explicitCaller, !deferredCaller,

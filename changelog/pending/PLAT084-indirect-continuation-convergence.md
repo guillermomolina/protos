@@ -1,0 +1,3 @@
+- Derive indirect invocation preparation from the effective call target, preserving selective caller-demand transport and return-home ownership.
+- Recover the semantic source frame from the continuation's designated saved-frame argument rather than searching its argument array.
+- Extend regression coverage for indirect target changes, repeated suspension, caller identity, lexical mutation, non-local returns and cleanup across JVM and Native execution.
