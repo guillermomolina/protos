@@ -110,8 +110,9 @@ tests: [
         require(Module.hasSlot("Editor"))
         require(Module.hasSlot("EditorView"))
         require(Editor.parent() === Object)
-        require(Editor.slotNames().size() == 8)
-        for(name in Array("init", "text", "revision", "selection", "select", "replaceSelection", "undo", "redo")) {
+        require(Editor.slotNames().size() == 9)
+        for(name in Array("init", "text", "revision", "selection", "select", "replaceSelection",
+                "replaceRange", "undo", "redo")) {
             require(Editor.hasSlot(name))
         }
         null
@@ -509,6 +510,88 @@ tests: [
             }
         }
         require(editor.text() == expected)
+    }),
+    Test("replaceRange replaces a forward boundary range without selecting it", () => {
+        editor: Editor("abcdef")
+        editor.select(5, 1)
+        editor.replaceRange(2, 4, "XY Z")
+        require(editor.text() == "abXY Zef")
+        require(editor.revision() == 1)
+        selection(editor, 6, 6)
+        entry: editor.slotValue("editorState").undo[0]
+        require((entry.offset == 2) && (entry.removed == "cd") && (entry.inserted == "XY Z"))
+        require((entry.before.anchor == 5) && (entry.before.caret == 1))
+        require(entry.byteCost == 6)
+        require(editor.undo())
+        require(editor.text() == "abcdef")
+        selection(editor, 5, 1)
+        require(editor.redo())
+        selection(editor, 6, 6)
+        true
+    }),
+    Test("replaceRange admits empty ranges and rejects invalid ones atomically", () => {
+        editor: Editor("e\u{301}x")
+        editor.replaceRange(3, 3, "!")
+        require(editor.text() == "e\u{301}x!")
+        before: snapshot(editor)
+        for(range in Array(Array(1, 2), Array(0, 1), Array(3, 2), Array(-1, 0), Array(0, 9),
+                Array("0", 1), Array(0, 1.0))) {
+            rejects(() => editor.replaceRange(range[0], range[1], "z"))
+            unchanged(editor, before)
+        }
+        rejects(() => editor.replaceRange(0, 2, 7))
+        unchanged(editor, before)
+        require(editor.slotValue("editorState").undo.size() == 1)
+    }),
+    Test("replaceRange with identical content collapses without revision or redo change", () => {
+        editor: Editor("abc")
+        editor.replaceRange(0, 1, "z")
+        require(editor.undo())
+        editor.select(0, 3)
+        editor.replaceRange(1, 2, "b")
+        require(editor.revision() == 2)
+        selection(editor, 2, 2)
+        require(editor.slotValue("editorState").redo.size() == 1)
+        require(editor.redo())
+    }),
+    Test("replaceRange inverses stay exact after a later combining join", () => {
+        editor: Editor("ab")
+        editor.replaceRange(1, 1, "X")
+        editor.replaceRange(2, 2, "\u{301}")
+        require(editor.text() == "aX\u{301}b")
+        require(editor.undo())
+        require(editor.text() == "aXb")
+        require(editor.undo())
+        require(editor.text() == "ab")
+        require(editor.redo()); require(editor.redo())
+        require(editor.text() == "aX\u{301}b")
+    }),
+    Test("Editor inverses stay exact after real flag and ZWJ joins", () => {
+        for(entry in Array(Array("a\u{1F1EA}b", "\u{1F1F8}"), Array("a\u{1F468}b", "\u{200D}\u{1F469}"))) {
+            editor: Editor(entry[0])
+            editor.replaceRange(2, 2, entry[1])
+            joined: editor.text()
+            rejects(() => editor.select(2, 2))
+            require(editor.undo())
+            require(editor.text() == entry[0])
+            require(editor.redo())
+            require(editor.text() == joined)
+        }
+        true
+    }),
+    Test("Editor and rich TextBox share the same range transaction", () => {
+        UI: import("std:ui")
+        TextBox: UI.TextBox
+        editor: Editor("hello")
+        box: TextBox("Field", text: "hello", editing: true)
+        for(model in Array(editor, box)) {
+            model.select(5, 0)
+            model.replaceRange(1, 3, "EL")
+            require((model.text() == "hELlo") && (model.revision() == 1))
+            selection(model, 3, 3)
+            require(model.undo())
+            selection(model, 5, 0)
+        }
+        true
     })
-
 ]

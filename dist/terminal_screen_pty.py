@@ -270,6 +270,18 @@ def _colon_color(fields: list[bytes]) -> Color | None:
 
 
 def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[Color, Color, bool]], list[int]]:
+    """Printable bytes with their (foreground, background, reverse) state."""
+    text, styles, offsets = _rendition(screen, False)
+    return text, [style[:3] for style in styles], offsets
+
+
+def underline_rendition_bytes(
+        screen: bytes) -> tuple[bytes, list[tuple[Color, Color, bool, bool]], list[int]]:
+    """Like rendition_bytes, with underline as a fourth state element."""
+    return _rendition(screen, True)
+
+
+def _rendition(screen: bytes, underline_state: bool):
     """Printable bytes with their SGR state and original stream offsets.
 
     Replay the entire preceding stream: ncurses can keep a rendition active
@@ -281,8 +293,9 @@ def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[Color, Color, bool
     foreground: Color = -1
     background: Color = -1
     reverse = False
+    underline = False
     text = bytearray()
-    styles: list[tuple[Color, Color, bool]] = []
+    styles: list = []
     offsets: list[int] = []
     position = 0
     while position < len(screen):
@@ -302,6 +315,9 @@ def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[Color, Color, bool
                         if b":" in group:
                             fields = group.split(b":")
                             lead = int(fields[0] or b"0")
+                            if lead == 4:
+                                # Underline style: 4:0 removes it.
+                                underline = fields[1:2] != [b"0"]
                             if lead in (38, 48):
                                 color = _colon_color(fields)
                                 if color is not None:
@@ -316,6 +332,11 @@ def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[Color, Color, bool
                         value = int(group or b"0")
                         if value == 0:
                             foreground, background, reverse = -1, -1, False
+                            underline = False
+                        elif value == 4:
+                            underline = True
+                        elif value == 24:
+                            underline = False
                         elif value == 7:
                             reverse = True
                         elif value == 27:
@@ -343,12 +364,16 @@ def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[Color, Color, bool
                         index += 1
             elif sequence == b"\x1bc":
                 foreground, background, reverse = -1, -1, False
+                underline = False
             position = control.end()
             continue
         value = screen[position]
         if value >= 32 and value != 127:
             text.append(value)
-            styles.append((foreground, background, reverse))
+            if underline_state:
+                styles.append((foreground, background, reverse, underline))
+            else:
+                styles.append((foreground, background, reverse))
             offsets.append(position)
         position += 1
     return bytes(text), styles, offsets
@@ -1721,6 +1746,8 @@ def _desktop_widget_script() -> dict:
         (WHITE, BLUE, False),
     )
 
+    grip_pressed = (*grip_family[:3], pressed)
+
     def appearance_frame(
         name, witnesses, event, *,
         families=(), absent=(), drag_profile=False,
@@ -1781,13 +1808,13 @@ def _desktop_widget_script() -> dict:
     appearance_frame(
         "grip-drag", (b"Original",),
         point(34, 8, "drag"),
-        families=(grip_family,),
+        families=(grip_pressed,),
     )
 
     appearance_frame(
         "grip-release", (b"Original",),
         release(34, 8),
-        families=(grip_family,),
+        families=(grip_pressed,),
     )
 
     appearance_frame(
@@ -2549,6 +2576,421 @@ def run_screen_colors(launcher: list[str], program: Path, cwd: Path,
     return result
 
 
+# Managed cursor (terminal-managed-cursor.protos): one program, run once per
+# controlled terminfo profile compiled from COLOR_TERMINFO_SOURCE. Every frame
+# is bracketed and gated like the color frames. Cell checks replay the whole
+# stream (ncurses keeps renditions across publications and rewrites only
+# changed cells) and read the effective state of unique witness characters.
+# These checks prove which requests and renditions reached the terminal, never
+# how an emulator draws a shape: that remains manual Konsole acceptance.
+CURSOR_PASS_MARKER = "TERMINAL-MANAGED-CURSOR-PASS"
+
+# Witness characters of the guest image and their cells.
+CURSOR_WITNESSES = {
+    "p": b"p", "q": b"q", "r": b"r", "s": b"s", "t": b"t", "u": b"u", "v": b"v",
+    "wide": "界".encode(), "combining": "é".encode(), "w": b"w",
+}
+# Frame -> (cued witness or None, style or None, force redraw). "eof" cues an
+# empty cell (no witness). The first frame records every base rendition.
+CURSOR_FRAMES = (
+    ("cursor-base", None, None),
+    ("cursor-bar", "q", "bar"),
+    ("cursor-underline", "q", "barUnderline"),
+    ("cursor-move", "r", "barUnderline"),
+    ("cursor-colored", "t", "barUnderline"),
+    ("cursor-extended", "v", "barUnderline"),
+    ("cursor-reverse-cell", "w", "barUnderline"),
+    ("cursor-blinking", "t", "blinkingBar"),
+    ("cursor-block", "p", "block"),
+    ("cursor-combining", "combining", "bar"),
+    ("cursor-wide", "wide", "bar"),
+    ("cursor-eof", "eof", "bar"),
+    ("cursor-hidden", None, None),
+    ("cursor-forced", "q", "bar"),
+)
+CURSOR_SHAPE = {"bar": 6, "barUnderline": 6, "blinkingBar": 5, "block": 2}
+
+
+class CursorProfile:
+    """Independent expectations of one controlled cursor profile."""
+
+    def __init__(self, term: str, *, shapes: bool = True, underline: bool = True,
+                 ncv_underline: bool = False, ncv_reverse: bool = False,
+                 refused: bool = False, keys: bool = False) -> None:
+        self.term, self.shapes, self.underline = term, shapes, underline
+        self.ncv_underline, self.ncv_reverse = ncv_underline, ncv_reverse
+        self.refused, self.keys = refused, keys
+
+
+# Logical scenario name -> private fixture TERM and its declared facts.
+CURSOR_PROFILES = {
+    "cursor-shapes": CursorProfile("protos-cursor-shapes", keys=True),
+    "cursor-no-shapes": CursorProfile("protos-cursor-no-shapes", shapes=False),
+    "cursor-no-underline": CursorProfile("protos-cursor-no-underline", underline=False),
+    "cursor-ncv-underline": CursorProfile("protos-cursor-ncv-underline", ncv_underline=True),
+    "cursor-ncv-reverse": CursorProfile("protos-cursor-ncv-reverse", shapes=False,
+                                        ncv_reverse=True),
+    "cursor-basic": CursorProfile("protos-cursor-basic"),
+    "cursor-no-visibility": CursorProfile("protos-cursor-no-visibility", refused=True),
+}
+# Special scenarios over a declared profile, registered separately.
+CURSOR_SPECIAL = {"cursor-sigint": "cursor-shapes"}
+
+CURSOR_STAGES = (
+    "open",
+    *(f"{edge} {frame}" for frame, _, _ in CURSOR_FRAMES for edge in ("before", "after")),
+    "editing", "overwrite", "replacement", "keys", "closed",
+)
+CURSOR_SIGINT_STAGES = ("open", "waiting", "closed")
+# Native editing keys as the fixture profiles (xterm-256color base) send them.
+CURSOR_KEYS = (
+    (b"\x1b[2~", "insert"), (b"\x1b[1;2D", "shiftLeft"), (b"\x1b[1;2C", "shiftRight"),
+    (b"\x1b[1;2H", "shiftHome"), (b"\x1b[1;2F", "shiftEnd"),
+)
+_SHAPE = re.compile(rb"\x1b\[([0-9]+) q")
+_VISIBILITY = re.compile(rb"\x1b\[\?25([hl])")
+
+
+def cursor_shapes(output: bytes) -> list[int]:
+    """Every DECSCUSR shape parameter requested in output, in order."""
+    return [int(match.group(1)) for match in _SHAPE.finditer(output)]
+
+
+def cursor_visible(output: bytes) -> bool | None:
+    """The last DECTCEM visibility requested in output, or None."""
+    found = None
+    for match in _VISIBILITY.finditer(output):
+        found = match.group(1) == b"h"
+    return found
+
+
+def underlined(output: bytes) -> bool:
+    """Whether any printable byte of output is rendered with underline."""
+    _, styles, _ = underline_rendition_bytes(output)
+    return any(style[3] for style in styles)
+
+
+def shape_order_problems(frame: str, segment: bytes) -> list[str]:
+    """The native shape must be the last cursor request of a frame:
+    nothing after it may change visibility or blinking (?12)."""
+    matches = list(_SHAPE.finditer(segment))
+    if not matches:
+        return []
+    after = segment[matches[-1].end():]
+    if _VISIBILITY.search(after) or b"\x1b[?12" in after:
+        return [f"{frame}: a cursor request follows the native shape"]
+    return []
+
+
+def cell_style(screen: bytes, witness: bytes, mark: int | None = None):
+    """The effective (fg, bg, reverse, underline) of a witness after the
+    whole stream; with mark, only a rewrite at or after mark counts."""
+    text, styles, offsets = underline_rendition_bytes(screen)
+    found = None
+    start = text.find(witness)
+    while start >= 0:
+        if mark is None or offsets[start] >= mark:
+            found = styles[start]
+        start = text.find(witness, start + 1)
+    return found
+
+
+def cue_style(base, style: str, profile: CursorProfile):
+    """The independent expectation of a cued cell's rendition."""
+    foreground, background, reverse, _ = base
+    colored = foreground != -1 or background != -1
+    if profile.shapes:
+        underline = (style == "barUnderline" and profile.underline and not reverse
+                     and not (profile.ncv_underline and colored))
+        return (foreground, background, reverse, underline)
+    if profile.ncv_reverse and colored:
+        return (-1, -1, not reverse, False)
+    return (foreground, background, not reverse, False)
+
+
+def cursor_frame_problems(frame: str, cue, style, segment: bytes, screen: bytes,
+                          mark: int, bases: dict, previous, profile: CursorProfile) -> list[str]:
+    """Problems of one frame's attributed output and effective cells."""
+    problems = []
+    requested = cursor_shapes(segment)
+    if profile.shapes and style is not None:
+        native = CURSOR_SHAPE[style]
+        if requested[-1:] != [native]:
+            problems.append(f"{frame}: shape {requested} does not end with {native}")
+        if cursor_visible(segment) is not True:
+            problems.append(f"{frame}: cursor not shown")
+        problems += shape_order_problems(frame, segment)
+    else:
+        if requested:
+            problems.append(f"{frame}: unexpected shape requests {requested}")
+        if cursor_visible(screen) is True:
+            problems.append(f"{frame}: physical cursor shown")
+    if cue in CURSOR_WITNESSES and cue in bases:
+        expected = cue_style(bases[cue], style, profile)
+        actual = cell_style(screen, CURSOR_WITNESSES[cue])
+        if actual != expected:
+            problems.append(f"{frame}: cued {cue} is {actual}, expected {expected}")
+        if frame == "cursor-forced" and cell_style(screen, CURSOR_WITNESSES[cue], mark) is None:
+            problems.append(f"{frame}: forced redraw did not rewrite the cued cell")
+    # Every other witness keeps (or got back) its base rendition.
+    for name, base in bases.items():
+        if name != cue:
+            actual = cell_style(screen, CURSOR_WITNESSES[name])
+            if actual != base:
+                withdrawn = " (previous cue not withdrawn)" if name == previous else ""
+                problems.append(f"{frame}: {name} is {actual}, base {base}{withdrawn}")
+    return problems
+
+
+class _CursorSession(_Session):
+    """Grants each cursor frame, attributes its output, drives editing and keys.
+
+    In the SIGINT variant, the single "waiting" stage is written while the
+    guest is suspended on a Future; one SIGINT is sent only after the blinking
+    bar and normal visibility are observed to be established.
+    """
+
+    def __init__(self, result: Result, timeout: float, profile: CursorProfile,
+                 signal_variant: bool = False) -> None:
+        super().__init__(result, timeout, marker=None if signal_variant else CURSOR_PASS_MARKER)
+        self.profile = profile
+        self.signal_variant = signal_variant
+        self.signalled = 0
+        self.signal_offset: int | None = None
+        self.marks: dict[str, int] = {}
+        self.bases: dict = {}
+        self.previous = None
+        self.keys: list[str] = []
+        self.edited: str | None = None
+        self.edit_mark: int | None = None
+
+    def frame(self, name: str):
+        for entry in CURSOR_FRAMES:
+            if entry[0] == name:
+                return entry
+        raise ValueError("unknown cursor frame " + name)
+
+    def interrupt(self) -> None:
+        self.pump(0)
+        established = cursor_shapes(self.result.screen)[-1:] == [5] and \
+            cursor_visible(self.result.screen) is True
+        if not established:
+            self.problem("SIGINT withheld: the blinking bar was never established")
+            return
+        group = os.getpgid(self.process.pid)
+        if group != self.process.pid or group == os.getpgrp():
+            self.problem("the child does not lead its own isolated process group")
+            return
+        self.signalled += 1
+        self.signal_offset = len(self.result.screen)
+        os.killpg(group, signal.SIGINT)
+
+    def stage(self, name: str) -> None:
+        if name == "waiting" and self.signal_variant:
+            if self.signalled == 0:
+                self.interrupt()
+            else:
+                self.problem("waiting was reported more than once")
+            return
+        if name.startswith("key "):
+            self.keys.append(name[len("key "):])
+            return
+        if name.startswith("edited "):
+            self.edited = name[len("edited "):]
+            return
+        if name.startswith("before "):
+            self.pump(0)
+            self.marks[name[len("before "):]] = len(self.result.screen)
+            self.send(b"g")
+        elif name.startswith("after "):
+            frame, cue, style = self.frame(name[len("after "):])
+            self.settle(0.3)
+            mark = self.marks[frame]
+            screen = self.result.screen
+            if frame == "cursor-base":
+                for witness, data in CURSOR_WITNESSES.items():
+                    base = cell_style(screen, data)
+                    if base is None:
+                        self.problem(f"base image lacks witness {witness}")
+                    else:
+                        self.bases[witness] = base
+            else:
+                for problem in cursor_frame_problems(frame, cue, style, screen[mark:], screen,
+                                                     mark, self.bases, self.previous,
+                                                     self.profile):
+                    self.problem(problem)
+            if mouse_modes(screen) != (1002, True):
+                self.problem(f"{frame}: drag reporting not preserved: {mouse_modes(screen)}")
+            self.previous = cue
+            self.send(b"g")
+        elif name == "editing":
+            # The guest has published its initial Insert frame.
+            self.settle(0.3)
+            screen = self.result.screen
+            if b"INS" not in rendition_bytes(screen)[0]:
+                self.problem("editing: initial Insert indicator missing")
+            if self.profile.shapes:
+                if cursor_shapes(screen)[-1:] != [6]:
+                    self.problem("editing: initial bar missing")
+                if cursor_visible(screen) is not True:
+                    self.problem("editing: initial cursor hidden")
+            self.edit_mark = len(screen)
+            self.send(b"\x1b[2~")
+        elif name == "overwrite":
+            # Insert has been consumed and the Overwrite frame published.
+            self.settle(0.3)
+            screen = self.result.screen
+            if self.edit_mark is None:
+                self.problem("editing: overwrite without initial frame")
+                segment = b""
+            else:
+                segment = screen[self.edit_mark:]
+            if b"OVR" not in rendition_bytes(segment)[0]:
+                self.problem("editing: Overwrite indicator missing")
+            if self.profile.shapes:
+                if cursor_shapes(segment)[-1:] != [2]:
+                    self.problem("editing: Insert did not show the overwrite block")
+                if cursor_visible(screen) is not True:
+                    self.problem("editing: overwrite cursor hidden")
+                for problem in shape_order_problems("overwrite", segment):
+                    self.problem(problem)
+            else:
+                if cursor_visible(screen) is True:
+                    self.problem("editing: degraded physical cursor shown")
+            self.send(b"Q")
+        elif name == "replacement":
+            # The replacement has been applied and published.
+            self.settle(0.3)
+            self.send(b"\x1b")
+        elif name == "keys":
+            if self.profile.keys:
+                for sequence, _ in CURSOR_KEYS:
+                    self.send(sequence)
+                    self.settle(0.2)
+            self.send(b"q")
+        elif name == "closed":
+            after = attributes(self.slave)
+            if not restored(self.before, after):
+                self.problem(f"terminal attributes not restored after close: {self.before} -> {after}")
+        elif name != "open":
+            self.problem("unexpected stage " + name)
+
+
+def restoration_problems(screen: bytes, profile: CursorProfile, shaped: bool,
+                         after: int = 0) -> list[str]:
+    """Declared restoration: normal visibility before curses ends and, only
+    after a shape request, the conventional reset after it ends."""
+    problems = []
+    end = screen.rfind(ALTERNATE_SCREEN_EXIT)
+    if end < 0:
+        return ["curses mode never ended"]
+    if end < after:
+        return ["curses mode did not end after interruption"]
+    if cursor_visible(screen[:end]) is not True:
+        problems.append("normal visibility was not restored before curses ended")
+    reset = cursor_shapes(screen[end:])
+    if shaped and profile.shapes and 2 not in reset:
+        problems.append(f"shape reset missing after curses ended: {reset}")
+    if not profile.shapes and cursor_shapes(screen):
+        problems.append("shape requests without native shapes")
+    return problems
+
+
+def cursor_command(launcher: list[str], program: Path, interrupt: bool) -> list[str]:
+    """The child command: --cooperative-interrupt only for the SIGINT variant,
+    before the grants and the program, as run_standalone selects it."""
+    options = ["--cooperative-interrupt"] if interrupt else []
+    return [*launcher, *options, *grant_options(), str(program), *(["signal"] if interrupt else [])]
+
+
+def run_managed_cursor(launcher: list[str], program: Path, cwd: Path,
+                       env: dict[str, str], scenario: str, timeout: float = 180) -> Result:
+    """Run one managed cursor scenario under its controlled terminfo profile."""
+    interrupt = scenario in CURSOR_SPECIAL
+    logical = CURSOR_SPECIAL.get(scenario, scenario)
+    if logical not in CURSOR_PROFILES:
+        raise ValueError("unknown cursor scenario " + scenario)
+    profile = CURSOR_PROFILES[logical]
+    result = Result()
+    child_env = dict(env)
+    scratch = Path(__file__).resolve().parent.parent / "target"
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="terminal-cursor-", dir=scratch) as temporary:
+        problem = prepare_color_terminfo(Path(temporary), child_env)
+        if problem is not None:
+            result.problems.append(problem)
+            return result
+        child_env["TERMINFO"] = temporary
+        session = _CursorSession(result, timeout, profile, signal_variant=interrupt)
+        try:
+            session.start(cursor_command(launcher, program, interrupt), cwd, child_env,
+                          profile.term)
+            session.run()
+        except Exception as error:  # noqa: BLE001
+            result.problems.append(f"harness failure: {error!r}")
+        finally:
+            session.close()
+    result.problems.extend(cursor_result_problems(session, result, profile, interrupt))
+    return result
+
+
+def cursor_result_problems(session: _CursorSession, result: Result, profile: CursorProfile,
+                           interrupt: bool) -> list[str]:
+    """Final checks of a managed cursor run (separate for harness tests)."""
+    problems = []
+    stdout = result.stdout.decode("utf-8", "replace")
+    if b"\x1b" in result.stdout:
+        problems.append("terminal control output reached standard output")
+    if profile.refused:
+        if result.returncode != 1:
+            problems.append(f"unsupported acquisition exit {result.returncode}, expected 1")
+        if tuple(result.stages) != ("open",):
+            problems.append(f"stages {result.stages} != ['open']")
+        errors = result.stderr.decode("utf-8", "replace").splitlines()
+        if not any(line.startswith("Error: ")
+                   and 'operation: "openControlling"' in line
+                   and 'kind: "unsupported"' in line for line in errors):
+            problems.append("missing openControlling unsupported error")
+        if ALTERNATE_SCREEN_EXIT not in result.screen:
+            problems.append("refused acquisition did not leave curses mode")
+        if cursor_shapes(result.screen):
+            problems.append("refused acquisition requested a cursor shape")
+        if mouse_modes(result.screen) != (None, False):
+            problems.append("refused acquisition left mouse reporting enabled")
+        return problems
+    if interrupt:
+        if session.signalled != 1:
+            problems.append("SIGINT was not sent exactly once after the shape was established")
+        # Only the cooperative route exits 130 after running the cleanup.
+        if result.returncode != 130:
+            problems.append(f"exit {result.returncode}, not the cooperative 130")
+        if tuple(result.stages) != CURSOR_SIGINT_STAGES:
+            problems.append(f"stages {result.stages} != {list(CURSOR_SIGINT_STAGES)}")
+        problems.extend(
+            restoration_problems(
+                result.screen, profile, True, after=session.signal_offset)
+            if session.signal_offset is not None
+            else ["no restoration observed after SIGINT"])
+        return problems
+    if result.returncode != 0:
+        problems.append(f"exit {result.returncode}")
+    if CURSOR_PASS_MARKER not in stdout.splitlines():
+        problems.append("missing " + CURSOR_PASS_MARKER)
+    stages = tuple(stage for stage in result.stages
+                   if not stage.startswith(("key ", "edited ")))
+    if stages != CURSOR_STAGES:
+        problems.append(f"stages {list(stages)} != {list(CURSOR_STAGES)}")
+    if session.edited != "Qyz":
+        problems.append(f"overwrite edited {session.edited!r}, expected 'Qyz'")
+    expected = [name for _, name in CURSOR_KEYS] if profile.keys else []
+    if session.keys != expected:
+        problems.append(f"editing keys {session.keys} != {expected}")
+    problems.extend(restoration_problems(result.screen, profile, True))
+    if mouse_modes(result.screen) != (None, False):
+        problems.append(f"mouse reporting remained enabled: {mouse_modes(result.screen)}")
+    return problems
+
+
 # Extended desktop acceptance uses the same controlled terminfo entries,
 # the same UI driver and the same printable rendition decoder.
 DESKTOP_COLOR_PASS_MARKER = "TERMINAL-DESKTOP-COLORS-PASS"
@@ -2578,6 +3020,8 @@ _DC_MENU_DISABLED = "526474"
 _DC_MENU_SELECTED_DISABLED = "b8cbd8"
 _DC_MENU_MNEMONIC = "8c241b"
 _DC_MENU_SELECTED_MNEMONIC = "ffe29a"
+_DC_MENU_DISABLED_MNEMONIC = "9a6a64"
+_DC_MENU_SELECTED_DISABLED_MNEMONIC = "d9c79a"
 
 # Independent oracle for the controlled eight-color, 32-pair
 # profile. Acquisition establishes eight foreground/default and
@@ -2707,7 +3151,9 @@ DESKTOP_COLOR_FRAMES = {
         (
             (b"File", _DC_MENU_SELECTED_TEXT,
              _DC_MENU_SELECTED, False),
-            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+            (b"D", _DC_MENU_SELECTED_DISABLED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"isabled", _DC_MENU_SELECTED_DISABLED,
              _DC_MENU_SELECTED, False),
             (b"R", _DC_MENU_MNEMONIC,
              _DC_MENU_BODY, False),
@@ -2724,7 +3170,9 @@ DESKTOP_COLOR_FRAMES = {
     "menu-separator-release": (
         b"DCLR-G7",
         (
-            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+            (b"D", _DC_MENU_SELECTED_DISABLED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"isabled", _DC_MENU_SELECTED_DISABLED,
              _DC_MENU_SELECTED, False),
         ),
         b"\x1b[<0;4;4m",
@@ -2733,7 +3181,9 @@ DESKTOP_COLOR_FRAMES = {
     "menu-next": (
         b"DCLR-H8",
         (
-            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+            (b"D", _DC_MENU_SELECTED_DISABLED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"isabled", _DC_MENU_SELECTED_DISABLED,
              _DC_MENU_SELECTED, False),
         ),
         b"\x1bOB",
@@ -2742,7 +3192,9 @@ DESKTOP_COLOR_FRAMES = {
     "menu-enabled": (
         b"DCLR-J9",
         (
-            (b"Disabled", _DC_MENU_DISABLED,
+            (b"D", _DC_MENU_DISABLED_MNEMONIC,
+             _DC_MENU_BODY, False),
+            (b"isabled", _DC_MENU_DISABLED,
              _DC_MENU_BODY, False),
             (b"R", _DC_MENU_SELECTED_MNEMONIC,
              _DC_MENU_SELECTED, False),
@@ -2787,7 +3239,9 @@ DESKTOP_COLOR_FRAMES = {
         (
             (b"File", _DC_MENU_SELECTED_TEXT,
              _DC_MENU_SELECTED, False),
-            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+            (b"D", _DC_MENU_SELECTED_DISABLED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"isabled", _DC_MENU_SELECTED_DISABLED,
              _DC_MENU_SELECTED, False),
         ),
         b"\x1b[21~",
@@ -3702,8 +4156,12 @@ def main() -> int:
     parser.add_argument("launcher", nargs="+",
                         help="launcher command and its options, before the grants")
     arguments = parser.parse_args()
-    run = run_desktop if arguments.program.name == "terminal-desktop.protos" else run_screen
-    result = run(arguments.launcher, arguments.program.resolve(), Path.cwd(), dict(os.environ))
+    if arguments.program.name == "terminal-managed-cursor.protos":
+        result = run_managed_cursor(arguments.launcher, arguments.program.resolve(), Path.cwd(),
+                                    dict(os.environ), "cursor-shapes")
+    else:
+        run = run_desktop if arguments.program.name == "terminal-desktop.protos" else run_screen
+        result = run(arguments.launcher, arguments.program.resolve(), Path.cwd(), dict(os.environ))
     sys.stdout.write(result.diagnostics())
     return 0 if result.ok else 1
 

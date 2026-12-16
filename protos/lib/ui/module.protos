@@ -35,9 +35,15 @@ this.Label: Widgets.Label
 /// exact normal result.
 this.Button: Widgets.Button
 
-/// TextBox(label, text: ""): a nonempty single-line label and an exact
-/// semantic String. Answers role "textBox", label(), text() and
-/// setText(value) -> receiver.
+/// TextBox(label, text: "", editing: false, history: null): a nonempty
+/// single-line label and an exact semantic String. The basic TextBox answers
+/// role "textBox", label(), text() and setText(value) -> receiver. editing
+/// true answers role "editableTextBox" and additionally revision(),
+/// selection(), select(anchor, caret), replaceSelection(text),
+/// replaceRange(start, end, text), undo(), redo(), history() and
+/// setHistory(values). history (editing only) is null or an Array of at most
+/// 128 Strings totalling at most 4 MiB of UTF-8, copied into a frozen
+/// snapshot; it is never recorded, persisted or shared implicitly.
 this.TextBox: Widgets.TextBox
 
 /// CheckBox(label, checked: false): a nonempty label and a canonical Boolean.
@@ -118,7 +124,13 @@ this.RadioGroup: Widgets.RadioGroup
 /// immutable horizontal or vertical orientation.
 this.Separator: Widgets.Separator
 
-/// FileChooser(mode, directory, entries, action, cancel, name: ""):
-/// an authority-free compound of ordinary public controls. The caller
-/// supplies directory observations and processes explicit Path requests.
+/// FileChooser(mode, directory, entries, action, cancel, name: "",
+/// location: null, editing: false): an authority-free compound of ordinary
+/// public controls. The caller supplies directory observations and processes
+/// explicit Path requests. location is null or a caller-asserted nonempty raw
+/// absolute presentation String (at most 1 MiB UTF-8) shown verbatim and never
+/// interpreted; a known location adds a third snapshot slot. editing true
+/// builds a rich Name TextBox under the chooser size rule.
+/// setDirectory(directory, entries, name: "", location: null) replaces the
+/// observation atomically; an omitted location removes the previous one.
 this.FileChooser: Chooser.FileChooser

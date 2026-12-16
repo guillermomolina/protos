@@ -90,7 +90,7 @@ blankRow: (columns) => {
 screen: (rows: 24, columns: 80, counters: false) => {
     fake: {
         rows: rows; columns: columns; puts: Array(); measured: Array()
-        clears: 0; presents: 0; polls: 0; closes: 0
+        clears: 0; presents: 0; polls: 0; closes: 0; cursor: null
         measurements: 0; contributions: 0; sizeCalls: 0
         wide: Map(); zero: Map(); widths: Map(); unsupported: Map(); failures: Map(); putFailures: Map()
         cells: Array(); reverse: Array(); styles: Array()
@@ -230,7 +230,12 @@ screen: (rows: 24, columns: 80, counters: false) => {
         blank()
         fake
     }
-    fake.present: (forceRedraw: false) => { fake.presents = fake.presents + 1; fake }
+    // An opted owner may pass a managed cursor descriptor; it is recorded.
+    fake.present: (forceRedraw: false, cursor: null) => {
+        fake.presents = fake.presents + 1
+        fake.cursor = cursor
+        fake
+    }
     fake.nextEvent: (timeout) => { fake.polls = fake.polls + 1; null }
     fake.close: () => {
         fake.closes = fake.closes + 1

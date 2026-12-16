@@ -69,6 +69,17 @@ boolean: (value) => {
     value
 }
 
+/// Admits a presentation caret preference: null, "barUnderline", "bar" or
+/// "blinkingBar".
+caret: (value) => {
+    if(value !== null) {
+        String.recognizes(value).ifFalse(() => fail())
+        ((value == "barUnderline") || (value == "bar") || (value == "blinkingBar"))
+            .ifFalse(() => fail())
+    }
+    value
+}
+
 /// Admits an exact semantic String without interpreting its contents.
 rawText: (value) => {
     String.recognizes(value).ifFalse(() => fail())

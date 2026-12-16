@@ -58,18 +58,32 @@ guarded: (body) => {
 
 // Backend-independent preflight, then owned acquisition, then presentation.
 // Close is observed in cleanup; its Error is never wrapped or suppressed.
-owned: (root, appearance, extendedColors) => {
+// A non-null caret preference acquires the managed cursor and the native
+// editing keys; null keeps the previous acquisition exactly.
+owned: (root, appearance, extendedColors, caret: null) => {
     established: Structure.read(root)
     screen: null
     if((appearance == "modern") && extendedColors) {
-        screen = Screen.openControlling(
-            keys: "editing",
-            colorPairs: pairsOf(appearance))
+        if(caret === null) {
+            screen = Screen.openControlling(
+                keys: "editing",
+                colorPairs: pairsOf(appearance))
+        } else {
+            screen = Screen.openControlling(
+                keys: "editing",
+                colorPairs: pairsOf(appearance),
+                cursor: "managed",
+                editingKeys: true)
+        }
     } else {
-        screen = Screen.openControlling(keys: "editing")
+        if(caret === null) {
+            screen = Screen.openControlling(keys: "editing")
+        } else {
+            screen = Screen.openControlling(keys: "editing", cursor: "managed", editingKeys: true)
+        }
     }
     (() => Modal.run(screen, root, established, appearance,
-            extendedColors: extendedColors)).ensure(() => {
+            extendedColors: extendedColors, caret: caret)).ensure(() => {
         screen.close().value()
     })
 }
@@ -89,20 +103,28 @@ dialogRoot: (dialog) => {
 /// Presents `dialog` on a freshly acquired controlling-terminal Screen and
 /// answers true after successful validated acceptance or false after Cancel
 /// or Escape. The Screen is closed and its close observed before returning.
-this.showModal: (dialog, appearance: "modern", extendedColors: false) => guarded(() => {
+/// caret (null, "barUnderline", "bar" or "blinkingBar") opts into the
+/// managed cursor: the Screen is then acquired with cursor: "managed" and
+/// editingKeys: true and every recomposition publishes the eligible caret.
+this.showModal: (dialog, appearance: "modern", extendedColors: false, caret: null) => guarded(() => {
     Domains.appearance(appearance)
     Domains.boolean(extendedColors)
-    owned(dialogRoot(dialog), appearance, extendedColors)
+    Domains.caret(caret)
+    owned(dialogRoot(dialog), appearance, extendedColors, caret: caret)
 })
 
 /// Presents `dialog` on the borrowed operational `screen`, which is never
-/// acquired, closed or restored, and answers like showModal.
-this.showOn: (screen, dialog, appearance: "modern", extendedColors: false) => guarded(() => {
+/// acquired, closed or restored, and answers like showModal. A non-null
+/// caret publishes through present(cursor:), so the caller's Screen must be
+/// managed; no publication hides the cursor on exit.
+this.showOn: (screen, dialog, appearance: "modern", extendedColors: false,
+        caret: null) => guarded(() => {
     Domains.appearance(appearance)
     Domains.boolean(extendedColors)
+    Domains.caret(caret)
     root: dialogRoot(dialog)
     established: Structure.read(root)
-    Modal.run(screen, root, established, appearance, extendedColors: extendedColors)
+    Modal.run(screen, root, established, appearance, extendedColors: extendedColors, caret: caret)
 })
 
 /// Presents a Dialog whose body is a Label of `text` on an owned Screen and
@@ -129,19 +151,30 @@ this.message: (text, title: "Message", appearance: "modern",
 /// region; handle consumes caller-supplied events. setEnabled and setStyle
 /// change presentation-local state; measure answers the current extents
 /// without Screen writes. The caller retains Screen custody, polling and
-/// publication.
+/// publication. A non-null caret adds caret(), the descriptor of the last
+/// eligible composition for the caller's own present(cursor:).
 this.presentationOn: (screen, content, appearance: "modern",
-        extendedColors: false) => guarded(() => {
+        extendedColors: false, caret: null) => guarded(() => {
     Domains.appearance(appearance)
     Domains.boolean(extendedColors)
-    Presentation.create(screen, content, appearance, guarded, extendedColors: extendedColors)
+    Domains.caret(caret)
+    Presentation.create(screen, content, appearance, guarded, extendedColors: extendedColors,
+        caret: caret)
 })
 
 /// Borrows Screen for an ordinary Editor. Answers only draw/handle; the caller
 /// retains polling, focus, global frame cleanup, publication and close.
-this.editorOn: (screen, editor, extendedColors: false) => guarded(() => {
+/// editing true requires the replaceRange model contract and adds the rich
+/// keys (Insert toggle, Shift selection, undo, redo) and an INS/OVR status;
+/// a non-null caret adds caret(), whose style is the preference in insert
+/// mode and "block" in overwrite mode.
+this.editorOn: (screen, editor, extendedColors: false, caret: null,
+        editing: false) => guarded(() => {
     Domains.boolean(extendedColors)
-    EditorPresentation.create(screen, editor, guarded, extendedColors: extendedColors)
+    Domains.caret(caret)
+    Domains.boolean(editing)
+    EditorPresentation.create(screen, editor, guarded, extendedColors: extendedColors,
+        caret: caret, editing: editing)
 })
 
 /// Borrows Screen for a desktop of Window memberships with an optional
@@ -149,10 +182,15 @@ this.editorOn: (screen, editor, extendedColors: false) => guarded(() => {
 /// Construction validates every argument and the fixed structure without
 /// any Screen operation. All operations share the Actor-local guard.
 /// The caller retains acquisition, polling, clearing, publication and close.
+/// caret adds caret(), setEditMode(view, mode) and editMode(view);
+/// doubleClickMs (null or a positive Integer) enables explicit ListBox
+/// double-click activation through handle(event, observedAt:), a caller
+/// supplied monotonic nanosecond sample.
 this.desktopOn: (screen, menuBar: null, status: null, appearance: "modern",
-        mode: "tabs", tabs: "horizontal", extendedColors: false) => guarded(() => {
+        mode: "tabs", tabs: "horizontal", extendedColors: false, caret: null,
+        doubleClickMs: null) => guarded(() => {
     Desktop.create(screen, menuBar, status, appearance, mode, tabs, guarded,
-        extendedColors: extendedColors)
+        extendedColors: extendedColors, caret: caret, doubleClickMs: doubleClickMs)
 })
 
 /// Answers the fresh frozen Array of frozen Array(foreground, background)

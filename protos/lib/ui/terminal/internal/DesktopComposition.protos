@@ -24,6 +24,7 @@ ScrollBar: import("./ScrollBar.protos")
 Editors: import("./EditorPresentation.protos")
 Geometry: import("./DesktopLayout.protos")
 Menu: import("./DesktopMenu.protos")
+Popup: import("./SelectionPopup.protos")
 
 State: import("./DesktopState.protos")
 fail: State.fail
@@ -992,6 +993,7 @@ plainFrame: (d, plan, frame) => {
     if(frame.caption.size() > 0) { screen.put(area.row, area.column + 2, frame.caption) }
     for(control in frame.controls) { screen.put(area.row, control.column, control.text) }
     drawContent(d, frame.member)
+    paintGrip(d, plan, frame)
     null
 }
 
@@ -1013,9 +1015,43 @@ chromeControlStyle: (d, holder, kind, row, column, normal) => {
                 result = Appearance.styles(d.decoration).pressed
             }
         }
+        // The resize grip shows the feedback of the resize capture that
+        // actually owns it, by pointer or keyboard, until release or cancel.
+        if((capture.kind == "resize") && (kind == "grip") && (capture.holder === holder)) {
+            result = Appearance.styles(d.decoration).pressed
+        }
     }
 
     result
+}
+
+/// Repaints the published resize grip of a frame with the feedback of its
+/// owning resize capture; nothing is painted otherwise. The glyph and hit
+/// region stay those of the existing grip.
+paintGrip: (d, plan, frame) => {
+    capture: d.capture
+    if(capture !== null) {
+        if((capture.kind == "resize") && (capture.holder === frame.member)) {
+            area: frame.area
+            for(hit in plan.regions) {
+                if((hit.kind == "grip") && (hit.holder === frame.member)) {
+                    row: hit.area.row
+                    column: hit.area.column
+                    glyph: plan.box.bottomRight
+                    if((row != (area.row + area.height - 1)) || (column != (area.column + area.width - 1))) {
+                        glyph = Appearance.resizeGrip(d.decoration, d.screen)
+                    }
+                    if(d.decoration.modern) {
+                        Rendering.draw(d.screen, row, column, glyph,
+                            style: chromeControlStyle(d, frame.member, "grip", row, column, null))
+                    } else {
+                        d.screen.put(row, column, glyph, reverse: true)
+                    }
+                }
+            }
+        }
+    }
+    null
 }
 
 // The modern frame: opaque content surface, border in the active or
@@ -1045,6 +1081,7 @@ modernFrame: (d, plan, frame) => {
             control.column, control.text, style: style)
     }
     drawContent(d, frame.member, surface: surfaces.content)
+    paintGrip(d, plan, frame)
     null
 }
 
@@ -1119,6 +1156,13 @@ paintSeparator: (screen, plan, splitter) => {
 paint: (d, plan) => {
     screen: d.screen
     box: plan.box
+    // Caret contributions belong to this frame only.
+    holders: d.members
+    if(d.overlay !== null) { holders = Arrays.append(holders, d.overlay) }
+    for(holder in holders) {
+        holder.interaction.caretCell = null
+        holder.passive.caretCell = null
+    }
     surfaces: plan.surfaces
     modern: surfaces !== null
     d.painter.plans = plan.plans
@@ -1248,6 +1292,70 @@ paint: (d, plan) => {
     null
 }
 
+/// The caret descriptor of a completed frame: the focused eligible target of
+/// the interactive holder (the overlay, otherwise the visible active window),
+/// never while a menu is open, never under the holder's popup and only from
+/// the geometry actually painted.
+caretOf: (d, plan) => {
+    answer: null
+    if((d.caret !== null) && !d.menu.open) {
+        holder: d.overlay
+        if(holder === null) {
+            member: activeMember(d)
+            if(member !== null) {
+                visible: false
+                for(entry in plan.frames) { if(entry.member === member) { visible = true } }
+                for(content in plan.contents) { if(content === member) { visible = true } }
+                if(visible) { holder = member }
+            }
+        } else {
+            if(plan.overlay === null) { holder = null }
+        }
+        if((holder !== null) && interactive(d, holder)) {
+            target: Interaction.focused(holder.interaction, holder.view)
+            cell: null
+            if(target !== null) {
+                if((target.kind == "editorView") && plan.plans.containsKey(target.widget)) {
+                    leaf: plan.plans[target.widget]
+                    if(leaf.holder === holder) { cell = leaf.plan.caretCell }
+                }
+                if(target.kind == "textBox") { cell = holder.interaction.caretCell }
+            }
+            if((cell !== null) && (plan.popup !== null)) {
+                if(plan.popup.holder === holder) {
+                    if(Popup.contains(plan.popup.node.rect, cell.row, cell.column)) { cell = null }
+                }
+            }
+            // A layout gesture owns the desktop; no text caret is published.
+            if((cell !== null) && (d.capture !== null)) {
+                if(State.isOne(d.capture.kind, Array("move", "resize", "tabSplitter", "thumb"))) {
+                    cell = null
+                }
+            }
+            // The cell must belong to the exact focused target's own painted
+            // region, and that region must be the topmost one at the cell:
+            // this covers clipping, viewport, occlusion and overlays.
+            if(cell !== null) {
+                owned: null
+                kind: "control"
+                if(target.kind == "editorView") { kind = "editorText" }
+                for(region in plan.regions) {
+                    if((owned === null) && (region.kind == kind) && (region.holder === holder) &&
+                            (region.ref === target.widget) &&
+                            Geometry.contains(region.area, cell.row, cell.column)) {
+                        owned = region
+                    }
+                }
+                if((owned === null) || (State.regionAt(plan, cell.row, cell.column) !== owned)) {
+                    cell = null
+                }
+            }
+            answer = cell
+        }
+    }
+    answer
+}
+
 /// Records a successfully drawn plan: free initializations, strip leading,
 /// viewport geometry and the frame. Capture was checked before painting.
 commit: (d, plan) => {
@@ -1315,12 +1423,57 @@ commit: (d, plan) => {
     }
     d.frame = plan
     d.eligible = true
+    d.caretDescriptor = caretOf(d, plan)
+    if(d.doubleClick !== null) { revalidatePair(d, plan) }
+    null
+}
+
+// Whether a first click still describes this committed frame: registered
+// interactive holder, focused exact ListBox, same snapshot, item and
+// committed selection, and the gesture cell inside the topmost row region.
+pairHolds: (d, plan, pair) => {
+    holds: (!d.menu.open) && interactive(d, pair.holder)
+    registered: pair.holder === d.overlay
+    for(member in d.members) { if(member === pair.holder) { registered = true } }
+    holds = holds && registered
+    if(holds) {
+        focused: Interaction.focused(pair.holder.interaction, pair.holder.view)
+        holds = (focused !== null) && (focused.widget === pair.widget) &&
+            (pair.widget.items() === pair.items) && (pair.widget.selectedIndex() == pair.index)
+    }
+    if(holds) {
+        hit: State.regionAt(plan, pair.row, pair.column)
+        holds = (hit !== null) && (hit.kind == "choiceRow") && (hit.holder === pair.holder) &&
+            (hit.ref === pair.widget) && (hit.index == pair.index) && (hit.item === pair.item) &&
+            (hit.choice.items === pair.items)
+        // Same row geometry and list viewport; the committed selection may
+        // legitimately differ from the one drawn before the first choose.
+        if(holds) {
+            holds = State.sameArea(hit.area, pair.area) && (hit.choice.page == pair.page) &&
+                (hit.choice.offset == pair.offset)
+        }
+    }
+    holds
+}
+
+// Arms a candidate first click, or keeps an armed pair, only while it holds
+// for the frame just committed. Redrawing the same content keeps it.
+revalidatePair: (d, plan) => {
+    clicks: d.doubleClick
+    if(clicks.candidate !== null) {
+        if(pairHolds(d, plan, clicks.candidate)) { clicks.pending = clicks.candidate }
+        clicks.candidate = null
+    }
+    if(clicks.pending !== null) {
+        if(!pairHolds(d, plan, clicks.pending)) { clicks.pending = null }
+    }
     null
 }
 
 /// The draw transaction of the borrowed rectangle.
 drawDesktop: (d, row, column, height, width) => {
     d.eligible = false
+    d.caretDescriptor = null
     finished: false
     drawn: false
     (() => {
@@ -1359,6 +1512,7 @@ drawDesktop: (d, row, column, height, width) => {
             d.frame = null
             cancelCapture(d)
             retirePopups(d)
+            State.retirePair(d)
         } else {
             paint(d, plan)
             commit(d, plan)
@@ -1371,6 +1525,7 @@ drawDesktop: (d, row, column, height, width) => {
             d.eligible = false
             cancelCapture(d)
             retirePopups(d)
+            State.retirePair(d)
         }
     })
     drawn

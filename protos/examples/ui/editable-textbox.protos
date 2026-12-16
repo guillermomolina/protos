@@ -1,0 +1,71 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// A rich editable TextBox in an owned modal dialog with the managed caret.
+// Run it in a real terminal with the host-authorized system libraries:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 protos/examples/ui/editable-textbox.protos
+//
+// Optionally paste the Wayland CLIPBOARD text into the field before the dialog
+// opens. Clipboard access is never implicit: pass the compositor socket and the
+// seat explicitly and grant libc:
+//
+//   protos ... protos/examples/ui/editable-textbox.protos \
+//          --paste "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" seat0
+//
+// The committed-entry history is supplied by the application. Down opens it,
+// Up/Down preview, Enter recalls one entry as a single replacement (it does
+// not accept the dialog), Escape closes the popup. Insert toggles overwrite;
+// Shift+arrows select; Undo/Redo apply the TextBox's own edit history. The
+// application decides whether to remember the accepted text: nothing is
+// recorded, persisted or shared implicitly.
+
+UI: import("std:ui")
+TextBox: UI.TextBox
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+ProcessStreams: import("std:io/process_streams")
+
+out: ProcessStreams.stdoutWriter(process)
+recent: Array("main", "release/0.4", "feature/managed-cursor")
+query: TextBox("Branch", text: "", editing: true, history: recent)
+
+args: process.args()
+if((args.size() == 3) && (args[0] == "--paste")) {
+    Clipboard: import("std:clipboard")
+    clipboard: Clipboard.openWayland(args[1], args[2], "read", 4096, 3000)
+    (() => {
+        pasted: clipboard.readText()
+        // An explicit paste is one ordinary insertion at the selection.
+        if(pasted !== null) { query.replaceSelection(pasted) }
+    }).ensure(() => {
+        clipboard.close().value()
+    })
+}
+
+dialog: Dialog("Checkout", query, validate: () => {
+    problem: null
+    if(query.text().size() == 0) { problem = "Enter a branch name" }
+    problem
+}, acceptLabel: "Checkout", cancelLabel: "Cancel")
+
+if(Terminal.showModal(dialog, caret: "bar")) {
+    // The application chooses to remember the accepted entry explicitly.
+    query.setHistory(Array(...recent, query.text()))
+    out.writeLine("checkout " + query.text()).value()
+} else {
+    out.writeLine("cancelled").value()
+}

@@ -160,6 +160,11 @@ abi: () => {
         // Effective physical mouse tracking: "none", "buttons" (elementary,
         // as selected by native mouse registration and refresh) or "drag".
         tracking: "none"
+        // Managed cursor backend facts, the effective curs_set level and the
+        // physical shape most recently written ("default" after a reset).
+        cursorFacts: cursorFacts("native")
+        visibility: 1
+        shape: "default"
     }
     record: (...entry) => {
         state.log = Arrays.append(state.log, entry)
@@ -210,6 +215,13 @@ abi: () => {
         KEY_RESIZE: 410
         KEY_F0: 264
         KEY_BTAB: 353
+        KEY_IC: 331
+        KEY_SLEFT: 393
+        KEY_SRIGHT: 402
+        KEY_SHOME: 391
+        KEY_SEND: 386
+        KEY_UNDO: 408
+        KEY_REDO: 371
         POLLIN: 1
         POLLERR: 8
         POLLHUP: 16
@@ -399,9 +411,44 @@ abi: () => {
         }
         newCharacters: () => handle("characters")
         newCell: () => handle("cell")
-        writeCell: (target, cell, characters, scalars, pair, reverse) => {
+        writeCell: (target, cell, characters, scalars, pair, reverse, underline: false) => {
             record("cell", text(scalars), pair, reverse)
+            if(underline) { record("underline", text(scalars)) }
             status("cell")
+        }
+        // Managed cursor adapter: "cursorBinding" and "cursorFacts" signal
+        // before their effects; "hide" and "show" script curs_set(0) and
+        // curs_set(1) statuses and signals; "shapeWrite"/"shapeFlush" and "resetWrite"/"resetFlush"
+        // script the fixed sequences.
+        newManagedCursor: (stream) => {
+            record("managedCursor", stream.name)
+            status("cursorBinding")
+            {
+                facts: () => {
+                    record("cursorFacts")
+                    status("cursorFacts")
+                    state.cursorFacts
+                }
+                visibility: (level) => {
+                    record("visibility", level)
+                    name: "hide"
+                    if(level == 1) { name = "show" }
+                    answer: status(name)
+                    if(answer != -1) { state.visibility = level }
+                    answer
+                }
+                shape: (name) => {
+                    record("shapeName", name)
+                    ok: transmit(stream, "shape", (current) => current)
+                    if(ok) { state.shape = name }
+                    ok
+                }
+                reset: () => {
+                    ok: transmit(stream, "reset", (current) => current)
+                    if(ok) { state.shape = "default" }
+                    ok
+                }
+            }
         }
         newClock: () => handle("clock")
         monotonicMilliseconds: (clock) => state.now
@@ -466,6 +513,29 @@ facts: (kind) => {
     }.freeze()
 }
 
+/// Managed cursor backend facts of a named synthetic profile: "native"
+/// (shapes and underline), "noShapes", "noUnderline", "ncvUnderline",
+/// "ncvReverse", "cookies", "cookiesNoShapes" or "noReverse".
+cursorFacts: (kind) => {
+    {
+        reverse: kind != "noReverse"
+        underline: kind != "noUnderline"
+        underlineStrings: true
+        shapes: (kind != "noShapes") && (kind != "cookiesNoShapes") && (kind != "ncvReverse")
+        ncv: (() => {
+            answer: -1
+            if(kind == "ncvUnderline") { answer = 2 }
+            if(kind == "ncvReverse") { answer = 4 }
+            answer
+        })()
+        xmc: (() => {
+            answer: -1
+            if((kind == "cookies") || (kind == "cookiesNoShapes")) { answer = 1 }
+            answer
+        })()
+    }.freeze()
+}
+
 /// The extended pair attempts, as Array(pair, foreground, background).
 extendedPairs: (double) => Arrays.map(entries(double, "extendedPair"),
     (entry) => Array(entry[1], entry[2], entry[3]))
@@ -496,11 +566,12 @@ ownership: () => {
 
 /// A Screen acquired over a fresh double; answers Array(screen, double, counts).
 /// colorPairs is validated by the production plan policy first.
-open: (double, mouse: null, keys: "basic", pointer: "buttons", colorPairs: null) => {
+open: (double, mouse: null, keys: "basic", pointer: "buttons", colorPairs: null,
+        cursor: "legacy", editingKeys: false) => {
     owner: ownership()
     unicode: Unicode.create()
     screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner, mouse, keys,
-        pointer, Colors.plan(colorPairs))
+        pointer, Colors.plan(colorPairs), cursor, editingKeys)
     Array(screen, double, owner.counts)
 }
 

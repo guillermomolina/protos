@@ -18,7 +18,15 @@
 //
 // Run with --allow-filesystem=<directory> and the ncursesw/libc
 // grants. Optional arguments after the program path:
-// --plain and --keyboard-only.
+// --plain, --keyboard-only and --location <absolute directory>.
+//
+// --location supplies the absolute presentation location of the granted
+// root, as the application knows it (for example the same directory passed
+// to --allow-filesystem). The chooser shows it verbatim and never resolves,
+// inspects or trusts it; without it the chooser states that the absolute
+// location is unavailable and shows the granted relative directory. The Name
+// field is rich (Insert, Shift selection, Undo/Redo) and the managed caret
+// marks it.
 
 UI: import("std:ui")
 Terminal: import("std:ui/terminal")
@@ -34,16 +42,43 @@ appearance: "modern"
 mouse: "drag"
 keys: "desktop"
 
-for(argument in process.args()) {
+base: null
+arguments: process.args()
+position: 0
+while(position < arguments.size()) {
+    argument: arguments[position]
     if(argument == "--plain") {
         appearance = "plain"
     } else {
-        (argument == "--keyboard-only")
-            .ifFalse(() => Error().signal())
+        if(argument == "--location") {
+            (position + 1 < arguments.size()).ifFalse(() => Error().signal())
+            base = arguments[position + 1]
+            position = position + 1
+        } else {
+            (argument == "--keyboard-only")
+                .ifFalse(() => Error().signal())
 
-        mouse = "none"
-        keys = "editing"
+            mouse = "none"
+            keys = "editing"
+        }
     }
+    position = position + 1
+}
+
+// The caller-asserted presentation location of a granted relative directory.
+locationOf: (path) => {
+    answer: null
+    if(base !== null) {
+        relative: Paths.format(path)
+        answer = base
+        if(relative != "") {
+            // The raw base is kept verbatim; one separator joins it.
+            separator: "/"
+            if((base.size() > 0) && (base[base.size() - 1] == "/")) { separator = "" }
+            answer = base + separator + relative
+        }
+    }
+    answer
 }
 
 context.hasSlot("filesystem").ifFalse(() => Error().signal())
@@ -121,20 +156,25 @@ chooser: FileChooser("open", root,
         }.freeze()
 
         null
-    })
+    },
+    location: locationOf(root),
+    editing: true)
 
 chooser.setMessage(initial.message)
 
 screen: Screen.openControlling(
     mouse: mouse,
     keys: keys,
-    colorPairs: Terminal.colorPairs(appearance: appearance))
+    colorPairs: Terminal.colorPairs(appearance: appearance),
+    cursor: "managed",
+    editingKeys: true)
 
 (() => {
     desktop: Terminal.desktopOn(
         screen,
         appearance: appearance,
-        extendedColors: true)
+        extendedColors: true,
+        caret: "bar")
 
     desktop.add(Window("Path intent example",
         Label("The chooser never opens or changes a file")))
@@ -152,7 +192,7 @@ screen: Screen.openControlling(
             desktop.draw(0, 0,
                 geometry.rows, geometry.columns)
 
-            screen.present()
+            screen.present(cursor: desktop.caret())
         }
 
         event: screen.nextEvent(100)
@@ -189,7 +229,8 @@ screen: Screen.openControlling(
                             } else {
                                 chooser.setDirectory(
                                     request.path,
-                                    observed.entries)
+                                    observed.entries,
+                                    location: locationOf(request.path))
                             }
                         }
                     } else {

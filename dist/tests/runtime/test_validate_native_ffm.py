@@ -716,12 +716,13 @@ class TerminalScreenValidationTest(unittest.TestCase):
         self.colors_result = harness.Result()
         self.desktop_result = harness.Result()
         self.desktop_colors_result = harness.Result()
+        self.cursor_result = harness.Result()
         self.standalone_result = harness.Result()
         self.tui_result = harness.Result()
         for result in (ordinary, ignored, active, self.ui_result,
                        self.unsupported_result, self.colors_result,
                        self.desktop_result, self.desktop_colors_result,
-                       self.standalone_result, self.tui_result):
+                       self.cursor_result, self.standalone_result, self.tui_result):
             result.returncode = 0
         active.stderr = self.HOST_READY + self.HOST_SIGNAL * 3 + self.HOST_PASS
         output, environment = io.StringIO(), {"PATH": "/usr/bin"}
@@ -743,6 +744,8 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 harness, "run_unsupported", return_value=self.unsupported_result))
             self.colors_run = stack.enter_context(mock.patch.object(
                 harness, "run_screen_colors", return_value=self.colors_result))
+            self.cursor_run = stack.enter_context(mock.patch.object(
+                harness, "run_managed_cursor", return_value=self.cursor_result))
             self.ui_run = stack.enter_context(mock.patch.object(
                 harness, "run_ui", return_value=self.ui_result))
             self.desktop_run = stack.enter_context(mock.patch.object(
@@ -833,6 +836,18 @@ class TerminalScreenValidationTest(unittest.TestCase):
                     validate_native.FFM_CASES / "terminal/terminal-desktop-colors.protos",
                     call.args[1],
                 )
+            scenarios = [*validate_native.terminal_screen_pty.CURSOR_PROFILES,
+                         *validate_native.terminal_screen_pty.CURSOR_SPECIAL]
+            self.assertEqual(scenarios, [call.args[4] for call in self.cursor_run.call_args_list])
+            for call in self.cursor_run.call_args_list:
+                self.assertEqual(
+                    validate_native.FFM_CASES / "terminal/terminal-managed-cursor.protos",
+                    call.args[1])
+            for scenario in scenarios:
+                self.assertIn(
+                    "NATIVE_DIST_I216_MANAGED_"
+                    + scenario.upper().replace("-", "_") + "_CHECK: PASS",
+                    output.getvalue())
             for term in validate_native.terminal_screen_pty.DESKTOP_COLOR_PROFILES:
                 self.assertIn(
                     "NATIVE_DIST_TERMINAL_DESKTOP_COLORS_"

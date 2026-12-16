@@ -31,3 +31,15 @@ Assertions.require(editor.redo())
 Assertions.require(editor.revision() == 3)
 // selection snapshots are frozen; each replace is one bounded undo unit.
 editor.selection()
+
+// replaceRange substitutes an explicit grapheme range without selecting it:
+// the undo entry keeps the genuine previous selection.
+ranged: Editor("abcdef")
+ranged.select(5, 1)
+ranged.replaceRange(2, 4, "XY")
+Assertions.require(ranged.text() == "abXYef")
+Assertions.require(ranged.selection().caret == 4)
+Assertions.require(ranged.undo())
+Assertions.require(ranged.selection().anchor == 5)
+Assertions.signals(Error, () => ranged.replaceRange(4, 2, ""))
+ranged.text()

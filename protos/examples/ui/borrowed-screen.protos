@@ -30,6 +30,9 @@
 // it recomposes its own image explicitly. Press P instead of E to edit the
 // same draft in the explicit plain appearance, which keeps the historical
 // ASCII button strings and neutral colors on the same borrowed Screen.
+// Press M to edit with a rich Theme field and the managed bar caret: the
+// Screen is acquired once with cursor: "managed", so showOn can publish the
+// caret; E and P keep the legacy presentation on that same Screen.
 
 Screen: import("std:terminal/screen")
 UI: import("std:ui")
@@ -43,7 +46,9 @@ settings: { theme: "light"; autosave: true }
 
 // No colorPairs: this example keeps the basic styles, so the existing
 // acquisition is all it needs.
-screen: Screen.openControlling()
+// The managed cursor is requested once; legacy presentations on this Screen
+// still publish with an implicit null cursor and keep it hidden.
+screen: Screen.openControlling(cursor: "managed", editingKeys: true)
 
 compose: (status) => {
     size: screen.size()
@@ -57,14 +62,20 @@ compose: (status) => {
     show(2, "Theme:    " + settings.theme)
     show(3, "Autosave: " + autosave)
     show(5, status, "yellow")
-    show(size.rows - 1, "E edits (modern), P edits (plain); Escape exits", "green")
+    show(size.rows - 1, "E edits (modern), P (plain), M (rich caret); Escape exits", "green")
     screen.present()
 }
 
 // Builds a fresh draft dialog from the current settings and presents it on
 // the borrowed Screen. Answers the status line to show afterwards.
-edit: (appearance) => {
-    theme: TextBox("Theme", text: settings.theme)
+edit: (appearance, caret: null) => {
+    theme: null
+    if(caret === null) {
+        theme = TextBox("Theme", text: settings.theme)
+    } else {
+        theme = TextBox("Theme", text: settings.theme, editing: true,
+            history: Array("light", "dark"))
+    }
     autosave: CheckBox("Save automatically", checked: settings.autosave)
     dialog: Dialog("Settings", Column(Array(theme, autosave)), validate: () => {
         problem: null
@@ -75,7 +86,7 @@ edit: (appearance) => {
     }, acceptLabel: "Apply", cancelLabel: "Cancel")
 
     status: "Changes discarded"
-    if(Terminal.showOn(screen, dialog, appearance: appearance)) {
+    if(Terminal.showOn(screen, dialog, appearance: appearance, caret: caret)) {
         // Apply the draft only after validated acceptance.
         settings.theme = theme.text()
         settings.autosave = autosave.checked()
@@ -99,6 +110,9 @@ edit: (appearance) => {
                 }
                 if((event.kind == "text") && ((event.text == "p") || (event.text == "P"))) {
                     status = edit("plain")
+                }
+                if((event.kind == "text") && ((event.text == "m") || (event.text == "M"))) {
+                    status = edit("modern", caret: "bar")
                 }
                 // The dialog left its own drawing behind: recompose everything.
                 compose(status)

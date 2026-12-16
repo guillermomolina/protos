@@ -203,13 +203,32 @@ targetKey: (d, holder, event) => {
                         consumed = true
                     } else {
                         if(v.part == "content") {
-                            if(Editors.navigate(v, d.screen, key, v.extend, larger(1, v.frame.rows))) {
+                            rich: target.node.rich
+                            base: null
+                            if(rich) {
+                                // Rich keys only for an editable view.
+                                base = Editors.shifted(key)
+                                if(base !== null) {
+                                    consumed = Editors.navigate(v, d.screen, base, true,
+                                        larger(1, v.frame.rows))
+                                } else {
+                                    consumed = Editors.richKey(v, key)
+                                }
+                                if(consumed) { v.reveal = true }
+                            }
+                            if(!consumed && Editors.navigate(v, d.screen, key, v.extend,
+                                    larger(1, v.frame.rows))) {
                                 v.reveal = true
                                 consumed = true
                             }
                             inserted: Editors.insertion(v, key)
                             if(inserted !== null) {
-                                Editors.admitted(v, inserted, () => insertionEligible(d, holder, v))
+                                eligible: () => insertionEligible(d, holder, v)
+                                if(rich) {
+                                    Editors.admittedEdit(v, inserted, eligible, insertOnly: true)
+                                } else {
+                                    Editors.admitted(v, inserted, eligible)
+                                }
                                 consumed = true
                             }
                         } else {
@@ -240,8 +259,10 @@ targetKey: (d, holder, event) => {
                 } else {
                     accepts: false
 
+                    // An open history popup owns Enter as a recall.
                     if((target.kind == "textBox") &&
                             (key == "enter") &&
+                            (holder.interaction.popup === null) &&
                             (holder === d.overlay) &&
                             (d.frame.overlay !== null) &&
                             (holder.accept !== null)) {
@@ -450,7 +471,12 @@ textTarget: (d, holder, event) => {
                 v: focusedViewport(d, holder)
                 if(v !== null) {
                     if(v.part == "content") {
-                        Editors.admitted(v, event.text, () => insertionEligible(d, holder, v))
+                        eligible: () => insertionEligible(d, holder, v)
+                        if(target.node.rich) {
+                            Editors.admittedEdit(v, event.text, eligible)
+                        } else {
+                            Editors.admitted(v, event.text, eligible)
+                        }
                         consumed = true
                     }
                 }
@@ -466,13 +492,16 @@ textTarget: (d, holder, event) => {
 }
 
 /// Handles one caller-supplied event; answers whether it was consumed.
-dispatchEvent: (d, event) => {
+dispatchEvent: (d, event, observedAt) => {
     consumed: false
+    if((event === null) && (d.doubleClick !== null)) { admitSample(d, null, null, observedAt) }
     if(event !== null) {
         kind: eventKind(event)
+        if(d.doubleClick !== null) { admitSample(d, kind, event, observedAt) }
         if(kind == "resize") {
             cancelCapture(d)
             retirePopups(d)
+            State.retirePair(d)
             d.frame = null
             d.eligible = false
             d.follow = true
@@ -618,11 +647,37 @@ insertionEligible: (d, holder, v) => {
 
 // Even argument validation and Screen.size may exit abnormally. Keep their
 // cleanup inside the same transaction as dispatch, without replacing errors.
-handleEvent: (d, event) => {
+// Admits an explicit monotonic sample after the event's structural
+// admission and before any gesture effect: null or a nonnegative Integer
+// never below the last admitted sample. A null poll keeps a pair. A real
+// event without a sample, or one that is not a left press or release,
+// retires it; the owning-gesture checks happen in the pointer route.
+admitSample: (d, kind, event, observedAt) => {
+    clicks: d.doubleClick
+    if(observedAt !== null) {
+        Domains.nonnegativeInteger(observedAt)
+        if(clicks.last !== null) { (observedAt >= clicks.last).ifFalse(() => fail()) }
+    }
+    if(kind !== null) {
+        keep: observedAt !== null
+        if(keep) {
+            keep = (kind == "mouse") && ((event.action == "press") || (event.action == "release")) &&
+                (event.button == "left")
+        }
+        if(!keep) { State.retirePair(d) }
+    }
+    if(observedAt !== null) { clicks.last = observedAt }
+    d.observedAt = observedAt
+    d.eventCell = null
+    if(kind == "mouse") { d.eventCell = { row: event.row; column: event.column } }
+    null
+}
+
+handleEvent: (d, event, observedAt: null) => {
     finished: false
     result: false
     (() => {
-        result = dispatchEvent(d, event)
+        result = dispatchEvent(d, event, observedAt)
         finished = true
     }).ensure(() => {
         if(!finished) {

@@ -1,0 +1,64 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// A borrowed editor with the managed terminal cursor. Run it in a real
+// terminal with the host-authorized system libraries:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 protos/examples/ui/managed-editor.protos
+//
+// The application owns the Screen. It acquires it with cursor: "managed" and
+// editingKeys: true, so Insert, Shift+arrows, Undo and Redo arrive as native
+// keys when the terminal reports them. editorOn(..., caret: "bar",
+// editing: true) draws without a simulated caret character and answers
+// caret(); the application passes that descriptor to its single
+// present(cursor:). Insert toggles INS/OVR: insert shows the preferred bar,
+// overwrite shows a block. Escape exits. Nothing touches a file or clipboard.
+
+Screen: import("std:terminal/screen")
+Editors: import("std:ui/editor")
+Editor: Editors.Editor
+Terminal: import("std:ui/terminal")
+
+screen: Screen.openControlling(keys: "editing", cursor: "managed", editingKeys: true)
+editor: Editor("Managed caret demonstration\n" +
+    "Type to insert. Insert toggles overwrite (OVR).\n" +
+    "Shift+Left/Right select; Undo/Redo keys apply exact history.\n")
+view: Terminal.editorOn(screen, editor, caret: "bar", editing: true)
+
+running: true
+(() => {
+    redraw: true
+    while(running) {
+        if(redraw) {
+            size: screen.size()
+            screen.clear()
+            view.draw(0, 0, size.rows, size.columns)
+            screen.present(cursor: view.caret())
+            redraw = false
+        }
+        event: screen.nextEvent(500)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) {
+                running = false
+            } else {
+                consumed: view.handle(event)
+                redraw = consumed || (event.kind == "resize")
+            }
+        }
+    }
+}).ensure(() => {
+    screen.close().value()
+})

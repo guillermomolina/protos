@@ -42,8 +42,18 @@ KEY_RESIZE: 410
 // KEY_F(n) is the C macro KEY_F0 + n; desktop admits exactly F1..F12.
 KEY_F0: 264
 KEY_BTAB: 353
+// Optional native editing keys, admitted only by editingKeys: true.
+KEY_IC: 331
+KEY_SLEFT: 393
+KEY_SRIGHT: 402
+KEY_SHOME: 391
+KEY_SEND: 386
+KEY_UNDO: 408
+KEY_REDO: 371
 // ncurses bit 10 shifted by NCURSES_ATTR_SHIFT (8), Linux x86-64 ABI.
 A_REVERSE: 262144
+// ncurses bit 9 shifted by NCURSES_ATTR_SHIFT (8), Linux x86-64 ABI.
+A_UNDERLINE: 131072
 // glibc: LC_CTYPE is category 0, so LC_CTYPE_MASK is 1; CLOCK_MONOTONIC is 1.
 LC_CTYPE_MASK: 1
 CLOCK_MONOTONIC: 1
@@ -226,10 +236,10 @@ newCharacters: () => FFI.allocate(Characters)
 /// Reusable owned storage for exactly one native complex cell.
 newCell: () => FFI.allocate(ComplexCell)
 /// Writes one admitted grapheme (one to five scalars) at the cursor as one
-/// complex cell with independent reverse and the given color pair. Answers OK
-/// only when setcchar and wadd_wchnstr both answer OK; otherwise the first
-/// non-OK status.
-writeCell: (target, cell, characters, scalars, pair, reverse) => {
+/// complex cell with independent reverse, optional underline and the given
+/// color pair. Answers OK only when setcchar and wadd_wchnstr both answer OK;
+/// otherwise the first non-OK status.
+writeCell: (target, cell, characters, scalars, pair, reverse, underline: false) => {
     index: 0
     while(index <= CELL_SCALARS) {
         value: 0
@@ -239,6 +249,7 @@ writeCell: (target, cell, characters, scalars, pair, reverse) => {
     }
     attributes: 0
     if(reverse) { attributes = A_REVERSE }
+    if(underline) { attributes = attributes + A_UNDERLINE }
     status: setcchar(FFI.addressOf(cell), FFI.addressOf(characters), attributes, pair, null)
     if(status == OK) { status = waddWchnstr(target, FFI.addressOf(cell), 1) }
     status
@@ -300,6 +311,69 @@ newDragReporting: (output) => {
         enable: () => send(DRAG_ENABLE)
         disable: () => send(DRAG_DISABLE)
     }
+}
+// ---- managed cursor: only these complete forms are recognized. Terminfo
+// descriptions are compared, never emitted; only the constants are written.
+SHAPE_TEMPLATE: "\u{1B}[%p1%d q"
+SHAPE_RESET: "\u{1B}[2 q"
+/// Native shapes: 6 steady bar, 5 blinking bar and 2 steady block.
+SHAPE_BAR: "\u{1B}[6 q"
+SHAPE_BLINKING_BAR: "\u{1B}[5 q"
+SHAPE_BLOCK: "\u{1B}[2 q"
+
+/// Private managed-cursor access over the owned controlling-terminal output
+/// stream. Its bindings are created only by this operation, so legacy Screens
+/// never bind them. facts() answers a frozen record of ordinary values:
+/// reverse and underline (term_attrs bits),
+/// underlineStrings (smul and rmul present), shapes (Ss and Se recognized
+/// exactly), ncv and xmc (tigetnum, negative when absent or cancelled).
+/// visibility(level) answers the native curs_set status unchanged (ERR when
+/// refused). shape(name) and reset() write one fixed sequence and answer
+/// whether both the write (nonnegative) and the flush (zero) succeeded.
+newManagedCursor: (output) => {
+    // int curs_set(int); attr_t term_attrs(void)
+    cursSet: n("curs_set", FFI.i32, Array(FFI.i32))
+    termAttrs: n("term_attrs", FFI.u32, Array())
+    tigetnum: n("tigetnum", FFI.i32, Array(FFI.utf8z))
+    character: FFI.pointer(FFI.i8)
+    tgetstr: n("tgetstr", FFI.nullable(character),
+        Array(FFI.utf8z, FFI.nullable(FFI.pointer(character))))
+    strcmp: c("strcmp", FFI.i32, Array(character, FFI.utf8z))
+    fputs: c("fputs", FFI.i32, Array(FFI.utf8z, file))
+    fflush: c("fflush", FFI.i32, Array(file))
+    // Whether a capability is present, and whether it is exactly expected.
+    present: (name) => tgetstr(name, null) !== null
+    matches: (name, expected) => {
+        text: tgetstr(name, null)
+        (text !== null) && (strcmp(text, expected) == 0)
+    }
+    bit: (flags, mask) => (flags.div(mask) % 2) == 1
+    send: (sequence) => {
+        written: fputs(sequence, output) >= 0
+        flushed: fflush(output) == 0
+        written && flushed
+    }
+    {
+        facts: () => {
+            attributes: termAttrs()
+            {
+                reverse: bit(attributes, A_REVERSE)
+                underline: bit(attributes, A_UNDERLINE)
+                underlineStrings: present("us") && present("ue")
+                shapes: matches("Ss", SHAPE_TEMPLATE) && matches("Se", SHAPE_RESET)
+                ncv: tigetnum("ncv")
+                xmc: tigetnum("xmc")
+            }.freeze()
+        }
+        visibility: (level) => cursSet(level)
+        shape: (name) => {
+            sequence: SHAPE_BLOCK
+            if(name == "bar") { sequence = SHAPE_BAR }
+            if(name == "blinkingBar") { sequence = SHAPE_BLINKING_BAR }
+            send(sequence)
+        }
+        reset: () => send(SHAPE_RESET)
+    }.freeze()
 }
 // ---- extended colors: terminfo template families recognized exactly. These
 // Strings are compared with the backend's own descriptions and never written.

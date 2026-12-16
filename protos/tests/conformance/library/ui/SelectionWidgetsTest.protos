@@ -385,6 +385,30 @@ tests: [
         rejects(() => child.orientation())
 
         true
+    }),
+    Test("ListBox keeps choose, select and activate separate without any opt-in", () => {
+        changes: { count: 0 }
+        actions: { count: 0 }
+        list: ListBox(Array("a", "b"), change: (event) => { changes.count = changes.count + 1 },
+            action: (event) => { actions.count = actions.count + 1 })
+        items: list.items()
+        list.choose(1)
+        list.choose(1)
+        list.select(0)
+        Assertions.require((changes.count == 1) && (actions.count == 0))
+        list.activate()
+        Assertions.require(actions.count == 1)
+        Assertions.require(list.items() === items)
+        true
+    }),
+    Test("ComboBox and RadioGroup keep their protocols and snapshot identity", () => {
+        for(constructor in Array(ComboBox, RadioGroup)) {
+            widget: constructor(Array("a", "b"))
+            items: widget.items()
+            widget.choose(1)
+            Assertions.require((widget.selectedIndex() == 1) && (widget.items() === items))
+        }
+        true
     })
 ]
 

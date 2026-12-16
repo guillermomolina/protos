@@ -53,6 +53,43 @@ escapeHome: () => {
     "normal"
 }
 
+// A plain desktop with one ListBox, explicit double-click and counters.
+// click(time) completes one left click on Beta (row 3) at one sample.
+clickFixture: (failing: false) => {
+    ListBox: UI.ListBox
+    counts: { changes: 0; actions: 0; failing: failing }
+    list: ListBox(Array("Alpha", "Beta", "Gamma"),
+        change: (event) => {
+            counts.changes = counts.changes + 1
+            if(counts.failing) { Marker().signal() }
+        }, action: (event) => {
+            counts.actions = counts.actions + 1
+        })
+    screen: S.screen(rows: 12, columns: 40)
+    desktop: Terminal.desktopOn(screen, appearance: "plain", doubleClickMs: 400)
+    desktop.add(Window("Document", list))
+    s: { screen: screen; desktop: desktop }
+    clickRow: (row, time) => {
+        draw(s)
+        desktop.handle(S.press(row, 3), observedAt: time)
+        draw(s)
+        desktop.handle(S.release(row, 3), observedAt: time)
+    }
+    {
+        s: s
+        list: list
+        counts: counts
+        click: (time) => clickRow(3, time)
+        clickRow: clickRow
+        clickAt: (row, column, time) => {
+            draw(s)
+            desktop.handle(S.press(row, column), observedAt: time)
+            draw(s)
+            desktop.handle(S.release(row, column), observedAt: time)
+        }
+    }
+}
+
 tests: [
 
     Test("All-disabled RadioGroup keeps its independent modern focus", () => {
@@ -1092,6 +1129,291 @@ tests: [
         }
 
         true
+    }),
+
+    Test("ListBox double-click selects once, then activates once without choosing", () => {
+        clicks: clickFixture()
+        clicks.click(1000)
+        require((clicks.counts.changes == 1) && (clicks.counts.actions == 0))
+        clicks.click(400001000)
+        require((clicks.counts.changes == 1) && (clicks.counts.actions == 1))
+        // A third click starts another pair instead of activating again.
+        clicks.click(400002000)
+        require(clicks.counts.actions == 1)
+        clicks.click(400003000)
+        require(clicks.counts.actions == 2)
+        true
+    }),
+
+    Test("ListBox double-click threshold is inclusive in nanoseconds", () => {
+        late: clickFixture()
+        late.click(0)
+        late.click(400000001)
+        require(late.counts.actions == 0)
+        exact: clickFixture()
+        exact.click(0)
+        exact.click(400000000)
+        require(exact.counts.actions == 1)
+        true
+    }),
+
+    Test("Invalid, decreasing and absent samples are handled before effects", () => {
+        clicks: clickFixture()
+        clicks.click(5000)
+        draw(clicks.s)
+        rejects(() => clicks.s.desktop.handle(S.press(3, 3), observedAt: 10))
+        rejects(() => clicks.s.desktop.handle(S.press(3, 3), observedAt: -1))
+        rejects(() => clicks.s.desktop.handle(S.press(3, 3), observedAt: 1.5))
+        // An absent sample retires the pair; the click stays ordinary.
+        draw(clicks.s)
+        clicks.s.desktop.handle(S.press(3, 3))
+        draw(clicks.s)
+        clicks.s.desktop.handle(S.release(3, 3))
+        require(clicks.counts.actions == 0)
+        true
+    }),
+
+    Test("Drag, wheel, keys and other rows retire a pending pair", () => {
+        for(between in Array(S.drag(3, 3), S.wheelDown(3, 3), S.key("down"))) {
+            clicks: clickFixture()
+            clicks.click(1000)
+            draw(clicks.s)
+            clicks.s.desktop.handle(between, observedAt: 2000)
+            clicks.click(3000)
+            require(clicks.counts.actions == 0)
+        }
+        other: clickFixture()
+        other.click(1000)
+        other.clickRow(4, 2000)
+        other.click(3000)
+        require(other.counts.actions == 0)
+        true
+    }),
+
+    Test("A failing change callback never arms a pair", () => {
+        clicks: clickFixture(failing: true)
+        rejects(() => clicks.click(1000))
+        clicks.counts.failing = false
+        clicks.click(2000)
+        require(clicks.counts.actions == 0)
+        true
+    }),
+
+    Test("Without doubleClickMs handle keeps its exact one-argument contract", () => {
+        s: setup(Label("x"))
+        draw(s)
+        rejects(() => s.desktop.handle(S.key("down"), observedAt: 1))
+        rejects(() => Terminal.desktopOn(S.screen(), doubleClickMs: 0))
+        rejects(() => Terminal.desktopOn(S.screen(), doubleClickMs: "400"))
+        true
+    }),
+
+    Test("Two clicks on different cells of one row never activate", () => {
+        clicks: clickFixture()
+        clicks.clickAt(3, 3, 1000)
+        clicks.clickAt(3, 5, 2000)
+        require(clicks.counts.actions == 0)
+        clicks.clickAt(3, 5, 3000)
+        require(clicks.counts.actions == 1)
+        true
+    }),
+
+    Test("A press without release and an ownerless release are not clicks", () => {
+        clicks: clickFixture()
+        clicks.click(1000)
+        draw(clicks.s)
+        clicks.s.desktop.handle(S.press(3, 3), observedAt: 2000)
+        draw(clicks.s)
+        clicks.s.desktop.handle(S.drag(3, 3), observedAt: 2100)
+        draw(clicks.s)
+        clicks.s.desktop.handle(S.release(3, 3), observedAt: 2200)
+        require(clicks.counts.actions == 0)
+        lone: clickFixture()
+        lone.click(1000)
+        draw(lone.s)
+        lone.s.desktop.handle(S.release(3, 3), observedAt: 1500)
+        lone.click(2000)
+        require(lone.counts.actions == 0)
+        true
+    }),
+
+    Test("A null poll and a compatible redraw keep an armed pair", () => {
+        clicks: clickFixture()
+        clicks.click(1000)
+        draw(clicks.s)
+        require(!clicks.s.desktop.handle(null))
+        draw(clicks.s)
+        draw(clicks.s)
+        clicks.click(2000)
+        require(clicks.counts.actions == 1)
+        true
+    }),
+
+    Test("Without a redraw between clicks no pair is armed", () => {
+        clicks: clickFixture()
+        draw(clicks.s)
+        d: clicks.s.desktop
+        d.handle(S.press(3, 3), observedAt: 1)
+        d.handle(S.release(3, 3), observedAt: 2)
+        // The first click made the frame ineligible; nothing was armed.
+        require(!d.handle(S.press(3, 3), observedAt: 3))
+        require(clicks.counts.actions == 0)
+        true
+    }),
+
+    Test("A selection change between clicks retires the pair", () => {
+        clicks: clickFixture()
+        clicks.click(1000)
+        clicks.list.select(2)
+        clicks.click(2000)
+        require(clicks.counts.actions == 0)
+        true
+    }),
+
+    Test("ComboBox and RadioGroup ignore double-click timing", () => {
+        changes: { value: 0 }
+        radio: UiRadioGroup(Array("A", "B"), change: (event) => { changes.value = changes.value + 1 })
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", doubleClickMs: 400)
+        desktop.add(Window("Document", radio))
+        s: { screen: screen; desktop: desktop }
+        for(time in Array(10, 20)) {
+            draw(s)
+            desktop.handle(S.press(2, 3), observedAt: time)
+            draw(s)
+            desktop.handle(S.release(2, 3), observedAt: time)
+        }
+        require(changes.value <= 1)
+        true
+    }),
+    Test("A cancelled capture between clicks retires the pair", () => {
+        clicks: clickFixture()
+        clicks.click(1000)
+        draw(clicks.s)
+        clicks.s.desktop.handle(S.press(3, 3), observedAt: 1100)
+        draw(clicks.s)
+        clicks.s.desktop.handle(S.key("escape"), observedAt: 1150)
+        draw(clicks.s)
+        clicks.s.desktop.handle(S.release(3, 3), observedAt: 1200)
+        clicks.click(1300)
+        require(clicks.counts.actions == 0)
+        true
+    }),
+
+    Test("A selection mutated by the change callback never arms a pair", () => {
+        ListBox: UI.ListBox
+        actions: { count: 0 }
+        list: null
+        list = ListBox(Array("Alpha", "Beta", "Gamma"),
+            change: (event) => {
+                // The callback moves the committed selection elsewhere.
+                list.select(0)
+            }, action: (event) => { actions.count = actions.count + 1 })
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", doubleClickMs: 400)
+        desktop.add(Window("Document", list))
+        s: { screen: screen; desktop: desktop }
+        for(time in Array(1000, 1100)) {
+            draw(s)
+            desktop.handle(S.press(3, 3), observedAt: time)
+            draw(s)
+            desktop.handle(S.release(3, 3), observedAt: time)
+        }
+        require(actions.count == 0)
+        true
+    }),
+
+    Test("Snapshot replacement during choose retires the candidate", () => {
+        ListBox: UI.ListBox
+        counts: { changes: 0; actions: 0 }
+        list: null
+        list = ListBox(Array("Alpha", "Beta", "Gamma"),
+            change: (event) => {
+                counts.changes = counts.changes + 1
+                selected: list.selectedIndex()
+                list.setItems(Array("Alpha", "Beta", "Gamma"),
+                    selected: selected)
+                null
+            }, action: (event) => {
+                require(event.item === list.items()[list.selectedIndex()])
+                counts.actions = counts.actions + 1
+                null
+            })
+        initial: list.items()
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: Terminal.desktopOn(screen,
+            appearance: "plain", doubleClickMs: 400)
+        desktop.add(Window("Document", list))
+        s: { screen: screen; desktop: desktop }
+
+        click: (time) => {
+            draw(s)
+            require(desktop.handle(S.press(3, 3), observedAt: time))
+            draw(s)
+            require(desktop.handle(S.release(3, 3), observedAt: time))
+        }
+
+        click(1000)
+        require(counts.changes == 1)
+        require(counts.actions == 0)
+        require(list.items() !== initial)
+        require(list.selectedIndex() !== null)
+
+        // The replacement has identical labels and selection, but
+        // cannot inherit the first click's snapshot identity.
+        replacement: list.items()
+        click(2000)
+        require(counts.actions == 0)
+        require(counts.changes == 1)
+        require(list.items() === replacement)
+
+        // The next compatible click can activate the new snapshot.
+        click(3000)
+        require(counts.actions == 1)
+        require(counts.changes == 1)
+        true
+    }),
+
+    Test("Snapshot replacement between clicks retires an armed pair", () => {
+        clicks: clickFixture()
+        clicks.click(1000)
+        draw(clicks.s)
+
+        initial: clicks.list.items()
+        selected: clicks.list.selectedIndex()
+
+        clicks.list.setItems(Array("Alpha", "Beta", "Gamma"),
+            selected: selected)
+
+        require(clicks.list.items() !== initial)
+        require(clicks.list.selectedIndex() == selected)
+
+        clicks.click(2000)
+        require(clicks.counts.actions == 0)
+        require(clicks.counts.changes == 1)
+
+        clicks.click(3000)
+        require(clicks.counts.actions == 1)
+        require(clicks.counts.changes == 1)
+        true
+    }),
+
+    Test("Two quick ComboBox face clicks never activate anything twice", () => {
+        changes: { count: 0 }
+        combo: UiComboBox(Array("A", "B"), change: (event) => { changes.count = changes.count + 1 })
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", doubleClickMs: 400)
+        desktop.add(Window("Document", combo))
+        s: { screen: screen; desktop: desktop }
+        for(time in Array(10, 20)) {
+            draw(s)
+            desktop.handle(S.press(2, 3), observedAt: time)
+            draw(s)
+            desktop.handle(S.release(2, 3), observedAt: time)
+        }
+        require(changes.count == 0)
+        true
     })
 ]
+
 tests.freeze()

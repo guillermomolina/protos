@@ -26,6 +26,7 @@ S: import("./DesktopScreenSupport.protos")
 
 Window: UI.Window
 Label: UI.Label
+TextBox: UI.TextBox
 Menu: UI.Menu
 MenuBar: UI.MenuBar
 MenuItem: UI.MenuItem
@@ -61,6 +62,23 @@ step: (screen, desktop, event) => {
 }
 
 frameTop: (marker, title, width) => "+" + marker + title + dashes(width - 6 - title.size()) + "[^]+"
+
+// The reverse plain-frame corners "+" currently in the image.
+reversedCorners: (screen) => {
+    count: 0
+    row: 0
+    while(row < screen.rows) {
+        column: 0
+        while(column < screen.columns) {
+            if((S.cell(screen, row, column) == "+") && S.styleAt(screen, row, column).reverse) {
+                count = count + 1
+            }
+            column = column + 1
+        }
+        row = row + 1
+    }
+    count
+}
 
 tests: [
     Test("empty desktop draws menu and status without window targets", () => {
@@ -571,6 +589,106 @@ tests: [
         require(S.showsAt(screen, 12, 40, "+*D-"))
         require(S.cell(screen, 11, 39) == "+")
         require(S.cell(screen, 23, 79) == "+")
+    }),
+    Test("the grip shows pressed feedback only while its resize capture owns it", () => {
+        screen: S.screen(rows: 20, columns: 60)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A"))
+        desktop.add(win("B"))
+        render: () => require(desktop.draw(0, 0, 20, 60))
+        render()
+        require(reversedCorners(screen) == 0)
+        require(desktop.beginResize())
+        render()
+        // Only the active window's corner, keeping its glyph.
+        require(reversedCorners(screen) == 1)
+        require(desktop.handle(S.key("right")))
+        render()
+        require(reversedCorners(screen) == 1)
+        require(desktop.handle(S.key("escape")))
+        render()
+        require(reversedCorners(screen) == 0)
+        require(desktop.beginResize())
+        render()
+        require(desktop.handle(S.key("enter")))
+        render()
+        require(reversedCorners(screen) == 0)
+        require(desktop.beginMove())
+        render()
+        require(reversedCorners(screen) == 0)
+    }),
+    Test("an incompatible geometry retires the grip feedback with its capture", () => {
+        screen: S.screen(rows: 20, columns: 60)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A"))
+        require(desktop.draw(0, 0, 20, 60))
+        require(desktop.beginResize())
+        require(desktop.draw(0, 0, 20, 60))
+        require(reversedCorners(screen) == 1)
+        screen.rows = 18
+        require(desktop.draw(0, 0, 18, 60))
+        require(reversedCorners(screen) == 0)
+    }),
+    Test("a caret is answered only for the focused field of the active window", () => {
+        screen: S.screen(rows: 20, columns: 60)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", mode: "windows", caret: "bar")
+        first: Window("A", TextBox("N", text: "a", editing: true))
+        second: Window("B", TextBox("M", text: "b", editing: true))
+        desktop.add(first)
+        desktop.add(second)
+        require(desktop.draw(0, 0, 20, 60))
+        one: desktop.caret()
+        require(one !== null)
+        desktop.activate(first)
+        require(desktop.caret() === null)
+        require(desktop.draw(0, 0, 20, 60))
+        two: desktop.caret()
+        require((two !== null) && ((two.row != one.row) || (two.column != one.column)))
+        desktop.setOverlay(Label("busy"), cancel: noop)
+        require(desktop.draw(0, 0, 20, 60))
+        require(desktop.caret() === null)
+    }),
+    Test("a cancelled keyboard resize rolls back the frame and its feedback", () => {
+        screen: S.screen(rows: 20, columns: 60)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(win("A"))
+        corners: () => {
+            found: Array()
+            row: 0
+            while(row < screen.rows) {
+                column: 0
+                while(column < screen.columns) {
+                    if(S.cell(screen, row, column) == "+") { found = Array(...found, row * 1000 + column) }
+                    column = column + 1
+                }
+                row = row + 1
+            }
+            found
+        }
+        require(desktop.draw(0, 0, 20, 60))
+        before: corners()
+        require(reversedCorners(screen) == 0)
+        require(S.cell(screen, 0, 59) == "+")
+        require(desktop.beginResize())
+        require(desktop.draw(0, 0, 20, 60))
+        require(reversedCorners(screen) == 1)
+        require(desktop.handle(S.key("left")))
+        require(desktop.draw(0, 0, 20, 60))
+        require(S.cell(screen, 0, 58) == "+")
+        require(S.cell(screen, 0, 59) != "+")
+        require(reversedCorners(screen) == 1)
+        require(desktop.handle(S.key("escape")))
+        require(desktop.draw(0, 0, 20, 60))
+        require(reversedCorners(screen) == 0)
+        after: corners()
+        require(before.size() == after.size())
+        index: 0
+        while(index < before.size()) {
+            require(before[index] == after[index])
+            index = index + 1
+        }
+        true
     })
 ]
+
 tests.freeze()

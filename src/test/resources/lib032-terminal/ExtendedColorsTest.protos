@@ -525,5 +525,41 @@ tests: [
             require(Support.entries(failing, "endwin").size() == 1)
             require(failing.state.localeDepth == 0)
         }
+    }),
+    Test("a managed cue keeps the prepared pair of the cell", () => {
+        (screen, double, counts): screenOf("256", Array(Array("#112233", "#202830")))
+        screen.put(0, 0, "x", "#112233", "#202830")
+        base: presented(screen, double)
+        managed: Support.abi()
+        managed.state.extendedFacts = Support.facts("256")
+        (cued, ignored, countsToo): Support.open(managed, colorPairs: Array(Array("#112233", "#202830")),
+            cursor: "managed")
+        cued.put(0, 0, "x", "#112233", "#202830")
+        Support.reset(managed)
+        cued.present(cursor: { row: 0; column: 0; style: "barUnderline" })
+        writes: Support.writes(managed)
+        require(Support.same(writes, base))
+        require(Support.entries(managed, "underline").size() == 1)
+    }),
+    Test("ncv underline keeps colored cells without underline and never prepares pairs", () => {
+        managed: Support.abi()
+        managed.state.cursorFacts = Support.cursorFacts("ncvUnderline")
+        (screen, ignored, counts): Support.open(managed, colorPairs: Array(Array("#112233", "default")),
+            cursor: "managed")
+        screen.put(0, 0, "x", "#112233")
+        Support.reset(managed)
+        screen.present(cursor: { row: 0; column: 0; style: "barUnderline" })
+        require(Support.entries(managed, "underline").size() == 0)
+        require(noPairWork(managed))
+    }),
+    Test("ncv reverse uses pair zero for a colored reverse fallback", () => {
+        managed: Support.abi()
+        managed.state.cursorFacts = Support.cursorFacts("ncvReverse")
+        (screen, ignored, counts): Support.open(managed, cursor: "managed")
+        screen.put(0, 0, "x", "red")
+        Support.reset(managed)
+        screen.present(cursor: { row: 0; column: 0; style: "bar" })
+        require(Support.same(Support.writes(managed), Array(Array("x", 0, true))))
+        require(noPairWork(managed))
     })
 ]

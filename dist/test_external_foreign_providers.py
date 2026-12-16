@@ -212,6 +212,11 @@ I213_COLOR_KEYS = tuple(
     for term in terminal_screen_pty.DESKTOP_COLOR_PROFILES
 )
 
+# One key per declared profile and per special scenario, derived together.
+I216_CURSOR_SCENARIOS = (*terminal_screen_pty.CURSOR_PROFILES, *terminal_screen_pty.CURSOR_SPECIAL)
+I216_CURSOR_KEYS = tuple("I216_MANAGED_" + scenario.upper().replace("-", "_")
+                         for scenario in I216_CURSOR_SCENARIOS)
+
 RESULT_KEYS = (
     "PROTOS_CLASSFILE_BASELINE",
     "EXTERNAL_JAR_COMPILE",
@@ -270,6 +275,7 @@ RESULT_KEYS = (
     "I201_UI_PTY",
     "I213_DESKTOP_PTY",
     *I213_COLOR_KEYS,
+    *I216_CURSOR_KEYS,
     *I202_KEYS,
     *I211_KEYS,
     "I205_CLIPBOARD_DENIED",
@@ -878,7 +884,7 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     if terminal_screen_pty.system_ncursesw() is None:
         for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY", "LIB032_SCREEN_MOUSE_UNSUPPORTED",
                     "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER",
-                    "I201_UI_PTY", "I213_DESKTOP_PTY", *I213_COLOR_KEYS,
+                    "I201_UI_PTY", "I213_DESKTOP_PTY", *I213_COLOR_KEYS, *I216_CURSOR_KEYS,
                     *I202_KEYS, *I211_TERMINAL_KEYS, *I214_KEYS):
             runner.record(key, UNSUPPORTED,
                           f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
@@ -927,6 +933,13 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
             key, lambda: terminal_screen_pty.run_desktop_colors(
                 launcher, CASES / "terminal/terminal-desktop-colors.protos",
                 CASES / "terminal", runner.environment(), term))))
+    # Managed cursor requests, restoration and editing keys per system profile.
+    # Every controlled profile and the cooperative SIGINT variant.
+    for scenario, key in zip(I216_CURSOR_SCENARIOS, I216_CURSOR_KEYS):
+        plan.append((key, lambda scenario=scenario, key=key: screen_case(
+            key, lambda: terminal_screen_pty.run_managed_cursor(
+                launcher, CASES / "terminal/terminal-managed-cursor.protos",
+                CASES / "terminal", runner.environment(), scenario))))
     # protos test --tui: the provider path precedes "test"; no --allow-library.
     for scenario in terminal_screen_pty.TEST_TOOL_SCENARIOS:
         plan.append(("I202_TEST_TOOL_TUI_" + scenario.upper().replace("-", "_"), lambda scenario=scenario: screen_case(
@@ -1346,6 +1359,7 @@ FOREIGN_PARTITIONS = {
         "I201_UI_PTY",
         "I213_DESKTOP_PTY",
         *I213_COLOR_KEYS,
+        *I216_CURSOR_KEYS,
         *I211_TERMINAL_KEYS,
         "LIB034_SCREEN_IGNORED_WINCH",
         "LIB034_SCREEN_HOST_HANDLER",

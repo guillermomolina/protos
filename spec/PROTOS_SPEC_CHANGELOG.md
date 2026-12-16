@@ -35,6 +35,15 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.532] - 2026-12-16
+
+### D303-C1-R2 — Managed terminal cursor, rich text editing and explicit activation
+
+- `spec/io/TERMINAL.md`: `openControlling` adds `cursor` ("legacy" | "managed") and `editingKeys`; `present` adds a per-publication `cursor` descriptor (§4.3, new §4.5); optional native editing keys (§7.2); managed visibility and shape restoration (§9).
+- `spec/ui/WIDGETS.md`: signatures of §1, §3.3, §3.14 and §14.1; `Editor.replaceRange` (§11); editable `EditorView` (§13); new §17 for the caret preference and `caret()` descriptors, rich TextBox and committed-entry history, prospective editing and `admitEdit`, FileChooser location and rich Name, explicit ListBox double-click and appearance feedback.
+- `spec/ui/WIDGETS.md` §17 also fixes the double-click geometry and viewport revalidation, the reuse rule of committed-entry history validation and the meaning of the legacy chooser root caption.
+- `spec/ui/WIDGETS.md` §17: owner-approved visual refinement removes the textual mode indicator and its reserved cells from single-line fields, including FileChooser Name; the managed caret conveys the edit mode and the multiline editor retains its status indicator.
+
 ## [0.1.531] - 2026-12-15
 
 ### D302-C1-R2-R1 — Reusable terminal widgets and modern presentation

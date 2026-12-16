@@ -730,6 +730,80 @@ tests: [
         require(s.requests().size() == 1)
 
         true
+    }),
+    Test("an unknown location keeps the exact two-slot snapshot", () => {
+        chooser: FileChooser("open", root, Array(), ignore, noop)
+        snapshot: chooser.snapshot()
+        require(snapshot.slotNames().size() == 2)
+        require(!snapshot.hasSlot("location"))
+        require(chooser.parts().name.role() == "textBox")
+    }),
+    Test("a known location is retained verbatim in a three-slot snapshot", () => {
+        raw: "/home/\u{1F600} caf\u{E9}\u{9}dir"
+        chooser: FileChooser("saveAs", root, Array(), ignore, noop, location: raw)
+        snapshot: chooser.snapshot()
+        require(snapshot.slotNames().size() == 3)
+        require(snapshot.location == raw)
+        Assertions.signals(Error, () => { snapshot.location = "x" })
+        for(invalid in Array("", 7, largeName() + "x")) {
+            rejects(() => FileChooser("open", root, Array(), ignore, noop, location: invalid))
+        }
+        FileChooser("open", root, Array(), ignore, noop, location: largeName())
+        true
+    }),
+    Test("setDirectory without a location removes the previous one", () => {
+        chooser: FileChooser("open", root, Array(), ignore, noop, location: "/srv")
+        parts: chooser.parts()
+        child: Paths.parse("docs")
+        chooser.setDirectory(child, Array(), location: "/srv/docs")
+        require(chooser.snapshot().location == "/srv/docs")
+        chooser.setDirectory(root, Array())
+        require(chooser.snapshot().slotNames().size() == 2)
+        chooser.setDirectory(child, Array(), location: "/srv/docs")
+        chooser.setDirectory(root, Array(), location: null)
+        require(!chooser.snapshot().hasSlot("location"))
+        require(chooser.parts() === parts)
+    }),
+    Test("rich Name undo and redo stay within the chooser rule", () => {
+        chooser: FileChooser("open", root, Array(), ignore, noop, name: "a", editing: true)
+        name: chooser.parts().name
+        name.replaceRange(1, 1, "b")
+        require(name.undo())
+        require(name.text() == "a")
+        require(name.redo())
+        require(name.text() == "ab")
+        require(name.revision() == 3)
+    }),
+    Test("setDirectory resets the rich Name as setText would", () => {
+        chooser: FileChooser("open", root, Array(), ignore, noop, name: "draft", editing: true)
+        name: chooser.parts().name
+        name.replaceRange(0, 0, "x")
+        chooser.setDirectory(root, Array(), name: "xdraft")
+        require(name.text() == "xdraft")
+        require(name.revision() == 1)
+        require(name.selection().caret == 6)
+        require(!name.undo())
+        chooser.setDirectory(root, Array(), name: "next")
+        require(name.revision() == 2)
+    }),
+    Test("a frozen rich Name makes setDirectory fail without partial publication", () => {
+        chooser: FileChooser("open", root, Array(entry("a", "regular")), ignore, noop,
+            name: "keep", location: "/base", editing: true)
+        parts: chooser.parts()
+        name: parts.name
+        name.replaceRange(4, 4, "!")
+        before: chooser.snapshot()
+        items: parts.files.items()
+        chooser.setMessage("diagnostic")
+        name.freeze()
+        rejects(() => chooser.setDirectory(Paths.parse("other"), Array(), name: "new",
+            location: "/base/other"))
+        require(chooser.snapshot() === before)
+        require(parts.files.items() === items)
+        require(name.text() == "keep!")
+        require(name.revision() == 1)
+        require(chooser.message() == "diagnostic")
+        rejects(() => name.undo())
     })
 ]
 

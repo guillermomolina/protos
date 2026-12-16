@@ -28,7 +28,8 @@ Screen: import("std:terminal/screen")
 The MODULE exports exactly:
 
 ```protos
-Screen.openControlling(mouse: "none", keys: "basic", colorPairs: null)
+Screen.openControlling(mouse: "none", keys: "basic", colorPairs: null,
+    cursor: "legacy", editingKeys: false)
 Screen.ScreenError
 ```
 
@@ -40,7 +41,7 @@ screen.textWidth(text, allowUnsupported: false)
 screen.clear()
 screen.put(row, column, text, foreground: "default",
     background: "default", reverse: false)
-screen.present(forceRedraw: false)
+screen.present(forceRedraw: false, cursor: null)
 screen.nextEvent(timeoutMs)
 screen.close()
 ```
@@ -59,7 +60,8 @@ Actor.
 
 ### 2.2 Explicit controlling-terminal acquisition
 
-`openControlling(mouse: "none", keys: "basic", colorPairs: null)` explicitly acquires the operating-system controlling
+`openControlling(mouse: "none", keys: "basic", colorPairs: null, cursor: "legacy",
+editingKeys: false)` explicitly acquires the operating-system controlling
 terminal of the native operating-system process. Neither the Protos Process
 standard input nor its standard output establishes controlling-terminal
 availability, and neither is used as a substitute for it. There is no ANSI,
@@ -106,10 +108,30 @@ a plan: no additional query or native operation is performed. The plan only
 prepares representation (§6.3); it never restricts which admitted colors
 `put` accepts.
 
-The `mouse`, `keys` and `colorPairs` arguments are independent: every
-admitted combination is admitted. They are validated in that order, and all
-three completely, before exclusivity (`"busy"`), native authorization or any
-native resource acquisition.
+The optional named argument `cursor` (D303-C1-R2) admits exactly the Strings
+`"legacy"` (the default) and `"managed"`. `"legacy"` preserves the previous
+cursor behavior exactly: no additional capability is queried, no cursor
+operation or sequence is added and `present` admits only a `null` cursor.
+`"managed"` requests the managed cursor profile of §4.5: during acquisition
+the backend queries, once, the required cursor visibility control and reverse
+rendition, the optional native cursor shapes and native underline, and the
+`ncv` and `xmc` terminal numbers, then hides the physical cursor. A declared
+absence of required support, or a positive magic-cookie glitch on a terminal
+without native shapes, signals `ScreenError` with operation
+`"openControlling"` and kind `"unsupported"`; absent optional support only
+degrades rendition (§4.5). A declared absence is never confused with a
+foreign binding or invocation failure, whose identity is preserved (§2.3). A
+failed managed acquisition is cleaned up as in §2.6 and is never retried as a
+legacy acquisition.
+
+The optional named argument `editingKeys` admits exactly a Boolean (default
+`false`). `true` additionally recognizes the optional native editing keys of
+§7.2 under every `keys` profile; `false` keeps every profile unchanged.
+
+The `mouse`, `keys`, `colorPairs`, `cursor` and `editingKeys` arguments are
+independent: every admitted combination is admitted. They are validated in
+that order, and all five completely, before exclusivity (`"busy"`), native
+authorization or any native resource acquisition.
 
 ### 2.3 Host authority
 
@@ -243,6 +265,20 @@ writes to the terminal: output written while or after it is published is not
 prevented and is repaired only by a later complete presentation. The backend
 mechanism used to request complete publication is not part of this contract.
 
+`present` accepts a second optional argument `cursor`, positionally or by
+name, whose default is `null`. It is admitted after the open, drawable and
+`forceRedraw` checks, completely and before any physical output or backend
+operation; an inadmissible value signals ordinary `Error`, produces no output
+and leaves the Screen drawable. It is exactly `null` or, on a managed Screen
+only, an ordinary Object whose immediate parent is `Object` with exactly the
+three local slots `row`, `column` and `style`: `row` and `column` exact
+Integers addressing a cell of the logical geometry that is not the
+continuation cell of a two-column grapheme, and `style` exactly one of
+`"barUnderline"`, `"bar"`, `"blinkingBar"` and `"block"`. A non-null cursor on
+a legacy Screen signals ordinary `Error`. The admitted values are copied; the
+descriptor belongs to that publication only and is never retained in, nor
+changes, the pending logical image (§4.5).
+
 ### 4.4 Text width
 
 `textWidth(text, allowUnsupported: false)` synchronously answers the exact nonnegative semantic Integer
@@ -294,6 +330,46 @@ admission and segmentation apply to the complete String. Identical physical
 rendering across terminal emulators is not promised. This adds no public
 fitting, truncation, word wrapping or detached width policy; `put` clipping
 and overwrite rules remain unchanged.
+
+### 4.5 Managed cursor
+
+A managed Screen hides the physical cursor while it paints every
+presentation, publishes the unchanged pending image, positions the physical
+cursor on the lead cell named by the admitted descriptor and refreshes,
+re-establishes the drag profile when selected (§9), then shows the cursor with
+normal visibility and only then requests the native shape: the shape is the
+last cursor configuration of the publication, so no later visibility request
+can reset it (for example a blinking request). A `null` cursor leaves the
+physical cursor hidden and marks no cell. Each publication withdraws any mark
+of a previous one, including when the position changes or the cursor becomes
+`null`; `forceRedraw: true` reasserts the requested physical state.
+
+Required support is reverse rendition and the ability to hide the cursor and
+restore normal visibility; acquisition establishes both. When the terminal
+declares the exact conventional shape sequences (`Ss` of the form
+`ESC [ %p1%d SPACE q` and `Se` exactly `ESC [ 2 SPACE q`), the styles select
+native shapes: `"bar"` a steady bar, `"blinkingBar"` a blinking bar, `"block"`
+a steady block and `"barUnderline"` a steady bar plus native underline of the
+cell under the cursor. Underline is added only where it is declared compatible:
+the terminal supports it, its `ncv` bit 2 does not forbid it with the cell's
+non-default colors, the cell is not reversed (no declaration establishes that
+combination) and no magic-cookie glitch applies; otherwise the cue degrades to
+the bar alone. Only the fixed sequences are ever emitted; terminfo strings are
+compared, never written. Without native shapes the physical cursor stays hidden
+and the cell under the cursor shows its pending rendition with reverse
+toggled; when reverse is incompatible with its color pair (`ncv` bit 4) pair
+zero is used. A positive magic-cookie glitch is admitted only with native
+shapes (which need no attribute cue); otherwise acquisition is refused. An
+empty cell is shown as a space in the default rendition. A two-column
+grapheme is marked only through its lead cell and is never split. Colors are
+never changed to force underline, and no pair is prepared after acquisition.
+
+Underline and the reverse toggle are physical properties of a single
+publication; there is no general underline attribute, no `setCursor` and no
+cursor-mode query. The input pad is independent of the physical cursor.
+A failed visibility, shape, write or flush operation is a presentation failure
+(§4.3) with kind `"render"` and preserved foreign identity. The reset owed at
+close (§9) arises only once a shape request was attempted.
 
 ## 5. Unicode text
 
@@ -539,6 +615,17 @@ Basic and editing modes continue to skip these keys. Desktop adds no raw mode,
 modifier inference, ANSI parser, control-key remapping or change to Tab,
 Escape, Backspace, Enter or control-character handling.
 
+With `editingKeys: true`, under any `keys` profile, the native Insert,
+Shift+Left, Shift+Right, Shift+Home, Shift+End, Undo and Redo keys
+(`KEY_IC`, `KEY_SLEFT`, `KEY_SRIGHT`, `KEY_SHOME`, `KEY_SEND`, `KEY_UNDO`
+and `KEY_REDO` as recognized by the backend) additionally answer exactly
+`insert`, `shiftLeft`, `shiftRight`, `shiftHome`, `shiftEnd`, `undo` and
+`redo` in the same frozen key record format. Only native keys the backend
+itself recognizes are reported: no modifier slot, synthesized combination,
+escape sequence or control-character remapping is added, and Ctrl+C and the
+other C0 controls keep their mapping. With `editingKeys: false` these codes
+remain skipped.
+
 ### 7.3 Ordering
 
 Events follow the order recognized by the backend. Consecutive resize
@@ -684,6 +771,15 @@ deactivated, once, whenever its activation was attempted, before the remaining
 mouse reporting and terminal restoration, and a failure to deactivate it never
 prevents those remaining restoration and release steps. An uncertain
 button-motion deactivation is a terminal-restoration failure (below).
+
+For a managed Screen (§4.5), normal cursor visibility is requested, once,
+before curses mode ends (also after a failed acquisition that attempted any
+visibility change), and, only when a native shape change was attempted,
+the recognized reset `ESC [ 2 SPACE q` is written, once, after curses mode ends
+while the output stream is still owned. Restoration promises the declared
+normal state, not a shape configured earlier by another application. A
+refused or failed managed restoration is a terminal-restoration failure
+(below). Legacy restoration is unchanged.
 
 While a drag Screen is open, the backend keeps button-motion reporting
 established across its presentations. If a presentation leaves that reporting

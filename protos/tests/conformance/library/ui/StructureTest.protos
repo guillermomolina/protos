@@ -436,6 +436,115 @@ tests: [
             S.key("tab")
         }), S.key("escape")))
         Assertions.signals(Error, () => Terminal.showOn(swap, swapping))
+    }),
+    Test("basic TextBox substitutes are never asked for rich queries", () => {
+        asked: { rich: 0 }
+        basic: {
+            role: () => "textBox"
+            label: () => "Name"
+            text: () => "x"
+            revision: () => { asked.rich = asked.rich + 1; 0 }
+            history: () => { asked.rich = asked.rich + 1; null }
+        }
+        Assertions.require(present(Dialog("D", basic), escape).result == false)
+        Assertions.require(asked.rich == 0)
+    }),
+    Test("a minimal structural rich TextBox is validated completely", () => {
+        rich: (history) => {
+            {
+                role: () => "editableTextBox"
+                label: () => "Name"
+                text: () => "ab"
+                revision: () => 0
+                selection: () => { { anchor: 2; caret: 2 }.freeze() }
+                select: (a, c) => null
+                replaceSelection: (t) => null
+                replaceRange: (s, e, t) => null
+                undo: () => false
+                redo: () => false
+                history: () => history
+                setHistory: (values) => null
+            }
+        }
+        Assertions.require(present(Dialog("D", rich(null)), escape).result == false)
+        Assertions.require(present(Dialog("D", rich(Array("a", "a"))), escape).result == false)
+        rejected(Dialog("D", rich("not an Array")))
+        rejected(Dialog("D", rich(Array(1))))
+        tooMany: Array()
+        while(tooMany.size() < 129) { tooMany = Arrays.append(tooMany, "x") }
+        rejected(Dialog("D", rich(tooMany)))
+        missing: rich(null)
+        missing.replaceRange = null
+        rejected(Dialog("D", missing))
+    }),
+    Test("a rich selection must be on grapheme boundaries", () => {
+        box: {
+            role: () => "editableTextBox"; label: () => "Name"; text: () => "e\u{301}"
+            revision: () => 0; selection: () => { { anchor: 1; caret: 1 }.freeze() }
+            select: (a, c) => null; replaceSelection: (t) => null
+            replaceRange: (s, e, t) => null; undo: () => false; redo: () => false
+            history: () => null; setHistory: (values) => null
+        }
+        rejected(Dialog("D", box))
+    }),
+    Test("a mutable structural history is validated again on every read", () => {
+        values: Array("ok")
+        reads: { count: 0 }
+        box: {
+            role: () => "editableTextBox"; label: () => "Name"; text: () => ""
+            revision: () => 0; selection: () => { { anchor: 0; caret: 0 }.freeze() }
+            select: (a, c) => null; replaceSelection: (t) => null
+            replaceRange: (s, e, t) => null; undo: () => false; redo: () => false
+            history: () => { reads.count = reads.count + 1; values }
+            setHistory: (v) => null
+        }
+        changing: S.step(() => {
+            values[0] = 7
+            S.key("tab")
+        })
+        fake: S.screen(12, 50, Array(changing, S.key("escape")))
+        Assertions.signals(Error, () => Terminal.showOn(fake, Dialog("D", box)))
+        Assertions.require(reads.count >= 2)
+    }),
+    Test("a role change between textBox and editableTextBox is incompatible", () => {
+        rich: { value: false }
+        box: {
+            role: () => {
+                answer: "textBox"
+                if(rich.value) { answer = "editableTextBox" }
+                answer
+            }
+            label: () => "Name"; text: () => ""
+            revision: () => 0; selection: () => { { anchor: 0; caret: 0 }.freeze() }
+            select: (a, c) => null; replaceSelection: (t) => null
+            replaceRange: (s, e, t) => null; undo: () => false; redo: () => false
+            history: () => null; setHistory: (v) => null
+        }
+        swap: S.step(() => {
+            rich.value = true
+            S.key("tab")
+        })
+        fake: S.screen(12, 50, Array(swap, S.key("escape")))
+        Assertions.signals(Error, () => Terminal.showOn(fake, Dialog("D", box)))
+    }),
+    Test("menu structures without a rich slot stay compatible across reads", () => {
+        D: import("./DesktopScreenSupport.protos")
+        MenuBar: UI.MenuBar
+        Menu: UI.Menu
+        MenuItem: UI.MenuItem
+        Window: UI.Window
+        screen: D.screen(rows: 12, columns: 40)
+        bar: MenuBar(Array(Menu("File", Array(MenuItem("Quit", noop)))))
+        desktop: Terminal.desktopOn(screen, menuBar: bar, appearance: "plain")
+        desktop.add(Window("Doc", TextBox("Name", editing: true)))
+        // Repeated reads re-verify the menu entries, which carry no rich slot.
+        Assertions.require(desktop.draw(0, 0, 12, 40))
+        desktop.handle(D.key("f10"))
+        Assertions.require(desktop.draw(0, 0, 12, 40))
+        desktop.handle(D.key("escape"))
+        Assertions.require(desktop.draw(0, 0, 12, 40))
+        true
     })
 ]
+
 tests.freeze()

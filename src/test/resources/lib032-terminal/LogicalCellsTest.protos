@@ -725,5 +725,38 @@ tests: [
         require(Support.same(forced(screen, double, (target) => target.present(forceRedraw: true)),
             Array(Array("S", 82, true))))
         require(Support.entries(double, "extendedPair").size() == 0)
+    }),
+    Test("managed publications never alter the pending image", () => {
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double, cursor: "managed")
+        screen.put(0, 0, "ab")
+        before: presented(screen, double)
+        Support.reset(double)
+        screen.present(cursor: { row: 0; column: 1; style: "barUnderline" })
+        screen.present(forceRedraw: true, cursor: { row: 2; column: 3; style: "bar" })
+        after: presented(screen, double)
+        require(Support.same(before, after))
+    }),
+    Test("invalid descriptors are refused without output or breakage", () => {
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double, cursor: "managed")
+        Support.reset(double)
+        for(descriptor in Array({ row: 3; column: 0; style: "bar" }, { row: 0; column: 4; style: "bar" },
+                { row: 0; column: 0; style: "none" }, { row: 0; column: 0 })) {
+            Assertions.signals(Error, () => screen.present(cursor: descriptor))
+        }
+        require(double.state.log.size() == 0)
+        screen.put(0, 0, "x")
+        require(Support.same(presented(screen, double), Array(Array("x", 0, false))))
+    }),
+    Test("an empty cell cue paints one default space only while cued", () => {
+        double: Support.abi()
+        double.state.cursorFacts = Support.cursorFacts("noShapes")
+        (screen, ignored, counts): Support.open(double, cursor: "managed")
+        Support.reset(double)
+        screen.present(cursor: { row: 1; column: 1; style: "bar" })
+        require(Support.same(Support.writes(double), Array(Array(" ", 0, true))))
+        require(Support.same(Support.entries(double, "move")[0], Array("move", 1, 1)))
+        require(presented(screen, double).size() == 0)
     })
 ]

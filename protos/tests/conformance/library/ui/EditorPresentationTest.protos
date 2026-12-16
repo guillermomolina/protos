@@ -49,6 +49,25 @@ repeat: (text, count) => {
     result
 }
 
+// Whether some row of the current image contains text.
+shows: (screen, text) => {
+    found: false
+    for(row in S.image(screen)) {
+        start: 0
+        while(!found && ((start + text.size()) <= row.size())) {
+            index: 0
+            matching: true
+            while(matching && (index < text.size())) {
+                matching = row[start + index] == text[index]
+                index = index + 1
+            }
+            found = matching
+            start = start + 1
+        }
+    }
+    found
+}
+
 tests: [
     Test("construction calls no Screen and returns exactly draw and handle", () => {
         editor: Editor()
@@ -658,5 +677,75 @@ tests: [
         // The status band is the reverse-video status text only.
         require(S.putAt(screen, 5, 2).reverse === true)
         require(S.putAt(screen, 5, 17).reverse === false)
+    }),
+    Test("legacy editorOn keeps two slots; editing requires replaceRange", () => {
+        editor: Editor("abc")
+        require(Terminal.editorOn({}, editor, caret: "bar").slotNames().size() == 3)
+        require(Terminal.editorOn({}, editor, editing: true).slotNames().size() == 2)
+        legacyModel: {
+            text: () => "abc"; revision: () => 0
+            selection: () => { { anchor: 0; caret: 0 }.freeze() }
+            select: (a, c) => null; replaceSelection: (t) => null
+            undo: () => false; redo: () => false
+        }
+        Terminal.editorOn({}, legacyModel)
+        rejects(() => Terminal.editorOn({}, legacyModel, editing: true))
+        rejects(() => Terminal.editorOn({}, editor, caret: "block"))
+        rejects(() => Terminal.editorOn({}, editor, editing: 1))
+    }),
+    Test("a managed caret replaces the reverse caret cell and follows the caret", () => {
+        screen: S.screen()
+        editor: Editor("abc")
+        p: Terminal.editorOn(screen, editor, caret: "bar")
+        require(p.draw(1, 2, 5, 16))
+        first: p.caret()
+        require((first.row == 1) && (first.style == "bar"))
+        require(first.slotNames().size() == 3)
+        // The caret cell at offset 0 is not painted in reverse video.
+        require(S.putAt(screen, 1, first.column).reverse === false)
+        require(p.handle(S.key("right")))
+        require(p.caret() === null)
+        require(p.draw(1, 2, 5, 16))
+        require(p.caret().column == (first.column + 1))
+        require(p.draw(1, 2, 5, 16, focused: false))
+        require(p.caret() === null)
+    }),
+    Test("Insert toggles INS/OVR and overwrite shows a block caret", () => {
+        screen: S.screen()
+        editor: Editor("abc\ndef")
+        p: Terminal.editorOn(screen, editor, caret: "bar", editing: true)
+        require(p.draw(1, 2, 5, 30))
+        require(shows(screen, "INS"))
+        require(p.handle(S.key("insert")))
+        require(p.draw(1, 2, 5, 30))
+        require(shows(screen, "OVR"))
+        require(p.caret().style == "block")
+        p.handle(S.text("x"))
+        require(editor.text() == "xbc\ndef")
+        // At the end of a line overwrite inserts before the terminator.
+        p.handle(S.key("end"))
+        p.handle(S.text("!"))
+        require(editor.text() == "xbc!\ndef")
+        // Enter and Tab insert even in overwrite mode.
+        p.handle(S.key("home"))
+        p.handle(S.key("tab"))
+        require(editor.text() == "\txbc!\ndef")
+        require(p.handle(S.key("undo")))
+        require(editor.text() == "xbc!\ndef")
+        require(p.handle(S.key("redo")))
+        require(editor.text() == "\txbc!\ndef")
+    }),
+    Test("overwrite never consumes after a joining scalar or a selection", () => {
+        editor: Editor("ab")
+        p: Terminal.editorOn(S.screen(), editor, editing: true)
+        require(p.draw(1, 2, 5, 30))
+        p.handle(S.key("insert"))
+        p.handle(S.key("home"))
+        p.handle(S.key("right"))
+        p.handle(S.text("\u{301}"))
+        require(editor.text() == "a\u{301}b")
+        p.handle(S.key("shiftLeft"))
+        p.handle(S.text("z"))
+        require(editor.text() == "zb")
     })
 ]

@@ -1,0 +1,202 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Managed caret and rich regional editing conformance.
+
+Arrays: import("std:collections/array")
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Terminal: import("std:ui/terminal")
+S: import("./Support.protos")
+TextBox: UI.TextBox
+
+fake: () => S.screen(12, 60, Array())
+rejects: (body) => { Assertions.signals(Error, body); true }
+line: (screen, row) => "".concat(...screen.lines[row])
+
+untouched: (screen) => {
+    Assertions.require(screen.clears == 0)
+    Assertions.require(screen.presents == 0)
+    Assertions.require(screen.polls == 0)
+    Assertions.require(screen.closes == 0)
+    true
+}
+
+// Counts every Screen operation of a structural Screen without drawing.
+recording: (probe: null) => {
+    answer: probe
+    if(answer === null) { answer = S.refuseAll }
+    calls: { size: 0; strict: 0; probes: Array(); puts: 0; clears: 0; presents: 0; polls: 0; closes: 0 }
+    screen: {
+        size: () => {
+            calls.size = calls.size + 1
+            geometry: { rows: 12; columns: 60 }
+            geometry.freeze()
+        }
+        textWidth: (value, allowUnsupported: null) => {
+            result: null
+            if(allowUnsupported === null) {
+                calls.strict = calls.strict + 1
+                result = value.size()
+            } else {
+                calls.probes = Arrays.append(calls.probes, value)
+                result = answer(value)
+            }
+            result
+        }
+        put: (row, column, value, foreground: "default", background: "default", reverse: false) => {
+            calls.puts = calls.puts + 1
+            null
+        }
+        clear: () => { calls.clears = calls.clears + 1; null }
+        present: (forceRedraw: false) => { calls.presents = calls.presents + 1; null }
+        nextEvent: (timeout) => { calls.polls = calls.polls + 1; null }
+        close: () => { calls.closes = calls.closes + 1; null }
+    }
+    { screen: screen; calls: calls }
+}
+
+tests: [
+
+    Test("caret null keeps the presentation slots; a preference adds caret()", () => {
+        legacy: Terminal.presentationOn(fake(), TextBox("Name"))
+        Assertions.require(!legacy.hasSlot("caret"))
+        opted: Terminal.presentationOn(fake(), TextBox("Name"), caret: "bar")
+        Assertions.require(opted.hasSlot("caret"))
+        Assertions.require(opted.caret() === null)
+        for(invalid in Array("block", "", 1, true)) {
+            rejects(() => Terminal.presentationOn(fake(), TextBox("Name"), caret: invalid))
+        }
+        true
+    }),
+    Test("borrowed construction with a caret preference makes no Screen call", () => {
+        probe: recording()
+        Terminal.presentationOn(probe.screen, TextBox("Name", editing: true), caret: "bar")
+        Assertions.require(probe.calls.size == 0)
+        Assertions.require(probe.calls.puts == 0)
+        Assertions.require(probe.calls.presents == 0)
+    }),
+    Test("the caret descriptor is fresh, frozen and follows the painted field", () => {
+        screen: fake()
+        box: TextBox("Name", text: "ab", editing: true)
+        presentation: Terminal.presentationOn(screen, box, caret: "bar")
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        first: presentation.caret()
+        Assertions.require((first.row == 0) && (first.style == "bar"))
+        Assertions.require(first.slotNames().size() == 3)
+        Assertions.signals(Error, () => { first.row = 1 })
+        Assertions.require(presentation.caret() !== first)
+        // No simulated bar character is painted.
+        Assertions.require(!S.has(line(screen, 0), "ab|"))
+        Assertions.require(presentation.handle(S.key("left")))
+        Assertions.require(presentation.caret() === null)
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        Assertions.require(presentation.caret().column == (first.column - 1))
+        Assertions.require(box.selection().caret == 1)
+        Assertions.require(untouched(screen))
+    }),
+    Test("Insert toggles overwrite to a block caret and replaces one grapheme", () => {
+        box: TextBox("Name", text: "ae\u{301}c", editing: true)
+        presentation: Terminal.presentationOn(fake(), box, caret: "barUnderline")
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        Assertions.require(presentation.caret().style == "barUnderline")
+        presentation.handle(S.key("home"))
+        presentation.handle(S.key("right"))
+        Assertions.require(presentation.handle(S.key("insert")))
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        Assertions.require(presentation.caret().style == "block")
+        presentation.handle(S.text("x"))
+        Assertions.require(box.text() == "axc")
+        // A combining mark joins the preceding grapheme and consumes nothing.
+        presentation.handle(S.text("\u{302}"))
+        Assertions.require(box.text() == "ax\u{302}c")
+        Assertions.require(box.undo())
+        Assertions.require(box.text() == "axc")
+    }),
+    Test("Shift keys select, undo and redo use the model history", () => {
+        box: TextBox("Name", text: "abcd", editing: true)
+        presentation: Terminal.presentationOn(fake(), box, caret: "bar")
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        presentation.handle(S.key("shiftLeft"))
+        presentation.handle(S.key("shiftLeft"))
+        Assertions.require((box.selection().anchor == 4) && (box.selection().caret == 2))
+        presentation.handle(S.text("Z"))
+        Assertions.require(box.text() == "abZ")
+        Assertions.require(presentation.handle(S.key("undo")))
+        Assertions.require(box.text() == "abcd")
+        Assertions.require(presentation.handle(S.key("redo")))
+        Assertions.require(box.text() == "abZ")
+        presentation.handle(S.key("shiftHome"))
+        Assertions.require((box.selection().anchor == 3) && (box.selection().caret == 0))
+    }),
+    Test("no-fit and failed draws invalidate the caret", () => {
+        presentation: Terminal.presentationOn(fake(), TextBox("Name", editing: true), caret: "bar")
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        Assertions.require(presentation.caret() !== null)
+        Assertions.require(!presentation.draw(0, 0, 1, 2))
+        Assertions.require(presentation.caret() === null)
+    }),
+    Test("a basic TextBox keeps the legacy bar without a caret preference", () => {
+        screen: fake()
+        presentation: Terminal.presentationOn(screen, TextBox("Name", text: "ab"))
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        Assertions.require(S.has(line(screen, 0), "ab|"))
+    }),
+    Test("a null poll and an unconsumed event keep an eligible caret", () => {
+        presentation: Terminal.presentationOn(fake(), TextBox("Name", editing: true), caret: "bar")
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        Assertions.require(presentation.handle(null) === false)
+        Assertions.require(presentation.caret() !== null)
+        Assertions.require(presentation.handle(S.key("pageUp")) === false)
+        Assertions.require(presentation.caret() !== null)
+        Assertions.require(presentation.handle(S.resize(12, 60)) === false)
+        Assertions.require(presentation.caret() === null)
+    }),
+    Test("a managed rich field communicates edit mode through its caret alone", () => {
+        screen: fake()
+        box: TextBox("Name", text: "ab", editing: true)
+        presentation: Terminal.presentationOn(screen, box, caret: "bar", appearance: "plain")
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        insert: line(screen, 0)
+        Assertions.require(!S.has(insert, " INS"))
+        Assertions.require(!S.has(insert, " OVR"))
+        Assertions.require(!S.has(insert, "#"))
+        caret: presentation.caret()
+        Assertions.require(caret.style == "bar")
+        Assertions.require(presentation.handle(S.key("insert")))
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        overwrite: line(screen, 0)
+        Assertions.require(!S.has(overwrite, " INS"))
+        Assertions.require(!S.has(overwrite, " OVR"))
+        Assertions.require(!S.has(overwrite, "#"))
+        Assertions.require(insert == overwrite)
+        Assertions.require(presentation.caret().column == caret.column)
+        Assertions.require(presentation.caret().style == "block")
+        Assertions.require(presentation.handle(S.key("insert")))
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        Assertions.require(presentation.caret().style == "bar")
+    }),
+    Test("rich editing requires no extra mode indicator cells", () => {
+        basic: Terminal.presentationOn(fake(), TextBox("N"), appearance: "plain")
+        rich: Terminal.presentationOn(fake(), TextBox("N", editing: true), appearance: "plain")
+        Assertions.require(basic.measure().minimumWidth == rich.measure().minimumWidth)
+        width: basic.measure().minimumWidth
+        Assertions.require(basic.draw(0, 0, 1, width))
+        Assertions.require(!rich.draw(0, 0, 1, width - 1))
+        Assertions.require(rich.draw(0, 0, 1, width))
+    })
+]
+tests.freeze()

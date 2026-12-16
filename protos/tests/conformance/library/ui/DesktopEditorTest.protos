@@ -24,6 +24,7 @@ Editor: Models.Editor
 EditorView: Models.EditorView
 Window: UI.Window
 Label: UI.Label
+TextBox: UI.TextBox
 MenuBar: UI.MenuBar
 Menu: UI.Menu
 MenuItem: UI.MenuItem

@@ -17,7 +17,6 @@
 //! bounded inverse history and semantic editor views. Imports are inert and
 //! require no host authority.
 Document: import("./internal/Document.protos")
-Arrays: import("std:collections/array")
 Domains: import("../internal/Domains.protos")
 
 local: (receiver) => {
@@ -29,39 +28,23 @@ selected: (state, selection) => Document.state(state.text, state.bounds, selecti
     state.revision, state.undo, state.redo, state.bytes, state.size)
 
 travel: (receiver, forward) => {
-    state: local(receiver)
-    source: state.undo
-    target: state.redo
-    if(forward) { source = state.redo; target = state.undo }
-    changed: source.size() > 0
-    if(changed) {
-        entry: source[source.size() - 1]
-        removed: entry.inserted
-        inserted: entry.removed
-        selection: entry.before
-        if(forward) {
-            removed = entry.removed
-            inserted = entry.inserted
-            selection = entry.after
-        }
-        // These are exact scalar spans. They need not be boundaries in the
-        // current revision: inserting a combining mark can have joined clusters.
-        revised: Document.revise(state, entry.offset,
-            entry.offset + removed.size(), removed, inserted)
-        bounds: revised.bounds
-        Document.endpoint(bounds, selection.anchor)
-        Document.endpoint(bounds, selection.caret)
-        source = Arrays.slice(source, 0, source.size() - 1).freeze()
-        target = Arrays.append(target, entry).freeze()
-        undo: source
-        redo: target
-        if(forward) { undo = target; redo = source }
-        receiver.editorState = Document.state(revised.text, bounds, selection,
-            state.revision + 1, undo, redo, state.bytes, revised.size)
+    next: Document.travel(local(receiver), forward)
+    if(next !== null) {
+        receiver.editorState = next
         // Derived acceleration data, recorded only after publication succeeds.
-        Document.rememberIndex(bounds)
+        Document.rememberIndex(next.bounds)
     }
-    changed
+    next !== null
+}
+
+// Publishes one prepared transaction. All prospective work is immutable: a
+// frozen receiver fails this one ordinary assignment, without mutating hidden
+// state through a closure.
+commit: (receiver, state, start, end, text) => {
+    next: Document.transact(state, start, end, text)
+    receiver.editorState = next
+    if(next.revision != state.revision) { Document.rememberIndex(next.bounds) }
+    receiver
 }
 
 /// Editor(text: ""): exact UTF-8 payload <= 1,048,576 octets; initial
@@ -97,51 +80,17 @@ this.Editor: {
         start: state.selection.anchor
         end: state.selection.caret
         if(start > end) { start = end; end = state.selection.anchor }
-        // Prefix and suffix are unchanged, so content changes exactly when
-        // the removed span differs from the inserted String.
-        removed: Document.slice(state.bounds, start, end)
-        changed: removed != text
-        revised: null
-        bounds: state.bounds
-        if(changed) {
-            revised = Document.revise(state, start, end, removed, text)
-            bounds = revised.bounds
-        } else {
-            Document.payload(text)
-        }
-        caret: Document.at(bounds, Document.lower(bounds, start + text.size()))
-        selection: Document.selection(caret, caret)
-        next: selected(state, selection)
-        if(changed) {
-            byteCost: Document.payload(removed) + Document.payload(text)
-            entry: {
-                offset: start
-                removed: removed
-                inserted: text
-                before: state.selection
-                after: selection
-                byteCost: byteCost
-            }.freeze()
-            // Cached costs measure logical retained payload, independent of which
-            // stack owns each entry. Old payloads are never encoded again.
-            bytes: state.bytes
-            for(old in state.redo) { bytes = bytes - old.byteCost }
-            bytes = bytes + entry.byteCost
-            undo: Arrays.append(state.undo, entry)
-            first: 0
-            while(((undo.size() - first) > 128) || (bytes > 4194304)) {
-                bytes = bytes - undo[first].byteCost
-                first = first + 1
-            }
-            undo = Arrays.slice(undo, first, undo.size()).freeze()
-            next = Document.state(revised.text, bounds, selection, state.revision + 1,
-                undo, Array().freeze(), bytes, revised.size)
-        }
-        // All prospective work is immutable. A frozen receiver fails this one
-        // ordinary assignment, without mutating hidden state through a closure.
-        this.editorState = next
-        if(changed) { Document.rememberIndex(bounds) }
-        this
+        commit(this, state, start, end, text)
+    }
+    /// Replaces the forward half-open scalar range [start, end), both of
+    /// whose endpoints are grapheme boundaries of the current revision, as
+    /// one undo unit, exactly as replaceSelection without selecting it first.
+    /// The history entry keeps the genuine previous selection.
+    replaceRange: (start, end, text) => {
+        state: local(this)
+        Document.range(state.bounds, start, end)
+        String.recognizes(text).ifFalse(() => Error().signal())
+        commit(this, state, start, end, text)
     }
     /// Applies one exact inverse change, or answers false for empty undo.
     undo: () => travel(this, false)
@@ -154,12 +103,17 @@ viewLocal: (receiver, name) => {
     receiver.slotValue(name)
 }
 
-/// EditorView(editor, admitInsertion: null): a semantic view of the exact
-/// supplied Editor-shaped model with an optional insertion admission
-/// callback. It holds no text, selection, history, viewport or Screen state.
+/// EditorView(editor, admitInsertion: null, editing: false, admitEdit: null):
+/// a semantic view of the exact supplied Editor-shaped model. It holds no
+/// text, selection, history, viewport or Screen state. editing false keeps
+/// role "editorView" and its structural contract, with an optional insertion
+/// callback and admitEdit null. editing true answers role
+/// "editableEditorView", additionally requires replaceRange, requires
+/// admitInsertion null and admits an optional prospective edit callback.
 this.EditorView: {
-    init: (editor, admitInsertion: null) => {
+    init: (editor, admitInsertion: null, editing: false, admitEdit: null) => {
         if(editor === null) { Error().signal() }
+        Domains.boolean(editing)
         // The structural Editor contract, validated without any Screen.
         text: Document.admit(editor.text())
         Domains.nonnegativeInteger(editor.revision())
@@ -172,11 +126,23 @@ this.EditorView: {
         Domains.invokable(editor.undo)
         Domains.invokable(editor.redo)
         Domains.optionalInvokable(admitInsertion)
+        if(editing) {
+            Domains.invokable(editor.replaceRange)
+            if(admitInsertion !== null) { Error().signal() }
+            Domains.optionalInvokable(admitEdit)
+        } else {
+            if(admitEdit !== null) { Error().signal() }
+        }
         this.editorViewModel: editor
         this.editorViewAdmission: admitInsertion
+        if(editing) { this.editorViewEdit: admitEdit }
     }
-    /// Answers "editorView".
-    role: () => "editorView"
+    /// Answers "editorView", or "editableEditorView" when editing.
+    role: () => {
+        answer: "editorView"
+        if(this.hasSlot("editorViewEdit")) { answer = "editableEditorView" }
+        answer
+    }
     /// Answers the exact Editor model.
     editor: () => viewLocal(this, "editorViewModel")
     /// Answers true without a callback; otherwise invokes it once with the
@@ -188,6 +154,21 @@ this.EditorView: {
         String.recognizes(text).ifFalse(() => Error().signal())
         result: true
         if(callback !== null) { result = Domains.boolean(callback(text)) }
+        result
+    }
+    /// Editing views only: answers true without a callback; otherwise invokes
+    /// it once with a fresh frozen { start, end, text } and answers its exact
+    /// Boolean result. Any other normal result signals an ordinary Error.
+    admitEdit: (start, end, text) => {
+        callback: viewLocal(this, "editorViewEdit")
+        Integer.recognizes(start).ifFalse(() => Error().signal())
+        Integer.recognizes(end).ifFalse(() => Error().signal())
+        String.recognizes(text).ifFalse(() => Error().signal())
+        result: true
+        if(callback !== null) {
+            result = callback({ start: start; end: end; text: text }.freeze())
+            ((result === true) || (result === false)).ifFalse(() => Error().signal())
+        }
         result
     }
 }

@@ -35,8 +35,94 @@ maximum: (a, b) => { result: a; if(b > a) { result = b }; result }
 /// A fresh viewport record over `editor`: projection data, desired visual
 /// column and the top/left offsets.
 record: (editor) => {
-    result: { editor: editor; data: null; desired: null; top: 0; left: 0 }
+    // mode is the holder-local insert/overwrite mode of a rich editor; it is
+    // never stored in the Editor or its history.
+    result: { editor: editor; data: null; desired: null; top: 0; left: 0; mode: "insert" }
     result
+}
+
+/// The base navigation key of a native Shift editing key, or null.
+shifted: (key) => {
+    answer: null
+    if(key == "shiftLeft") { answer = "left" }
+    if(key == "shiftRight") { answer = "right" }
+    if(key == "shiftHome") { answer = "home" }
+    if(key == "shiftEnd") { answer = "end" }
+    answer
+}
+
+/// The prospective boundary range { start, end } of introducing text through
+/// the shared editing kernel. Enter, Tab and explicit paste insert.
+prospect: (r, text, insertOnly) => {
+    selection: observe(r)
+    current: { bounds: r.data.bounds; selection: selection }
+    Document.prospect(current, text, !insertOnly && (r.mode == "overwrite"))
+}
+
+/// Introduces text through the model's own replaceRange transaction.
+introduce: (r, text, insertOnly) => {
+    range: prospect(r, text, insertOnly)
+    r.editor.replaceRange(range.start, range.end, text)
+    r.desired = null
+    null
+}
+
+/// The rich keys without a callback: Insert toggles the holder mode, undo and
+/// redo apply one exact model change. Answers whether the key was consumed.
+richKey: (r, key) => {
+    consumed: false
+    if(key == "insert") {
+        if(r.mode == "insert") { r.mode = "overwrite" } else { r.mode = "insert" }
+        consumed = true
+    }
+    if(key == "undo") {
+        r.editor.undo()
+        r.desired = null
+        consumed = true
+    }
+    if(key == "redo") {
+        r.editor.redo()
+        r.desired = null
+        consumed = true
+    }
+    consumed
+}
+
+/// The caret style of a holder under a presentation preference.
+caretStyle: (r, preference) => {
+    answer: preference
+    if(r.mode == "overwrite") { answer = "block" }
+    answer
+}
+
+/// Whether the caret occupant starting at visual x was actually painted:
+/// its first cell is inside the text columns and a projected grapheme, tab
+/// or escaped sequence at the caret is not clipped. The end cell of a line
+/// has no occupant. Uses only the prepared projection.
+caretPainted: (data, caretLine, caret, x, available) => {
+    painted: (x >= 0) && (x < available)
+    if(painted) {
+        projected: Projection.line(data, caretLine)
+        index: Document.lower(data.bounds, caret) - projected.logical.first
+        if(index < projected.pieces.size()) {
+            piece: projected.pieces.get(index)
+            if(!piece.tab) { painted = (x + piece.width) <= available }
+        }
+    }
+    painted
+}
+
+/// The caret cell of a painted viewport, or null when the caret is outside
+/// the visible lines or its occupant was clipped.
+caretCell: (r, screen, row, column, top, last, gutter, available, left, caretLine, caret, style) => {
+    answer: null
+    if((caretLine >= top) && (caretLine < last)) {
+        x: Projection.column(r.data, screen, caretLine, caret) - left
+        if(caretPainted(r.data, caretLine, caret, x, available)) {
+            answer = { row: row + caretLine - top; column: column + gutter + x; style: style }.freeze()
+        }
+    }
+    answer
 }
 
 /// Re-reads the model, replacing the projection for a changed text or
@@ -123,7 +209,9 @@ preflight: (r, screen, top, last, right) => {
 /// selects basic or extended rendition without changing projection or
 /// clipping. Without a surface every write retains its historical form.
 paintLines: (screen, r, row, column, top, last, gutter, available,
-        selection, focused, caretLine, preparedLeft: null, surface: null) => {
+        selection, focused, caretLine, preparedLeft: null, surface: null, managed: false) => {
+    // A managed caret is shown by the physical cursor, never by reverse.
+    shown: focused && !managed
     semantic: null
     if(surface !== null) { semantic = surface.semantic }
 
@@ -190,7 +278,7 @@ paintLines: (screen, r, row, column, top, last, gutter, available,
         while(pieceIndex < visible.end) {
             piece: projected.pieces.get(pieceIndex)
             reverse: (piece.start < end) && (piece.end > start)
-            if(focused && (selection.caret == piece.start)) { reverse = true }
+            if(shown && (selection.caret == piece.start)) { reverse = true }
             x: piece.visual - left
             if(piece.tab) {
                 first: maximum(0, x)
@@ -210,7 +298,7 @@ paintLines: (screen, r, row, column, top, last, gutter, available,
         endColumn: projected.width - left
         // The separator occupies no model column but may be selected.
         selectedEnd: (logical.end >= start) && (logical.end < end)
-        caretEnd: focused && (selection.caret == logical.end)
+        caretEnd: shown && (selection.caret == logical.end)
         if(projected.complete && (selectedEnd || caretEnd) &&
                 (endColumn >= 0) && (endColumn < available)) {
             write(y, column + gutter + endColumn, " ", null, true)
@@ -221,10 +309,19 @@ paintLines: (screen, r, row, column, top, last, gutter, available,
 }
 
 /// The ASCII status text of the caret position.
-statusText: (r, caretLine, caretColumn) => {
+statusText: (r, caretLine, caretColumn, editing: false) => {
     status: "Ln " + decimal(caretLine + 1) + " Col " + decimal(caretColumn + 1)
     if(r.data.plain) { status = "plain " + status }
+    // The fixed mode indicator leads so compact geometries keep it.
+    if(editing) { status = modeText(r) + " " + status }
     status
+}
+
+/// The fixed INS/OVR indicator of a rich holder.
+modeText: (r) => {
+    answer: "INS"
+    if(r.mode == "overwrite") { answer = "OVR" }
+    answer
 }
 
 /// Paints the status in its complete selected style, or retains the
@@ -336,20 +433,30 @@ admitText: (event) => {
 }
 
 /// The borrowed editor adapter of editorOn.
-create: (screen, editor, guarded, extendedColors: false) => {
+create: (screen, editor, guarded, extendedColors: false, caret: null, editing: false) => {
     // Structural model preflight, without any Screen calls.
     Document.admit(editor.text())
     Domains.nonnegativeInteger(editor.revision())
     editor.selection()
+    // The complete rich model contract, without any Screen call.
+    if(editing) {
+        for(method in Array(editor.select, editor.replaceSelection, editor.replaceRange,
+                editor.undo, editor.redo)) {
+            Domains.invokable(method)
+        }
+    }
     r: record(editor)
     rectangle: null
+    // The caret of the last eligible completed draw, or null.
+    published: null
     surface: null
     if(extendedColors) { surface = Appearance.standaloneEditor() }
 
-    {
+    adapter: {
         /// Fills only this rectangle; no-fit disables interaction without drawing.
         draw: (row, column, height, width, focused: true) => guarded(() => {
             rectangle = null
+            published = null
             Domains.boolean(focused)
             area: Layout.region(screen, row, column, height, width)
             fits: (height >= 2) && (width >= 4)
@@ -382,13 +489,17 @@ create: (screen, editor, guarded, extendedColors: false) => {
                     y = y + 1
                 }
                 paintLines(screen, r, row, column, r.top, last, gutter, available,
-                    selection, focused, caretLine, surface: surface)
+                    selection, focused, caretLine, surface: surface, managed: caret !== null)
                 statusStyle: null
                 if(surface !== null) { statusStyle = surface.status }
                 paintStatus(screen, row + height - 1, column, width,
-                    statusText(r, caretLine, caretColumn), style: statusStyle,
+                    statusText(r, caretLine, caretColumn, editing: editing), style: statusStyle,
                     cellwise: surface !== null)
                 rectangle = area
+                if((caret !== null) && focused) {
+                    published = caretCell(r, screen, row, column, r.top, last, gutter, available,
+                        r.left, caretLine, selection.caret, caretStyle(r, caret))
+                }
             }
             fits
         })
@@ -402,34 +513,73 @@ create: (screen, editor, guarded, extendedColors: false) => {
                 if(kind == "text") { admitText(event) }
             }
             consumed: false
+            // Withdrawn while handling, so a failure leaves none; restored
+            // only for an unconsumed event over an unchanged frame.
+            kept: published
+            published = null
             if(kind == "resize") {
                 rectangle = null
+                kept = null
             } else {
                 if(rectangle !== null) {
-                    if(!Presentation.compatible(screen, rectangle)) { rectangle = null }
+                    if(!Presentation.compatible(screen, rectangle)) {
+                        rectangle = null
+                        kept = null
+                    }
                 }
                 if(rectangle !== null) {
                     observe(r)
                     if(kind == "text") {
-                        editor.replaceSelection(event.text)
+                        if(editing) {
+                            introduce(r, event.text, false)
+                        } else {
+                            editor.replaceSelection(event.text)
+                        }
                         consumed = true
                         r.desired = null
                     }
                     if(kind == "key") {
                         key: event.key
-                        consumed = navigate(r, screen, key, extend, rectangle.height - 1)
+                        base: null
+                        if(editing) {
+                            base = shifted(key)
+                            consumed = richKey(r, key)
+                        }
+                        if(base !== null) {
+                            consumed = navigate(r, screen, base, true, rectangle.height - 1)
+                        }
+                        if(!consumed) {
+                            consumed = navigate(r, screen, key, extend, rectangle.height - 1)
+                        }
                         inserted: insertion(r, key)
                         if(inserted !== null) {
-                            editor.replaceSelection(inserted)
+                            if(editing) {
+                                introduce(r, inserted, true)
+                            } else {
+                                editor.replaceSelection(inserted)
+                            }
                             r.desired = null
                             consumed = true
                         }
                     }
                 }
             }
+            if(!consumed) { published = kept }
             consumed
         })
     }
+    if(caret !== null) {
+        /// A fresh frozen { row, column, style } of the last eligible
+        /// completed draw, or null; invalidated by every handled event.
+        adapter.caret: () => guarded(() => {
+            answer: null
+            if(published !== null) {
+                answer = { row: published.row; column: published.column; style: published.style }.freeze()
+            }
+            answer
+        })
+    }
+    adapter
 }
 
 // ---------------------------------------------------------------------------
@@ -461,7 +611,7 @@ changed: (v, selection) => {
 /// scrollbar range are independent of the physical track length.
 /// Every position is measured whole; decimal digits are never clipped.
 desktopStatus: (screen, caretLine, caretColumn,
-        part, usable, normal) => {
+        part, usable, normal, mode: null) => {
     marker: "  "
 
     if(part == "vertical") {
@@ -477,6 +627,12 @@ desktopStatus: (screen, caretLine, caretColumn,
 
     full: marker + "Ln " + line + " Col " + column
     compact: marker + "L" + line + ":C" + column
+    // A rich view's fixed INS/OVR indicator has priority in every form.
+    if(mode !== null) {
+        full = marker + mode + " Ln " + line + " Col " + column
+        compact = marker + mode + " L" + line + ":C" + column
+        marker = marker + mode + " "
+    }
 
     fullWidth: screen.textWidth(full)
 
@@ -573,8 +729,10 @@ prepare: (screen, v, height, width, focused, validated: null, geometry: null) =>
         extent: widest + 1
         candidate.left = minimum(candidate.left, maximum(0, extent - available))
         preflight(candidate, screen, candidate.top, last, candidate.left + available)
+        mode: null
+        if(v.view.role() == "editableEditorView") { mode = modeText(v) }
         position: desktopStatus(screen, caretLine, caretColumn,
-            v.part, columns, normal)
+            v.part, columns, normal, mode: mode)
 
         vertical: {
             extent: lines
@@ -631,6 +789,8 @@ prepare: (screen, v, height, width, focused, validated: null, geometry: null) =>
             cornerGlyph: " "
             row: null
             column: null
+            caretVisual: caretColumn
+            caretCell: null
         }
     }
     plan
@@ -646,9 +806,20 @@ styled: (screen, row, column, text, style) => {
 /// Paints a prepared viewport at (row, column). Puts only; no measurement.
 /// `presentation` is the desktop's prepared modern presentation, or null
 /// for the legacy ASCII presentation.
-paint: (screen, v, plan, row, column, presentation: null) => {
+paint: (screen, v, plan, row, column, presentation: null, caret: null) => {
     plan.row = row
     plan.column = column
+    // The managed caret cell: visible text columns and lines only.
+    plan.caretCell = null
+    managed: caret !== null
+    if(managed && plan.focused && (v.part == "content")) {
+        x: plan.caretVisual - plan.left
+        if((plan.caretLine >= plan.top) && (plan.caretLine < plan.last) &&
+                caretPainted(v.data, plan.caretLine, plan.selection.caret, x, plan.available)) {
+            plan.caretCell = { row: row + plan.caretLine - plan.top
+                column: column + plan.gutter + x; style: caretStyle(v, caret) }.freeze()
+        }
+    }
     blank: ""
     x: 0
     while(x < plan.width) {
@@ -672,7 +843,7 @@ paint: (screen, v, plan, row, column, presentation: null) => {
     }
     paintLines(screen, v, row, column, plan.top, plan.last, plan.gutter, plan.available,
         plan.selection, plan.focused && (v.part == "content"), plan.caretLine,
-        preparedLeft: plan.left, surface: presentation)
+        preparedLeft: plan.left, surface: presentation, managed: managed)
     bottom: row + plan.rows
 
     bars: null
@@ -867,6 +1038,35 @@ admitted: (v, text, eligible) => {
         eligible().ifFalse(() => Error().signal())
         observe(v)
         editor.replaceSelection(text)
+        v.desired = null
+        v.reveal = true
+    }
+    true
+}
+
+/// Introduces text into a rich EditorView after its optional prospective edit
+/// admission. The model identity, text, revision, selection, holder mode and
+/// target eligibility are captured, the range is prepared, the callback is
+/// invoked once and the captured state revalidated; only a true answer over an
+/// unchanged state performs one replaceRange transaction. A false answer
+/// consumes without editing. Enter, Tab and paste pass insertOnly.
+admittedEdit: (v, text, eligible, insertOnly: false) => {
+    editor: v.editor
+    observe(v)
+    beforeText: editor.text()
+    beforeRevision: editor.revision()
+    before: editor.selection()
+    mode: v.mode
+    range: prospect(v, text, insertOnly)
+    accepted: v.view.admitEdit(range.start, range.end, text)
+    if(accepted) {
+        after: editor.selection()
+        same: (v.editor === editor) && (editor.text() == beforeText) &&
+            (editor.revision() == beforeRevision) && (after.anchor == before.anchor) &&
+            (after.caret == before.caret) && (v.mode == mode)
+        same.ifFalse(() => Error().signal())
+        eligible().ifFalse(() => Error().signal())
+        editor.replaceRange(range.start, range.end, text)
         v.desired = null
         v.reveal = true
     }

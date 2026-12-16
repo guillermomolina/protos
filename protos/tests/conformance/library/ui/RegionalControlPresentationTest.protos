@@ -946,6 +946,38 @@ tests: [
         Assertions.require(p.draw(0, 0, 15, 30))
         Assertions.require(S.declared(screen, Terminal.colorPairs()))
         true
+    }),
+    Test("a regional managed caret is a fresh frozen descriptor of the focused field", () => {
+        screen: fake()
+        first: TextBox("A", text: "a", editing: true)
+        second: TextBox("B", text: "bb", editing: true)
+        presentation: Terminal.presentationOn(screen, Column(Array(first, second)), caret: "bar")
+        Assertions.require(untouched(screen))
+        // Normal spacing reserves one row between the two fields.
+        Assertions.require(presentation.draw(0, 0, 3, 40))
+        one: presentation.caret()
+        Assertions.require(one.row == 0)
+        Assertions.require(presentation.caret() !== one)
+        Assertions.signals(Error, () => { one.extra: 1 })
+        Assertions.require(presentation.handle(tab))
+        Assertions.require(presentation.caret() === null)
+        Assertions.require(presentation.draw(0, 0, 3, 40))
+        Assertions.require(presentation.caret().row == 2)
+        Assertions.require(untouched(screen))
+        true
+    }),
+    Test("a regional caret is withdrawn by resize and kept by unconsumed events", () => {
+        presentation: Terminal.presentationOn(fake(), TextBox("A", editing: true), caret: "bar")
+        Assertions.require(presentation.draw(0, 0, 1, 40))
+        Assertions.require(!presentation.handle(S.key("pageDown")))
+        Assertions.require(presentation.caret() !== null)
+        presentation.handle(S.resize(12, 60))
+        Assertions.require(presentation.caret() === null)
+    }),
+    Test("a clipped region never answers a caret", () => {
+        presentation: Terminal.presentationOn(fake(), TextBox("A", editing: true), caret: "bar")
+        Assertions.require(!presentation.draw(0, 0, 1, 3))
+        Assertions.require(presentation.caret() === null)
     })
 ]
 tests.freeze()

@@ -26,6 +26,7 @@ Menus: import("../../internal/Menus.protos")
 Choosers: import("../../internal/FileChooser.protos")
 Selection: import("../../internal/Selection.protos")
 Document: import("../../editor/internal/Document.protos")
+Widgets: import("../../internal/Widgets.protos")
 
 fail: () => {
     Error().signal()
@@ -54,6 +55,17 @@ addTarget: (accumulated, kind, widget, node) => {
 readNode: (widget, seen, accumulated, readingContext: null) => {
     visit(widget, seen)
     role: Domains.text(widget.role())
+    // Rich roles keep their own requirements and share the base layout,
+    // projection and painting of their basic role.
+    rich: false
+    if(role == "editableTextBox") {
+        rich = true
+        role = "textBox"
+    }
+    if((role == "editableEditorView") && (readingContext !== null)) {
+        rich = true
+        role = "editorView"
+    }
     if(readingContext !== null) {
         if(readingContext.passive) {
             ((role == "label") || (role == "row") || (role == "column")).ifFalse(() => fail())
@@ -71,10 +83,13 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
         children: null
         spacing: null
         weights: null
+        rich: rich
     }
     entry: {
         widget: widget
         role: role
+        // The semantic rich role is part of the structural identity.
+        rich: rich
         count: 0
         spacing: null
         weights: null
@@ -100,6 +115,48 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
         // The exact String is data. Its single-line visual projection
         // is prepared separately without changing the model.
         node.text = Domains.rawText(widget.text())
+        if(rich) {
+            // The rich contract: revision, grapheme selection, methods and
+            // committed-entry snapshot, never queried on a basic TextBox.
+            node.revision: Domains.nonnegativeInteger(widget.revision())
+            selection: widget.selection()
+            bounds: Document.indexOf(node.text)
+            node.anchor: Document.endpoint(bounds, selection.anchor)
+            node.caret: Document.endpoint(bounds, selection.caret)
+            for(method in Array(widget.select, widget.replaceSelection, widget.replaceRange,
+                    widget.undo, widget.redo, widget.setHistory)) {
+                Domains.invokable(method)
+            }
+            // A structurally supplied history keeps the exact budgets; the
+            // snapshot identity is retained, never copied. The validation of
+            // a previously observed node is reused only for the same snapshot
+            // of a genuine TextBox, whose history is always a frozen snapshot
+            // of its own; a structural substitute is validated every read.
+            history: widget.history()
+            previous: null
+            if(accumulated.previous !== null) {
+                if(accumulated.previous.containsKey(widget)) { previous = accumulated.previous[widget] }
+            }
+            reused: false
+            if((previous !== null) && (widget.parent() === Widgets.TextBox)) {
+                if(previous.hasSlot("history")) { reused = previous.history === history }
+            }
+            if((history !== null) && !reused) {
+                Array.recognizes(history).ifFalse(() => fail())
+                (history.size() <= 128).ifFalse(() => fail())
+                bytes: 0
+                for(value in history) {
+                    bytes = bytes + Document.payload(value)
+                    (bytes <= 4194304).ifFalse(() => fail())
+                }
+            }
+            node.history: history
+            // Retained like selection snapshots for the next regional read.
+            if(readingContext === null) {
+                if(accumulated.selections === null) { accumulated.selections = IdentityMap() }
+                accumulated.selections[widget] = node
+            }
+        }
         addTarget(accumulated, "textBox", widget, node)
     }
     if(role == "checkBox") {
@@ -217,7 +274,13 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
             Domains.invokable(model.replaceSelection)
             Domains.invokable(model.undo)
             Domains.invokable(model.redo)
-            Domains.invokable(widget.admitInsertion)
+            // Each profile requires exactly its own admission protocol.
+            if(rich) {
+                Domains.invokable(model.replaceRange)
+                Domains.invokable(widget.admitEdit)
+            } else {
+                Domains.invokable(widget.admitInsertion)
+            }
             node.editor: model
             node.modelText: text
             node.modelRevision: revision
@@ -381,6 +444,10 @@ require: (established, current) => {
         right: observed[index]
         (left.widget === right.widget).ifFalse(() => fail())
         (left.role == right.role).ifFalse(() => fail())
+        // Menu entries come from another reader and carry no rich slot.
+        hasRich: left.hasSlot("rich")
+        (hasRich == right.hasSlot("rich")).ifFalse(() => fail())
+        if(hasRich) { (left.rich == right.rich).ifFalse(() => fail()) }
         (left.count == right.count).ifFalse(() => fail())
 
         if(left.role == "fileChooser") {
@@ -415,12 +482,18 @@ require: (established, current) => {
 /// does not allocate new hit targets or measure invisible replacement geometry.
 compatible: (old, fresh) => {
     result: (old.widget === fresh.widget) && (old.role == fresh.role)
+    oldRich: old.hasSlot("rich")
+    if(oldRich != fresh.hasSlot("rich")) { result = false }
+    if(oldRich && fresh.hasSlot("rich")) { result = result && (old.rich == fresh.rich) }
     for(name in Array("text", "label", "checked", "title", "value", "maximum",
             "mnemonic", "key", "enabled", "orientation", "modelText", "modelRevision",
-            "modelAnchor", "modelCaret")) {
+            "modelAnchor", "modelCaret", "revision", "anchor", "caret")) {
         if(old.hasSlot(name)) {
             if(old.slotValue(name) != fresh.slotValue(name)) { result = false }
         }
+    }
+    if(old.hasSlot("history")) {
+        if(old.history !== fresh.history) { result = false }
     }
     if(old.hasSlot("items")) {
         if(old.items !== fresh.items) {

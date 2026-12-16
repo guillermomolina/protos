@@ -50,6 +50,7 @@ final class ProtosTerminalPrivateSourcesTest {
                 "MouseEventsTest.protos",
                 "EditorIndexTest.protos",
                 "ExtendedColorsTest.protos",
+                "ManagedCursorTest.protos",
                 "Support.protos")) {
             String alias = "terminal-test:" + filename;
             sources.put(
@@ -135,22 +136,22 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void logicalCells() throws Exception {
-        verify("LogicalCellsTest.protos", 28L);
+        verify("LogicalCellsTest.protos", 31L);
     }
 
     @Test
     void unicodeCells() throws Exception {
-        verify("UnicodeCellsTest.protos", 16L);
+        verify("UnicodeCellsTest.protos", 18L);
     }
 
     @Test
     void lifecycleFailure() throws Exception {
-        verify("LifecycleFailureTest.protos", 26L);
+        verify("LifecycleFailureTest.protos", 30L);
     }
 
     @Test
     void mouseEvents() throws Exception {
-        verify("MouseEventsTest.protos", 66L);
+        verify("MouseEventsTest.protos", 68L);
     }
 
     @Test
@@ -160,11 +161,16 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void eventMapping() throws Exception {
-        verify("EventMappingTest.protos", 34L);
+        verify("EventMappingTest.protos", 37L);
     }
 
     @Test
     void extendedColors() throws Exception {
-        verify("ExtendedColorsTest.protos", 24L);
+        verify("ExtendedColorsTest.protos", 27L);
+    }
+
+    @Test
+    void managedCursor() throws Exception {
+        verify("ManagedCursorTest.protos", 25L);
     }
 }
