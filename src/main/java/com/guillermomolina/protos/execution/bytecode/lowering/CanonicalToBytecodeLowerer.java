@@ -2879,10 +2879,12 @@ final class CanonicalToBytecodeLowerer {
             builder.endStoreLocal();
         }
         java.util.List<CanonicalBindingIdentity> free = scope.freeCells();
-        for (int index = 0; index < free.size(); index++) {
-            builder.beginStoreLocal(currentRootCellLocals.get(free.get(index)));
-            builder.emitLoadCapturedCell(index);
-            builder.endStoreLocal();
+        if (!free.isEmpty()) {
+            BytecodeLocal[] locals = new BytecodeLocal[free.size()];
+            for (int index = 0; index < free.size(); index++) {
+                locals[index] = currentRootCellLocals.get(free.get(index));
+            }
+            builder.emitInitFreeVars(locals);
         }
     }
 

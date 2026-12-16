@@ -91,7 +91,7 @@ final class ProtosI115LexicalStorageConvergenceTest {
                     "CreateCell",
                     "LoadCell",
                     "StoreCell",
-                    "LoadCapturedCell",
+                    "InitFreeVars",
                     "CaptureClosureCells",
                     "LoadLexicalCell",
                     "SelectLexicalCellWrite",
@@ -338,10 +338,344 @@ final class ProtosI115LexicalStorageConvergenceTest {
                     assertSame(cell, secondCells[0]);
 
                     List<String> reader = operations(activationNode(first));
-                    assertTrue(reader.contains("LoadCapturedCell"), reader::toString);
+                    assertTrue(reader.contains("InitFreeVars"), reader::toString);
                     assertTrue(reader.contains("LoadCell"), reader::toString);
                     assertNoRetiredSelection(reader);
                 });
+    }
+
+    @Test
+    void interleavedParametersAndTransitiveCapturesPreserveCellIdentity()
+            throws Exception {
+        withFixture(fixture -> {
+            ProtosClosureValue factory = closure(fixture, """
+                    (first, ordinary, second) => {
+                        first = first + ordinary
+                        () => {
+                            own: 7
+                            () => ((first * 1000) + (second * 100)) + (own * 10)
+                        }
+                    }
+                    """);
+
+            ProtosClosureValue middle = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    execute(fixture, factory, 1L, 2L, 4L));
+
+            ProtosLexicalCell[] inherited =
+                    middle.capturedCellsForRuntime();
+
+            assertEquals(2, inherited.length);
+            assertEquals(1, java.util.Collections.frequency(
+                    operations(activationNode(middle)), "InitFreeVars"));
+            assertNotSame(inherited[0], inherited[1]);
+
+            ProtosLexicalCell firstCell =
+                    java.util.Arrays.stream(inherited)
+                            .filter(cell -> Long.valueOf(3L).equals(
+                                    cell.valueOrNullForRuntime()))
+                            .findFirst()
+                            .orElseThrow();
+
+            ProtosLexicalCell secondCell =
+                    java.util.Arrays.stream(inherited)
+                            .filter(cell -> Long.valueOf(4L).equals(
+                                    cell.valueOrNullForRuntime()))
+                            .findFirst()
+                            .orElseThrow();
+
+            ProtosClosureValue firstLeaf = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    execute(fixture, middle));
+
+            ProtosClosureValue secondLeaf = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    execute(fixture, middle));
+
+            ProtosLexicalCell[] firstCaptures =
+                    firstLeaf.capturedCellsForRuntime();
+
+            ProtosLexicalCell[] secondCaptures =
+                    secondLeaf.capturedCellsForRuntime();
+
+            assertEquals(3, firstCaptures.length);
+            assertEquals(3, secondCaptures.length);
+            assertEquals(1, java.util.Collections.frequency(
+                    operations(activationNode(firstLeaf)), "InitFreeVars"));
+            assertEquals(1, java.util.Collections.frequency(
+                    operations(activationNode(secondLeaf)), "InitFreeVars"));
+            assertNotSame(firstCaptures, secondCaptures);
+
+            assertTrue(java.util.Arrays.stream(firstCaptures)
+                    .anyMatch(cell -> cell == firstCell));
+            assertTrue(java.util.Arrays.stream(firstCaptures)
+                    .anyMatch(cell -> cell == secondCell));
+            assertTrue(java.util.Arrays.stream(secondCaptures)
+                    .anyMatch(cell -> cell == firstCell));
+            assertTrue(java.util.Arrays.stream(secondCaptures)
+                    .anyMatch(cell -> cell == secondCell));
+
+            ProtosLexicalCell firstOwn =
+                    java.util.Arrays.stream(firstCaptures)
+                            .filter(cell -> cell != firstCell
+                                    && cell != secondCell)
+                            .findFirst()
+                            .orElseThrow();
+
+            ProtosLexicalCell secondOwn =
+                    java.util.Arrays.stream(secondCaptures)
+                            .filter(cell -> cell != firstCell
+                                    && cell != secondCell)
+                            .findFirst()
+                            .orElseThrow();
+
+            assertNotSame(firstOwn, secondOwn);
+            assertEquals(7L, firstOwn.valueOrNullForRuntime());
+            assertEquals(7L, secondOwn.valueOrNullForRuntime());
+
+            assertEquals(3470L, execute(fixture, firstLeaf));
+            assertEquals(3470L, execute(fixture, secondLeaf));
+
+            firstCell.setForRuntime(8L);
+            secondCell.setForRuntime(9L);
+            firstOwn.setForRuntime(5L);
+
+            assertEquals(8950L, execute(fixture, firstLeaf));
+            assertEquals(8970L, execute(fixture, secondLeaf));
+
+            assertSame(inherited, middle.capturedCellsForRuntime());
+            assertSame(firstCaptures, firstLeaf.capturedCellsForRuntime());
+            assertSame(secondCaptures, secondLeaf.capturedCellsForRuntime());
+        });
+    }
+
+    @Test
+    void groupedFreeCellsCompileWithConstantRangeIndices()
+            throws Exception {
+        String requestedTier =
+                System.getProperty("protos.plat084.freeVarsTier");
+
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                requestedTier != null,
+                "Explicit compiler verification is opt-in");
+
+        int tier = Integer.parseInt(requestedTier);
+        assertTrue(tier == 1 || tier == 2);
+
+        withFixture(fixture -> {
+            String[] names = {
+                "a", "b", "c", "d", "e", "f", "g", "h"
+            };
+
+            for (int width : new int[] {1, 2, 3, 8}) {
+                StringBuilder program = new StringBuilder(
+                        "(() => {\n");
+
+                long expected = 0L;
+
+                for (int index = 0; index < width; index++) {
+                    long value = index + 1L;
+                    expected += value;
+
+                    program.append(names[index])
+                            .append(": ")
+                            .append(value)
+                            .append("\n");
+                }
+
+                program.append("() => ");
+
+                for (int index = 0; index < width; index++) {
+                    if (index != 0) {
+                        program.append(" + ");
+                    }
+                    program.append(names[index]);
+                }
+
+                program.append("\n})");
+
+                ProtosClosureValue factory =
+                        closure(fixture, program.toString());
+
+                ProtosClosureValue reader = assertInstanceOf(
+                        ProtosClosureValue.class,
+                        execute(fixture, factory));
+
+                assertEquals(width,
+                        reader.capturedCellsForRuntime().length);
+
+                var root = reader.executionPlan()
+                        .orElseThrow()
+                        .bytecodeActivationRootForTesting();
+
+                Object target = root.getCallTarget();
+
+                assertEquals(1, java.util.Collections.frequency(
+                        operations(root.getBytecodeNode()),
+                        "InitFreeVars"));
+
+                root.getBytecodeNode().setUncachedThreshold(0);
+
+                for (int round = 0; round < 128; round++) {
+                    assertEquals(expected, execute(fixture, reader));
+                }
+
+                assertEquals(
+                        com.oracle.truffle.api.bytecode.BytecodeTier.CACHED,
+                        root.getBytecodeNode().getTier());
+
+                System.out.println(
+                        "FREE_VARS_COMPILE_BEGIN width=" + width
+                                + " tier=" + tier
+                                + " target=" + target);
+
+                assertEquals(Boolean.TRUE,
+                        invokeFreeVarsCompilerMethod(
+                                target, "compile",
+                                new Class<?>[] {boolean.class},
+                                tier == 2));
+
+                assertEquals(tier,
+                        invokeFreeVarsCompilerMethod(
+                                target, "highestCompiledTier",
+                                new Class<?>[0]));
+
+                assertEquals(Boolean.TRUE,
+                        invokeFreeVarsCompilerMethod(
+                                target, "isValid",
+                                new Class<?>[0]));
+
+                for (int round = 0; round < 32; round++) {
+                    assertEquals(expected, execute(fixture, reader));
+                }
+
+                assertEquals(Boolean.TRUE,
+                        invokeFreeVarsCompilerMethod(
+                                target, "isValid",
+                                new Class<?>[0]));
+
+                assertSame(target, root.getCallTarget());
+
+                System.out.println(
+                        "FREE_VARS_COMPILE_PASS width=" + width
+                                + " tier=" + tier
+                                + " result=" + expected);
+            }
+        });
+    }
+
+    private static Object invokeFreeVarsCompilerMethod(
+            Object target,
+            String name,
+            Class<?>[] parameterTypes,
+            Object... arguments)
+            throws ReflectiveOperationException {
+        for (Class<?> type = target.getClass();
+                type != null;
+                type = type.getSuperclass()) {
+            try {
+                var method = type.getDeclaredMethod(
+                        name, parameterTypes);
+                method.setAccessible(true);
+                return method.invoke(target, arguments);
+            } catch (NoSuchMethodException ignored) {
+                // Continue through the target hierarchy.
+            }
+        }
+        throw new NoSuchMethodException(name);
+    }
+
+    @Test
+    void selectiveCapturesExcludeUnrelatedAndShadowedBindings()
+            throws Exception {
+        withFixture(fixture -> {
+            ProtosClosureValue factory = closure(fixture, """
+                    (first, ordinary, second) => {
+                        {
+                            left: (() => first + first)
+                            bridge: (() => (() => second))
+                            shadow: ((first) => (() => first))
+                            independent: (() => 42)
+                        }
+                    }
+                    """);
+
+            ProtosObjectValue object = assertInstanceOf(
+                    ProtosObjectValue.class,
+                    execute(fixture, factory, 3L, 99L, 7L));
+
+            ProtosClosureValue left = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    object.readLocalSlot("left").orElseThrow());
+
+            ProtosClosureValue bridge = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    object.readLocalSlot("bridge").orElseThrow());
+
+            ProtosClosureValue shadow = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    object.readLocalSlot("shadow").orElseThrow());
+
+            ProtosClosureValue independent = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    object.readLocalSlot("independent").orElseThrow());
+
+            assertEquals(1, left.capturedCellsForRuntime().length);
+            assertEquals(1, bridge.capturedCellsForRuntime().length);
+            assertEquals(0, shadow.capturedCellsForRuntime().length);
+            assertEquals(0, independent.capturedCellsForRuntime().length);
+
+            ProtosLexicalCell first =
+                    left.capturedCellsForRuntime()[0];
+
+            ProtosLexicalCell second =
+                    bridge.capturedCellsForRuntime()[0];
+
+            assertNotSame(first, second);
+            assertEquals(3L, first.valueOrNullForRuntime());
+            assertEquals(7L, second.valueOrNullForRuntime());
+
+            ProtosClosureValue leaf = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    execute(fixture, bridge));
+
+            ProtosClosureValue shadowLeaf = assertInstanceOf(
+                    ProtosClosureValue.class,
+                    execute(fixture, shadow, 11L));
+
+            assertEquals(1, leaf.capturedCellsForRuntime().length);
+            assertEquals(1, shadowLeaf.capturedCellsForRuntime().length);
+
+            assertSame(second, leaf.capturedCellsForRuntime()[0]);
+            assertNotSame(first, shadowLeaf.capturedCellsForRuntime()[0]);
+            assertNotSame(second, shadowLeaf.capturedCellsForRuntime()[0]);
+
+            assertEquals(6L, execute(fixture, left));
+            assertEquals(7L, execute(fixture, leaf));
+            assertEquals(11L, execute(fixture, shadowLeaf));
+            assertEquals(42L, execute(fixture, independent));
+
+            first.setForRuntime(5L);
+            second.setForRuntime(13L);
+
+            assertEquals(10L, execute(fixture, left));
+            assertEquals(13L, execute(fixture, leaf));
+            assertEquals(11L, execute(fixture, shadowLeaf));
+            assertEquals(42L, execute(fixture, independent));
+
+            for (ProtosClosureValue reader :
+                    java.util.List.of(left, bridge, leaf, shadowLeaf)) {
+                assertEquals(1, java.util.Collections.frequency(
+                        operations(activationNode(reader)),
+                        "InitFreeVars"));
+            }
+
+            for (ProtosClosureValue reader :
+                    java.util.List.of(factory, shadow, independent)) {
+                assertFalse(operations(activationNode(reader))
+                        .contains("InitFreeVars"));
+            }
+        });
     }
 
     @Test

@@ -50,6 +50,23 @@
         "ProtosBytecodeLexicalFrameView.removeBinding(String)"
       ],
       "rationale": "every PE path is cut by @TruffleBoundary ProtosBytecodeLexicalFrameView.removeBinding"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
+      "class": "ProtosBytecodeRootNode.InitFreeVars",
+      "method": "perform(LocalRangeAccessor,VirtualFrame,BytecodeNode)",
+      "operation": "setObject",
+      "index": "index",
+      "classification": "LOOP_INDEX",
+      "occurrence": 0,
+      "pe_reachability": "PE_REACHABLE_RISK",
+      "pe_provenance": [
+        "LOOP_INDEX"
+      ],
+      "pe_call_chain": [
+        "ProtosBytecodeRootNode.InitFreeVars.perform(LocalRangeAccessor,VirtualFrame,BytecodeNode)"
+      ],
+      "rationale": "@ExplodeLoop over the constant-operand LocalRangeAccessor length. The static guard does not prove loop unrolling. Explicit JVM compilation and subsequent execution passed for 1, 2, 3 and 8 free cells at both Tier 1 and Tier 2. This is bounded dynamic evidence, not a general static proof."
     }
   ]
 }

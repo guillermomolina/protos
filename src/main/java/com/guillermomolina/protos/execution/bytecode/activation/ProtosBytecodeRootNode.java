@@ -1106,13 +1106,21 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
-    /** Captured cell {@code index} of the invoked Closure, read at root entry. */
+    /** Initializes the contiguous locals holding the Closure's free cells. */
     @Operation(storeBytecodeIndex = false)
-    @ConstantOperand(type = int.class, name = "index")
-    public static final class LoadCapturedCell {
+    @ConstantOperand(type = LocalRangeAccessor.class, name = "locals")
+    public static final class InitFreeVars {
         @Specialization
-        public static ProtosLexicalCell perform(int index, @Bind VirtualFrame frame) {
-            return ProtosFrameArguments.capturedCells(frame.getArguments())[index];
+        @ExplodeLoop
+        public static void perform(
+                LocalRangeAccessor locals,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode) {
+            ProtosLexicalCell[] cells =
+                    ProtosFrameArguments.capturedCells(frame.getArguments());
+            for (int index = 0; index < locals.getLength(); index++) {
+                locals.setObject(bytecode, frame, index, cells[index]);
+            }
         }
     }
 
