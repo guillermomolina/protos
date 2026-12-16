@@ -40,6 +40,9 @@ create: (regional: false, caret: null) => {
         choices: null
         popup: null
         choiceArea: null
+        // Confirmed drawn faces of rich TextBoxes with a nonempty history,
+        // by exact widget identity, or null.
+        historyFaces: null
         status: null
         enabled: null
         styles: null
@@ -464,7 +467,21 @@ dispatch: (state, view, layout, event, regional) => {
                             // Down opens a nonempty history instead of moving focus.
                             // Only an opened popup consumes Down.
                             if(target.node.history.size() > 0) {
-                                consumed = Popup.openHistory(state, target)
+                                admitted: true
+
+                                if(!regional) {
+                                    area: state.choiceArea
+
+                                    admitted = (area !== null) &&
+                                        (area.row == 0) &&
+                                        (area.column == 0) &&
+                                        (area.height == layout.rows) &&
+                                        (area.width == layout.columns)
+                                }
+
+                                if(admitted) {
+                                    consumed = Popup.openHistory(state, target)
+                                }
                             }
                         }
                     }

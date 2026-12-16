@@ -47,6 +47,15 @@ counter: () => {
 
 simple: () => Dialog("Simple", Label("body"))
 
+// Whether presented frame `index` contains `part` on any row.
+framed: (fake, index, part) => {
+    found: false
+    for(row in fake.frames[index]) {
+        if(S.has(row, part)) { found = true }
+    }
+    found
+}
+
 // Each establishes its own return home for the escaping callbacks.
 actionEscape: (fake) => {
     Terminal.showOn(fake, Dialog("Leave", Button("Leave", () => { ^"escaped" })))
@@ -524,6 +533,64 @@ tests: [
         Assertions.require(box.text() == "one")
         Assertions.require(box.undo())
         Assertions.require(box.text() == "draft")
+    }),
+    Test("modal history recall precedes one ordinary validated acceptance", () => {
+        fake: S.screen(12, 40, Array(S.key("down"), enter, enter))
+        box: TextBox("Name", text: "draft", editing: true, history: Array("one", "two"))
+        history: box.history()
+        validations: counter()
+        accepted: Terminal.showOn(fake, Dialog("Edit", box, validate: () => {
+            validations.value = validations.value + 1
+            null
+        }), caret: "bar")
+        Assertions.require(accepted === true)
+        Assertions.require(box.text() == "two")
+        Assertions.require(validations.value == 1)
+        Assertions.require(box.history() === history)
+        Assertions.require(fake.frames.size() >= 3)
+        Assertions.require(!framed(fake, 0, "one") && !framed(fake, 0, "two"))
+        Assertions.require(framed(fake, 1, "one") && framed(fake, 1, "two"))
+        Assertions.require(!framed(fake, 2, "one"))
+        Assertions.require(fake.closes == 0)
+    }),
+    Test("modal Escape closes only the history popup before acceptance", () => {
+        fake: S.screen(12, 40, Array(S.key("down"), escape, enter))
+        box: TextBox("Name", text: "draft", editing: true, history: Array("one", "two"))
+        validations: counter()
+        accepted: Terminal.showOn(fake, Dialog("Edit", box, validate: () => {
+            validations.value = validations.value + 1
+            null
+        }), caret: "bar")
+        Assertions.require((accepted === true) && (box.text() == "draft"))
+        Assertions.require((validations.value == 1) && (box.revision() == 0))
+        Assertions.require(framed(fake, 1, "one") && !framed(fake, 2, "one"))
+    }),
+    Test("modal resize retires the history popup and it opens again", () => {
+        fake: S.screen(12, 40, Array(S.key("down"), S.resize(12, 50), enter, S.key("down"), enter, enter))
+        box: TextBox("Name", text: "draft", editing: true, history: Array("one", "two"))
+        validations: counter()
+        accepted: Terminal.showOn(fake, Dialog("Edit", box, validate: () => {
+            validations.value = validations.value + 1
+            null
+        }), caret: "bar")
+        // The Enter after the resize reached the dialog, not a retired popup.
+        Assertions.require(accepted === true)
+        Assertions.require(box.text() == "draft")
+        Assertions.require(validations.value == 1)
+        Assertions.require(framed(fake, 1, "one") && !framed(fake, 2, "one"))
+    }),
+    Test("modal history reopens after a resize and recalls before acceptance", () => {
+        fake: S.screen(12, 40, Array(S.key("down"), S.resize(12, 50), S.key("down"), enter, enter))
+        box: TextBox("Name", text: "draft", editing: true, history: Array("one", "two"))
+        validations: counter()
+        accepted: Terminal.showOn(fake, Dialog("Edit", box, validate: () => {
+            validations.value = validations.value + 1
+            null
+        }), caret: "bar")
+        Assertions.require((accepted === true) && (box.text() == "two"))
+        Assertions.require(validations.value == 1)
+        Assertions.require(!framed(fake, 2, "one") && framed(fake, 3, "one"))
+        Assertions.require(!framed(fake, 4, "one"))
     })
 ]
 tests.freeze()

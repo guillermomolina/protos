@@ -262,8 +262,8 @@ preparePopup: (screen, view, state, appearance, area) => {
 }
 
 /// Publishes the dropdown only after the existing draw succeeds.
-commitPopup: (state, area, node) => {
-    Popup.commit(state, area, node)
+commitPopup: (state, area, node, view) => {
+    Popup.commit(state, area, node, view)
 }
 
 /// Publishes the plans of a successfully drawn view.
@@ -819,7 +819,7 @@ composeRegion: (screen, view, rectangle, state, appearance) => {
     drawPopup(screen, popup, state, appearance)
 
     commitChoices(view, state)
-    commitPopup(state, rectangle, popup)
+    commitPopup(state, rectangle, popup, view)
 
     state.caretCell = caretDescriptor(state, popup)
     null
@@ -892,7 +892,7 @@ compose: (screen, view, layout, state, appearance) => {
 
     if(layout.fits) {
         commitChoices(view, state)
-        commitPopup(state, area, popup)
+        commitPopup(state, area, popup, view)
     }
 
     null
