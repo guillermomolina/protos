@@ -1433,39 +1433,129 @@ final class ProtosI115BDeferredCallerTest {
         withCore(module -> {
             evaluate("""
                     publishing: () => { (value) => {
-                        context.hasSlot("value")
-                        value
+                        context
                     } }
                     """, "i115-needs-publish-define.protos", module);
-            ProtosClosureValue callee = closure("publishing()\n", module);
+
+            ProtosClosureValue callee =
+                    closure("publishing()\n", module);
+
             RootCallTarget target = directTarget(callee);
+
             ProtosBytecodeRootNode root =
-                    assertInstanceOf(ProtosBytecodeRootNode.class, target.getRootNode());
-            int need = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
-            assertFalse(root.hasCallerNeed(need), "a fresh root has no caller need");
-            com.oracle.truffle.api.Assumption before = root.callerNeedsStability();
+                    assertInstanceOf(
+                            ProtosBytecodeRootNode.class,
+                            target.getRootNode());
 
-            Object[] first = ProtosFrameArguments.compactDirectClosureCallOne(
-                    callee, module, null, SUPPLIED);
-            target.call(first);
-            ProtosActivation published = assertInstanceOf(ProtosActivation.class, first[0]);
-            assertSameProvenance(module, published);
-            assertFalse(root.hasCallerNeed(need));
-            assertSame(before, root.callerNeedsStability());
-            assertTrue(before.isValid());
+            int need =
+                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
 
-            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
-                Object[] next = ProtosFrameArguments.compactDirectClosureCallOne(
-                        callee, module, null, SUPPLIED);
-                target.call(next);
-                ProtosActivation observed =
-                        assertInstanceOf(ProtosActivation.class, next[0]);
-                assertNotSame(published, observed);
-                assertSameProvenance(module, observed);
+            assertFalse(
+                    root.hasCallerNeed(need),
+                    "a fresh root has no caller need");
+
+            com.oracle.truffle.api.Assumption before =
+                    root.callerNeedsStability();
+
+            List<ProtosObjectValue> contexts =
+                    new ArrayList<>();
+
+            List<ProtosActivation> visibleActivations =
+                    new ArrayList<>();
+
+            int externalPublications = 0;
+
+            for (int round = 0;
+                    round <= PAST_CACHE_LIMITS;
+                    round++) {
+
+                long supplied = 37L + round;
+
+                Object[] header =
+                        ProtosFrameArguments
+                                .compactDirectClosureCallOne(
+                                        callee,
+                                        module,
+                                        null,
+                                        supplied);
+
+                assertUnpublished(header);
+
+                ProtosObjectValue observed =
+                        assertInstanceOf(
+                                ProtosObjectValue.class,
+                                target.call(header));
+
+                assertNotSame(module.context(), observed);
+
+                assertInteger(
+                        supplied,
+                        observed.readLocalSlot("value")
+                                .orElseThrow());
+
+                for (ProtosObjectValue previous : contexts) {
+                    assertNotSame(previous, observed);
+                }
+
+                contexts.add(observed);
+
+                // Argument profiling may copy the outgoing array.
+                // The returned Context observes the actual invocation.
+                if (ProtosFrameArguments
+                        .hasPublishedActivation(header)) {
+
+                    externalPublications++;
+
+                    ProtosActivation published =
+                            ProtosFrameArguments
+                                    .publishedActivation(header);
+
+                    assertSame(observed, published.context());
+
+                    assertSame(
+                            callee,
+                            published.invokedClosureOrNullForRuntime());
+
+                    assertSameProvenance(module, published);
+
+                    for (ProtosActivation previous :
+                            visibleActivations) {
+                        assertNotSame(previous, published);
+                    }
+
+                    visibleActivations.add(published);
+                }
+
                 assertFalse(root.hasCallerNeed(need));
+                assertSame(before, root.callerNeedsStability());
+                assertTrue(before.isValid());
             }
-            assertSame(before, root.callerNeedsStability());
-            assertTrue(before.isValid());
+
+            assertEquals(
+                    PAST_CACHE_LIMITS + 1,
+                    contexts.size());
+
+            for (int round = 0;
+                    round < contexts.size();
+                    round++) {
+
+                assertInteger(
+                        37L + round,
+                        contexts.get(round)
+                                .readLocalSlot("value")
+                                .orElseThrow());
+            }
+
+            System.out.println(
+                    "OWN_PUBLICATION_CONTEXTS="
+                    + contexts.size());
+
+            System.out.println(
+                    "OWN_PUBLICATION_EXTERNAL_PUBLICATIONS="
+                    + externalPublications);
+
+            System.out.println(
+                    "OWN_PUBLICATION_CALLER_NEEDS_STABLE=PASS");
         });
     }
 
@@ -2467,10 +2557,21 @@ final class ProtosI115BDeferredCallerTest {
     @Test
     void suspendedSourceFramesRetainTheirActualCallerProvenance()
             throws Exception {
+        verifySuspendedSourceFrames(true);
+    }
+
+    @Test
+    void compactSuspendedSourceFramesRetainCallerProvenance()
+            throws Exception {
+        verifySuspendedSourceFrames(false);
+    }
+
+    private void verifySuspendedSourceFrames(
+            boolean observeContext) throws Exception {
         withCore(module -> {
             ProtosPrelude prelude = module.prelude().orElseThrow();
 
-            evaluate("""
+            evaluate(observeContext ? """
                     retainedLeaf: (wait) => {
                         r: wait.value()
                         context.hasSlot("r")
@@ -2485,6 +2586,19 @@ final class ProtosI115BDeferredCallerTest {
                         r: retainedMiddle(wait)
                         context.hasSlot("r")
                         r
+                    }
+                    """ : """
+                    retainedLeaf: (wait) => {
+                        r: wait.value()
+                        r + 1
+                    }
+                    retainedMiddle: (wait) => {
+                        r: retainedLeaf(wait)
+                        r + 1
+                    }
+                    retainedOuter: (wait) => {
+                        r: retainedMiddle(wait)
+                        r + 1
                     }
                     """, "retained-source-frames.protos", module);
 
@@ -2556,6 +2670,7 @@ final class ProtosI115BDeferredCallerTest {
             int publishedFrames = 0;
             int compactInnerFrames = 0;
             int copiedEntryHeaders = 0;
+            int copiedCompactEntryHeaders = 0;
             int resumed = 0;
 
             List<String> violations = new ArrayList<>();
@@ -2566,9 +2681,10 @@ final class ProtosI115BDeferredCallerTest {
                                 prelude.futurePrototype(),
                                 module.executionDomain());
 
-                Object token =
-                        new ProtosObjectValue(
-                                ProtosObjectValue.rootObject());
+                Object token = observeContext
+                        ? new ProtosObjectValue(
+                                ProtosObjectValue.rootObject())
+                        : 41L;
 
                 waitRef.set(wait);
                 pendingRef.set(null);
@@ -2661,6 +2777,11 @@ final class ProtosI115BDeferredCallerTest {
 
                 if (copiedEntry) {
                     copiedEntryHeaders++;
+
+                    if (!ProtosFrameArguments.hasPublishedActivation(
+                            retained.get(outer))) {
+                        copiedCompactEntryHeaders++;
+                    }
                 }
 
                 System.out.println(
@@ -2775,7 +2896,11 @@ final class ProtosI115BDeferredCallerTest {
                         task.state(),
                         () -> "failure=" + task.failure());
 
-                assertSame(token, task.result().orElseThrow());
+                if (observeContext) {
+                    assertSame(token, task.result().orElseThrow());
+                } else {
+                    assertInteger(44L, task.result().orElseThrow());
+                }
 
                 resumed++;
             }
@@ -2785,6 +2910,9 @@ final class ProtosI115BDeferredCallerTest {
             System.out.println("SUSPENSION_PUBLISHED_FRAMES=" + publishedFrames);
             System.out.println("SUSPENSION_COMPACT_INNER_FRAMES=" + compactInnerFrames);
             System.out.println("SUSPENSION_COPIED_ENTRY_HEADERS=" + copiedEntryHeaders);
+            System.out.println(
+                    "SUSPENSION_COPIED_COMPACT_ENTRY_HEADERS="
+                    + copiedCompactEntryHeaders);
             System.out.println("SUSPENSION_RESUMED=" + resumed);
             System.out.println("SUSPENSION_PROVENANCE_VIOLATIONS=" + violations.size());
 
@@ -2797,6 +2925,12 @@ final class ProtosI115BDeferredCallerTest {
             assertTrue(
                     violations.isEmpty(),
                     () -> String.join("\n", violations));
+
+            if (!observeContext) {
+                assertTrue(
+                        compactFrames > 0,
+                        "The compact continuation path must be exercised");
+            }
         });
     }
 

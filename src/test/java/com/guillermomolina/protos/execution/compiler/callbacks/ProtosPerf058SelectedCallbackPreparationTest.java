@@ -19,6 +19,7 @@ package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -30,6 +31,7 @@ import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
 import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
@@ -305,6 +307,104 @@ final class ProtosPerf058SelectedCallbackPreparationTest {
                 }
                 run()
                 """, List.of(7L), List.of(7L, 8L), "42");
+    }
+
+    @Test
+    void selectedCallbackPreservesCreatorModuleOrigin() throws Exception {
+        inContext(() -> {
+            for (boolean explicitOrigin : new boolean[]{false, true}) {
+                ProtosActivation base = module();
+                var prelude = base.prelude().orElseThrow();
+
+                ProtosModuleKey origin = explicitOrigin
+                        ? ProtosModuleKey.source("callback-creator.protos")
+                        : null;
+
+                ProtosActivation creator = prelude.newModuleActivation(
+                        base.actorModuleState(),
+                        origin,
+                        prelude.newExecutionContext(),
+                        base.executionDomain());
+
+                ProtosBytecodeRootNode entry = lower("""
+                        custom: { ifTrue: (callback) => { callback(); callback } }
+                        make: (flag, seed) => {
+                            saved: flag.ifTrue(() => {
+                                seed = seed + 1
+                                () => seed
+                            })
+                            seed = seed + 10
+                            saved
+                        }
+                        """);
+
+                List<ProtosSelectedCallbackPlan> prepared = holders(entry);
+                assertEquals(1, prepared.size());
+
+                ProtosClosureExecutionPlan preparedCode =
+                        plan(prepared.getFirst());
+
+                entry.getCallTarget().call(creator);
+
+                ProtosClosureValue maker = closure(creator, "make");
+                assertSame(origin, maker.definingModuleKeyOrNullForRuntime());
+
+                ProtosObjectValue custom = assertInstanceOf(
+                        ProtosObjectValue.class,
+                        creator.context().readLocalSlot("custom").orElseThrow());
+
+                ProtosBytecodeRootNode makerRoot = maker.executionPlan()
+                        .orElseThrow().bytecodeActivationRootForTesting();
+
+                assertContains(names(makerRoot), "MaterializeSelectedCallback");
+
+                ProtosModuleKey callerKey =
+                        ProtosModuleKey.source("callback-caller.protos");
+
+                ProtosActivation caller = prelude.newModuleActivation(
+                        creator.actorModuleState(),
+                        callerKey,
+                        prelude.newExecutionContext(),
+                        creator.executionDomain());
+
+                caller.context().createLocalSlot("make", maker);
+                caller.context().createLocalSlot("custom", custom);
+                caller.context().createLocalSlot("seed", 1L);
+
+                ProtosBytecodeRootNode invocation =
+                        lower("make(custom, seed)");
+
+                ProtosClosureValue first = assertInstanceOf(
+                        ProtosClosureValue.class,
+                        invocation.getCallTarget().call(caller));
+
+                caller.context().assignLocalSlot("seed", 100L);
+
+                ProtosClosureValue second = assertInstanceOf(
+                        ProtosClosureValue.class,
+                        invocation.getCallTarget().call(caller));
+
+                assertSame(origin, first.definingModuleKeyOrNullForRuntime());
+                assertSame(origin, second.definingModuleKeyOrNullForRuntime());
+
+                assertSame(preparedCode, first.executionPlan().orElseThrow());
+                assertSame(preparedCode, second.executionPlan().orElseThrow());
+                assertNotSame(first, second);
+
+                assertSame(
+                        prepared.getFirst(),
+                        holders(entry).getFirst());
+
+                assertSame(callerKey, caller.currentModuleKey().orElseThrow());
+
+                System.out.println(
+                        "SELECTED_CALLBACK_ORIGIN="
+                        + origin
+                        + " CALLER="
+                        + callerKey
+                        + " PRESERVED=true");
+            }
+        });
     }
 
     @Test
