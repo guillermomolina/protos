@@ -1,0 +1,139 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Exact editing limits with real sizes, kept apart from the ordinary fast
+//! UI suites: the Editor 1 MiB document limit and equal-cost overwrite, the
+//! FileChooser Name rule (1 MiB plus one final slash), the rich TextBox
+//! absence of a general limit, the 4 MiB inverse-history barrier and the
+//! 4 MiB committed-entry history budget. Large Strings are built once, by
+//! doubling.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+TextBox: UI.TextBox
+FileChooser: UI.FileChooser
+Model: import("std:ui/editor")
+Editor: Model.Editor
+Terminal: import("std:ui/terminal")
+Arrays: import("std:collections/array")
+S: import("./EditorScreenSupport.protos")
+
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = result + chunk }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk + chunk }
+    }
+    result
+}
+snapshot: (editor) => {
+    { text: editor.text(); revision: editor.revision(); selection: editor.selection() }
+}
+unchanged: (editor, before) => {
+    require(editor.text() == before.text)
+    require(editor.revision() == before.revision)
+    current: editor.selection()
+    require((current.anchor == before.selection.anchor) && (current.caret == before.selection.caret))
+}
+rich: (text: "", history: null) => TextBox("Field", text: text, editing: true, history: history)
+
+// Exactly 1,048,576 ASCII octets, shared by every case.
+MIB: repeat("a", 1048576)
+
+tests: [
+    Test("rich TextBox has no general document limit", () => {
+        large: repeat("a", 1048577)
+        box: rich(text: large)
+        box.replaceRange(0, 0, "b")
+        require(box.text().size() == 1048578)
+    }),
+    Test("an edit beyond 4 MiB of payload leaves an undo barrier", () => {
+        box: rich(text: "seed")
+        box.replaceSelection("!")
+        // 1,048,577 four-octet scalars: one edit over the 4 MiB budget.
+        huge: repeat("\u{1F600}", 1048577)
+        box.replaceRange(0, 0, huge)
+        require(box.text().size() == 1048582)
+        require(!box.undo())
+        require(!box.redo())
+        box.replaceRange(0, 1, "c")
+        require(box.undo())
+    }),
+    Test("invalid committed-entry histories are rejected atomically", () => {
+        box: rich(history: Array("kept"))
+        tooMany: Array()
+        index: 0
+        while(index < 129) {
+            tooMany = Arrays.append(tooMany, "x")
+            index = index + 1
+        }
+        large: repeat("y", 4194305)
+        for(values in Array("text", Array(1), tooMany, Array(large))) {
+            rejects(() => box.setHistory(values))
+            require(box.history()[0] == "kept")
+        }
+        rejects(() => rich(history: tooMany))
+        exact: repeat("z", 4194304)
+        box.setHistory(Array(exact))
+        require(box.history()[0].size() == 4194304)
+    }),
+    Test("replaceRange honours the document limit by the substituted payload", () => {
+        full: MIB
+        editor: Editor(full)
+        editor.replaceRange(0, 1, "b")
+        require(editor.text().size() == 1048576)
+        before: snapshot(editor)
+        rejects(() => editor.replaceRange(0, 1, "\u{E9}"))
+        unchanged(editor, before)
+        frozen: Editor("abc").freeze()
+        rejects(() => frozen.replaceRange(0, 1, "z"))
+        require(frozen.text() == "abc")
+    }),
+    Test("the rich Name keeps the exact 1 MiB rule plus one final slash", () => {
+        chooser: FileChooser("saveAs", Path.relative(), Array(), (event) => null, () => null,
+            editing: true)
+        name: chooser.parts().name
+        require(name.role() == "editableTextBox")
+        limit: MIB
+        name.setText(limit)
+        name.replaceRange(limit.size(), limit.size(), "/")
+        require(name.text().size() == (limit.size() + 1))
+        rejects(() => name.replaceRange(0, 0, "/"))
+        rejects(() => name.replaceSelection("x"))
+        require(name.text().size() == (limit.size() + 1))
+        name.setText("short")
+        rejects(() => name.setText(limit + "x"))
+        require(name.text() == "short")
+        require(!name.undo())
+    }),
+    Test("equal-cost overwrite is admitted at exactly 1 MiB", () => {
+        editor: Editor(MIB)
+        p: Terminal.editorOn(S.screen(), editor, editing: true)
+        require(p.draw(1, 2, 5, 30))
+        p.handle(S.key("home"))
+        p.handle(S.key("insert"))
+        p.handle(S.text("b"))
+        require(editor.text().size() == 1048576)
+        p.handle(S.key("insert"))
+        rejects(() => p.handle(S.text("c")))
+        require(editor.text().size() == 1048576)
+    })
+]
+tests.freeze()

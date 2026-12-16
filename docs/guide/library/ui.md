@@ -715,6 +715,67 @@ snapshots remain valid. Regional `setStyle` accepts these four roles and
 applies the complete style to the widget's own cells, including a combo popup.
 See the [selection form example](../../../protos/examples/ui/selection-form.protos).
 
+## Rich editing and the managed caret
+
+Everything below is opt-in; omitting the new arguments keeps every previous
+contract, slot and Screen acquisition.
+
+**Caret preference versus edit mode.** `caret:` (`null`, `"barUnderline"`,
+`"bar"` or `"blinkingBar"`) is chosen once per presentation and says how an
+inserting caret should look. The insert/overwrite mode belongs to the
+presentation holder of each field or editor, starts as insert and toggles with
+the `insert` key; a managed overwrite caret uses a `"block"`. Single-line
+fields, including the FileChooser Name, have no textual mode indicator or
+reserved mode cells; the managed caret alone communicates the mode. Multiline
+editors retain `INS`/`OVR` in their status. Only desktops created with `caret:`
+answer `caret()`, `setEditMode`
+and `editMode`; a plain `desktopOn` keeps its previous surface. Presentations never
+publish: `presentationOn`, `editorOn` and `desktopOn` answer `caret()`, and the
+owner passes it to `screen.present(cursor:)` on a Screen acquired with
+`cursor: "managed"`. `showModal(dialog, caret: "bar")` acquires such a Screen
+itself (with `editingKeys: true`); `confirm` and `message` are unchanged.
+
+```protos
+screen: Screen.openControlling(keys: "editing", cursor: "managed", editingKeys: true)
+view: Terminal.editorOn(screen, editor, caret: "bar", editing: true)
+view.draw(0, 0, rows, columns)
+screen.present(cursor: view.caret())
+```
+
+**Model versus history.** `TextBox(label, text, editing: true)` owns its exact
+text, grapheme selection, revision and bounded undo/redo, exactly like the
+Editor (`Editor.replaceRange(start, end, text)` replaces an explicit range
+without selecting it). The separate `history:` argument and `setHistory` hold
+a committed-entry history that the application supplies: Down opens it, Enter
+recalls one entry as a single replacement without accepting the dialog. Nothing
+is recorded when a dialog is accepted, and nothing is persisted or shared.
+
+**Editable EditorViews.** `EditorView(editor, editing: true, admitEdit:)`
+routes typing through an optional callback that receives a frozen
+`{ start, end, text }` before the change and answers exactly `true` or `false`.
+`desktop.setEditMode(view, "overwrite")` and `editMode(view)` control the
+holder mode of a registered editable view.
+
+**FileChooser location versus authority.** `FileChooser(..., location:,
+editing: true)` takes an absolute location that the application asserts for
+display only; the chooser never resolves it and gains no filesystem access.
+Without it the rich chooser shows the relative granted directory followed by
+`(absolute unavailable)`, with `.` for the granted root. Up depends only on the portable parent of the
+granted directory.
+
+**Explicit time versus Timing.** `desktopOn(doubleClickMs: 400)` enables
+`handle(event, observedAt:)`. The application samples its own granted Timing
+(`timing.monotonicNanoseconds()`) and passes the value; the desktop reads no
+clock. Without a sample, clicks behave as before.
+
+**Clipboard versus local history.** Neither the TextBox nor the desktop touches
+the clipboard. An application that wants to paste reads `std:clipboard`
+explicitly and calls `replaceSelection`; see
+[ui/editable-textbox.protos](../../../protos/examples/ui/editable-textbox.protos).
+
+Physical cursor shapes, underline and keys such as Undo, Redo or Shift+Home
+depend on the terminal; see [Managed cursor](terminal.md#managed-cursor).
+
 ## FileChooser: explicit Path intent, not filesystem access
 
 `FileChooser(mode, directory, entries, action, cancel, name: "")` accepts

@@ -28,9 +28,11 @@ Arrays: import("std:collections/array")
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 UI: import("std:ui")
+Window: UI.Window
 Label: UI.Label
 Button: UI.Button
 TextBox: UI.TextBox
+FileChooser: UI.FileChooser
 CheckBox: UI.CheckBox
 Row: UI.Row
 Column: UI.Column
@@ -577,6 +579,40 @@ tests: [
         Assertions.require(columnOf(wide, "界") == 2)
         Assertions.require(S.has(S.frame(wide)[1], "┌ #"))
         Assertions.require(S.has(S.frame(wide)[2], "│x"))
+    }),
+    Test("single-line fields have no textual mode indicator", () => {
+        basic: show(TextBox("N"), 12, 40)
+        rich: show(TextBox("N", editing: true), 12, 40)
+        Assertions.require(!S.shows(basic, " INS"))
+        Assertions.require(!S.shows(rich, " INS"))
+        Assertions.require(!S.shows(rich, " OVR"))
+        Assertions.require(!S.shows(rich, "#"))
+    }),
+    Test("basic and rich fields have the same minimum geometry", () => {
+        basicMinimum: Terminal.presentationOn(S.screen(4, 40, Array()), TextBox("N"),
+            appearance: "plain").measure().minimumWidth
+        richMinimum: Terminal.presentationOn(S.screen(4, 40, Array()),
+            TextBox("N", editing: true), appearance: "plain").measure().minimumWidth
+        Assertions.require(richMinimum == basicMinimum)
+        tight: Terminal.presentationOn(S.screen(4, 40, Array()), TextBox("N", editing: true),
+            appearance: "plain")
+        Assertions.require(!tight.draw(0, 0, 1, richMinimum - 1))
+        Assertions.require(tight.draw(0, 0, 1, richMinimum))
+    }),
+    Test("the rich chooser Name uses the same field layout", () => {
+        chooser: FileChooser("open", Path.relative(), Array(), (r) => null, () => null,
+            editing: true)
+        Assertions.require(chooser.parts().name.role() == "editableTextBox")
+        // The desktop overlay uses its own fixture and image inspection.
+        D: import("./DesktopScreenSupport.protos")
+        screen: D.screen(rows: 20, columns: 60)
+        desktop: Terminal.desktopOn(screen, appearance: "plain")
+        desktop.add(Window("Document", Label("x")))
+        desktop.setOverlay(chooser)
+        Assertions.require(desktop.draw(0, 0, 20, 60))
+        Assertions.require(!D.shows(screen, " INS"))
+        Assertions.require(!D.shows(screen, " OVR"))
+        true
     })
 ]
 tests.freeze()

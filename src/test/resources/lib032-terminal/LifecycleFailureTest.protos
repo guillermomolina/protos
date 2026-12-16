@@ -605,5 +605,65 @@ tests: [
         require(Support.entries(monochrome, "extendedColors").size() == 0)
         require(Support.entries(monochrome, "initPair").size() == 0)
         require(Support.entries(monochrome, "startColor").size() == 0)
+    }),
+    Test("managed acquisition failures clean up once without a legacy fallback", () => {
+        for(name in Array("hide", "show", "cursorFacts", "cursorBinding")) {
+            double: Support.abi()
+            marker: Marker()
+            if((name == "hide") || (name == "show")) {
+                double.state.statuses[name] = -1
+            } else {
+                double.state.signals[name] = marker
+            }
+            owner: Support.ownership()
+            error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+                Support.TestScreenError, Unicode.create(), owner, cursor: "managed"))
+            if((name == "hide") || (name == "show")) {
+                require(error.kind == "unsupported")
+            } else {
+                require(error === marker)
+            }
+            require(Support.entries(double, "endwin").size() == 1)
+            require(Support.entries(double, "managedCursor").size() == 1)
+            once(double)
+            require(double.state.localeDepth == 0)
+        }
+    }),
+    Test("a refused normal visibility at acquisition strands exclusivity", () => {
+        double: Support.abi()
+        double.state.statuses["show"] = -1
+        owner: Support.ownership()
+        Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+            Support.TestScreenError, Unicode.create(), owner, cursor: "managed"))
+        // The declared restoration (normal visibility) itself was refused.
+        require(owner.counts.stranded == 1)
+        require(owner.counts.released == 0)
+    }),
+    Test("a managed close keeps the first error across visibility, flush and reset", () => {
+        double: Support.abi()
+        owner: Support.ownership()
+        screen: Resources.open(double, Support.terminal(true), Support.TestScreenError,
+            Unicode.create(), owner, cursor: "managed")
+        screen.present(cursor: { row: 0; column: 0; style: "block" })
+        double.state.statuses["show"] = -1
+        double.state.statuses["resetFlush"] = -1
+        outcome: screen.close()
+        require((outcome.state == "failed") && (outcome.error.kind == "restore"))
+        require(Support.entries(double, "endwin").size() == 1)
+        require(Support.entries(double, "reset").size() == 1)
+        require(screen.close().error === outcome.error)
+        require(owner.counts.released == 0)
+        once(double)
+    }),
+    Test("a legacy acquisition never binds the managed cursor", () => {
+        double: Support.abi()
+        double.state.signals["cursorBinding"] = Marker()
+        owner: Support.ownership()
+        screen: Resources.open(double, Support.terminal(true), Support.TestScreenError,
+            Unicode.create(), owner)
+        screen.present()
+        require(screen.close().state == "resolved")
+        require(Support.entries(double, "managedCursor").size() == 0)
+        require(Support.entries(double, "visibility").size() == 0)
     })
 ]

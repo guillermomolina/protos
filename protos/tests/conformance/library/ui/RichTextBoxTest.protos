@@ -1,0 +1,205 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Rich TextBox model: shared atomic editing transaction, exact inverses,
+//! revision rules, budgets and the independent committed-entry history.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+TextBox: UI.TextBox
+Arrays: import("std:collections/array")
+
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+selection: (box, anchor, caret) => {
+    current: box.selection()
+    require((current.anchor == anchor) && (current.caret == caret))
+    Assertions.signals(Error, () => { current.extra: 1 })
+}
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = result + chunk }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk + chunk }
+    }
+    result
+}
+snapshot: (box) => { { text: box.text(); revision: box.revision(); selection: box.selection() } }
+unchanged: (box, before) => {
+    require(box.text() == before.text)
+    require(box.revision() == before.revision)
+    selection(box, before.selection.anchor, before.selection.caret)
+}
+rich: (text: "", history: null) => TextBox("Field", text: text, editing: true, history: history)
+
+tests: [
+    Test("basic TextBox keeps its exact role, slots and protocol", () => {
+        box: TextBox("Name", text: "x")
+        require(box.role() == "textBox")
+        require(box.slotNames().size() == 2)
+        require(box.hasSlot("textBoxText") && !box.hasSlot("textBoxEdit"))
+        rejects(() => box.revision())
+        rejects(() => box.history())
+        rejects(() => TextBox("Name", history: Array()))
+        rejects(() => TextBox("Name", editing: 1))
+        box.setText("\u{0}\n")
+        require(box.text() == "\u{0}\n")
+    }),
+    Test("rich TextBox starts collapsed at the end with revision zero", () => {
+        box: rich(text: "ae\u{301}")
+        require(box.role() == "editableTextBox")
+        require(box.label() == "Field")
+        require(box.revision() == 0)
+        selection(box, 3, 3)
+        require(box.history() === null)
+        rejects(() => box.select(2, 2))
+        box.select(3, 1)
+        selection(box, 3, 1)
+        require(box.revision() == 0)
+    }),
+    Test("replaceRange is forward, half-open and boundary checked atomically", () => {
+        box: rich(text: "abcdef")
+        box.select(5, 1)
+        box.replaceRange(2, 4, "XY")
+        require(box.text() == "abXYef")
+        require(box.revision() == 1)
+        selection(box, 4, 4)
+        require(box.undo())
+        require(box.text() == "abcdef")
+        selection(box, 5, 1)
+        before: snapshot(box)
+        for(range in Array(Array(4, 2), Array(-1, 1), Array(0, 7), Array("0", 1))) {
+            rejects(() => box.replaceRange(range[0], range[1], "z"))
+            unchanged(box, before)
+        }
+        rejects(() => box.replaceRange(0, 1, null))
+        unchanged(box, before)
+        require(box.redo())
+        require(box.text() == "abXYef")
+    }),
+    Test("replaceSelection replaces the selection without synthetic selection", () => {
+        box: rich(text: "hello")
+        box.select(4, 1)
+        box.replaceSelection("ipp")
+        require(box.text() == "hippo")
+        selection(box, 4, 4)
+        require(box.undo())
+        selection(box, 4, 1)
+        true
+    }),
+    Test("identical content collapses without revision or redo change", () => {
+        box: rich(text: "abc")
+        box.replaceRange(0, 1, "z")
+        require(box.undo())
+        box.select(0, 3)
+        box.replaceRange(1, 2, "b")
+        require(box.revision() == 2)
+        selection(box, 2, 2)
+        require(box.redo())
+        require(box.text() == "zbc")
+    }),
+    Test("undo and redo stay exact after combining, flag and ZWJ joins", () => {
+        // Each inserted text joins the grapheme before it into one cluster:
+        // e + acute, two regional indicators forming a flag, man ZWJ woman.
+        cases: Array(
+            Array("aeb", 2, "\u{301}", "ae\u{301}b"),
+            Array("a\u{1F1EA}b", 2, "\u{1F1F8}", "a\u{1F1EA}\u{1F1F8}b"),
+            Array("a\u{1F468}b", 2, "\u{200D}\u{1F469}", "a\u{1F468}\u{200D}\u{1F469}b"))
+        for(entry in cases) {
+            box: rich(text: entry[0])
+            box.replaceRange(entry[1], entry[1], entry[2])
+            require(box.text() == entry[3])
+            // The joined cluster is now one grapheme: its inner offset is no
+            // longer a selection boundary.
+            rejects(() => box.select(entry[1], entry[1]))
+            require(box.undo())
+            require(box.text() == entry[0])
+            require(box.redo())
+            require(box.text() == entry[3])
+        }
+        true
+    }),
+    Test("presented overwrite never consumes after a join and keeps terminators", () => {
+        Terminal: import("std:ui/terminal")
+        S: import("./Support.protos")
+        overwrite: (text, keys, typed) => {
+            box: rich(text: text)
+            presentation: Terminal.presentationOn(S.screen(4, 60, Array()), box, caret: "bar")
+            require(presentation.draw(0, 0, 1, 60))
+            presentation.handle(S.key("insert"))
+            for(key in keys) { presentation.handle(S.key(key)) }
+            presentation.handle(S.text(typed))
+            box.text()
+        }
+        // A flag indicator joining the preceding one consumes nothing.
+        require(overwrite("\u{1F1EA}x", Array("home", "right"), "\u{1F1F8}") ==
+            "\u{1F1EA}\u{1F1F8}x")
+        // An ordinary scalar replaces the whole following ZWJ sequence.
+        require(overwrite("a\u{1F468}\u{200D}\u{1F469}b", Array("home", "right"), "z") == "azb")
+        // At a CRLF terminator overwrite inserts before it.
+        require(overwrite("a\r\nb", Array("home", "right"), "z") == "az\r\nb")
+        // At the end it inserts.
+        require(overwrite("ab", Array("end"), "c") == "abc")
+    }),
+    Test("the inverse history keeps at most 128 entries", () => {
+        box: rich()
+        index: 0
+        while(index < 130) {
+            box.replaceSelection("x")
+            index = index + 1
+        }
+        count: 0
+        while(box.undo()) { count = count + 1 }
+        require(count == 128)
+        require(box.text().size() == 2)
+    }),
+    Test("setText resets selection and edit history even for equal content", () => {
+        box: rich(text: "abc", history: Array("x"))
+        box.replaceRange(0, 1, "z")
+        box.select(0, 1)
+        box.setText("zbc")
+        require(box.revision() == 1)
+        selection(box, 3, 3)
+        require(!box.undo())
+        box.setText("other")
+        require(box.revision() == 2)
+        require(box.history()[0] == "x")
+    }),
+    Test("a frozen rich TextBox fails ordinary mutation unchanged", () => {
+        box: rich(text: "abc")
+        box.freeze()
+        for(mutation in Array(() => box.replaceRange(0, 1, "z"), () => box.replaceSelection("q"),
+                () => box.setText("x"), () => box.select(0, 0), () => box.setHistory(Array()))) {
+            rejects(mutation)
+        }
+        require(box.text() == "abc")
+        require(box.revision() == 0)
+    }),
+    Test("committed-entry history is an independent frozen snapshot", () => {
+        values: Array("main", "main", "release")
+        box: rich(history: values)
+        values[0] = "other"
+        history: box.history()
+        require((history.size() == 3) && (history[0] == "main") && (history[1] == "main"))
+        Assertions.signals(Error, () => { history[0] = "x" })
+        box.setHistory(null)
+        require(box.history() === null)
+        box.setHistory(Array(""))
+        require(box.history()[0] == "")
+    })
+]

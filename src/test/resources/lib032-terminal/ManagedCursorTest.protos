@@ -1,0 +1,435 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Managed cursor and optional native editing keys of the production
+// std:terminal/screen Resources source over the scripted ABI double: legacy
+// exactness, acquisition admission and degradation, complete descriptor
+// admission before native output, one physical mark per publication over the
+// unchanged pending image, operational failure, declared restoration and the
+// editingKeys opt-in.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+Unicode: import("terminal-test:Unicode.protos")
+Resources: import("terminal-test:Resources.protos")
+Support: import("./Support.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+Marker: Error {}
+KEY_CODE_YES: 256
+
+names: (double) => Arrays.map(double.state.log, (entry) => entry[0])
+count: (double, name) => Support.entries(double, name).size()
+levels: (double) => Arrays.map(Support.entries(double, "visibility"), (entry) => entry[1])
+underlines: (double) => Arrays.map(Support.entries(double, "underline"), (entry) => entry[1])
+first: (double, name) => Arrays.findIndex(names(double), (candidate) => candidate == name)
+lastIndex: (double, name) => {
+    answer: -1
+    index: 0
+    for(entry in double.state.log) {
+        if(entry[0] == name) { answer = index }
+        index = index + 1
+    }
+    answer
+}
+
+// A managed Screen over a double configured with the named facts.
+managed: (kind: "native", editingKeys: false) => {
+    double: Support.abi()
+    double.state.cursorFacts = Support.cursorFacts(kind)
+    (screen, ignored, counts): Support.open(double, cursor: "managed", editingKeys: editingKeys)
+    Array(screen, double, counts)
+}
+at: (row, column, style) => { { row: row; column: column; style: style } }
+
+tests: [
+    Test("a legacy Screen never binds or uses the managed cursor", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        screen.put(0, 0, "AB")
+        screen.present()
+        screen.present(forceRedraw: true)
+        require(count(double, "managedCursor") == 0)
+        require(count(double, "visibility") == 0)
+        require(count(double, "shape") == 0)
+        require(count(double, "underline") == 0)
+        require(Support.same(Support.writes(double), Array(Array("A", 0, false), Array("B", 0, false),
+            Array("A", 0, false), Array("B", 0, false))))
+        require(screen.close().state == "resolved")
+        require(count(double, "reset") == 0)
+        require(counts.released == 1)
+    }),
+    Test("a legacy Screen rejects a descriptor without output or breakage", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        Support.reset(double)
+        Assertions.signals(Error, () => screen.present(cursor: at(0, 0, "bar")))
+        require(double.state.log.size() == 0)
+        screen.present()
+        require(count(double, "refresh") == 1)
+    }),
+    Test("managed acquisition binds once, admits facts and hides the cursor", () => {
+        (screen, double, counts): managed()
+        require(count(double, "managedCursor") == 1)
+        require(count(double, "cursorFacts") == 1)
+        // Hiding and normal visibility are both established, ending hidden.
+        require(Support.same(levels(double), Array(0, 1, 0)))
+        require(first(double, "scrollok") < first(double, "managedCursor"))
+        require(first(double, "visibility") < first(double, "startColor"))
+        require(double.state.visibility == 0)
+    }),
+    Test("missing required support refuses managed acquisition and restores", () => {
+        for(kind in Array("noReverse", "cookiesNoShapes")) {
+            double: Support.abi()
+            double.state.cursorFacts = Support.cursorFacts(kind)
+            error: Assertions.signals(Error, () => Support.open(double, cursor: "managed"))
+            require((error.kind == "unsupported") && (count(double, "visibility") == 0))
+            require(count(double, "endwin") == 1)
+        }
+        hidden: Support.abi()
+        hidden.state.statuses["hide"] = -1
+        error: Assertions.signals(Error, () => Support.open(hidden, cursor: "managed"))
+        require(error.kind == "unsupported")
+        // The refused change still owes the declared normal visibility.
+        require(Support.same(levels(hidden), Array(0, 1)))
+        require(lastIndex(hidden, "visibility") < first(hidden, "endwin"))
+        require(count(hidden, "reset") == 0)
+    }),
+    Test("binding and facts Errors keep their identity and never fall back", () => {
+        for(name in Array("cursorBinding", "cursorFacts")) {
+            double: Support.abi()
+            marker: Marker()
+            double.state.signals[name] = marker
+            owner: Support.ownership()
+            caught: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+                Support.TestScreenError, Unicode.create(), owner, cursor: "managed"))
+            require(caught === marker)
+            require(count(double, "visibility") == 0)
+            require(owner.counts.stranded == 0)
+        }
+    }),
+    Test("descriptors are admitted completely before any native output", () => {
+        (screen, double, counts): managed()
+        screen.put(0, 0, "\u{4E00}")
+        Support.reset(double)
+        invalid: Array(
+            "bar",
+            at(0, 0, "underline"),
+            at(0, 0, 1),
+            at(-1, 0, "bar"),
+            at(3, 0, "bar"),
+            at(0, 4, "bar"),
+            at(0, 1, "bar"),
+            at(0, "0", "bar"),
+            { row: 0; column: 0 },
+            { row: 0; column: 0; style: "bar"; extra: 1 },
+            Marker { row: 0; column: 0; style: "bar" })
+        for(descriptor in invalid) {
+            Assertions.signals(Error, () => screen.present(cursor: descriptor))
+            Assertions.signals(Error, () => screen.present(forceRedraw: 1, cursor: descriptor))
+        }
+        require(double.state.log.size() == 0)
+        screen.present(cursor: at(0, 0, "bar"))
+        require(count(double, "refresh") == 1)
+    }),
+    Test("a native bar with underline marks only the lead cell", () => {
+        (screen, double, counts): managed()
+        screen.put(1, 0, "ab")
+        Support.reset(double)
+        screen.present(cursor: at(1, 1, "barUnderline"))
+        require(Support.same(underlines(double), Array("b")))
+        require(Support.same(Support.writes(double), Array(Array("a", 0, false), Array("b", 0, false))))
+        require(first(double, "visibility") < first(double, "erase"))
+        moves: Support.entries(double, "move")
+        require(Support.same(moves[moves.size() - 1], Array("move", 1, 1)))
+        require(lastIndex(double, "move") < first(double, "refresh"))
+        require(first(double, "refresh") < first(double, "shapeName"))
+        require(Support.same(Support.entries(double, "shapeName"), Array(Array("shapeName", "bar"))))
+        require(Support.same(levels(double), Array(0, 1)))
+        // The pending image keeps no underline and no cursor state.
+        Support.reset(double)
+        screen.present()
+        require(underlines(double).size() == 0)
+        require(Support.same(levels(double), Array(0)))
+        require(count(double, "shapeName") == 0)
+    }),
+    Test("bar, blinking bar and block select native shapes without underline", () => {
+        (screen, double, counts): managed()
+        screen.put(0, 0, "x")
+        for(pair in Array(Array("bar", "bar"), Array("blinkingBar", "blinkingBar"), Array("block", "block"))) {
+            Support.reset(double)
+            screen.present(cursor: at(0, 0, pair[0]))
+            require(underlines(double).size() == 0)
+            require(Support.same(Support.entries(double, "shapeName"), Array(Array("shapeName", pair[1]))))
+            require(Support.same(Support.writes(double), Array(Array("x", 0, false))))
+        }
+    }),
+    Test("absent underline or ncv underline degrades to the fixed bar", () => {
+        for(kind in Array("noUnderline", "cookies")) {
+            (screen, double, counts): managed(kind: kind)
+            screen.put(0, 0, "x")
+            Support.reset(double)
+            screen.present(cursor: at(0, 0, "barUnderline"))
+            require(underlines(double).size() == 0)
+            require(Support.same(Support.entries(double, "shapeName"), Array(Array("shapeName", "bar"))))
+        }
+        (screen, double, counts): managed(kind: "ncvUnderline")
+        screen.put(0, 0, "xy", foreground: "red")
+        screen.put(0, 2, "z")
+        Support.reset(double)
+        screen.present(cursor: at(0, 0, "barUnderline"))
+        // Colors are never changed to force underline.
+        require(underlines(double).size() == 0)
+        colored: Support.writes(double)[0]
+        require((colored[0] == "x") && (colored[1] != 0) && (colored[2] == false))
+        Support.reset(double)
+        screen.present(cursor: at(0, 2, "barUnderline"))
+        require(Support.same(underlines(double), Array("z")))
+    }),
+    Test("without native shapes the cell reverse toggles and the cursor stays hidden", () => {
+        (screen, double, counts): managed(kind: "noShapes")
+        screen.put(0, 0, "ab")
+        screen.put(1, 0, "c", reverse: true)
+        Support.reset(double)
+        screen.present(cursor: at(0, 1, "bar"))
+        require(Support.same(Support.writes(double), Array(Array("a", 0, false), Array("b", 0, true),
+            Array("c", 0, true))))
+        require(Support.same(levels(double), Array(0)))
+        require(count(double, "shapeName") == 0)
+        Support.reset(double)
+        screen.present(cursor: at(1, 0, "block"))
+        require(Support.same(Support.writes(double)[2], Array("c", 0, false)))
+        ncv: managed(kind: "ncvReverse")
+        ncv[0].put(0, 0, "q", foreground: "red")
+        Support.reset(ncv[1])
+        ncv[0].present(cursor: at(0, 0, "bar"))
+        // Reverse beside an incompatible pair uses the prepared pair zero.
+        require(Support.same(Support.writes(ncv[1]), Array(Array("q", 0, true))))
+    }),
+    Test("empty and EOF cells show a default space; wide graphemes use the lead", () => {
+        (screen, double, counts): managed(kind: "noShapes")
+        screen.put(0, 0, "\u{4E00}e\u{301}")
+        Support.reset(double)
+        screen.present(cursor: at(2, 3, "bar"))
+        require(Support.same(Support.writes(double), Array(Array("\u{4E00}", 0, false),
+            Array("e\u{301}", 0, false), Array(" ", 0, true))))
+        Support.reset(double)
+        screen.present(cursor: at(0, 0, "bar"))
+        require(Support.same(Support.writes(double)[0], Array("\u{4E00}", 0, true)))
+        Support.reset(double)
+        screen.present(cursor: at(0, 2, "bar"))
+        require(Support.same(Support.writes(double)[1], Array("e\u{301}", 0, true)))
+        nativeScreen: managed()
+        nativeScreen[0].put(0, 0, "a")
+        Support.reset(nativeScreen[1])
+        nativeScreen[0].present(cursor: at(1, 1, "barUnderline"))
+        require(Support.same(underlines(nativeScreen[1]), Array(" ")))
+    }),
+    Test("null hides, a new position withdraws the old mark and forceRedraw reasserts", () => {
+        (screen, double, counts): managed()
+        screen.put(0, 0, "ab")
+        screen.present(cursor: at(0, 0, "barUnderline"))
+        Support.reset(double)
+        screen.present(cursor: at(0, 1, "barUnderline"))
+        require(Support.same(underlines(double), Array("b")))
+        Support.reset(double)
+        screen.present()
+        require(underlines(double).size() == 0)
+        require(Support.same(levels(double), Array(0)))
+        require(double.state.visibility == 0)
+        Support.reset(double)
+        screen.present(forceRedraw: true, cursor: at(0, 1, "block"))
+        require(count(double, "clearok") == 1)
+        require(Support.same(Support.entries(double, "shapeName"), Array(Array("shapeName", "block"))))
+        require(double.state.visibility == 1)
+    }),
+    Test("operational publication failures break the Screen with their identity", () => {
+        for(name in Array("hide", "show", "shapeWrite", "shapeFlush")) {
+            (screen, double, counts): managed()
+            double.state.statuses[name] = -1
+            error: Assertions.signals(Error, () => screen.present(cursor: at(0, 0, "bar")))
+            require((error.operation == "present") && (error.kind == "render"))
+            Assertions.signals(Error, () => screen.put(0, 0, "a"))
+            require(double.state.localeDepth == 0)
+        }
+        (screen, double, counts): managed()
+        marker: Marker()
+        double.state.signals["shape"] = marker
+        require(Assertions.signals(Error, () => screen.present(cursor: at(0, 0, "bar"))) === marker)
+        Assertions.signals(Error, () => screen.present())
+        (refreshing, refreshDouble, refreshCounts): managed()
+        refreshDouble.state.statuses["refresh"] = -1
+        Assertions.signals(Error, () => refreshing.present(cursor: at(0, 0, "bar")))
+        require(count(refreshDouble, "shapeName") == 0)
+        Assertions.signals(Error, () => refreshing.present())
+    }),
+    Test("close restores visibility before endwin and resets an attempted shape", () => {
+        (screen, double, counts): managed()
+        screen.present(cursor: at(0, 0, "bar"))
+        Support.reset(double)
+        require(screen.close().state == "resolved")
+        require(Support.same(levels(double), Array(1)))
+        require(first(double, "visibility") < first(double, "endwin"))
+        require(first(double, "endwin") < first(double, "reset"))
+        require(first(double, "reset") < Arrays.findIndex(double.state.log,
+            (entry) => (entry[0] == "release") && (entry[1] == "output")))
+        require(double.state.shape == "default")
+        require(counts.released == 1)
+        (quiet, quietDouble, quietCounts): managed()
+        quiet.present()
+        Support.reset(quietDouble)
+        require(quiet.close().state == "resolved")
+        require(count(quietDouble, "reset") == 0)
+        require(Support.same(levels(quietDouble), Array(1)))
+    }),
+    Test("a failed restoration keeps the first error and strands exclusivity", () => {
+        (screen, double, counts): managed()
+        screen.present(cursor: at(0, 0, "bar"))
+        double.state.statuses["show"] = -1
+        double.state.statuses["resetWrite"] = -1
+        outcome: screen.close()
+        require(outcome.state == "failed")
+        require((outcome.error.operation == "close") && (outcome.error.kind == "restore"))
+        require(count(double, "endwin") == 1)
+        require(count(double, "reset") == 1)
+        require(counts.released == 0)
+        require(screen.close().error === outcome.error)
+        (shaped, shapedDouble, shapedCounts): managed()
+        shaped.present(cursor: at(0, 0, "block"))
+        shapedDouble.state.statuses["resetFlush"] = -1
+        require(shaped.close().state == "failed")
+        require(shapedCounts.released == 0)
+    }),
+    Test("the input pad and drag reporting stay independent of the cursor", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        (screen, ignored, counts): Support.open(double, mouse: mouse, pointer: "drag", cursor: "managed")
+        Support.reset(double)
+        screen.present(cursor: at(0, 0, "bar"))
+        require(first(double, "refresh") < first(double, "dragEnable"))
+        require(first(double, "dragEnable") < first(double, "shapeName"))
+        require(double.state.tracking == "drag")
+        require(count(double, "keypad") == 0)
+        require(screen.close().state == "resolved")
+    }),
+    Test("editing keys are recognized only with the opt-in", () => {
+        // Literal ncurses ABI codes, independent of the production constants.
+        codes: Array(331, 393, 402, 391, 386, 408, 371)
+        expected: Array("insert", "shiftLeft", "shiftRight", "shiftHome", "shiftEnd", "undo", "redo")
+        for(profile in Array("basic", "editing", "desktop")) {
+            plain: Support.abi()
+            (plainScreen, ignored, plainCounts): Support.open(plain, keys: profile)
+            plain.state.inputs = Arrays.map(codes, (code) => Array(KEY_CODE_YES, code))
+            require(plainScreen.nextEvent(0) === null)
+            opted: Support.abi()
+            (screen, ignoredToo, counts): Support.open(opted, keys: profile, editingKeys: true)
+            opted.state.inputs = Arrays.append(Arrays.map(codes, (code) => Array(KEY_CODE_YES, code)),
+                Array(0, 3))
+            for(name in expected) {
+                event: screen.nextEvent(0)
+                require((event.kind == "key") && (event.key == name) && (event.slotNames().size() == 2))
+                Assertions.signals(Error, () => { event.extra: 1 })
+            }
+            // Ctrl+C and other C0 controls remain unrecognized.
+            require(screen.nextEvent(0) === null)
+            require(count(opted, "managedCursor") == 0)
+        }
+    }),
+    Test("KEY_PREVIOUS 370 is never redo; 371 is redo only with the opt-in", () => {
+        plain: Support.abi()
+        (screen, ignored, counts): Support.open(plain, keys: "desktop")
+        plain.state.inputs = Array(Array(KEY_CODE_YES, 371), Array(KEY_CODE_YES, 370))
+        require(screen.nextEvent(0) === null)
+        opted: Support.abi()
+        (rich, ignoredToo, countsToo): Support.open(opted, editingKeys: true)
+        opted.state.inputs = Array(Array(KEY_CODE_YES, 370), Array(KEY_CODE_YES, 371))
+        event: rich.nextEvent(0)
+        require((event.kind == "key") && (event.key == "redo"))
+        require(opted.state.inputIndex == 2)
+    }),
+    Test("normal visibility precedes the native shape, which is last", () => {
+        (screen, double, counts): managed()
+        screen.put(0, 0, "x")
+        Support.reset(double)
+        screen.present(cursor: at(0, 0, "blinkingBar"))
+        names0: names(double)
+        require(lastIndex(double, "visibility") < first(double, "shapeName"))
+        require(Support.entries(double, "visibility")[1][1] == 1)
+        // Shape is the last terminal configuration request.
+        // Only the two temporary allocations are released afterwards.
+        shapeAt: lastIndex(double, "shape")
+        require(shapeAt == names0.size() - 3)
+        require(Support.same(double.state.log[shapeAt + 1],
+            Array("release", "characters")))
+        require(Support.same(double.state.log[shapeAt + 2],
+            Array("release", "cell")))
+        require(Support.same(Support.entries(double, "shapeName"), Array(Array("shapeName", "blinkingBar"))))
+    }),
+    Test("a visibility failure before the shape owes no shape reset", () => {
+        (screen, double, counts): managed()
+        double.state.statuses["show"] = -1
+        Assertions.signals(Error, () => screen.present(cursor: at(0, 0, "bar")))
+        require(count(double, "shapeName") == 0)
+        double.state.statuses["show"] = 0
+        require(screen.close().state == "resolved")
+        require(count(double, "reset") == 0)
+    }),
+    Test("a failed shape request still owes the reset at close", () => {
+        (screen, double, counts): managed()
+        double.state.statuses["shapeWrite"] = -1
+        Assertions.signals(Error, () => screen.present(cursor: at(0, 0, "bar")))
+        require(screen.close().state == "resolved")
+        require(count(double, "reset") == 1)
+    }),
+    Test("acquisition refuses a terminal that cannot restore normal visibility", () => {
+        double: Support.abi()
+        double.state.statuses["show"] = -1
+        error: Assertions.signals(Error, () => Support.open(double, cursor: "managed"))
+        require(error.kind == "unsupported")
+        require(count(double, "endwin") == 1)
+        require(count(double, "reset") == 0)
+    }),
+    Test("underline is never combined with a reversed cell", () => {
+        (screen, double, counts): managed()
+        screen.put(0, 0, "r", reverse: true)
+        Support.reset(double)
+        screen.present(cursor: at(0, 0, "barUnderline"))
+        require(underlines(double).size() == 0)
+        require(Support.same(Support.writes(double), Array(Array("r", 0, true))))
+        require(Support.same(Support.entries(double, "shapeName"), Array(Array("shapeName", "bar"))))
+    }),
+    Test("a magic-cookie terminal with shapes uses only the native bar", () => {
+        (screen, double, counts): managed(kind: "cookies")
+        screen.put(0, 0, "ab")
+        Support.reset(double)
+        screen.present(cursor: at(0, 1, "barUnderline"))
+        require(underlines(double).size() == 0)
+        require(Support.same(Support.writes(double), Array(Array("a", 0, false), Array("b", 0, false))))
+    }),
+    Test("unmarked cells keep the legacy writes and the pending image stays", () => {
+        (screen, double, counts): managed(kind: "noShapes")
+        screen.put(0, 0, "abc")
+        Support.reset(double)
+        screen.present(cursor: at(0, 1, "bar"))
+        require(Support.same(Support.writes(double), Array(Array("a", 0, false), Array("b", 0, true),
+            Array("c", 0, false))))
+        Support.reset(double)
+        screen.present(cursor: at(0, 2, "bar"))
+        require(Support.same(Support.writes(double), Array(Array("a", 0, false), Array("b", 0, false),
+            Array("c", 0, true))))
+    })
+]

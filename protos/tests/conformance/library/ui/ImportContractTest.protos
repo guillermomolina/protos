@@ -302,6 +302,39 @@ tests: [
             Assertions.signals(Error, () => Screen.slotValue(name))
         }
         null
+    }),
+    Test("enriched public surfaces keep exactly their previous exports", () => {
+        UI: import("std:ui")
+        Terminal: import("std:ui/terminal")
+        Editor: import("std:ui/editor")
+        Screen: import("std:terminal/screen")
+        exactly(UI, common)
+        exactly(Terminal, terminal)
+        Assertions.require(Editor.hasSlot("Editor") && Editor.hasSlot("EditorView"))
+        Assertions.require(Screen.hasSlot("openControlling") && Screen.hasSlot("ScreenError"))
+        // Private kernels are never exported.
+        for(name in Array("Document", "transact", "prospect", "historySnapshot", "restrictTextBox",
+                "caretDescriptor", "cursorProfile")) {
+            Assertions.require(!UI.hasSlot(name))
+            Assertions.require(!Terminal.hasSlot(name))
+            Assertions.require(!Editor.hasSlot(name))
+            Assertions.require(!Screen.hasSlot(name))
+        }
+        true
+    }),
+    Test("the enriched constructors need no authority", () => {
+        UI: import("std:ui")
+        Editor: import("std:ui/editor")
+        TextBox: UI.TextBox
+        FileChooser: UI.FileChooser
+        EditorModel: Editor.Editor
+        box: TextBox("Name", editing: true, history: Array("a"))
+        chooser: FileChooser("open", Path.relative(), Array(), (r) => null, () => null,
+            location: "/srv", editing: true)
+        model: EditorModel("x")
+        model.replaceRange(0, 1, "y")
+        Assertions.require((box.role() == "editableTextBox") && (model.text() == "y"))
+        Assertions.require(chooser.snapshot().location == "/srv")
     })
 ]
 tests.freeze()

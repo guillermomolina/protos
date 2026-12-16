@@ -496,6 +496,34 @@ tests: [
         // The guard was released after each failed owned acquisition.
         Assertions.require(Terminal.showOn(S.screen(8, 40, Array(escape)), simple(),
             extendedColors: true) === false)
+    }),
+    Test("a legacy modal keeps present() with a null cursor", () => {
+        fake: S.screen(8, 40, Array(escape))
+        Assertions.require(Terminal.showOn(fake, Dialog("Edit", TextBox("Name", text: "ab"))) === false)
+        for(cursor in fake.cursors) { Assertions.require(cursor === null) }
+        true
+    }),
+    Test("an opted modal publishes the eligible caret with each recomposition", () => {
+        fake: S.screen(8, 40, Array(S.text("x"), escape))
+        box: TextBox("Name", text: "ab", editing: true)
+        Assertions.require(Terminal.showOn(fake, Dialog("Edit", box), caret: "bar") === false)
+        Assertions.require(fake.presents == 2)
+        first: fake.cursors[0]
+        second: fake.cursors[1]
+        Assertions.require((first.style == "bar") && (second.style == "bar"))
+        Assertions.require(second.column == (first.column + 1))
+        Assertions.require(first.slotNames().size() == 3)
+        Assertions.require(box.text() == "abx")
+        Assertions.signals(Error, () => Terminal.showOn(fake, Dialog("Edit", box), caret: "block"))
+    }),
+    Test("history recall replaces the whole text and does not accept", () => {
+        fake: S.screen(10, 40, Array(S.key("down"), S.key("up"), enter, escape))
+        box: TextBox("Name", text: "draft", editing: true, history: Array("one", "two"))
+        accepted: Terminal.showOn(fake, Dialog("Edit", box), caret: "bar")
+        Assertions.require(accepted === false)
+        Assertions.require(box.text() == "one")
+        Assertions.require(box.undo())
+        Assertions.require(box.text() == "draft")
     })
 ]
 tests.freeze()

@@ -12,6 +12,10 @@ a real terminal. Run every command from the product root of a source checkout.
 | [`05-modal-dialog.protos`](05-modal-dialog.protos) | `Terminal.showModal()` over draft widgets, a validator, committing only on acceptance, `Terminal.message()` | controlling terminal and library grants |
 | [`06-clipboard.protos`](06-clipboard.protos) | `std:clipboard`: explicit socket and seat, `null` versus `""`, limits and errors, `writeText()` served by `poll()`, `close()` that stops serving without clearing | Wayland compositor and the libc grant |
 | [`07-regional-presentation.protos`](07-regional-presentation.protos) | Panel, exact ProgressBar, borrowed `presentationOn`, draw/handle, local style and enablement; caller clear/present/close | controlling terminal and library grants |
+| [`14-managed-caret.protos`](14-managed-caret.protos) | `cursor: "managed"`, per-publication `present(cursor:)` descriptors, styles, `null`, wide lead cells | controlling terminal and library grants |
+| [`15-rich-text-editing.protos`](15-rich-text-editing.protos) | Rich `TextBox(editing: true)` and `Editor.replaceRange`: selection, revisions, exact undo/redo, `setText` reset | nothing; standalone CLI |
+| [`16-input-history.protos`](16-input-history.protos) | Caller-supplied committed-entry history: frozen snapshots, atomic `setHistory`, nothing recorded implicitly | nothing; standalone CLI |
+| [`17-timed-list-activation.protos`](17-timed-list-activation.protos) | Explicit ListBox double-click with `doubleClickMs` and `handle(event, observedAt:)` sampled from granted Timing | controlling terminal, library grants and `--allow-timing` |
 
 ## The authority-free lesson
 
@@ -173,6 +177,34 @@ is no persistence, clipboard or application menu in these lessons. The lesson
 opens its Screen with `colorPairs: Terminal.colorPairs()` and passes
 `extendedColors: true` to `editorOn`, so the editor uses its extended surface,
 status band and highlighting colors.
+
+## Managed caret, rich editing and explicit activation
+
+[14-managed-caret.protos](14-managed-caret.protos) opts into
+`cursor: "managed"` and publishes its own descriptors: each `present(cursor:)`
+marks one lead cell for that publication only, a `null` cursor hides it, and
+the pending image never stores it. Lesson 09 with `--managed` shows the same
+publication driven by `editorOn(caret: "bar", editing: true)`, where Insert
+toggles INS/OVR (bar versus block).
+
+[15-rich-text-editing.protos](15-rich-text-editing.protos) and
+[16-input-history.protos](16-input-history.protos) need no grants and are run
+by the standalone-CLI regression. They separate the model (exact text,
+selection, revision, undo/redo) from the committed-entry history the
+application supplies, and lesson 13 now uses a rich chooser Name.
+
+[17-timed-list-activation.protos](17-timed-list-activation.protos) adds
+`--allow-timing`: the program samples `timing.monotonicNanoseconds()` and
+passes it to `desktop.handle(event, observedAt:)`; the desktop never reads a
+clock or acquires Timing.
+
+Physical cursor shapes are accepted manually on Konsole (see the
+[terminal guide](../../../docs/guide/library/terminal.md#manual-acceptance-on-konsole));
+the automated PTY scenarios only prove the requests and renditions sent.
+
+```sh
+protos --allow-timing --allow-library ncursesw=libncursesw.so.6 --allow-library libc=libc.so.6 protos/tutorials/19-terminal-and-ui/17-timed-list-activation.protos
+```
 
 ## Extended colors
 

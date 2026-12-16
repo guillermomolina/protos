@@ -519,7 +519,8 @@ face: (screen, node, cells, modern, selected,
 
     accent: null
 
-    if(modern && enabled) {
+    // A disabled item keeps an attenuated accent; it is never activated.
+    if(modern) {
         accent = Caption.mnemonicRuns(
             screen, node.label, fitted.fitted, node.mnemonic,
             pads.left, fitted.suffix)
@@ -946,9 +947,11 @@ paintModern: (screen, plan, outer, row, box, surfaces) => {
                 if(line.hasSlot("enabled")) {
                     if(!line.enabled) {
                         style = surfaces.menuDisabled
+                        mnemonic = surfaces.menuDisabledMnemonic
 
                         if(line.reverse) {
                             style = surfaces.menuSelectedDisabled
+                            mnemonic = surfaces.menuSelectedDisabledMnemonic
                         }
                     }
                 }

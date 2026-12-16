@@ -23,6 +23,8 @@
 Domains: import("./Domains.protos")
 Menus: import("./Menus.protos")
 Selection: import("./Selection.protos")
+Document: import("../editor/internal/Document.protos")
+Arrays: import("std:collections/array")
 
 // Answers the receiver-local state slot `name`, or signals an ordinary Error
 // for a receiver whose own init never created it.
@@ -69,26 +71,178 @@ Button: {
     }
 }
 
+/// Bounds of the committed-entry history of a rich TextBox.
+HISTORY_ENTRIES: 128
+HISTORY_BYTES: 4194304
+
+/// A fresh frozen snapshot of an admitted committed-entry history: null or a
+/// genuine Array of at most 128 Strings and 4 MiB of total UTF-8 payload,
+/// order and duplicates preserved. Validated completely before answering.
+historySnapshot: (values) => {
+    answer: null
+    if(values !== null) {
+        Array.recognizes(values).ifFalse(() => Error().signal())
+        (values.size() <= HISTORY_ENTRIES).ifFalse(() => Error().signal())
+        copy: Array()
+        bytes: 0
+        // Fails at the first non-String or the first entry over the budget.
+        for(value in values) {
+            bytes = bytes + Document.payload(value)
+            (bytes <= HISTORY_BYTES).ifFalse(() => Error().signal())
+            copy = Arrays.append(copy, value)
+        }
+        answer = copy.freeze()
+    }
+    answer
+}
+
+// The rich edit state of a receiver; signals for a basic or uninitialized one.
+richState: (receiver) => local(receiver, "textBoxEdit")
+
+// Publishes a prepared rich state after the private owner admission of its
+// exact text. One ordinary assignment: a frozen receiver fails it unchanged.
+publishRich: (receiver, current, next) => {
+    if(next.text != current.text) {
+        if(receiver.hasSlot("textBoxAdmit")) {
+            admit: receiver.slotValue("textBoxAdmit")
+            admit(next.text).ifFalse(() => Error().signal())
+        }
+    }
+    receiver.textBoxEdit = next
+    // Derived acceleration data only after the revision is committed.
+    if(next.text != current.text) { Document.rememberIndex(next.bounds) }
+    receiver
+}
+
+/// The prepared setText state of a rich TextBox: exact text, selection
+/// collapsed at its end, empty undo and redo, revision incremented only when
+/// the content changes.
+resetState: (current, value) => {
+    created: Document.create(value, limit: null)
+    end: value.size()
+    revision: current.revision
+    if(value != current.text) { revision = revision + 1 }
+    Document.state(created.text, created.bounds, Document.selection(end, end), revision,
+        Array().freeze(), Array().freeze(), 0, created.size)
+}
+
+/// Private owner variant: restricts every prospective text of a rich
+/// TextBox through admit(text) -> Boolean. Never public API.
+restrictTextBox: (box, admit) => {
+    richState(box)
+    box.textBoxAdmit: admit
+    box
+}
+
 /// A labelled single-line text value; the common value is any admitted
-/// Unicode String, possibly empty.
+/// Unicode String, possibly empty. editing true answers a rich editable
+/// TextBox (role "editableTextBox") that owns selection, revision, a bounded
+/// inverse edit history and an optional committed-entry history.
 TextBox: {
-    init: (label, text: "") => {
+    init: (label, text: "", editing: false, history: null) => {
         caption: Domains.nonemptyText(label)
         value: Domains.rawText(text)
+        Domains.boolean(editing)
+        if(!editing && (history !== null)) { Error().signal() }
         this.textBoxLabel: caption
-        this.textBoxText: value
+        if(editing) {
+            entries: historySnapshot(history)
+            initial: Document.create(value, limit: null)
+            end: value.size()
+            this.textBoxEdit: Document.state(initial.text, initial.bounds,
+                Document.selection(end, end), 0, initial.undo, initial.redo, 0, initial.size)
+            this.textBoxHistory: entries
+        } else {
+            this.textBoxText: value
+        }
     }
-    /// Answers "textBox".
-    role: () => "textBox"
+    /// Answers "textBox", or "editableTextBox" for a rich TextBox.
+    role: () => {
+        answer: "textBox"
+        if(this.hasSlot("textBoxEdit")) { answer = "editableTextBox" }
+        answer
+    }
     /// Answers the nonempty label.
     label: () => local(this, "textBoxLabel")
     /// Answers the current text.
-    text: () => local(this, "textBoxText")
-    /// Replaces the text after validating it; answers the receiver.
+    text: () => {
+        answer: null
+        if(this.hasSlot("textBoxEdit")) {
+            answer = this.textBoxEdit.text
+        } else {
+            answer = local(this, "textBoxText")
+        }
+        answer
+    }
+    /// Replaces the text after validating it; answers the receiver. A rich
+    /// TextBox also collapses its selection at the end and empties its edit
+    /// history, even for identical content; its committed-entry history stays.
     setText: (value) => {
-        local(this, "textBoxText")
-        admitted: Domains.rawText(value)
-        this.textBoxText = admitted
+        if(this.hasSlot("textBoxEdit")) {
+            current: this.textBoxEdit
+            admitted: Domains.rawText(value)
+            publishRich(this, current, resetState(current, admitted))
+        } else {
+            local(this, "textBoxText")
+            admitted: Domains.rawText(value)
+            this.textBoxText = admitted
+        }
+        this
+    }
+    /// Rich only: the monotonic content revision.
+    revision: () => richState(this).revision
+    /// Rich only: a fresh frozen ordinary { anchor, caret }.
+    selection: () => {
+        value: richState(this).selection
+        Document.selection(value.anchor, value.caret)
+    }
+    /// Rich only: validates both grapheme boundaries before selecting.
+    select: (anchor, caret) => {
+        current: richState(this)
+        Document.endpoint(current.bounds, anchor)
+        Document.endpoint(current.bounds, caret)
+        this.textBoxEdit = Document.state(current.text, current.bounds,
+            Document.selection(anchor, caret), current.revision, current.undo, current.redo,
+            current.bytes, current.size)
+        this
+    }
+    /// Rich only: replaces the selected interval as one undo unit.
+    replaceSelection: (text) => {
+        current: richState(this)
+        String.recognizes(text).ifFalse(() => Error().signal())
+        start: current.selection.anchor
+        end: current.selection.caret
+        if(start > end) { start = end; end = current.selection.anchor }
+        publishRich(this, current, Document.transact(current, start, end, text, limit: null))
+    }
+    /// Rich only: replaces the forward boundary range [start, end).
+    replaceRange: (start, end, text) => {
+        current: richState(this)
+        Document.range(current.bounds, start, end)
+        String.recognizes(text).ifFalse(() => Error().signal())
+        publishRich(this, current, Document.transact(current, start, end, text, limit: null))
+    }
+    /// Rich only: applies one exact inverse change, or answers false.
+    undo: () => {
+        current: richState(this)
+        next: Document.travel(current, false, limit: null)
+        if(next !== null) { publishRich(this, current, next) }
+        next !== null
+    }
+    /// Rich only: reapplies one exact change, or answers false.
+    redo: () => {
+        current: richState(this)
+        next: Document.travel(current, true, limit: null)
+        if(next !== null) { publishRich(this, current, next) }
+        next !== null
+    }
+    /// Rich only: the frozen committed-entry snapshot, or null.
+    history: () => local(this, "textBoxHistory")
+    /// Rich only: validates completely, then publishes a fresh snapshot.
+    setHistory: (values) => {
+        local(this, "textBoxHistory")
+        snapshot: historySnapshot(values)
+        this.textBoxHistory = snapshot
         this
     }
 }

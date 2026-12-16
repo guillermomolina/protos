@@ -20,20 +20,43 @@
 // extendedColors: true selects the extended editor styles; the Screen is
 // opened with Terminal.colorPairs() so those styles are prepared up front.
 // Run with the ordinary ncursesw/libc library grants in a real terminal.
+// Pass --managed after the path to opt into the managed cursor and rich
+// editing: the Screen adds cursor: "managed" and editingKeys: true, editorOn
+// adds caret: "bar" and editing: true, and the loop publishes view.caret().
 Screen: import("std:terminal/screen")
 Terminal: import("std:ui/terminal")
 Model: import("std:ui/editor")
 Editor: Model.Editor
 editor: Editor("// Exact document text\nmessage: \"Hello 界\"\n")
-screen: Screen.openControlling(keys: "editing", colorPairs: Terminal.colorPairs())
+managed: false
+for(argument in process.args()) {
+    (argument == "--managed").ifFalse(() => Error().signal())
+    managed = true
+}
+screen: null
+if(managed) {
+    screen = Screen.openControlling(keys: "editing", colorPairs: Terminal.colorPairs(),
+        cursor: "managed", editingKeys: true)
+} else {
+    screen = Screen.openControlling(keys: "editing", colorPairs: Terminal.colorPairs())
+}
 (() => {
-    view: Terminal.editorOn(screen, editor, extendedColors: true)
+    view: null
+    if(managed) {
+        view = Terminal.editorOn(screen, editor, extendedColors: true, caret: "bar", editing: true)
+    } else {
+        view = Terminal.editorOn(screen, editor, extendedColors: true)
+    }
     done: false
     while(!done) {
         size: screen.size()
         screen.clear()
         view.draw(0, 0, size.rows, size.columns)
-        screen.present()
+        if(managed) {
+            screen.present(cursor: view.caret())
+        } else {
+            screen.present()
+        }
         event: screen.nextEvent(100)
         if(event !== null) {
             if((event.kind == "key") && (event.key == "escape")) {

@@ -611,6 +611,29 @@ tests: [
             row = row + 1
         }
         true
+    }),
+    Test("a splitter adjustment never shows resize grip feedback", () => {
+        s: setup(appearance: "plain")
+        s.desktop.setTabs("vertical")
+        draw(s)
+        started: s.desktop.beginResize()
+        draw(s)
+        corners: 0
+        row: 0
+        while(row < s.screen.rows) {
+            column: 0
+            while(column < s.screen.columns) {
+                if((S.cell(s.screen, row, column) == "+") && S.styleAt(s.screen, row, column).reverse) {
+                    corners = corners + 1
+                }
+                column = column + 1
+            }
+            row = row + 1
+        }
+        require(corners == 0)
+        if(started) { require(s.desktop.handle(S.key("escape"))) }
+        true
     })
 ]
+
 tests.freeze()

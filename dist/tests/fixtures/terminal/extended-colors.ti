@@ -96,3 +96,42 @@ protos-color-88|Protos test nonconventional indexed profile,
         setaf=\E[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m,
         setab=\E[%?%p1%{8}%<%t4%p1%d%e%p1%{16}%<%t10%p1%{8}%-%d%e48;5;%p1%d%;m,
         use=xterm-256color,
+
+# Controlled managed-cursor profiles (terminal-managed-cursor.protos). Each
+# declares its cursor facts explicitly so expectations never depend on the
+# host's xterm-256color revision: conventional Ss/Se shapes, explicit
+# visibility, underline and the ncv attribute/color restrictions.
+
+protos-cursor-shapes|Protos test managed cursor with native shapes,
+        civis=\E[?25l, cnorm=\E[?25h,
+        smul=\E[4m, rmul=\E[24m, rev=\E[7m,
+        Ss=\E[%p1%d q, Se=\E[2 q,
+        ncv@, xmc@,
+        use=protos-color-256,
+
+protos-cursor-no-shapes|Protos test managed cursor without native shapes,
+        Ss@, Se@,
+        use=protos-cursor-shapes,
+
+protos-cursor-no-underline|Protos test managed cursor without underline,
+        smul@, rmul@,
+        use=protos-cursor-shapes,
+
+protos-cursor-ncv-underline|Protos test underline incompatible with colors,
+        ncv#2,
+        use=protos-cursor-shapes,
+
+protos-cursor-ncv-reverse|Protos test reverse incompatible with colors,
+        ncv#4, Ss@, Se@,
+        use=protos-cursor-shapes,
+
+protos-cursor-basic|Protos test managed cursor over eight colors,
+        civis=\E[?25l, cnorm=\E[?25h,
+        smul=\E[4m, rmul=\E[24m, rev=\E[7m,
+        Ss=\E[%p1%d q, Se=\E[2 q,
+        ncv@, xmc@,
+        use=protos-color-8,
+
+protos-cursor-no-visibility|Protos test without cursor visibility control,
+        civis@, cnorm@, cvvis@,
+        use=protos-cursor-shapes,

@@ -1068,6 +1068,13 @@ def validate_native_terminal(
                  + desktop_colors.diagnostics())
         print("NATIVE_DIST_TERMINAL_DESKTOP_COLORS_"
               + term.upper().replace("-", "_") + "_CHECK: PASS")
+    for scenario in (*terminal_screen_pty.CURSOR_PROFILES, *terminal_screen_pty.CURSOR_SPECIAL):
+        cursor = terminal_screen_pty.run_managed_cursor(
+            [str(launcher)], FFM_CASES / "terminal/terminal-managed-cursor.protos",
+            FFM_CASES / "terminal", env, scenario)
+        if not cursor.ok:
+            fail(f"TERMINAL_MANAGED {scenario} failed:\n" + cursor.diagnostics())
+        print("NATIVE_DIST_I216_MANAGED_" + scenario.upper().replace("-", "_") + "_CHECK: PASS")
     for scenario in terminal_screen_pty.STANDALONE_TERMINAL:
         standalone = terminal_screen_pty.run_standalone(
             [str(launcher)], scenario, FFM_CASES / "terminal/cooperative-interruption.protos",

@@ -63,18 +63,20 @@ compatible: (screen, rectangle) => {
 
 /// Creates a new preflighted presentation of the admitted `appearance` using
 /// the shared Actor-local guard and the admitted Boolean `extendedColors`.
-/// Construction calls no Screen operation.
-create: (screen, content, appearance, guarded, extendedColors: false) => {
+/// Construction calls no Screen operation. caret is an admitted presentation
+/// caret preference; when not null the presentation also answers caret().
+create: (screen, content, appearance, guarded, extendedColors: false, caret: null) => {
     root: { content: content }
     established: Structure.read(root)
-    state: Interaction.create(regional: true)
+    state: Interaction.create(regional: true, caret: caret)
     Interaction.sync(state, established)
     decoration: Appearance.create(appearance, extendedColors: extendedColors)
-    geometry: { rectangle: null }
+    geometry: { rectangle: null; caret: null }
     presentation: {
         /// Draws only the requested rectangle, answering false on no-fit.
         draw: (row, column, height, width) => guarded(() => {
             geometry.rectangle = null
+            geometry.caret = null
             finished: false
             result: false
 
@@ -93,6 +95,7 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
                         rectangle, state, decoration)
 
                     geometry.rectangle = rectangle
+                    geometry.caret = state.caretCell
                     result = true
                 } else {
                     Rendering.retireChoices(view, state)
@@ -136,6 +139,7 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
 
                 if(kind == "resize") {
                     geometry.rectangle = null
+                    geometry.caret = null
                     Interaction.retirePopup(state)
                 } else {
                     rectangle: geometry.rectangle
@@ -145,6 +149,7 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
                             consumed = state.popup !== null
 
                             geometry.rectangle = null
+                            geometry.caret = null
                             Interaction.retirePopup(state)
                         } else {
                             if(event !== null) {
@@ -163,6 +168,7 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
                                     Rendering.retireChoices(view, state)
                                     Interaction.retirePopup(state)
                                     geometry.rectangle = null
+                                    geometry.caret = null
                                 }
                             }
                         }
@@ -175,6 +181,9 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
                     Interaction.retirePopup(state)
                     geometry.rectangle = null
                 }
+                // A consumed event may change focus, text, popup or custody;
+                // an unconsumed or null event leaves the frame eligible.
+                if(consumed || !finished) { geometry.caret = null }
             })
 
             consumed
@@ -185,6 +194,9 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
             view: Structure.refresh(root, established)
             entry: member(view, widget)
             (entry.role == "button").ifFalse(() => Error().signal())
+            changed: true
+            if(state.enabled.containsKey(widget)) { changed = state.enabled[widget] != enabled }
+            if(changed) { geometry.caret = null }
             state.enabled[widget] = enabled
             Interaction.sync(state, view)
             presentation
@@ -197,7 +209,21 @@ create: (screen, content, appearance, guarded, extendedColors: false) => {
             entry: member(view, widget)
             drawable(entry.role).ifFalse(() => Error().signal())
             state.styles[widget] = admitted
+            // The composition changed; its caret is no longer the drawn one.
+            geometry.caret = null
             presentation
+        })
+    }
+    if(caret !== null) {
+        /// A fresh frozen { row, column, style } of the last eligible
+        /// completed composition, or null. Never publishes anything.
+        presentation.caret: () => guarded(() => {
+            current: geometry.caret
+            answer: null
+            if(current !== null) {
+                answer = { row: current.row; column: current.column; style: current.style }.freeze()
+            }
+            answer
         })
     }
     presentation

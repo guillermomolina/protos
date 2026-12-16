@@ -362,6 +362,34 @@ tests: [
         rejects(() => Dialog("", body))
         rejects(() => Dialog("T", body, acceptLabel: ""))
         rejects(() => Dialog("T", body, cancelLabel: ""))
+    }),
+    Test("the basic TextBox keeps its exact protocol and raw String", () => {
+        box: TextBox("Name", text: "a\u{0}\n")
+        Assertions.require((box.role() == "textBox") && (box.text() == "a\u{0}\n"))
+        Assertions.require(box.slotNames().size() == 2)
+        Assertions.require(box.setText("") === box)
+        Assertions.require(box.slotNames().size() == 2)
+        rejects(() => box.selection())
+        rejects(() => box.setHistory(Array()))
+    }),
+    Test("the rich TextBox owns revision, selection and an independent history", () => {
+        box: TextBox("Name", text: "ab", editing: true, history: Array("x"))
+        Assertions.require(box.role() == "editableTextBox")
+        Assertions.require((box.revision() == 0) && (box.selection().caret == 2))
+        box.replaceSelection("c")
+        Assertions.require(box.history()[0] == "x")
+        box.setHistory(Array("y", "y"))
+        Assertions.require(box.undo())
+        Assertions.require((box.text() == "ab") && (box.history().size() == 2))
+        rejects(() => TextBox("Name", editing: "yes"))
+        rejects(() => TextBox("Name", text: 1, editing: true))
+    }),
+    Test("a frozen rich TextBox rejects every mutation", () => {
+        box: TextBox("Name", text: "ab", editing: true)
+        box.freeze()
+        rejects(() => box.replaceRange(0, 1, "x"))
+        rejects(() => box.setText("q"))
+        Assertions.require((box.text() == "ab") && (box.revision() == 0))
     })
 ]
 tests.freeze()

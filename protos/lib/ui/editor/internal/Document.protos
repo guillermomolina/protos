@@ -14,10 +14,16 @@
 // the specific language governing rights and limitations under the License.
 
 //! Private exact scalar text operations and immutable document revisions.
-//! Each revision owns an immutable incremental grapheme boundary index.
+//! Each revision owns an immutable incremental grapheme boundary index. The
+//! shared atomic editing kernel prepares complete revisions without touching
+//! any receiver; each owner publishes them and applies its own size policy.
 Index: import("../../../text/graphemes/internal/BoundaryIndex.protos")
+Arrays: import("std:collections/array")
 
 LIMIT: 1048576
+// Inverse history budget: entries and logical UTF-8 payload.
+HISTORY_ENTRIES: 128
+HISTORY_BYTES: 4194304
 
 // Default UTF8 emits no synthetic BOM; an actual U+FEFF is counted normally.
 payload: (text) => {
@@ -73,9 +79,12 @@ state: (text, bounds, selection, revision, undo, redo, bytes, size) => { {
     size: size
 }.freeze() }
 
-create: (text) => {
+// Whether a prospective payload exceeds an owner limit (null: no limit).
+exceeds: (size, limit) => (limit !== null) && (size > limit)
+
+create: (text, limit: LIMIT) => {
     size: payload(text)
-    if(size > LIMIT) { Error().signal() }
+    if(exceeds(size, limit)) { Error().signal() }
     state(text, Index.create(text), selection(0, 0), 0,
         Array().freeze(), Array().freeze(), 0, size)
 }
@@ -84,9 +93,9 @@ create: (text) => {
 /// scalar span [start, end), whose content is removed, with inserted. The
 /// span need not be a boundary interval of the current revision. Nothing is
 /// published; a limit or domain Error leaves every revision unchanged.
-revise: (current, start, end, removed, inserted) => {
+revise: (current, start, end, removed, inserted, limit: LIMIT) => {
     size: current.size - payload(removed) + payload(inserted)
-    if(size > LIMIT) { Error().signal() }
+    if(exceeds(size, limit)) { Error().signal() }
     text: replace(current.bounds, start, end, inserted)
     bounds: Index.replace(current.bounds, text, start, end, inserted.size())
     { text: text; size: size; bounds: bounds }.freeze()
@@ -125,3 +134,124 @@ line: (bounds, number) => Index.line(bounds, number)
 
 /// The greatest line whose start does not exceed the scalar offset.
 lineAt: (bounds, offset) => Index.lineAt(bounds, offset)
+
+/// Admits a genuine forward half-open scalar range whose endpoints are both
+/// grapheme boundaries of the revision; answers start.
+range: (bounds, start, end) => {
+    endpoint(bounds, start)
+    endpoint(bounds, end)
+    if(start > end) { Error().signal() }
+    start
+}
+
+/// The prospective state of replacing the boundary range [start, end) with
+/// text as one undo unit, after the selection before. Equal content collapses
+/// the selection without changing revision, undo or redo. Nothing is
+/// published: an admission, limit or domain Error leaves every state intact.
+/// limit is the owner's payload limit, or null for none.
+transact: (current, start, end, text, limit: LIMIT) => {
+    String.recognizes(text).ifFalse(() => Error().signal())
+    // Prefix and suffix are unchanged, so content changes exactly when the
+    // removed span differs from the inserted String.
+    removed: slice(current.bounds, start, end)
+    changed: removed != text
+    revised: null
+    bounds: current.bounds
+    if(changed) {
+        revised = revise(current, start, end, removed, text, limit)
+        bounds = revised.bounds
+    } else {
+        payload(text)
+    }
+    caret: at(bounds, lower(bounds, start + text.size()))
+    after: selection(caret, caret)
+    answer: state(current.text, current.bounds, after, current.revision, current.undo,
+        current.redo, current.bytes, current.size)
+    if(changed) {
+        entry: {
+            offset: start
+            removed: removed
+            inserted: text
+            before: current.selection
+            after: after
+            byteCost: payload(removed) + payload(text)
+        }.freeze()
+        // Cached costs measure logical retained payload, independent of which
+        // stack owns each entry. Old payloads are never encoded again. An
+        // entry beyond the whole budget leaves an empty history: a barrier.
+        bytes: current.bytes
+        for(old in current.redo) { bytes = bytes - old.byteCost }
+        bytes = bytes + entry.byteCost
+        undo: Arrays.append(current.undo, entry)
+        first: 0
+        while(((undo.size() - first) > HISTORY_ENTRIES) || (bytes > HISTORY_BYTES)) {
+            bytes = bytes - undo[first].byteCost
+            first = first + 1
+        }
+        undo = Arrays.slice(undo, first, undo.size()).freeze()
+        answer = state(revised.text, bounds, after, current.revision + 1,
+            undo, Array().freeze(), bytes, revised.size)
+    }
+    answer
+}
+
+/// The prospective state of one exact inverse (forward false) or reapplied
+/// (forward true) history entry, or null when that stack is empty. Spans are
+/// exact scalar ranges that need not be boundaries of the current revision.
+travel: (current, forward, limit: LIMIT) => {
+    source: current.undo
+    target: current.redo
+    if(forward) { source = current.redo; target = current.undo }
+    answer: null
+    if(source.size() > 0) {
+        entry: source[source.size() - 1]
+        removed: entry.inserted
+        inserted: entry.removed
+        chosen: entry.before
+        if(forward) {
+            removed = entry.removed
+            inserted = entry.inserted
+            chosen = entry.after
+        }
+        revised: revise(current, entry.offset, entry.offset + removed.size(), removed, inserted, limit)
+        bounds: revised.bounds
+        endpoint(bounds, chosen.anchor)
+        endpoint(bounds, chosen.caret)
+        source = Arrays.slice(source, 0, source.size() - 1).freeze()
+        target = Arrays.append(target, entry).freeze()
+        undo: source
+        redo: target
+        if(forward) { undo = target; redo = source }
+        answer = state(revised.text, bounds, chosen, current.revision + 1, undo, redo,
+            current.bytes, revised.size)
+    }
+    answer
+}
+
+/// The prospective boundary range { start, end } of introducing text. A
+/// non-empty selection wins; otherwise insertion is the empty range at the
+/// caret. Overwrite replaces the next complete grapheme of the same logical
+/// line, never a terminator, and never when text joins the preceding
+/// grapheme, as decided by the canonical segmentation.
+prospect: (current, text, overwrite) => {
+    String.recognizes(text).ifFalse(() => Error().signal())
+    bounds: current.bounds
+    start: current.selection.anchor
+    end: current.selection.caret
+    if(start > end) { start = end; end = current.selection.anchor }
+    if((start == end) && overwrite && (text.size() > 0)) {
+        caret: start
+        line: Index.line(bounds, Index.lineAt(bounds, caret))
+        if(caret < line.end) {
+            joins: false
+            if(caret > 0) {
+                probe: Index.replace(bounds, replace(bounds, caret, caret, text), caret, caret,
+                    text.size())
+                rank: lower(probe, caret)
+                joins = (rank >= count(probe)) || (at(probe, rank) != caret)
+            }
+            if(!joins) { end = at(bounds, lower(bounds, caret) + 1) }
+        }
+    }
+    { start: start; end: end }.freeze()
+}

@@ -26,6 +26,7 @@ UI: import("std:ui")
 Label: UI.Label
 Button: UI.Button
 TextBox: UI.TextBox
+FileChooser: UI.FileChooser
 CheckBox: UI.CheckBox
 Column: UI.Column
 Row: UI.Row
@@ -757,6 +758,89 @@ tests: [
         Assertions.require(modern.draw(0, 0, 1, 40))
         Assertions.require(S.has("".concat(...fake.lines[0]), "   A   "))
         Assertions.require(S.has("".concat(...fake.lines[0]), " [x] Shared"))
+    }),
+    Test("rich fields edit with Insert, Overwrite, Shift selection and undo", () => {
+        box: TextBox("Name", text: "abc", editing: true)
+        outcome: run(Dialog("D", box), Array(S.key("home"), S.key("insert"), S.text("x"),
+            S.key("shiftRight"), S.text("y"), S.key("undo"), S.key("redo"), enter))
+        Assertions.require(outcome.result == true)
+        Assertions.require(box.text() == "xyc")
+    }),
+    Test("Rich TextBox Backspace and Delete erase whole graphemes", () => {
+        box: TextBox("Name", text: "ae\u{301}界b", editing: true)
+        outcome: run(Dialog("D", box), Array(
+            S.key("home"),
+            S.key("backspace"),
+            S.key("right"),
+            S.key("delete"),
+            S.key("right"),
+            S.key("backspace"),
+            S.key("end"),
+            S.key("delete"),
+            enter))
+        Assertions.require(outcome.result == true)
+        Assertions.require(box.text() == "ab")
+        Assertions.require(box.revision() == 2)
+        Assertions.require(box.undo())
+        Assertions.require(box.text() == "a界b")
+        Assertions.require(box.undo())
+        Assertions.require(box.text() == "ae\u{301}界b")
+        Assertions.require(box.redo())
+        Assertions.require(box.redo())
+        Assertions.require(box.text() == "ab")
+        true
+    }),
+    Test("Rich TextBox deletion removes selections in either edit mode", () => {
+        box: TextBox("Name", text: "abcd", editing: true)
+        outcome: run(Dialog("D", box), Array(
+            S.key("home"),
+            S.key("right"),
+            S.key("shiftRight"),
+            S.key("backspace"),
+            S.key("insert"),
+            S.key("shiftRight"),
+            S.key("delete"),
+            enter))
+        Assertions.require(outcome.result == true)
+        Assertions.require(box.text() == "ad")
+        Assertions.require(box.revision() == 2)
+        Assertions.require(box.undo())
+        Assertions.require(box.text() == "acd")
+        Assertions.require(box.undo())
+        Assertions.require(box.text() == "abcd")
+        true
+    }),
+    Test("Enter accepts and Tab traverses; neither inserts in a rich field", () => {
+        box: TextBox("Name", text: "a", editing: true)
+        other: CheckBox("Other")
+        outcome: run(Dialog("D", Column(Array(box, other))), Array(tab, space, escape))
+        Assertions.require((outcome.result == false) && (box.text() == "a"))
+        Assertions.require(other.checked())
+        accepted: run(Dialog("D", box), Array(enter))
+        Assertions.require((accepted.result == true) && (box.text() == "a"))
+    }),
+    Test("history recall is one replacement and never accepts", () => {
+        box: TextBox("Name", text: "draft", editing: true, history: Array("a\u{9}b", "c"))
+        outcome: run(Dialog("D", box), Array(S.key("down"), S.key("up"), enter, escape))
+        Assertions.require(outcome.result == false)
+        Assertions.require(box.text() == "a\u{9}b")
+        Assertions.require(box.undo() && (box.text() == "draft"))
+    }),
+    Test("Escape closes the history popup without change", () => {
+        box: TextBox("Name", text: "draft", editing: true, history: Array("a"))
+        outcome: run(Dialog("D", box), Array(S.key("down"), escape, enter))
+        Assertions.require((outcome.result == true) && (box.text() == "draft"))
+    }),
+    Test("an inadmissible Name replacement leaves text and revision unchanged", () => {
+        chooser: FileChooser("open", Path.relative(), Array(), (r) => null, () => null,
+            name: "n", editing: true)
+        name: chooser.parts().name
+        // The exact 1 MiB rule itself is covered by EditingLimitsTest; a
+        // Name replacement with a separator-free invalid size is refused here
+        // through the same transaction.
+        Assertions.signals(Error, () => name.replaceRange(0, 1, S.repeat("x", 1048577)))
+        Assertions.require((name.text() == "n") && (name.revision() == 0))
+        true
     })
 ]
 tests.freeze()

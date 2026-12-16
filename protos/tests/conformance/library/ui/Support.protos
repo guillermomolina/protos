@@ -91,6 +91,19 @@ has: (text, part) => {
     found
 }
 
+/// count copies of text by doubling, never by repeated single appends.
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = result + chunk }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk + chunk }
+    }
+    result
+}
+
 /// A text event.
 text: (scalar) => {
     event: { kind: "text"; text: scalar }
@@ -155,6 +168,8 @@ screen: (rows, columns, script, widths: null, probe: null) => {
         measured: Array()
         probes: Array()
         lines: Array()
+        // The cursor argument of every present, null for a legacy publication.
+        cursors: Array()
     }
     blank: () => {
         fresh: Array()
@@ -231,8 +246,9 @@ screen: (rows, columns, script, widths: null, probe: null) => {
         }
         fake
     }
-    fake.present: () => {
+    fake.present: (cursor: null) => {
         fake.presents = fake.presents + 1
+        fake.cursors = Arrays.append(fake.cursors, cursor)
         image: Arrays.map(fake.lines, (cells) => "".concat(...cells))
         fake.frames = Arrays.append(fake.frames, image.freeze())
         fake

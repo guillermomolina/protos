@@ -17,6 +17,9 @@
 //! The provisional index and viewport never become semantic widget state
 //! until explicit confirmation. No Screen custody, callbacks during drawing,
 //! public overlay, independent event loop or additional widget is introduced.
+//! The same custody also hosts the committed-entry history of a rich TextBox:
+//! its preview never changes the model; confirmation answers the entry to
+//! recall as one replacement owned by the caller.
 
 ChoiceView: import("./SelectionView.protos")
 Navigation: import("./SelectionNavigation.protos")
@@ -94,7 +97,9 @@ target: (state, view) => {
                 (state.focus < view.targets.size())) {
             current: view.targets[state.focus]
 
-            if((current.kind == "comboBox") &&
+            owner: "comboBox"
+            if(popup.history !== null) { owner = "textBox" }
+            if((current.kind == owner) &&
                     (current.widget === popup.widget)) {
                 result = current
             }
@@ -115,9 +120,14 @@ compatible: (state, view, area) => {
             (area !== null)) {
         node: current.node
 
-        result = (node.items === popup.items) &&
-            (node.selectedIndex == popup.selectedIndex) &&
-            ChoiceView.sameRect(area, popup.area)
+        if(popup.history !== null) {
+            result = node.rich && (node.history === popup.history) &&
+                ChoiceView.sameRect(area, popup.area)
+        } else {
+            result = (node.items === popup.items) &&
+                (node.selectedIndex == popup.selectedIndex) &&
+                ChoiceView.sameRect(area, popup.area)
+        }
 
         if(result && node.hasSlot("rect")) {
             if(node.rect !== null) {
@@ -166,6 +176,7 @@ open: (state, current) => {
 
                 state.popup = {
                     widget: current.widget
+                    history: null
                     items: node.items
                     selectedIndex: node.selectedIndex
                     preview: preview
@@ -180,6 +191,51 @@ open: (state, current) => {
         }
     }
 
+    opened
+}
+
+/// The private display items of a committed-entry snapshot: one enabled
+/// record per entry whose value is its index; an empty entry shows a fixed
+/// placeholder. The exact Strings are never changed.
+historyItems: (history) => {
+    items: Array()
+    index: 0
+    for(value in history) {
+        label: value
+        if(value.size() == 0) { label = "(empty)" }
+        items = Array(...items, { label: label; value: index; enabled: true }.freeze())
+        index = index + 1
+    }
+    items.freeze()
+}
+
+/// Opens the committed-entry history of a successfully drawn rich TextBox
+/// below or above its face. The preview starts at the most recent entry.
+openHistory: (state, current) => {
+    opened: false
+    node: current.node
+    area: state.choiceArea
+    history: node.history
+    if((state.popup === null) && (area !== null) && node.rich && (history !== null) &&
+            node.hasSlot("rect")) {
+        if((history.size() > 0) && (node.rect !== null)) {
+            rect: geometry(area, node.rect, history.size())
+            if(rect !== null) {
+                state.popup = {
+                    widget: current.widget
+                    history: history
+                    items: historyItems(history)
+                    selectedIndex: null
+                    preview: history.size() - 1
+                    face: node.rect
+                    area: area
+                    rect: rect
+                    viewport: ChoiceView.create()
+                }
+                opened = true
+            }
+        }
+    }
     opened
 }
 
@@ -228,8 +284,10 @@ commit: (state, area, node) => {
 
 /// Confirms only the last successfully drawn visible enabled candidate.
 /// Retires the dropdown before invoking the exact widget callback.
+/// A history popup answers { value } of the entry to recall, else null.
 confirm: (state) => {
     popup: state.popup
+    recalled: null
 
     if(popup !== null) {
         candidate: popup.preview
@@ -244,11 +302,15 @@ confirm: (state) => {
 
         if(admitted) {
             close(state)
-            popup.widget.choose(candidate)
+            if(popup.history !== null) {
+                recalled = { widget: popup.widget; history: popup.history; value: popup.history[candidate] }
+            } else {
+                popup.widget.choose(candidate)
+            }
         }
     }
 
-    null
+    recalled
 }
 
 /// Confirms the exact enabled item of a successfully drawn popup row.
@@ -256,6 +318,7 @@ confirm: (state) => {
 confirmRow: (state, items, index, item) => {
     popup: state.popup
     admitted: false
+    recalled: null
 
     if(popup !== null) {
         drawn: popup.viewport.drawn
@@ -273,11 +336,15 @@ confirmRow: (state, items, index, item) => {
 
         if(admitted) {
             close(state)
-            popup.widget.choose(index)
+            if(popup.history !== null) {
+                recalled = { widget: popup.widget; history: popup.history; value: popup.history[index] }
+            } else {
+                popup.widget.choose(index)
+            }
         }
     }
 
-    null
+    recalled
 }
 
 /// Updates provisional selection only. An explicit scroll may hide the

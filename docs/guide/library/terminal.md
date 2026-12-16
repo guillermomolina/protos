@@ -503,6 +503,88 @@ inference. The [editor example](../../../protos/examples/terminal/editor.protos)
 keeps its own loop and borrows Screen to `editorOn`.
 
 
+### Optional native editing keys
+
+`editingKeys: true` (default `false`) additionally recognizes the native
+Insert, Shift+Left, Shift+Right, Shift+Home, Shift+End, Undo and Redo keys as
+`insert`, `shiftLeft`, `shiftRight`, `shiftHome`, `shiftEnd`, `undo` and `redo`
+under any `keys` profile. They are reported only when the terminal
+description defines them and the terminal actually sends them: many emulators
+send no distinct Undo or Redo key, and some reserve Shift+arrows. Nothing is
+synthesized: there are no modifier slots, no escape-sequence parsing and no
+Ctrl-key remapping, so Ctrl+C and other controls keep their mapping.
+
+## Managed cursor
+
+`Screen.openControlling(cursor: "managed")` (default `"legacy"`) hides the
+physical cursor and lets each presentation publish one caret:
+
+```protos
+screen: Screen.openControlling(keys: "editing", cursor: "managed", editingKeys: true)
+screen.put(0, 0, "ab界cd")
+screen.present(cursor: { row: 0; column: 2; style: "bar" })
+screen.present()   // a null cursor: the caret is hidden again
+```
+
+The descriptor is an ordinary Object with exactly `row`, `column` and `style`
+(`"barUnderline"`, `"bar"`, `"blinkingBar"` or `"block"`). It belongs to that
+one publication: nothing is stored in the pending image, and the next
+`present` withdraws it. It must name a cell of the logical geometry that is not
+the right half of a wide grapheme; an invalid descriptor, or any descriptor on
+a legacy Screen, signals an ordinary Error before any output and leaves the
+Screen usable. `forceRedraw: true` reasserts the requested state.
+
+What a terminal can show varies, and the library degrades instead of guessing:
+
+- Acquisition requires cursor visibility control and reverse video; without
+  them it fails with `ScreenError` kind `"unsupported"` and is never retried
+  as legacy.
+- Native shapes are used only when the terminal description declares the
+  conventional `Ss`/`Se` sequences exactly; only fixed sequences for a steady
+  bar, a blinking bar and a steady block are ever written.
+- `"barUnderline"` adds native underline to the cell under the bar only when
+  the terminal supports it with that cell's colors; otherwise it is a bar.
+- Without native shapes the physical cursor stays hidden and the cell shows its
+  own rendition with reverse toggled (pair zero when reverse conflicts with the
+  colors). Positive magic-cookie terminals without shapes are refused.
+- Many emulators ignore blinking or draw shapes their own way; a sequence
+  being sent is not a promise of its physical appearance.
+
+Closing restores normal cursor visibility before curses ends and, only if a
+shape was ever requested, writes the conventional reset. That reset restores
+the terminal's declared default, not a shape another program had configured.
+
+### Manual acceptance on Konsole
+
+The automated PTY scenarios (`run_managed_cursor` in
+`dist/terminal_screen_pty.py`) run under controlled terminfo profiles compiled
+privately from `dist/tests/fixtures/terminal/extended-colors.ti` (native shapes,
+no shapes, no underline, `ncv` restrictions, basic colors and missing
+visibility control). They replay the terminal stream to read the effective
+rendition of witness cells, check that visibility precedes the shape, drive a
+real Overwrite edit, and run one variant with `--cooperative-interrupt` that is
+interrupted by SIGINT while a blinking bar is established. They prove which
+requests and renditions reach the terminal, not how an emulator draws them,
+and are evidence only once executed. Record the
+physical result separately, on KDE Plasma Wayland with Konsole, without
+overriding `TERM`:
+
+1. Record the Konsole version, `echo $TERM` and `infocmp -x | grep -E 'Ss|Se'`.
+2. Run [lesson 14](../../../protos/tutorials/19-terminal-and-ui/14-managed-caret.protos)
+   with the ncursesw/libc grants. With Up, step through `bar`,
+   `barUnderline`, `blinkingBar` and `block`; confirm each shape, that
+   `barUnderline` underlines only the cell under the bar, that the caret on
+   `界` covers its first cell and that Down hides it.
+3. Run the [managed editor example](../../../protos/examples/ui/managed-editor.protos):
+   confirm Insert toggles INS/OVR and bar/block, and which of Shift+arrows,
+   Shift+Home/End, Undo and Redo the terminal actually delivers.
+4. Exit with Escape, and once more with Ctrl+C in another run; confirm the
+   normal cursor shape and visibility are restored at the shell prompt.
+
+Widgets never publish the cursor. `std:ui/terminal` presentations created
+with `caret:` answer `caret()` descriptors that the owner passes to its single
+`present(cursor:)`; see the [UI guide](ui.md#rich-editing-and-the-managed-caret).
+
 ## Reusable desktop on a borrowed Screen
 
 `std:ui/terminal.desktopOn` uses the existing Screen operations and explicitly

@@ -56,8 +56,12 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
                 8 + len(self.harness_scenarios())
                 + len(validate_native.terminal_screen_pty.STANDALONE_TERMINAL)
                 + len(validate_native.terminal_screen_pty.COLOR_PROFILES)
-                + len(validate_native.terminal_screen_pty.DESKTOP_COLOR_PROFILES),
+                + len(validate_native.terminal_screen_pty.DESKTOP_COLOR_PROFILES)
+                + len(validate_native.terminal_screen_pty.CURSOR_PROFILES)
+                + len(validate_native.terminal_screen_pty.CURSOR_SPECIAL),
                 len(plan))
+            self.assertTrue(
+                set(provider_tests.I216_CURSOR_KEYS).issubset(dict(plan)))
             self.assertTrue(
                 set(provider_tests.I214_KEYS).issubset(dict(plan)))
             self.assertTrue(
@@ -93,6 +97,242 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
 
 class TerminalScreenHarnessTest(unittest.TestCase):
     harness = validate_native.terminal_screen_pty
+
+    def test_cursor_requests_are_decoded_exactly(self) -> None:
+        output = b"\x1b[?25l\x1b[?25h\x1b[6 q\x1b[4;31mX\x1b[0m\x1b[2 q"
+        self.assertEqual([6, 2], self.harness.cursor_shapes(output))
+        self.assertTrue(self.harness.cursor_visible(output))
+        self.assertTrue(self.harness.underlined(output))
+        self.assertFalse(self.harness.underlined(b"\x1b[34mX"))
+        self.assertFalse(self.harness.cursor_visible(b"\x1b[?25h\x1b[?25l"))
+        self.assertIsNone(self.harness.cursor_visible(b"plain"))
+
+    def test_visibility_must_precede_the_shape(self) -> None:
+        good = b"\x1b[?25l\x1b[1;8HCUR\x1b[?25h\x1b[6 q"
+        self.assertEqual([], self.harness.shape_order_problems("cursor-bar", good))
+        wrong = b"\x1b[?25l\x1b[1;8HCUR\x1b[6 q\x1b[?25h"
+        self.assertTrue(self.harness.shape_order_problems("cursor-bar", wrong))
+        late = b"\x1b[?25l\x1b[5 q\x1b[?12l"
+        self.assertTrue(self.harness.shape_order_problems("cursor-blinking", late))
+        self.assertEqual([], self.harness.shape_order_problems("cursor-hidden", b"\x1b[?25l"))
+
+    def test_underline_and_reverse_are_replayed_across_segments(self) -> None:
+        decode = self.harness.underline_rendition_bytes
+        text, styles, _ = decode(b"\x1b[7mA" + b"B" + b"\x1b[27mC\x1b[4mD\x1b[24mE")
+        self.assertEqual(b"ABCDE", text)
+        self.assertEqual([True, True, False, False, False], [style[2] for style in styles])
+        self.assertEqual([False, False, False, True, False], [style[3] for style in styles])
+        _, styles, _ = decode(b"\x1b[4;7mF\x1b[0mG")
+        self.assertEqual((-1, -1, True, True), styles[0])
+        self.assertEqual((-1, -1, False, False), styles[1])
+        # Extended color components are never attributes.
+        _, styles, _ = decode(b"\x1b[38;5;4mH\x1b[48;2;4;7;24mI\x1b[38:2::4:7:27mJ")
+        self.assertEqual([False, False, False], [style[3] for style in styles])
+        self.assertEqual([False, False, False], [style[2] for style in styles])
+        self.assertEqual(4, styles[0][0])
+        # The historical contract keeps three-element styles.
+        _, legacy, _ = self.harness.rendition_bytes(b"\x1b[4;7mK")
+        self.assertEqual([(-1, -1, True)], legacy)
+
+    def test_cell_style_reads_the_effective_witness(self) -> None:
+        screen = b"\x1b[Hpq\x1b[1;2H\x1b[4mq\x1b[24m"
+        mark = len(screen)
+        self.assertEqual((-1, -1, False, True), self.harness.cell_style(screen, b"q"))
+        # ncurses rewrites only changed cells: an unchanged p keeps its state.
+        screen += b"\x1b[1;2Hq"
+        self.assertEqual((-1, -1, False, False), self.harness.cell_style(screen, b"q"))
+        self.assertEqual((-1, -1, False, False), self.harness.cell_style(screen, b"p"))
+        self.assertIsNotNone(self.harness.cell_style(screen, b"q", mark))
+        self.assertIsNone(self.harness.cell_style(screen, b"p", mark))
+        colored = b"\x1b[31;44mt\x1b[1;1H\x1b[31;44;7mt"
+        self.assertEqual((1, 4, True, False), self.harness.cell_style(colored, b"t"))
+
+    def test_cue_expectations_are_declared_per_profile(self) -> None:
+        profiles = self.harness.CURSOR_PROFILES
+        plain = (-1, -1, False, False)
+        colored = (1, -1, False, False)
+        reversed_cell = (-1, -1, True, False)
+        cue = self.harness.cue_style
+        self.assertEqual((-1, -1, False, True), cue(plain, "barUnderline", profiles["cursor-shapes"]))
+        self.assertEqual(plain, cue(plain, "bar", profiles["cursor-shapes"]))
+        self.assertEqual(plain, cue(plain, "barUnderline", profiles["cursor-no-underline"]))
+        self.assertEqual(colored, cue(colored, "barUnderline", profiles["cursor-ncv-underline"]))
+        self.assertEqual(reversed_cell, cue(reversed_cell, "barUnderline", profiles["cursor-shapes"]))
+        self.assertEqual((-1, -1, True, False), cue(plain, "bar", profiles["cursor-no-shapes"]))
+        self.assertEqual((-1, -1, True, False), cue(colored, "bar", profiles["cursor-ncv-reverse"]))
+        self.assertEqual((1, -1, True, False), cue(colored, "bar", profiles["cursor-no-shapes"]))
+
+    def test_cue_moves_and_withdraws_on_witness_cells(self) -> None:
+        profile = self.harness.CURSOR_PROFILES["cursor-no-shapes"]
+        bases = {"q": (-1, -1, False, False), "r": (-1, -1, False, False)}
+        screen = b"\x1b[?25lqr\x1b[1;1H\x1b[7mq\x1b[27m"
+        self.assertEqual([], self.harness.cursor_frame_problems(
+            "cursor-bar", "q", "bar", screen, screen, 0, bases, None, profile))
+        mark = len(screen)
+        moved = screen + b"\x1b[1;1Hq\x1b[7mr\x1b[27m"
+        self.assertEqual([], self.harness.cursor_frame_problems(
+            "cursor-move", "r", "bar", moved[mark:], moved, mark, bases, "q", profile))
+        stale = screen + b"\x1b[1;2H\x1b[7mr\x1b[27m"
+        problems = self.harness.cursor_frame_problems(
+            "cursor-move", "r", "bar", stale[mark:], stale, mark, bases, "q", profile)
+        self.assertTrue(any("not withdrawn" in problem for problem in problems))
+
+    def test_cursor_scenarios_are_declared_together(self) -> None:
+        self.assertEqual({"cursor-sigint": "cursor-shapes"}, self.harness.CURSOR_SPECIAL)
+        for profile in self.harness.CURSOR_PROFILES.values():
+            self.assertTrue(profile.term.startswith("protos-cursor-"))
+        self.assertTrue(self.harness.CURSOR_PROFILES["cursor-no-visibility"].refused)
+        self.assertEqual("open", self.harness.CURSOR_STAGES[0])
+        self.assertEqual(
+            ("editing", "overwrite", "replacement", "keys", "closed"),
+            self.harness.CURSOR_STAGES[-5:])
+        self.assertEqual(
+            2 * len(self.harness.CURSOR_FRAMES) + 6,
+            len(self.harness.CURSOR_STAGES))
+        with self.assertRaises(ValueError):
+            self.harness.run_managed_cursor(["unused"], Path("unused.protos"), Path("."), {}, "vt100")
+
+    def test_only_the_sigint_variant_is_cooperative(self) -> None:
+        with mock.patch.object(self.harness, "grant_options", return_value=["--grant"]):
+            ordinary = self.harness.cursor_command(["protos"], Path("p.protos"), False)
+            interrupted = self.harness.cursor_command(["protos"], Path("p.protos"), True)
+        self.assertEqual(["protos", "--grant", "p.protos"], ordinary)
+        self.assertEqual(["protos", "--cooperative-interrupt", "--grant", "p.protos", "signal"],
+                         interrupted)
+
+    def _cursor_session(self, screen: bytes) -> object:
+        result = self.harness.Result()
+        result.screen = screen
+        session = self.harness._CursorSession(
+            result, 1, self.harness.CURSOR_PROFILES["cursor-shapes"], signal_variant=True)
+        session.process = mock.Mock(pid=4321)
+        session.selector = mock.Mock()
+        session.selector.get_map.return_value = {}
+        return session
+
+    def test_sigint_is_sent_once_only_after_the_shape_is_established(self) -> None:
+        established = b"\x1b[?25l\x1b[?25h\x1b[5 q"
+        session = self._cursor_session(established)
+        with mock.patch.object(self.harness.os, "getpgid", return_value=4321), \
+                mock.patch.object(self.harness.os, "getpgrp", return_value=1), \
+                mock.patch.object(self.harness.os, "killpg") as kill:
+            session.stage("waiting")
+            session.stage("waiting")
+        kill.assert_called_once_with(4321, self.harness.signal.SIGINT)
+        self.assertIn("waiting was reported more than once", session.result.problems)
+        early = self._cursor_session(b"\x1b[?25l")
+        with mock.patch.object(self.harness.os, "killpg") as kill:
+            early.stage("waiting")
+        kill.assert_not_called()
+        self.assertTrue(early.result.problems)
+
+    def test_editing_waits_for_each_published_frame(self) -> None:
+        session = self._cursor_session(
+            b"\x1b[?25hINS\x1b[6 q")
+        session.send = mock.Mock()
+        session.settle = mock.Mock()
+
+        session.stage("editing")
+        session.send.assert_called_once_with(b"\x1b[2~")
+        self.assertEqual([], session.result.problems)
+
+        session.result.screen += b"\x1b[?25lOVR\x1b[?25h\x1b[2 q"
+        session.stage("overwrite")
+        self.assertEqual(
+            [mock.call(b"\x1b[2~"), mock.call(b"Q")],
+            session.send.call_args_list)
+        self.assertEqual([], session.result.problems)
+
+        session.stage("replacement")
+        self.assertEqual(mock.call(b"\x1b"), session.send.call_args_list[-1])
+
+    def test_overwrite_requires_new_block_after_insert(self) -> None:
+        session = self._cursor_session(
+            b"\x1b[?25hINS\x1b[6 q")
+        session.send = mock.Mock()
+        session.settle = mock.Mock()
+        session.stage("editing")
+        session.result.screen += b"OVR"
+        session.stage("overwrite")
+        self.assertIn(
+            "editing: Insert did not show the overwrite block",
+            session.result.problems)
+
+    def test_restoration_retains_visibility_established_before_sigint(self) -> None:
+        profile = self.harness.CURSOR_PROFILES["cursor-shapes"]
+        prefix = b"\x1b[?25l\x1b[?25h\x1b[5 q"
+        suffix = b"\x1b[?1049l\x1b[2 q"
+        check = self.harness.restoration_problems
+
+        self.assertEqual([], check(
+            prefix + suffix, profile, True, after=len(prefix)))
+
+        self.assertTrue(check(
+            prefix + b"\x1b[?25l" + suffix,
+            profile, True, after=len(prefix)))
+
+        self.assertTrue(check(
+            prefix + suffix, profile, True,
+            after=len(prefix + suffix)))
+
+        self.assertTrue(check(
+            prefix + b"\x1b[?1049l",
+            profile, True, after=len(prefix)))
+
+    def test_refused_acquisition_requires_the_expected_error(self) -> None:
+        profile = self.harness.CURSOR_PROFILES["cursor-no-visibility"]
+        session = self._cursor_session(b"")
+        result = session.result
+        result.returncode = 1
+        result.stages = ["open"]
+        result.stderr = (
+            b'Error: Object {operation: "openControlling", '
+            b'kind: "unsupported"}\n')
+        result.screen = b"\x1b[?1049h\x1b[?1049l"
+        check = self.harness.cursor_result_problems
+
+        self.assertEqual([], check(session, result, profile, False))
+
+        result.stderr = b"Unrelated error"
+        self.assertTrue(check(session, result, profile, False))
+
+        result.stderr = (
+            b'Error: Object {operation: "openControlling", '
+            b'kind: "unsupported"}\n')
+        result.returncode = -2
+        self.assertTrue(check(session, result, profile, False))
+
+    def test_sigint_requires_an_isolated_process_group(self) -> None:
+        session = self._cursor_session(b"\x1b[?25h\x1b[5 q")
+        with mock.patch.object(self.harness.os, "getpgid", return_value=1), \
+                mock.patch.object(self.harness.os, "getpgrp", return_value=1), \
+                mock.patch.object(self.harness.os, "killpg") as kill:
+            session.stage("waiting")
+        kill.assert_not_called()
+        self.assertIn("the child does not lead its own isolated process group",
+                      session.result.problems)
+
+    def test_sigint_results_require_cooperative_cleanup_and_restoration(self) -> None:
+        profile = self.harness.CURSOR_PROFILES["cursor-shapes"]
+        session = self._cursor_session(b"")
+        session.signalled = 1
+        session.signal_offset = 0
+        result = session.result
+        result.stages = ["open", "waiting", "closed"]
+        result.returncode = 130
+        result.screen = b"\x1b[?25h\x1b[5 q\x1b[?1049l\x1b[2 q"
+        self.assertEqual([], self.harness.cursor_result_problems(session, result, profile, True))
+        # Direct termination is not a cooperative cleanup.
+        result.returncode = -2
+        self.assertTrue(self.harness.cursor_result_problems(session, result, profile, True))
+        result.returncode = 130
+        result.stages = ["open", "waiting"]
+        self.assertTrue(self.harness.cursor_result_problems(session, result, profile, True))
+        result.stages = ["open", "waiting", "closed"]
+        # A reset before the shape was established is no restoration.
+        session.signal_offset = 10
+        result.screen = b"\x1b[2 q\x1b[?25h\x1b[5 q\x1b[?1049l"
+        self.assertTrue(self.harness.cursor_result_problems(session, result, profile, True))
 
     def test_output_buffered_before_the_after_stage_is_attributed(self) -> None:
         observations = self.harness.Observations()
@@ -1528,6 +1768,7 @@ class StandaloneInterruptionHarnessTest(unittest.TestCase):
                 mock.patch.object(self.harness, "run_screen_colors", return_value=result), \
                 mock.patch.object(self.harness, "run_desktop", return_value=result), \
                 mock.patch.object(self.harness, "run_desktop_colors", return_value=result), \
+                mock.patch.object(self.harness, "run_managed_cursor", return_value=result) as managed, \
                 mock.patch.object(self.harness, "run_unsupported", return_value=result), \
                 mock.patch.object(self.harness, "run_ui", return_value=result), \
                 mock.patch.object(self.harness, "run_standalone", return_value=result) as run, \
@@ -1542,6 +1783,11 @@ class StandaloneInterruptionHarnessTest(unittest.TestCase):
                              [call.args[1] for call in run.call_args_list])
             for call in run.call_args_list:
                 self.assertEqual(["/installed/libexec/protos-native"], call.args[6])
+            self.assertEqual(
+                [*self.harness.CURSOR_PROFILES, *self.harness.CURSOR_SPECIAL],
+                [call.args[4] for call in managed.call_args_list],
+            )
+
 
     def evidence(self, mode="poll", selected=True):
         result = self.harness.Result()

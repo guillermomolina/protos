@@ -29,8 +29,12 @@ Popup: import("./SelectionPopup.protos")
 
 /// Fresh presentation-local state, with enablement and styles only for
 /// borrowed regional presentations.
-create: (regional: false) => {
+create: (regional: false, caret: null) => {
     state: {
+        // The presentation caret preference and the caret cell of the last
+        // completed composition (a private frozen descriptor), or null.
+        caret: caret
+        caretCell: null
         focus: null
         edits: IdentityMap()
         choices: null
@@ -77,12 +81,23 @@ sync: (state, view) => {
         }
 
         if(target.kind == "textBox") {
-            if(state.edits.containsKey(target.widget)) {
-                Fields.sync(state.edits[target.widget],
-                    target.node.text)
+            node: target.node
+            known: state.edits.containsKey(target.widget)
+            // A holder never changes kind: a substitute's role change
+            // starts a fresh holder.
+            if(known) { known = state.edits[target.widget].rich == node.rich }
+            if(known) {
+                if(node.rich) {
+                    Fields.syncRich(state.edits[target.widget], node)
+                } else {
+                    Fields.sync(state.edits[target.widget], node.text)
+                }
             } else {
-                state.edits[target.widget] =
-                    Fields.create(target.node.text)
+                if(node.rich) {
+                    state.edits[target.widget] = Fields.createRich(node)
+                } else {
+                    state.edits[target.widget] = Fields.create(node.text)
+                }
             }
         }
     }
@@ -101,7 +116,16 @@ sync: (state, view) => {
         }
 
         if(changed) {
-            edit: Fields.create(parts.name.text())
+            edit: null
+            for(target in view.targets) {
+                if(target.widget === parts.name) {
+                    if(target.node.rich) {
+                        edit = Fields.createRich(target.node)
+                    } else {
+                        edit = Fields.create(target.node.text)
+                    }
+                }
+            }
 
             edit.chooser: body.widget
 
@@ -157,8 +181,12 @@ moveCaret: (state, target, delta) => {
 }
 
 insert: (state, target, scalar) => {
-    Fields.insert(state.edits[target.widget],
-        target.widget, scalar)
+    edit: state.edits[target.widget]
+    if(edit.rich) {
+        Fields.richInsert(edit, target.widget, scalar)
+    } else {
+        Fields.insert(edit, target.widget, scalar)
+    }
 
     state.status = null
 
@@ -166,11 +194,67 @@ insert: (state, target, scalar) => {
 }
 
 erase: (state, target, backward: true) => {
-    if(Fields.erase(state.edits[target.widget],
-            target.widget, backward)) {
+    edit: state.edits[target.widget]
+    changed: false
+    if(edit.rich) {
+        changed = Fields.richErase(edit, target.widget, backward)
+    } else {
+        changed = Fields.erase(edit, target.widget, backward)
+    }
+    if(changed) {
         state.status = null
     }
 
+    null
+}
+
+/// The rich TextBox keys: grapheme and Shift navigation, Insert toggle,
+/// undo and redo. Answers whether the key was consumed.
+richKey: (state, target, key) => {
+    edit: state.edits[target.widget]
+    widget: target.widget
+    consumed: false
+    for(name in Array("left", "right", "home", "end")) {
+        if(key == name) {
+            Fields.richMove(edit, widget, name, false)
+            consumed = true
+        }
+    }
+    if(key == "shiftLeft") { Fields.richMove(edit, widget, "left", true); consumed = true }
+    if(key == "shiftRight") { Fields.richMove(edit, widget, "right", true); consumed = true }
+    if(key == "shiftHome") { Fields.richMove(edit, widget, "home", true); consumed = true }
+    if(key == "shiftEnd") { Fields.richMove(edit, widget, "end", true); consumed = true }
+    if(key == "insert") {
+        Fields.toggleMode(edit)
+        consumed = true
+    }
+    if((key == "backspace") || (key == "delete")) {
+        erase(state, target, backward: key == "backspace")
+        consumed = true
+    }
+    if((key == "undo") || (key == "redo")) {
+        Fields.richTravel(edit, widget, key == "redo")
+        state.status = null
+        consumed = true
+    }
+    consumed
+}
+
+/// Recalls one confirmed committed entry into its original rich TextBox
+/// owner, revalidated by identity and exact history snapshot; the popup was
+/// already retired. Never applied to another focused target.
+recall: (state, view, recalled) => {
+    if(recalled !== null) {
+        for(target in view.targets) {
+            if((target.widget === recalled.widget) && (target.kind == "textBox") &&
+                    state.edits.containsKey(target.widget)) {
+                node: target.node
+                (node.rich && (node.history === recalled.history)).ifFalse(() => Error().signal())
+                edit: state.edits[target.widget]
+                Fields.richRecall(edit, target.widget, recalled.value)
+            }
+        }
+    }
     null
 }
 
@@ -296,7 +380,8 @@ popupInput: (state, view, event) => {
                 }
 
                 if(key == "enter") {
-                    Popup.confirm(state)
+                    // A history recall is one replacement, never acceptance.
+                    recall(state, view, Popup.confirm(state))
                 }
 
                 if((key == "tab") || (key == "backTab")) {
@@ -372,15 +457,27 @@ dispatch: (state, view, layout, event, regional) => {
                 }
 
                 if(!consumed) {
-                    if((key == "tab") || (key == "down")) {
+                    rich: false
+                    if(target.kind == "textBox") { rich = target.node.rich }
+                    if(rich && !consumed) {
+                        if((key == "down") && (target.node.history !== null)) {
+                            // Down opens a nonempty history instead of moving focus.
+                            // Only an opened popup consumes Down.
+                            if(target.node.history.size() > 0) {
+                                consumed = Popup.openHistory(state, target)
+                            }
+                        }
+                    }
+                    if(rich && !consumed) { consumed = richKey(state, target, key) }
+                    if(!consumed && ((key == "tab") || (key == "down"))) {
                         move(state, view, 1)
                         consumed = true
                     }
-                    if((key == "up") || (key == "backTab")) {
+                    if(!consumed && ((key == "up") || (key == "backTab"))) {
                         move(state, view, -1)
                         consumed = true
                     }
-                    if(target.kind == "textBox") {
+                    if((target.kind == "textBox") && !rich) {
                         if(key == "left") {
                             moveCaret(state, target, -1)
                             consumed = true

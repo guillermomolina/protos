@@ -67,6 +67,8 @@ MENU_DISABLED: "#526474"
 MENU_SELECTED_DISABLED: "#b8cbd8"
 MENU_MNEMONIC: "#8c241b"
 MENU_SELECTED_MNEMONIC: "#ffe29a"
+MENU_DISABLED_MNEMONIC: "#9a6a64"
+MENU_SELECTED_DISABLED_MNEMONIC: "#d9c79a"
 
 desk: (screen, menuBar: null, status: null, appearance: "modern",
         mode: "tabs", tabs: "horizontal", extended: true) => {
@@ -239,7 +241,7 @@ tests: [
         true
     }),
 
-    Test("Disabled selected menu item uses disabled foreground without accent", () => {
+    Test("Disabled menu item keeps an attenuated mnemonic accent", () => {
         screen: S.screen(rows: 12, columns: 60)
 
         bar: MenuBar(Array(Menu("File", Array(
@@ -252,15 +254,23 @@ tests: [
 
         require(step(screen, desktop, S.key("f10")))
 
-        captionStyle(screen, "Alpha",
-            MENU_SELECTED_DISABLED, MENU_SELECTED)
+        // Selected: the whole first grapheme carries the dimmed selected
+        // accent; the rest of the caption keeps the disabled foreground.
+        at: find(screen, "Alpha")
+        styled(screen, at.row, at.column, MENU_SELECTED_DISABLED_MNEMONIC, MENU_SELECTED)
+        band(screen, at.row, at.column + 1, at.column + 5, MENU_SELECTED_DISABLED, MENU_SELECTED)
 
         require(step(screen, desktop, S.key("down")))
 
-        captionStyle(screen, "Alpha",
-            MENU_DISABLED, MENU_BODY)
+        at = find(screen, "Alpha")
+        styled(screen, at.row, at.column, MENU_DISABLED_MNEMONIC, MENU_BODY)
+        band(screen, at.row, at.column + 1, at.column + 5, MENU_DISABLED, MENU_BODY)
 
         require(!S.shows(screen, "!Alpha"))
+        // The accent never activates the disabled item.
+        require(step(screen, desktop, S.key("up")))
+        require(step(screen, desktop, S.key("enter")))
+        require(step(screen, desktop, S.text("a")))
 
         declared(screen)
         true
@@ -832,6 +842,39 @@ tests: [
         for(put in screen.puts) {
             require((put.row >= 2) && (put.row < 12))
             require((put.column >= 5) && (put.column < 35))
+        }
+        declared(screen)
+        true
+    }),
+
+    Test("The extended plan declares the disabled mnemonic pairs exactly once", () => {
+        plan: Terminal.colorPairs()
+        count: (foreground, background) => {
+            found: 0
+            for(pair in plan) {
+                if((pair[0] == foreground) && (pair[1] == background)) { found = found + 1 }
+            }
+            found
+        }
+        for(pair in Array(Array(MENU_DISABLED_MNEMONIC, MENU_BODY),
+                Array(MENU_SELECTED_DISABLED_MNEMONIC, MENU_SELECTED),
+                Array(MENU_DISABLED, MENU_BODY), Array(MENU_SELECTED_DISABLED, MENU_SELECTED),
+                Array(MENU_MNEMONIC, MENU_BODY), Array(MENU_SELECTED_MNEMONIC, MENU_SELECTED))) {
+            require(count(pair[0], pair[1]) == 1)
+        }
+        true
+    }),
+
+    Test("A disabled mnemonic never splits a combining grapheme", () => {
+        screen: S.screen(rows: 12, columns: 60)
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("A\u{301}lph", noop, mnemonic: "a", enabled: false)))))
+        desktop: desk(screen, menuBar: bar)
+        desktop.add(win("Document"))
+        require(step(screen, desktop, S.key("f10")))
+        require(S.shows(screen, "(a)"))
+        for(put in screen.puts) {
+            require(put.foreground != MENU_SELECTED_DISABLED_MNEMONIC)
         }
         declared(screen)
         true

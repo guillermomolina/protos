@@ -58,23 +58,25 @@ compatibleFrame: Input.compatibleFrame
 /// Validates every argument and the fixed structure without any Screen call
 /// and answers the desktop object. `guarded` is the shared Actor-local guard.
 create: (screen, menuBar, status, appearance, mode, tabs, guarded,
-        extendedColors: false) => {
+        extendedColors: false, caret: null, doubleClickMs: null) => {
     Domains.appearance(appearance)
     Domains.desktopMode(mode)
     Domains.orientation(tabs)
     Domains.boolean(extendedColors)
+    Domains.caret(caret)
+    if(doubleClickMs !== null) { Domains.positiveInteger(doubleClickMs) }
     fixed: Structure.desktopContext()
     menuView: null
     if(menuBar !== null) { menuView = Structure.readMenuBar(menuBar, fixed) }
     statusView: null
     if(status !== null) { statusView = Structure.readPart(status, fixed, passive: true) }
-    painter: { plans: IdentityMap(); screen: screen }
+    painter: { plans: IdentityMap(); screen: screen; caret: caret }
     painter.drawLeaf: (node) => {
         leaf: painter.plans[node.widget]
         rect: node.rect
         if(leaf.kind == "editor") {
             Editors.paint(screen, leaf.viewport, leaf.plan, rect.row, rect.column,
-                presentation: leaf.presentation)
+                presentation: leaf.presentation, caret: painter.caret)
         } else {
             ScrollBar.draw(screen, rect.row, rect.column, node.orientation, leaf.shape, leaf.focused,
                 presentation: leaf.presentation)
@@ -89,7 +91,7 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded,
         statusView: statusView
         decoration: Appearance.create(appearance, extendedColors: extendedColors)
         painter: painter
-        statusState: Interaction.create(regional: true)
+        statusState: Interaction.create(regional: true, caret: caret)
         members: Array()
         active: null
         stacking: Array()
@@ -108,6 +110,21 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded,
         // The confirmed manual width of the vertical tab list, shared by
         // every document of this desktop; null keeps the default width.
         preferredTabWidth: null
+        // The presentation caret preference and the descriptor of the last
+        // completed frame; never published by the desktop itself.
+        caret: caret
+        caretDescriptor: null
+        // Explicit ListBox double-click: null when not opted in; otherwise the
+        // threshold, the last admitted monotonic sample and the pending pair.
+        doubleClick: null
+        observedAt: null
+        eventCell: null
+    }
+    if(doubleClickMs !== null) {
+        // pressed: the owned press of a row; candidate: a first click awaiting
+        // its next successful frame; pending: the armed pair.
+        d.doubleClick = { milliseconds: doubleClickMs; last: null; pending: null
+            candidate: null; pressed: null }
     }
     desktop: null
     desktop = {
@@ -382,7 +399,81 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded,
             focused
         })
     }
+    if(doubleClickMs !== null) {
+        /// Handles one event with an optional caller-supplied monotonic
+        /// nanosecond sample for explicit ListBox double-click activation.
+        desktop.handle = (event, observedAt: null) => guarded(() =>
+            handleEvent(d, event, observedAt: observedAt))
+    }
+    if(caret !== null) {
+        /// Sets the insert/overwrite mode of an exact registered rich target.
+        desktop.setEditMode: (view, mode) => guarded(() => {
+            (mode !== null).ifFalse(() => fail())
+            editModeOf(d, view, mode)
+            desktop
+        })
+        /// The insert/overwrite mode of an exact registered rich target.
+        desktop.editMode: (view) => guarded(() => editModeOf(d, view, null))
+        /// A fresh frozen { row, column, style } of the focused eligible target
+        /// of the last completed frame, or null. The caller publishes it.
+        desktop.caret: () => guarded(() => {
+            current: d.caretDescriptor
+            answer: null
+            if((current !== null) && d.eligible) {
+                answer = { row: current.row; column: current.column; style: current.style }.freeze()
+            }
+            answer
+        })
+    }
     desktop
+}
+
+// Reads (mode null) or sets the holder-local mode of the exact registered
+// editable EditorView target; a change invalidates the frame and an
+// incompatible selection capture.
+editModeOf: (d, view, mode) => {
+    if(mode !== null) {
+        String.recognizes(mode).ifFalse(() => fail())
+        ((mode == "insert") || (mode == "overwrite")).ifFalse(() => fail())
+    }
+    found: editableTarget(d, view)
+    // The holder-local record: an editor viewport or a rich field holder.
+    local: null
+    if(found.target.kind == "editorView") {
+        local = viewport(found.holder, found.target)
+    } else {
+        local = found.holder.interaction.edits[view]
+    }
+    answer: local.mode
+    if((mode !== null) && (mode != local.mode)) {
+        capture: d.capture
+        if(capture !== null) {
+            if((capture.kind == "select") && (capture.viewport === local)) { cancelCapture(d) }
+            if((capture.kind == "field") && (capture.widget === view)) { cancelCapture(d) }
+        }
+        local.mode = mode
+        d.eligible = false
+    }
+    answer
+}
+
+// The holder and target of an exact registered rich EditorView or rich
+// TextBox; never a lookalike, wrapper or removed member.
+editableTarget: (d, widget) => {
+    current(d)
+    found: null
+    holders: d.members
+    if(d.overlay !== null) { holders = Arrays.append(holders, d.overlay) }
+    for(holder in holders) {
+        for(target in holder.view.targets) {
+            if((target.widget === widget) && target.node.rich &&
+                    ((target.kind == "editorView") || (target.kind == "textBox"))) {
+                found = { holder: holder; target: target }
+            }
+        }
+    }
+    if(found === null) { fail() }
+    found
 }
 
 // Keyboard adjustment of the separator of the last compatible drawn frame

@@ -110,6 +110,9 @@ SURFACES: {
     menuMnemonic: style("yellow", "black", false)
     menuBarMnemonic: style("yellow", "blue", false)
     menuSelectedMnemonic: style("red", "cyan", false)
+    // Attenuated but distinguishable accents of disabled items.
+    menuDisabledMnemonic: style("white", "black", false)
+    menuSelectedDisabledMnemonic: style("black", "cyan", false)
     tabStrip: { foreground: "white"; background: "black"; reverse: false }.freeze()
     tabInactive: { foreground: "white"; background: "black"; reverse: false }.freeze()
     tabActive: { foreground: "white"; background: "blue"; reverse: false }.freeze()
@@ -140,6 +143,8 @@ EXTENDED_SURFACES: {
     menuMnemonic: style("#8c241b", "#dce6ef", false)
     menuBarMnemonic: style("#8c241b", "#dce6ef", false)
     menuSelectedMnemonic: style("#ffe29a", "#17567b", false)
+    menuDisabledMnemonic: style("#9a6a64", "#dce6ef", false)
+    menuSelectedDisabledMnemonic: style("#d9c79a", "#17567b", false)
     tabStrip: style(PALETTE.muted, PALETTE.workspace, false)
     tabInactive: style(PALETTE.muted, PALETTE.workspace, false)
     tabActive: style(PALETTE.text, PALETTE.active, false)
@@ -162,7 +167,8 @@ SURFACE_NAMES: Array(
     "workspace", "shadow", "content", "menuBar",
     "menuBody", "menuSelected", "menuDisabled",
     "menuSelectedDisabled", "menuMnemonic",
-    "menuBarMnemonic", "menuSelectedMnemonic", "tabStrip",
+    "menuBarMnemonic", "menuSelectedMnemonic",
+    "menuDisabledMnemonic", "menuSelectedDisabledMnemonic", "tabStrip",
     "tabInactive", "tabActive", "tabSeparator",
     "frameInactive", "frameActive", "titleInactive",
     "titleActive", "editorGutter", "editorGutterActive",

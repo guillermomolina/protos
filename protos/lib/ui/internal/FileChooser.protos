@@ -233,17 +233,42 @@ canonicalEntries: (entries, retained: false) => {
     result
 }
 
-/// Builds the complete replacement observation and the initial Name.
-candidate: (directory, entries, name) => {
+/// Admits a caller-asserted absolute presentation location: null or a
+/// nonempty raw String of at most 1 MiB UTF-8. Its host grammar is never
+/// interpreted and no filesystem, environment or provider is consulted.
+admitLocation: (value) => {
+    if(value !== null) {
+        Domains.rawText(value)
+        (value.size() > 0).ifFalse(() => fail())
+        (Encoding.UTF8.encode(value).size() <= NAME_LIMIT).ifFalse(() => fail())
+    }
+    value
+}
+
+/// Builds the complete replacement observation and the initial Name. An
+/// unknown location keeps the exact two-slot snapshot; a known one adds it.
+candidate: (directory, entries, name, location: null) => {
     admittedDirectory: portablePath(directory, bounded: true)
     admittedName: admitName(name)
     admittedEntries: canonicalEntries(entries)
+    admittedLocation: admitLocation(location)
 
-    {
-        snapshot: {
+    snapshot: null
+    if(admittedLocation === null) {
+        snapshot = {
             directory: admittedDirectory
             entries: admittedEntries
         }.freeze()
+    } else {
+        snapshot = {
+            directory: admittedDirectory
+            entries: admittedEntries
+            location: admittedLocation
+        }.freeze()
+    }
+
+    {
+        snapshot: snapshot
         name: admittedName
     }.freeze()
 }
@@ -474,13 +499,15 @@ up: (chooser) => {
 /// The ordinary compound prototype. No Screen or Filesystem authority
 /// is acquired, and none of its child identities change after init.
 FileChooser: {
-    init: (mode, directory, entries, action, cancel, name: "") => {
+    init: (mode, directory, entries, action, cancel, name: "", location: null,
+            editing: false) => {
         admittedMode: admitMode(mode)
 
         Domains.invokable(action)
         Domains.invokable(cancel)
+        Domains.boolean(editing)
 
-        prepared: candidate(directory, entries, name)
+        prepared: candidate(directory, entries, name, location: location)
         chooser: this
 
         Button: Widgets.Button
@@ -494,7 +521,15 @@ FileChooser: {
             change: (event) => copySelection(chooser, event),
             action: (event) => activateSelection(chooser, event))
 
-        nameField: TextBox("Name", text: prepared.name)
+        nameField: null
+        if(editing) {
+            // The rich Name shares the TextBox transaction; every prospective
+            // text, including direct model calls, keeps the chooser size rule.
+            nameField = Widgets.restrictTextBox(
+                TextBox("Name", text: prepared.name, editing: true), nameFits)
+        } else {
+            nameField = TextBox("Name", text: prepared.name)
+        }
 
         acceptLabel: "Open"
 
@@ -543,9 +578,12 @@ FileChooser: {
 
     /// Validates the complete replacement before changing the controls.
     /// No application callback or Screen operation occurs here.
-    setDirectory: (directory, entries, name: "") => {
+    /// An omitted or null location removes the previous one. A rich Name is
+    /// reset exactly as by setText (selection at the end, empty edit history,
+    /// revision incremented only on changed content), prepared beforehand.
+    setDirectory: (directory, entries, name: "", location: null) => {
         parts: local(this, "chooserParts")
-        prepared: candidate(directory, entries, name)
+        prepared: candidate(directory, entries, name, location: location)
         replacement: options(prepared.snapshot)
 
         nextSelection: Selection.state(
@@ -559,8 +597,16 @@ FileChooser: {
         files: parts.files
         field: parts.name
 
+        rich: field.hasSlot("textBoxEdit")
         previousSelection: local(files, "selectionState")
-        previousText: local(field, "textBoxText")
+        previousText: null
+        nextText: prepared.name
+        if(rich) {
+            previousText = local(field, "textBoxEdit")
+            nextText = Widgets.resetState(previousText, prepared.name)
+        } else {
+            previousText = local(field, "textBoxText")
+        }
         previousState: local(this, "chooserState")
         previousMessage: local(this, "chooserMessage")
 
@@ -570,13 +616,21 @@ FileChooser: {
         this.chooserState = previousState
         this.chooserMessage = previousMessage
         files.selectionState = previousSelection
-        field.textBoxText = previousText
+        if(rich) {
+            field.textBoxEdit = previousText
+        } else {
+            field.textBoxText = previousText
+        }
 
         // All replacement records are prepared. These ordinary
         // local assignments invoke no application code and do
         // not suspend or change any child identity.
         files.selectionState = nextSelection
-        field.textBoxText = prepared.name
+        if(rich) {
+            field.textBoxEdit = nextText
+        } else {
+            field.textBoxText = nextText
+        }
         this.chooserState = nextState
         this.chooserMessage = null
 
@@ -682,14 +736,24 @@ admitView: (widget, previous) => {
     parts: admitRecord(widget.parts(),
         Array("up", "files", "name", "accept", "cancel"))
 
-    snapshot: admitRecord(widget.snapshot(),
-        Array("directory", "entries"))
+    observed: widget.snapshot()
+    (observed !== null).ifFalse(() => fail())
+    snapshot: null
+    known: null
+    if(observed.hasSlot("location")) {
+        snapshot = admitRecord(observed, Array("directory", "entries", "location"))
+        known = admitLocation(snapshot.location)
+        (known !== null).ifFalse(() => fail())
+    } else {
+        snapshot = admitRecord(observed, Array("directory", "entries"))
+    }
 
     items: parts.files.items()
 
     (parts.up.role() == "button").ifFalse(() => fail())
     (parts.files.role() == "listBox").ifFalse(() => fail())
-    (parts.name.role() == "textBox").ifFalse(() => fail())
+    nameRole: parts.name.role()
+    ((nameRole == "textBox") || (nameRole == "editableTextBox")).ifFalse(() => fail())
     (parts.accept.role() == "button").ifFalse(() => fail())
     (parts.cancel.role() == "button").ifFalse(() => fail())
 
@@ -745,6 +809,7 @@ admitView: (widget, previous) => {
     }
 
     location: null
+    canUp: false
 
     if(fresh) {
         portablePath(snapshot.directory, bounded: true)
@@ -752,13 +817,34 @@ admitView: (widget, previous) => {
         canonicalEntries(snapshot.entries, retained: true)
         coherentItems(snapshot, items)
 
-        location = Paths.format(snapshot.directory)
+        relative: Paths.format(snapshot.directory)
 
-        if(location == "") {
-            location = "/"
+        if(relative == "") {
+            relative = "/"
         }
+
+        // The legacy caption is the granted relative directory. The rich
+        // presentation distinguishes an unknown absolute location from the
+        // relative directory, and never infers one from the other.
+        location = relative
+
+        if(known !== null) {
+            location = known
+        } else {
+            if(nameRole == "editableTextBox") {
+                // The granted root is relative, never a host absolute "/".
+                shown: Paths.format(snapshot.directory)
+                if(shown == "") { shown = "." }
+                // The relative directory leads so a narrow chooser keeps it.
+                location = shown + " (absolute unavailable)"
+            }
+        }
+
+        // Up depends only on the portable parent of the granted directory.
+        canUp = Paths.parent(snapshot.directory) !== null
     } else {
         location = previous.chooserLocation
+        canUp = previous.chooserCanUp
     }
 
     {
@@ -768,8 +854,6 @@ admitView: (widget, previous) => {
         items: items
         message: message
         location: location
-        // Only the granted root has this generated location.
-        // Portable relative components cannot contain a slash.
-        canUp: location != "/"
+        canUp: canUp
     }.freeze()
 }

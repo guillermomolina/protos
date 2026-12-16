@@ -34,6 +34,9 @@ POLL_SLICE: 50
 /// Unrecognized input consumed by one zero-budget call before it answers null.
 DRAIN_LIMIT: 64
 
+/// The scalars of the space shown for an empty marked cell.
+BLANK: Array(32).freeze()
+
 /// An exact Integer in low..high, or an ordinary Error.
 requireInteger: (value, low, high) => {
     Integer.recognizes(value).ifFalse(() => Error().signal())
@@ -82,7 +85,8 @@ FUNCTION_KEYS: Array("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"
 
 /// The event of a native key code other than resize, or null when unsupported.
 /// Desktop includes editing; only the exact native codes below are recognized.
-nativeKeyEvent: (abi, code, keys: "basic") => {
+/// editingKeys independently admits the optional native editing keys.
+nativeKeyEvent: (abi, code, keys: "basic", editingKeys: false) => {
     answer: null
     if(code == abi.KEY_UP) { answer = keyEvent("up") }
     if(code == abi.KEY_DOWN) { answer = keyEvent("down") }
@@ -102,6 +106,50 @@ nativeKeyEvent: (abi, code, keys: "basic") => {
         if((number >= 1) && (number <= 12)) { answer = keyEvent(FUNCTION_KEYS[number - 1]) }
         if(code == abi.KEY_BTAB) { answer = keyEvent("backTab") }
     }
+    if(editingKeys) {
+        if(code == abi.KEY_IC) { answer = keyEvent("insert") }
+        if(code == abi.KEY_SLEFT) { answer = keyEvent("shiftLeft") }
+        if(code == abi.KEY_SRIGHT) { answer = keyEvent("shiftRight") }
+        if(code == abi.KEY_SHOME) { answer = keyEvent("shiftHome") }
+        if(code == abi.KEY_SEND) { answer = keyEvent("shiftEnd") }
+        if(code == abi.KEY_UNDO) { answer = keyEvent("undo") }
+        if(code == abi.KEY_REDO) { answer = keyEvent("redo") }
+    }
+    answer
+}
+
+/// The admitted managed-cursor styles.
+CARET_STYLES: Array("barUnderline", "bar", "blinkingBar", "block").freeze()
+
+/// Whether value is one of the admitted managed-cursor styles.
+caretStyle: (value) => {
+    answer: false
+    if(String.recognizes(value)) {
+        for(style in CARET_STYLES) { if(value == style) { answer = true } }
+    }
+    answer
+}
+
+/// The private rendition profile of an admitted managed cursor, or null when
+/// the backend facts lack required support. Reverse is required (visibility
+/// control is established by acquisition itself). A positive magic-cookie
+/// glitch admits only native shapes, without any attribute cue. Underline is
+/// used only where declared compatible: with the cell's colors per ncv bit 2,
+/// and never combined with a reversed cell, which no fact establishes.
+/// Optional native shapes and underline degrade when absent.
+cursorProfile: (facts) => {
+    answer: null
+    cookies: facts.xmc > 0
+    if(facts.reverse && (facts.shapes || !cookies)) {
+        ncv: facts.ncv
+        if(ncv < 0) { ncv = 0 }
+        answer = {
+            shapes: facts.shapes
+            underline: facts.underline && facts.underlineStrings && !cookies
+            underlineColors: !hasBit(ncv, 2)
+            reverseColors: !hasBit(ncv, 4)
+        }.freeze()
+    }
     answer
 }
 
@@ -118,9 +166,11 @@ localeKind: (operation) => {
 /// With a mouse adapter, pointer selects "buttons" (elementary reporting) or
 /// "drag" (elementary reporting plus identified button-motion reports).
 /// colorPairs is a frozen plan already validated by Colors.plan, or null for
-/// the empty plan.
+/// the empty plan. cursor is "legacy" or "managed"; editingKeys is a Boolean.
+/// Both are already validated. A legacy Screen never creates the managed
+/// cursor adapter nor emits any cursor operation beyond the legacy ones.
 open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic",
-        pointer: "buttons", colorPairs: null) => {
+        pointer: "buttons", colorPairs: null, cursor: "legacy", editingKeys: false) => {
     plan: colorPairs
     if(plan === null) { plan = Colors.plan(null) }
     failure: (operation, kind) => ScreenError {
@@ -164,6 +214,35 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
     dragReporting: null
     dragAttempted: false
     dragEstablished: false
+    // Managed cursor: requested, its private adapter and rendition profile,
+    // and whether a visibility or shape change was attempted (restoration is
+    // then owed once). Never part of the pending image.
+    managed: cursor == "managed"
+    cursorAdapter: null
+    cursorRendition: null
+    visibilityAttempted: false
+    shapeAttempted: false
+    // Fixed curs_set levels: hidden and normal.
+    HIDDEN: 0
+    NORMAL: 1
+
+    // Admits the managed cursor once per acquisition; required support is
+    // established before any physical change, which then owes restoration.
+    // Both hiding and normal visibility must be admitted: the physical
+    // cursor is hidden, shown normally and hidden again. Every attempt owes
+    // the declared restoration, which retireAll performs.
+    acquireCursor: () => {
+        cursorAdapter = abi.newManagedCursor(output)
+        cursorRendition = cursorProfile(cursorAdapter.facts())
+        if(cursorRendition === null) { failure("openControlling", "unsupported").signal() }
+        visibilityAttempted = true
+        for(level in Array(HIDDEN, NORMAL, HIDDEN)) {
+            if(cursorAdapter.visibility(level) == abi.ERR) {
+                failure("openControlling", "unsupported").signal()
+            }
+        }
+        null
+    }
 
     // Selects button-motion reporting; the cleanup obligation precedes the write.
     activateDrag: (operation, kind) => {
@@ -476,6 +555,18 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
             })
         }
         if(mouseUncertain) { certain = false }
+        // Normal visibility is requested before curses mode ends; a refusal
+        // or failure leaves the declared restoration uncertain.
+        if(visibilityAttempted) {
+            visibilityAttempted = false
+            Error.handle(() => withLocale(operation, () => {
+                if(cursorAdapter.visibility(NORMAL) == abi.ERR) { failure(operation, "restore").signal() }
+                null
+            }), (error) => {
+                certain = false
+                record(error)
+            })
+        }
         retiredPad: pad
         pad = null
         retire(retiredPad, true)
@@ -495,6 +586,17 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                 certain = false
                 if(ended !== null) { record(failure(operation, "restore")) }
             }
+        }
+        // The recognized shape reset is owed only after an attempted shape
+        // change, while the output stream is still owned.
+        if(shapeAttempted) {
+            shapeAttempted = false
+            Error.handle(() => {
+                if(!cursorAdapter.reset()) { failure(operation, "restore").signal() }
+            }, (error) => {
+                certain = false
+                record(error)
+            })
         }
         retiredNative: native
         native = null
@@ -560,6 +662,7 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                 failure("openControlling", "unsupported").signal()
             }
             if(mouse !== null) { acquireMouse() }
+            if(managed) { acquireCursor() }
             // 7. Color pairs.
             pairs = setupColors()
             escapeDelay = abi.getEscdelay()
@@ -585,11 +688,34 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
             if(error === null) { terminal.resolved(receiver) } else { terminal.failed(error) }
         }
 
-        present: (forceRedraw: false) => {
+        // Admits a complete managed-cursor descriptor before any native
+        // operation and answers a private copy for this publication only, or
+        // null. Admission failures never break the Screen.
+        admitCaret: (descriptor) => {
+            answer: null
+            if(descriptor !== null) {
+                if(!managed) { Error().signal() }
+                (descriptor.parent() === Object).ifFalse(() => Error().signal())
+                (descriptor.slotNames().size() == 3).ifFalse(() => Error().signal())
+                for(name in Array("row", "column", "style")) {
+                    descriptor.hasSlot(name).ifFalse(() => Error().signal())
+                }
+                row: requireInteger(descriptor.row, 0, image.rows - 1)
+                column: requireInteger(descriptor.column, 0, image.columns - 1)
+                style: descriptor.style
+                caretStyle(style).ifFalse(() => Error().signal())
+                if(image.lines[row][column] === Cells.continuation) { Error().signal() }
+                answer = { row: row; column: column; style: style }.freeze()
+            }
+            answer
+        }
+
+        present: (forceRedraw: false, cursor: null) => {
             requireDrawable("present")
             if((forceRedraw !== true) && (forceRedraw !== false)) {
                 Error().signal()
             }
+            caret: admitCaret(cursor)
             completed: false
             characters: null
             cell: null
@@ -597,6 +723,41 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                 withLocale("present", () => {
                     check: (status) => {
                         if(status != abi.OK) { failure("present", "render").signal() }
+                    }
+                    // 1. A managed cursor is hidden while painting.
+                    if(managed) {
+                        if(cursorAdapter.visibility(HIDDEN) == abi.ERR) { failure("present", "render").signal() }
+                    }
+                    // The single cell whose physical rendition this
+                    // publication modifies: a native underline beside a
+                    // native bar, or a reverse toggle without native shapes.
+                    marked: false
+                    underlined: false
+                    if(caret !== null) {
+                        if(cursorRendition.shapes) {
+                            underlined = (caret.style == "barUnderline") && cursorRendition.underline
+                            marked = underlined
+                        } else {
+                            marked = true
+                        }
+                    }
+                    // Writes the one marked lead cell of this publication.
+                    paint: (row, column, scalars, pair, reverse) => {
+                        check(abi.move(window, row, column))
+                        if(underlined) {
+                            // Underline never changes the resolved colors
+                            // and is never combined with a reversed cell.
+                            if((cursorRendition.underlineColors || (pair == 0)) && !reverse) {
+                                check(abi.writeCell(window, cell, characters, scalars, pair, reverse,
+                                    underline: true))
+                            } else {
+                                check(abi.writeCell(window, cell, characters, scalars, pair, reverse))
+                            }
+                        } else {
+                            toggled: pair
+                            if(!cursorRendition.reverseColors) { toggled = 0 }
+                            check(abi.writeCell(window, cell, characters, scalars, toggled, !reverse))
+                        }
                     }
                     check(abi.erase(window))
                     characters = abi.newCharacters()
@@ -610,9 +771,18 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                             advance: 1
                             if((lead !== null) && (lead !== Cells.continuation)) {
                                 pair: renditionPair(lead.foreground, lead.background)
-                                check(abi.move(window, row, column))
-                                check(abi.writeCell(window, cell, characters, lead.scalars, pair, lead.reverse))
+                                if(marked && (row == caret.row) && (column == caret.column)) {
+                                    paint(row, column, lead.scalars, pair, lead.reverse)
+                                } else {
+                                    check(abi.move(window, row, column))
+                                    check(abi.writeCell(window, cell, characters, lead.scalars, pair, lead.reverse))
+                                }
                                 advance = lead.width
+                            } else {
+                                // An empty marked cell shows a default space.
+                                if(marked && (lead === null) && (row == caret.row) && (column == caret.column)) {
+                                    paint(row, column, BLANK, 0, false)
+                                }
                             }
                             column = column + advance
                         }
@@ -621,11 +791,23 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                     if(forceRedraw) {
                         check(abi.clearok(window, true))
                     }
+                    // 3. The physical cursor is positioned on the lead cell.
+                    if(caret !== null) { check(abi.move(window, caret.row, caret.column)) }
                     // Native refresh may reselect elementary tracking; the
                     // requested button-motion mode is established again.
                     if(drag) { dragEstablished = false }
                     check(abi.refresh(window))
                     if(drag) { activateDrag("present", "render") }
+                    // 6. Normal visibility, then 7. the exact native shape as
+                    // the last cursor configuration: a later visibility
+                    // change could reset a requested blinking shape.
+                    if((caret !== null) && cursorRendition.shapes) {
+                        shape: caret.style
+                        if(shape == "barUnderline") { shape = "bar" }
+                        if(cursorAdapter.visibility(NORMAL) == abi.ERR) { failure("present", "render").signal() }
+                        shapeAttempted = true
+                        if(!cursorAdapter.shape(shape)) { failure("present", "render").signal() }
+                    }
                 })
                 completed = true
             }).ensure(() => {
@@ -714,7 +896,7 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                                     if(prefix) {
                                         mouseParser.begin()
                                     } else {
-                                        event = nativeKeyEvent(abi, answer[1], keys)
+                                        event = nativeKeyEvent(abi, answer[1], keys, editingKeys)
                                         if((event !== null) && (mouseParser !== null)) { mouseParser.reset() }
                                     }
                                 }
@@ -839,7 +1021,9 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
             }
             /// Publishes the pending logical image to the terminal. forceRedraw
             /// admits exactly a Boolean (default false); true requests complete
-            /// physical republication of the unchanged pending image.
+            /// physical republication of the unchanged pending image. cursor
+            /// admits null or, on a managed Screen only, an ordinary Object
+            /// with exactly row, column and style, for this publication only.
             present: present
             /// Synchronously waits at most timeoutMs for one recognized event;
             /// null on timeout or when none is available.

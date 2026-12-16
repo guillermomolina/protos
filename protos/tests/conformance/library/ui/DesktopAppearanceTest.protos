@@ -1053,6 +1053,54 @@ tests: [
         styled(screen, 5, 17, "default", "default")
         require(!S.shows(screen, "█") && !S.shows(screen, "░"))
         true
+    }),
+    Test("basic modern disabled mnemonics use the attenuated accents", () => {
+        screen: S.screen(rows: 12, columns: 60)
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Alpha", noop, mnemonic: "a", enabled: false),
+            MenuItem("Beta", noop, mnemonic: "b")))))
+        desktop: desk(screen, menuBar: bar)
+        desktop.add(win("Document"))
+        require(step(screen, desktop, S.key("f10")))
+        at: find(screen, "Alpha")
+        styled(screen, at.row, at.column, "black", "cyan")
+        band(screen, at.row, at.column + 1, at.column + 5, "blue", "cyan")
+        require(step(screen, desktop, S.key("down")))
+        at = find(screen, "Alpha")
+        styled(screen, at.row, at.column, "white", "black")
+        band(screen, at.row, at.column + 1, at.column + 5, "cyan", "black")
+        true
+    }),
+    Test("a disabled item is activated neither by mnemonic, Enter nor pointer", () => {
+        screen: S.screen(rows: 12, columns: 60)
+        hits: { count: 0 }
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Alpha", () => { hits.count = hits.count + 1 }, mnemonic: "a", enabled: false),
+            MenuItem("Beta", noop, mnemonic: "b")), mnemonic: "f")))
+        desktop: desk(screen, menuBar: bar)
+        desktop.add(win("Document"))
+        step(screen, desktop, S.key("f10"))
+        step(screen, desktop, S.text("a"))
+        step(screen, desktop, S.key("enter"))
+        at: find(screen, "Alpha")
+        step(screen, desktop, S.press(at.row, at.column))
+        step(screen, desktop, S.release(at.row, at.column))
+        require(hits.count == 0)
+        true
+    }),
+    Test("the plain fallback keeps the textual mnemonic hint without colors", () => {
+        screen: S.screen(rows: 12, columns: 60)
+        bar: MenuBar(Array(Menu("File", Array(
+            MenuItem("Alpha", noop, mnemonic: "a", enabled: false)))))
+        desktop: Terminal.desktopOn(screen, menuBar: bar, appearance: "plain")
+        desktop.add(win("Document"))
+        require(step(screen, desktop, S.key("f10")))
+        require(S.shows(screen, "Alpha"))
+        for(put in screen.puts) {
+            require((put.foreground == "default") && (put.background == "default"))
+        }
+        true
     })
 ]
+
 tests.freeze()

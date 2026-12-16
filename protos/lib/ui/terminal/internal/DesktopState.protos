@@ -50,7 +50,7 @@ isOne: (value, names) => {
 
 // A presentation-local owner of one content: a membership or the overlay.
 owner: (d, view) => {
-    interaction: Interaction.create(regional: true)
+    interaction: Interaction.create(regional: true, caret: d.caret)
     interaction.desktop: d.painter
     Interaction.sync(interaction, view)
     result: {
@@ -62,7 +62,8 @@ owner: (d, view) => {
         // Legacy presentations allocate neither this nor desktop leaf state.
         passive: { focus: null; edits: interaction.edits; enabled: interaction.enabled
             choices: interaction.choices
-            styles: interaction.styles; desktop: d.painter }
+            styles: interaction.styles; desktop: d.painter
+            caret: interaction.caret; caretCell: null }
         viewports: IdentityMap()
         preferred: null
         accept: null
@@ -114,7 +115,9 @@ retainValidation: (readingContext, holder) => {
     }
 
     for(target in holder.view.targets) {
-        if((target.kind == "editorView") || Selection.isRole(target.kind)) {
+        // Rich TextBox nodes keep their history validation with the holder.
+        if((target.kind == "editorView") || Selection.isRole(target.kind) ||
+                ((target.kind == "textBox") && target.node.rich)) {
             readingContext.previous[target.widget] = target.node
         }
     }
@@ -195,9 +198,21 @@ retirePopups: (d) => {
     null
 }
 
+/// Retires a pending ListBox double-click pair, its unarmed candidate and
+/// any owned press record.
+retirePair: (d) => {
+    if(d.doubleClick !== null) {
+        d.doubleClick.pending = null
+        d.doubleClick.candidate = null
+        d.doubleClick.pressed = null
+    }
+    null
+}
+
 // Keep the successful outer rectangle for arrange, but retire its targets.
 invalidateTargets: (d) => {
     retirePopups(d)
+    retirePair(d)
     if(d.frame !== null) {
         frame: d.frame
         frame.plans = IdentityMap()
@@ -222,6 +237,7 @@ invalidateTargets: (d) => {
 // Background layout requests cannot change an installed overlay's workspace
 // or capture. Its target geometry remains usable until that overlay changes.
 layoutChange: (d) => {
+    retirePair(d)
     if(d.overlay === null) {
         cancelCapture(d)
         invalidateTargets(d)
@@ -256,6 +272,7 @@ activeMember: (d) => {
 /// Makes `window` active and raises it without changing membership order;
 /// the tab strip follows the newly active item at the next draw.
 raise: (d, window) => {
+    if(d.active !== window) { retirePair(d) }
     d.active = window
     d.follow = true
     rest: Array()
@@ -330,6 +347,8 @@ rollback: (d) => {
 /// Cancels pointer or keyboard capture; provisional window geometry rolls
 /// back, while already applied selection and scroll effects remain.
 cancelCapture: (d) => {
+    // A cancelled gesture retires the pair only when one was in progress.
+    if(d.capture !== null) { retirePair(d) }
     d.capture = null
     rollback(d)
     null
@@ -438,6 +457,12 @@ confirmSplitter: (d, capture) => {
     null
 }
 
+/// Whether two rectangles are geometrically identical.
+sameArea: (left, right) => {
+    (left.row == right.row) && (left.column == right.column) &&
+        (left.height == right.height) && (left.width == right.width)
+}
+
 // Whether two regions denote the same visible target.
 same: (left, right) => {
     result: (left.kind == right.kind) &&
@@ -446,10 +471,7 @@ same: (left, right) => {
         (left.level == right.level) &&
         (left.index == right.index) &&
         (left.axis == right.axis) &&
-        (left.area.row == right.area.row) &&
-        (left.area.column == right.area.column) &&
-        (left.area.height == right.area.height) &&
-        (left.area.width == right.area.width)
+        sameArea(left.area, right.area)
 
     if(result) {
         if(left.hasSlot("choice") != right.hasSlot("choice")) {
@@ -625,6 +647,16 @@ compatibleCapture: (capture, plan) => {
             result = result && visible
         }
     }
+    if(kind == "field") {
+        // The exact visible rich field, unchanged in content and geometry.
+        for(region in plan.regions) {
+            if(!result && same(region, capture.region)) {
+                result = region.target.node.rich &&
+                    (region.target.node.revision == capture.revision) &&
+                    visibleRegion(plan, region)
+            }
+        }
+    }
     if((kind == "thumb") &&
             capture.target.hasSlot("choice")) {
         // List and popup tracks use the same thumb capture. The
@@ -702,9 +734,12 @@ compatibleCapture: (capture, plan) => {
     result
 }
 
-setFocus: (holder, target) => {
+setFocus: (holder, target, d: null) => {
     index: targetIndex(holder.view, target.widget)
-    if(index !== null) { holder.interaction.focus = index }
+    if(index !== null) {
+        if((d !== null) && (holder.interaction.focus != index)) { retirePair(d) }
+        holder.interaction.focus = index
+    }
     null
 }
 

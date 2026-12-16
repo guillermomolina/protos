@@ -943,5 +943,30 @@ tests: [
             require((result.state == "resolved") && (counts.released == 1))
             require(double.state.tracking == "none")
         }
+    }),
+    Test("the managed cursor keeps the input pad and drag reporting", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        (screen, ignored, counts): Support.open(double, mouse, pointer: "drag", cursor: "managed")
+        double.state.inputs = report("32;3;2M")
+        Support.reset(double)
+        screen.present(cursor: { row: 0; column: 0; style: "bar" })
+        require(double.state.tracking == "drag")
+        event: screen.nextEvent(0)
+        require((event.kind == "mouse") && (event.action == "drag"))
+        require(Support.entries(double, "keypad").size() == 0)
+        require(screen.close().state == "resolved")
+        require(double.state.tracking == "none")
+        require(Support.entries(double, "reset").size() == 1)
+    }),
+    Test("a legacy drag Screen is unchanged by the managed support", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        (screen, ignored, counts): Support.open(double, mouse, pointer: "drag")
+        Support.reset(double)
+        screen.present()
+        require(Support.entries(double, "visibility").size() == 0)
+        require(double.state.tracking == "drag")
+        Assertions.signals(Error, () => screen.present(cursor: { row: 0; column: 0; style: "bar" }))
     })
 ]

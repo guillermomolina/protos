@@ -1,0 +1,44 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Lesson 16: a committed-entry history is data the application supplies.
+// It is independent of undo/redo; nothing records, persists or shares it.
+UI: import("std:ui")
+TextBox: UI.TextBox
+
+entries: Array("main", "main", "release")
+box: TextBox("Branch", editing: true, history: entries)
+
+// The TextBox keeps a fresh frozen snapshot: order and duplicates stay, and
+// later mutation of the supplied Array changes nothing.
+entries[0] = "changed"
+print(box.history()[0])            // main
+print(box.history().size())        // 3
+
+// setHistory validates completely before publishing: a non-String entry
+// leaves the previous snapshot in place.
+Error.handle(() => box.setHistory(Array("ok", 42)), (error) => null)
+print(box.history().size())        // 3
+
+// Accepting a dialog never records the text: the application decides.
+box.setText("feature")
+box.setHistory(Array(...box.history(), box.text()))
+print(box.history()[3])            // feature
+
+// A basic TextBox has no history at all.
+Error.handle(() => TextBox("Plain", history: Array("x")), (error) => {
+    print("history needs editing: true")
+    null
+})

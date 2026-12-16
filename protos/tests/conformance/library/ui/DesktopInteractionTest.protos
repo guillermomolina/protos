@@ -26,6 +26,7 @@ Terminal: import("std:ui/terminal")
 S: import("./DesktopScreenSupport.protos")
 Window: UI.Window
 Label: UI.Label
+UiListBox: UI.ListBox
 Button: UI.Button
 Menu: UI.Menu
 MenuBar: UI.MenuBar
@@ -659,6 +660,66 @@ tests: [
         require(s.screen.contributions == 0)
         s.screen.onMeasure = null
         draw(s)
+    }),
+    Test("a menu, an overlay or a holder change between clicks retires the pair", () => {
+        for(change in Array("menu", "overlay", "holder")) {
+            actions: { count: 0 }
+            list: UiListBox(Array("Alpha", "Beta"), action: (event) => { actions.count = actions.count + 1 })
+            screen: S.screen(rows: 12, columns: 40)
+            bar: MenuBar(Array(Menu("File", Array(MenuItem("Quit", () => null)))))
+            desktop: Terminal.desktopOn(screen, menuBar: bar, appearance: "plain", doubleClickMs: 400)
+            window: Window("Document", list)
+            desktop.add(window)
+            s: { screen: screen; desktop: desktop }
+            click: (time) => {
+                draw(s)
+                desktop.handle(S.press(4, 3), observedAt: time)
+                draw(s)
+                desktop.handle(S.release(4, 3), observedAt: time)
+            }
+            click(1000)
+            draw(s)
+            if(change == "menu") {
+                desktop.handle(S.key("f10"), observedAt: 1100)
+                draw(s)
+                desktop.handle(S.key("escape"), observedAt: 1150)
+            }
+            if(change == "overlay") {
+                desktop.setOverlay(Label("x"), cancel: () => null)
+                desktop.clearOverlay()
+            }
+            if(change == "holder") {
+                desktop.remove(window)
+                desktop.add(window)
+            }
+            click(1200)
+            require(actions.count == 0)
+        }
+        true
+    }),
+    Test("an abnormal activation retires the pair; a new pair can follow", () => {
+        failing: { value: true }
+        list: UiListBox(Array("Alpha", "Beta"), action: (event) => {
+            if(failing.value) { Marker().signal() }
+            null
+        })
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", doubleClickMs: 400)
+        desktop.add(Window("Document", list))
+        s: { screen: screen; desktop: desktop }
+        click: (time) => {
+            draw(s)
+            desktop.handle(S.press(3, 3), observedAt: time)
+            draw(s)
+            desktop.handle(S.release(3, 3), observedAt: time)
+        }
+        click(1000)
+        rejects(() => click(1100))
+        failing.value = false
+        click(1200)
+        click(1300)
+        true
     })
 ]
+
 tests.freeze()

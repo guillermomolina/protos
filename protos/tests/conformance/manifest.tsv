@@ -375,6 +375,8 @@ library/ui/ModalTest.protos	suite-native	-
 library/ui/PresentationTest.protos	suite-native	-
 library/ui/RegionalControlPresentationTest.protos	suite-native	-
 library/ui/EditorTest.protos	suite-native	-
+library/ui/RichTextBoxTest.protos	suite-native	-
+library/ui/EditingLimitsTest.protos	suite-native	-
 library/ui/EditorPresentationTest.protos	suite-native	-
 library/ui/DesktopWidgetsTest.protos	suite-native	-
 library/ui/DesktopLayoutTest.protos	suite-native	-

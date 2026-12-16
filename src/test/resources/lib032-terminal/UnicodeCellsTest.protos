@@ -264,5 +264,26 @@ tests: [
         }
         double.state.installFails = false
         screen.close()
+    }),
+    Test("a continuation cell is never a cursor position", () => {
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double, cursor: "managed")
+        screen.put(0, 0, "\u{4E00}")
+        Assertions.signals(Error, () => screen.present(cursor: { row: 0; column: 1; style: "bar" }))
+        screen.present(cursor: { row: 0; column: 0; style: "bar" })
+        require(Support.same(Support.entries(double, "shapeName"), Array(Array("shapeName", "bar"))))
+    }),
+    Test("wide and combining graphemes are cued whole through their lead", () => {
+        double: Support.abi()
+        double.state.cursorFacts = Support.cursorFacts("noShapes")
+        (screen, ignored, counts): Support.open(double, cursor: "managed")
+        screen.put(0, 0, "\u{4E00}e\u{301}")
+        Support.reset(double)
+        screen.present(cursor: { row: 0; column: 2; style: "bar" })
+        writes: Support.writes(double)
+        require(Support.same(writes, Array(Array("\u{4E00}", 0, false), Array("e\u{301}", 0, true))))
+        Support.reset(double)
+        screen.present(cursor: { row: 0; column: 0; style: "bar" })
+        require(Support.same(Support.writes(double)[0], Array("\u{4E00}", 0, true)))
     })
 ]

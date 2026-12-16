@@ -48,12 +48,15 @@ ListBox  ComboBox  RadioGroup  Separator  FileChooser
 ```text
 confirm(text, title: "Confirm", appearance: "modern", extendedColors: false)  -> Boolean
 message(text, title: "Message", appearance: "modern", extendedColors: false)  -> null
-showModal(dialog, appearance: "modern", extendedColors: false)                -> Boolean
-showOn(screen, dialog, appearance: "modern", extendedColors: false)           -> Boolean
-presentationOn(screen, content, appearance: "modern", extendedColors: false)  -> ordinary presentation object
-editorOn(screen, editor, extendedColors: false)                               -> ordinary editor presentation object
+showModal(dialog, appearance: "modern", extendedColors: false, caret: null)  -> Boolean
+showOn(screen, dialog, appearance: "modern", extendedColors: false,
+       caret: null)                                                            -> Boolean
+presentationOn(screen, content, appearance: "modern", extendedColors: false,
+               caret: null)                                                    -> ordinary presentation object
+editorOn(screen, editor, extendedColors: false, caret: null, editing: false)   -> ordinary editor presentation object
 desktopOn(screen, menuBar: null, status: null, appearance: "modern",
-          mode: "tabs", tabs: "horizontal", extendedColors: false)  -> ordinary desktop object
+          mode: "tabs", tabs: "horizontal", extendedColors: false,
+          caret: null, doubleClickMs: null)                         -> ordinary desktop object
 colorPairs(appearance: "modern")                                              -> frozen Array
 ```
 
@@ -62,7 +65,8 @@ Strings `"modern"` (the default) and `"plain"`. `editorOn` has no appearance
 argument. The optional `extendedColors` argument (D301-C1-R1, §7.9) admits
 exactly the Booleans `true` and `false` (the default); it is validated with the
 other arguments inside the guard, before any construction, preflight or
-acquisition.
+acquisition. The optional `caret` and the D303-C1-R2 options are defined in
+§17; `confirm` and `message` keep exactly their previous contracts.
 
 `std:ui/editor` exports exactly `Editor` (§11) and `EditorView` (§13).
 
@@ -147,8 +151,8 @@ when it is a Future. Errors and non-local returns propagate unchanged.
 ### 3.3 TextBox
 
 ```text
-TextBox(label, text: "")
-role()         -> "textBox"
+TextBox(label, text: "", editing: false, history: null)
+role()         -> "textBox" (basic) or "editableTextBox" (editing, §17.2)
 label()        -> String
 text()         -> String
 setText(value) -> receiver
@@ -160,6 +164,8 @@ a single-visual-line widget, not a multiline editor. It has no generic byte
 limit, history, selection range or clipboard protocol. Terminal editing and
 reversible visual projection are defined in §7.4. FileChooser imposes its
 own compound Name constraint (§16), not a restriction on TextBox itself.
+`editing: false` (the default) keeps exactly this basic contract and local
+state; `history` must then be `null`. The rich TextBox is defined in §17.2.
 
 ### 3.4 CheckBox
 
@@ -412,12 +418,13 @@ Only horizontal Separator may also be a direct Menu child (§14.6).
 ### 3.14 FileChooser (D302-C1-R2-R1)
 
 ```text
-FileChooser(mode, directory, entries, action, cancel, name: "")
+FileChooser(mode, directory, entries, action, cancel, name: "",
+    location: null, editing: false)
 role() -> "fileChooser"
 mode() -> "open" or "saveAs"
-snapshot() -> retained frozen {directory, entries}
+snapshot() -> retained frozen {directory, entries} or {directory, entries, location}
 parts() -> retained frozen {up, files, name, accept, cancel}
-setDirectory(directory, entries, name: "") -> receiver
+setDirectory(directory, entries, name: "", location: null) -> receiver
 message() -> null or String
 setMessage(value) -> receiver
 submit() -> exact normal request callback result or null
@@ -1068,6 +1075,7 @@ revision()                -> monotonic Integer
 selection()               -> fresh frozen ordinary { anchor, caret }
 select(anchor, caret)     -> receiver
 replaceSelection(text)    -> receiver
+replaceRange(start, end, text) -> receiver
 undo()                    -> Boolean
 redo()                    -> Boolean
 ```
@@ -1098,6 +1106,16 @@ for an empty respective stack, otherwise true after one exact inverse/reapplied
 scalar change and validated restored selection. Recorded scalar intervals need
 not be current grapheme boundaries after joins. Each content-changing undo/redo
 increments current revision once; it never restores an old revision number.
+
+`replaceRange(start, end, text)` (D303-C1-R2) admits a genuine forward
+half-open scalar range: `start` and `end` exact Integers, `start <= end`, both
+actual grapheme boundaries of the current revision; then a genuine String.
+It substitutes exactly that range through the same transaction as
+`replaceSelection`, without selecting it first: the same collapse, equal-content,
+revision, history, budget, limit and atomicity rules apply, and the history
+entry records the genuine previous selection as its before selection. An
+inadmissible range or text leaves text, selection, revision and both stacks
+unchanged; a frozen receiver fails its ordinary mutation.
 
 ## 12. Borrowed editor presentation (D294-C1-R3, R4)
 
@@ -1168,10 +1186,11 @@ no independent document/history state and no history of viewport state.
 ## 13. EditorView (D300-C1-R2)
 
 ```text
-EditorView(editor, admitInsertion: null)
-role() -> "editorView"
+EditorView(editor, admitInsertion: null, editing: false, admitEdit: null)
+role() -> "editorView" | "editableEditorView"
 editor() -> exact supplied Editor identity
 admitInsertion(text) -> Boolean
+admitEdit(start, end, text) -> Boolean      (editing views only)
 ```
 
 This ordinary directly Object-delegating semantic prototype uses §3's local
@@ -1185,12 +1204,25 @@ String locally without receiver rebinding. Require a canonical Boolean normal
 result; a Future is not awaited. Error, non-local return and cancellation
 propagate normally. Desktop insertion adds §14.7's pre/post checks.
 
+`editing` (D303-C1-R2) admits exactly a Boolean. With `false` the view keeps
+role `"editorView"`, exactly the previous local state and structural contract,
+never consults `replaceRange` and requires `admitEdit` to be `null`. With
+`true` the role is `"editableEditorView"`, the model must additionally expose
+an invokable `replaceRange`, `admitInsertion` must be `null` and `admitEdit` is
+`null` or an ordinary invokable. `admitEdit(start, end, text)` answers true
+without a callback; otherwise it invokes the exact callback once, without
+receiver rebinding, with a fresh frozen ordinary Object holding exactly
+`start`, `end` and `text`, and requires an exact Boolean normal result; no
+truthy conversion is performed and a Future is not awaited. Error, non-local
+return and cancellation propagate normally.
+
 ## 14. Borrowed terminal desktop (D300-C1-R2)
 
 ### 14.1 Surface, guard and custody
 
 `desktopOn(screen, menuBar:null, status:null, appearance:"modern",
-mode:"tabs", tabs:"horizontal", extendedColors:false)` validates every
+mode:"tabs", tabs:"horizontal", extendedColors:false, caret:null,
+doubleClickMs:null)` validates every
 argument and fixed structure with zero Screen calls and returns a fresh
 ordinary object exposing exactly:
 
@@ -2009,3 +2041,208 @@ conflict, D296 assurance and D297 interruption/receipt/cleanup semantics. No
 implicit overwrite, broader grant or clipboard. No generic file manager,
 editable combo, typeahead, filtering, on-demand provider, multiselect or new
 framework is introduced.
+
+## 17. Managed caret, rich editing and explicit activation (D303-C1-R2)
+
+### 17.1 Caret preference and publication
+
+`caret` admits exactly `null` (the default), `"barUnderline"`, `"bar"` and
+`"blinkingBar"`; any other value signals an ordinary Error inside the guard
+before construction, preflight or acquisition. The preference is set once per
+presentation; there is no per-widget preference. `null` keeps every previous
+contract, local state, object slot and Screen acquisition exactly.
+
+A presentation with a non-null preference never paints a character that
+simulates a bar: the caret of a focused TextBox or EditorView is the lead cell
+that a terminal managed cursor (TERMINAL §4.5) should mark. Its style is the
+preference, except `"block"` for a holder in overwrite mode. Exactly one
+descriptor may contribute per presentation; it is derived from the geometry
+actually painted and never designates a continuation cell, clipped content,
+an ineligible or unfocused control, a cell outside the viewport, a cell under
+an open popup, menu, overlay or another window, or a region without
+interaction custody.
+
+- `presentationOn(..., caret)` and `editorOn(..., caret)` with a non-null
+  preference additionally answer `caret()`: `null` or a fresh frozen ordinary
+  `{ row, column, style }` of the last eligible successfully completed draw.
+  It never publishes and does not change the results of `draw` or `handle`.
+  It is invalidated by every consumed event, a resize, a failed or no-fit
+  draw, an incompatible geometry, an effective enablement or style change, a
+  focus, popup or overlay change and custody loss. A `null` poll or an
+  unconsumed event leaves a still eligible descriptor in place.
+  The descriptor physically published earlier remains until the owner's next
+  `present`.
+- `desktopOn(..., caret)` adds `caret()` with the same contract over the last
+  completed frame, valid exactly while that frame is eligible: the focused
+  target of the interactive holder (the overlay, otherwise the visible active
+  window), never while a menu is open or a layout gesture owns the desktop,
+  and only when the cell lies in that target's own painted region and that
+  region is the topmost one at the cell. A legacy desktop keeps exactly its
+  previous public surface: no `caret`, `setEditMode` or `editMode`. The desktop never
+  publishes the physical cursor; the caller supplies `desktop.caret()` to its
+  single `screen.present(cursor:)`.
+- `showModal(..., caret)` with a non-null preference acquires its Screen with
+  `cursor: "managed"` and `editingKeys: true`, keeping the existing color
+  arguments, and every successful recomposition publishes
+  `screen.present(cursor: descriptor)`. A legacy modal keeps
+  `screen.present()`. `showOn` borrows: with a non-null preference the
+  caller's Screen must be managed; no supplementary publication hides the
+  cursor on exit.
+- Borrowed variants never acquire, close or query the capabilities of the
+  Screen during construction and never change the caller's custody.
+
+### 17.2 Rich TextBox
+
+`TextBox(label, text: "", editing: true, history: null)` answers role
+`"editableTextBox"` and exposes:
+
+```text
+label() text() setText(value) revision() selection() select(anchor, caret)
+replaceSelection(text) replaceRange(start, end, text) undo() redo()
+history() setHistory(values)
+```
+
+Its state lives in ordinary local slots of the receiver. Text is any admitted
+String, including controls; there is no general document limit. The initial
+selection is collapsed at the end and the revision is zero. `select`,
+`replaceSelection`, `replaceRange`, `undo` and `redo` follow the Editor
+contract (§11) through the same transaction and inverse history (128 entries,
+4,194,304 logical payload octets; an edit larger than the budget is applied and
+leaves an empty history barrier, never a partial inverse). `setText` admits the
+exact String, collapses the selection at the end, empties the edit history even
+for identical content, increments the revision only on changed content and
+keeps the committed-entry history.
+
+`history` is `null` or a genuine Array of at most 128 Strings of at most
+4,194,304 UTF-8 octets in total; order and duplicates are kept in a fresh
+frozen snapshot independent of the supplied Array. `setHistory` validates
+completely before publishing. Entries are never recorded, persisted or shared
+implicitly. A non-null `history` with `editing: false` signals an ordinary
+Error.
+
+Presentation of a rich TextBox keeps the model as the only owner of selection
+and revision; the holder owns only the reversible single-line projection, the
+horizontal viewport following the caret and its insert/overwrite mode
+(initially insert, never stored in the model). Left/Right/Home/End move by
+grapheme; `shiftLeft`, `shiftRight`, `shiftHome` and `shiftEnd` extend;
+Backspace/Delete remove the selection or one adjacent grapheme; `insert`
+toggles the mode and `undo` and `redo` apply one model change. Single-line
+fields (including the FileChooser Name) do not display `INS` or `OVR` and
+reserve no mode-indicator cells. With a managed caret, insert uses the chosen
+bar preference and overwrite uses the block; without a managed caret there
+is no additional mode indicator. The multiline editor retains its status
+indicator. A desktop left press inside the
+editable value positions the caret and a drag of the same button extends the
+selection through the desktop's single capture, which a redraw keeps only
+while the field's region and revision are unchanged. Enter keeps dialog
+acceptance and Tab focus traversal.
+
+With a nonempty committed-entry history, Down opens it in the presenter's
+existing popup custody; navigation changes only the preview; Enter recalls the
+previewed entry as one replacement of the whole text of the original owner,
+revalidated by identity and exact snapshot, and does not accept the dialog;
+Escape closes without change; Tab closes and traverses. Entries are projected
+raw, controls included, in order with duplicates. Down is consumed only when
+the popup actually opens. The popup is retired when the snapshot, holder,
+geometry or custody changes. A structurally supplied history must respect the
+128-entry and 4 MiB budgets; its snapshot identity is retained. The
+validation of a previously observed node of the same holder may be reused only
+for the same snapshot of a genuine TextBox (always a frozen snapshot of its
+own); a structural substitute's history is validated on every read.
+
+Rich and basic roles are distinct structural identities: a change between
+`textBox` and `editableTextBox`, or `editorView` and `editableEditorView`, is
+an incompatible structure, never a reused holder. A basic EditorView requires
+`admitInsertion` and is never asked for `replaceRange` or `admitEdit`; an
+editable one requires `replaceRange` and `admitEdit` and is never asked for
+`admitInsertion`.
+
+### 17.3 Prospective editing
+
+Introducing text uses one rule for Editor and rich TextBox presentations: a
+nonempty selection is replaced; otherwise insert uses the empty range at the
+caret, and overwrite replaces the next complete grapheme of the same logical
+line, never a line terminator or the end, and never when the text joins the
+preceding grapheme under the canonical segmentation (combining marks,
+regional indicators, ZWJ sequences). Enter, Tab and explicit paste always
+insert. The prospective size subtracts the substituted payload, so an
+equal-cost overwrite of a 1,048,576-octet Editor is admitted.
+
+`editorOn(..., editing: true)` requires the `replaceRange` model contract,
+adds the Insert toggle, Shift selection, undo and redo keys and leads its
+status with the fixed `INS`/`OVR` indicator; `editing: false` keeps the
+previous layout. In a desktop an `"editableEditorView"` (§13) routes text,
+Enter and Tab through `admitEdit`: the model identity, text, revision,
+selection, holder mode and target eligibility are captured, the range is
+prepared, the callback is invoked once, the capture is revalidated and only a
+`true` answer over an unchanged state performs one `replaceRange`; a `false`
+answer consumes without editing. No callback is invoked for navigation,
+deletion, undo or redo.
+
+The desktop of a non-null preference adds `setEditMode(view, mode)` (mode
+exactly `"insert"` or `"overwrite"`, answering the desktop) and
+`editMode(view)`, for the exact registered rich EditorView or rich TextBox,
+whose mode lives in its existing presentation holder. The mode
+persists across redraws and compatible activations, starts as insert for a new
+membership, and a change invalidates the frame and an incompatible capture.
+
+### 17.4 FileChooser location and rich Name
+
+`location` is `null` or a caller-asserted nonempty raw String of at most
+1 MiB UTF-8 used only for presentation; the chooser never interprets the host
+absolute grammar nor consults realpath, environment, home, a Filesystem or a
+provider. A null location keeps the exact two-slot snapshot; a known one uses
+a frozen three-slot `{directory, entries, location}` snapshot. `setDirectory`
+without a location, or with `null`, removes the previous one. The rich
+presentation of an unknown location states that the absolute location is
+unavailable and shows the relative directory first (`.` for the granted root,
+never `/`, followed by `(absolute unavailable)`); a known one is projected verbatim, and removing it removes it
+from the presentation. A basic chooser keeps its historical caption, in which
+`/` names the granted portable root and never a host absolute location. Up is available exactly when the granted directory has a
+portable parent.
+
+`editing: true` builds the Name as a rich TextBox under the chooser size rule
+(1 MiB UTF-8 plus one final slash) for every prospective mutation, including
+direct model calls, undo, redo, history recall and copied selections. The five
+fixed part identities are unchanged. `setDirectory` prepares the complete new
+Name state as `setText` would and publishes it with the other prepared states;
+a failure leaves the directory, entries, location, Name, selection, revision,
+edit history, diagnostic and child identities unchanged.
+
+### 17.5 Explicit ListBox double-click
+
+`doubleClickMs` admits `null` or a positive Integer. `null` keeps the exact
+previous behavior and allocates no tracking state. Otherwise the desktop
+answers `handle(event, observedAt: null)`, where `observedAt` is a
+caller-supplied monotonic sample in nanoseconds; the desktop never reads a
+clock, the Screen clock or Timing. A sample is admitted before any gesture
+effect, after the event's structural admission: a negative, non-Integer or
+decreasing sample signals an ordinary Error. A `null` poll keeps a pair; a real
+event without a sample retires it. A click is a left press and release of the
+same cell on an enabled ListBox row. A first click chooses the row once; after
+its normal return it becomes a candidate that the next successfully committed
+frame arms only when the holder is still registered and interactive, the
+ListBox is focused, its snapshot, item and committed selection are unchanged,
+no menu is open and the gesture cell still lies in that row's topmost region
+with the same row geometry and list viewport (the committed selection may
+differ from the one drawn before the first choose). The press and release of
+each click must belong to the same holder, snapshot, index and item.
+A redraw of the same content keeps an armed pair. A second click on the same
+cell, with at most `doubleClickMs` between the two release samples (inclusive,
+compared without overflow), activates once without choosing again and retires
+the pair; a third click starts another pair. Any other event, drag, wheel,
+other button, press elsewhere, release without an owning press, resize,
+active-window, focus, menu, overlay, snapshot, selection or geometry change,
+cancelled gesture, failed draw and any abnormal callback exit retires it. There is no
+timer: expiry is evaluated at the next relevant gesture. ComboBox, RadioGroup
+and Enter activation are unchanged.
+
+### 17.6 Appearance
+
+Disabled menu items keep an attenuated, distinguishable mnemonic accent in
+normal and selected states under the modern appearance, declared in the
+`colorPairs` plan before painting; the accent never splits a grapheme and never
+makes a disabled item activatable. The resize grip shows the pressed feedback
+while, and only while, a resize capture of that window owns it, by pointer or
+keyboard; release, cancellation and geometry invalidation remove it and keep
+the provisional rollback.

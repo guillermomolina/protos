@@ -20,6 +20,8 @@ ScrollBar: import("./ScrollBar.protos")
 Editors: import("./EditorPresentation.protos")
 Menu: import("./DesktopMenu.protos")
 Popup: import("./SelectionPopup.protos")
+Interaction: import("./Interaction.protos")
+Fields: import("./TextField.protos")
 
 State: import("./DesktopState.protos")
 larger: State.larger
@@ -73,7 +75,11 @@ activateRegion: (d, target) => {
         item: target.item
 
         if(item.enabled) {
-            target.ref.choose(target.index)
+            if((d.doubleClick !== null) && (target.target.kind == "listBox")) {
+                listRow(d, target)
+            } else {
+                target.ref.choose(target.index)
+            }
         }
     }
 
@@ -82,8 +88,11 @@ activateRegion: (d, target) => {
     }
 
     if(kind == "popupRow") {
-        Popup.confirmRow(target.holder.interaction,
+        holder: target.holder
+        recalled: Popup.confirmRow(holder.interaction,
             target.choice.items, target.index, target.item)
+        // A history row recalls one entry into its rich TextBox owner.
+        Interaction.recall(holder.interaction, holder.view, recalled)
     }
 
     if(kind == "menuItem") {
@@ -91,6 +100,92 @@ activateRegion: (d, target) => {
         Menu.close(d.menu)
         if(Domains.boolean(item.enabled())) { activateItem(item) }
     }
+    null
+}
+
+// Whether a nonnegative nanosecond delta is within a positive millisecond
+// threshold, inclusive, without forming the possibly overflowing product.
+within: (delta, milliseconds) => {
+    whole: delta.div(1000000)
+    (whole < milliseconds) || ((whole == milliseconds) && ((delta % 1000000) == 0))
+}
+
+// One completed left click on an enabled ListBox row of an opted desktop,
+// pressed and released on the same cell. A matching armed pair activates
+// once without choosing again; otherwise the row is chosen once and, after
+// its normal return, becomes a candidate that only the next successful
+// frame can arm (DesktopComposition). Every pair is retired before any
+// callback, so an abnormal exit leaves none.
+listRow: (d, target) => {
+    clicks: d.doubleClick
+    at: d.observedAt
+    pending: clicks.pending
+    pressed: clicks.pressed
+    clicks.pending = null
+    clicks.candidate = null
+    clicks.pressed = null
+    widget: target.ref
+    cell: d.eventCell
+    // A complete gesture: the owned press and this release on one cell.
+    complete: (at !== null) && (pressed !== null) && (cell !== null)
+    if(complete) {
+        complete = (pressed.widget === widget) && (pressed.holder === target.holder) &&
+            (pressed.items === target.choice.items) && (pressed.index == target.index) &&
+            (pressed.item === target.item) &&
+            (pressed.row == cell.row) && (pressed.column == cell.column)
+    }
+    matched: false
+    if(complete && (pending !== null)) {
+        matched = (pending.widget === widget) && (pending.holder === target.holder) &&
+            (pending.items === target.choice.items) && (pending.index == target.index) &&
+            (pending.item === target.item) && (pending.row == cell.row) &&
+            (pending.column == cell.column) && (widget.selectedIndex() == target.index) &&
+            within(at - pending.at, clicks.milliseconds)
+    }
+    if(matched) {
+        widget.activate()
+    } else {
+        widget.choose(target.index)
+        if(complete) {
+            // The committed row geometry and list viewport are retained so the
+            // next frame can prove the same visible row still owns the cell.
+            clicks.candidate = { holder: target.holder; widget: widget; items: target.choice.items
+                index: target.index; item: target.item; row: cell.row; column: cell.column; at: at
+                area: target.area; page: target.choice.page; offset: target.choice.offset }
+        }
+    }
+    null
+}
+
+// The current published region denoting the captured one, or null.
+currentRegion: (d, captured) => {
+    found: null
+    for(region in d.frame.regions) {
+        if((found === null) && same(region, captured)) { found = region }
+    }
+    found
+}
+
+// The boundary of a rich field under the pointer column of its region.
+fieldPosition: (holder, node, column) => {
+    x: larger(0, column - node.rect.column - node.prefixWidth)
+    Fields.pointerOffset(node.fieldPlan, x, holder.interaction.caret !== null)
+}
+
+// A left press on a rich TextBox positions the caret, extending with the
+// actual Shift modifier, and captures the anchor for a reported drag through
+// the desktop's single capture.
+pressField: (d, target, event) => {
+    holder: target.holder
+    node: target.target.node
+    widget: target.ref
+    edit: holder.interaction.edits[widget]
+    position: fieldPosition(holder, node, event.column)
+    anchor: position
+    if(event.shift) { anchor = edit.anchor }
+    Fields.richSelect(edit, widget, anchor, position)
+    d.capture = { kind: "field"; button: event.button; region: target; holder: holder
+        widget: widget; anchor: edit.anchor; revision: widget.revision() }
     null
 }
 
@@ -198,7 +293,7 @@ pressScroll: (d, target, event) => {
 pressEditor: (d, target, event) => {
     holder: target.holder
     v: viewport(holder, target.target)
-    setFocus(holder, target.target)
+    setFocus(holder, target.target, d: d)
     v.part = "content"
     position: Editors.pointer(v, d.screen, event.row, event.column)
     if(position !== null) {
@@ -248,7 +343,11 @@ pressRegion: (d, target, event) => {
             dRow: 0; dColumn: 0; keyboard: false }
     }
     if((kind == "control") && admitted) {
-        setFocus(holder, target.target)
+        setFocus(holder, target.target, d: d)
+
+        if((target.target.kind == "textBox") && target.target.node.rich) {
+            pressField(d, target, event)
+        }
 
         if(target.target.kind != "textBox") {
             d.capture = {
@@ -259,7 +358,14 @@ pressRegion: (d, target, event) => {
         }
     }
     if(kind == "choiceRow") {
-        setFocus(holder, target.target)
+        setFocus(holder, target.target, d: d)
+
+        if(d.doubleClick !== null) {
+            // The owned press of a possible click, with its exact cell.
+            d.doubleClick.pressed = { holder: holder; widget: target.ref
+                items: target.choice.items; index: target.index; item: target.item
+                row: event.row; column: event.column }
+        }
 
         if(target.item.enabled) {
             d.capture = {
@@ -271,7 +377,7 @@ pressRegion: (d, target, event) => {
     }
 
     if(kind == "comboFace") {
-        setFocus(holder, target.target)
+        setFocus(holder, target.target, d: d)
 
         d.capture = {
             kind: "arm"
@@ -291,16 +397,16 @@ pressRegion: (d, target, event) => {
     }
 
     if(kind == "choiceFrame") {
-        setFocus(holder, target.target)
+        setFocus(holder, target.target, d: d)
     }
 
     if((kind == "choiceTrack") || (kind == "popupTrack")) {
-        setFocus(holder, target.target)
+        setFocus(holder, target.target, d: d)
         pressScroll(d, target, event)
     }
 
     if((kind == "scrollBar") || (kind == "editorTrack")) {
-        setFocus(holder, target.target)
+        setFocus(holder, target.target, d: d)
         if(kind == "editorTrack") { viewport(holder, target.target).part = target.axis }
         pressScroll(d, target, event)
     }
@@ -364,6 +470,17 @@ drag: (d, capture, event) => {
     if((kind == "move") || (kind == "resize")) {
         gesture(d, capture, event.row - capture.row, event.column - capture.column)
     }
+    if(kind == "field") {
+        region: currentRegion(d, capture.region)
+        if(region === null) {
+            cancelCapture(d)
+        } else {
+            node: region.target.node
+            edit: capture.holder.interaction.edits[capture.widget]
+            Fields.richSelect(edit, capture.widget, capture.anchor,
+                fieldPosition(capture.holder, node, event.column))
+        }
+    }
     if(kind == "select") {
         v: capture.viewport
         position: Editors.pointer(v, d.screen, event.row, event.column, clampToView: true)
@@ -398,6 +515,24 @@ mouse: (d, event) => {
     consumed: false
     target: regionAt(frame, event.row, event.column)
     capture: d.capture
+    if(d.doubleClick !== null) {
+        clicks: d.doubleClick
+        // A press on another target, or a release without an owning
+        // press, retires any pair and press record.
+        if(action == "press") {
+            onRow: false
+            if(target !== null) {
+                onRow = (target.kind == "choiceRow") && (event.button == "left")
+                if(onRow && (clicks.pending !== null)) {
+                    onRow = (clicks.pending.widget === target.ref) &&
+                        (clicks.pending.index == target.index)
+                }
+            }
+            if(!onRow) { State.retirePair(d) }
+            clicks.pressed = null
+        }
+        if((action == "release") && (capture === null)) { State.retirePair(d) }
+    }
     handled: false
     if(capture !== null) {
         if((action == "drag") && (event.button == capture.button)) {

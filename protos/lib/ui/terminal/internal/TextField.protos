@@ -23,6 +23,7 @@ Choosers: import("../../internal/FileChooser.protos")
 Index: import("../../../text/graphemes/internal/BoundaryIndex.protos")
 Segmentation: import("../../../text/graphemes/internal/Segmentation.protos")
 Builder: import("../../../source/internal/ArrayBuilder.protos")
+Document: import("../../editor/internal/Document.protos")
 
 minimum: (left, right) => {
     result: left
@@ -72,8 +73,164 @@ create: (text) => {
     {
         data: data
         caret: text.size()
+        anchor: text.size()
         offset: 0
+        rich: false
+        mode: "insert"
     }
+}
+
+/// The holder of a rich TextBox: the model owns text, selection and revision;
+/// the holder keeps only the reversible projection, viewport and edit mode.
+createRich: (node) => {
+    edit: create(node.text)
+    edit.rich = true
+    edit.caret = node.caret
+    edit.anchor = node.anchor
+    // The shared canonical boundary index of the observed text, used only by
+    // the common prospective editing kernel.
+    edit.index: Document.indexOf(node.text)
+    edit
+}
+
+// Replaces the derived projection and index only when the text changed.
+observeText: (edit, text) => {
+    if(edit.data.text != text) {
+        data: Raw.source(text)
+        edit.offset = floor(data, edit.offset)
+        edit.data = data
+        edit.index = Document.indexOf(text)
+    }
+    null
+}
+
+/// Refreshes a rich holder from the model's current admitted node. The
+/// anchor and caret are derived observations, never a second source of truth.
+syncRich: (edit, node) => {
+    observeText(edit, node.text)
+    edit.caret = node.caret
+    edit.anchor = node.anchor
+    null
+}
+
+// Re-reads the rich model after one of its own ordinary mutations.
+reread: (edit, widget) => {
+    observeText(edit, widget.text())
+    selection: widget.selection()
+    edit.caret = selection.caret
+    edit.anchor = selection.anchor
+    null
+}
+
+// The forward selected interval of a rich holder.
+selectedRange: (edit) => {
+    start: edit.anchor
+    end: edit.caret
+    if(start > end) { start = end; end = edit.anchor }
+    Array(start, end)
+}
+
+/// Rich navigation by whole graphemes. Without extend a nonempty selection
+/// collapses toward the direction without an extra step; extend keeps the
+/// anchor while the caret moves.
+richMove: (edit, widget, key, extend) => {
+    bounds: edit.data.bounds
+    range: selectedRange(edit)
+    target: edit.caret
+    rank: lower(bounds, edit.caret)
+    collapse: !extend && (range[0] != range[1])
+    if(key == "left") {
+        target = bounds[maximum(0, rank - 1)]
+        if(collapse) { target = range[0] }
+    }
+    if(key == "right") {
+        target = bounds[minimum(bounds.size() - 1, rank + 1)]
+        if(collapse) { target = range[1] }
+    }
+    if(key == "home") { target = 0 }
+    if(key == "end") { target = bounds[bounds.size() - 1] }
+    anchor: target
+    if(extend) { anchor = edit.anchor }
+    widget.select(anchor, target)
+    reread(edit, widget)
+    null
+}
+
+/// Selects the boundary interval between two scalar offsets, as a pointer
+/// drag does; both are clamped to real boundaries.
+richSelect: (edit, widget, anchor, caret) => {
+    widget.select(floor(edit.data, anchor), floor(edit.data, caret))
+    reread(edit, widget)
+    null
+}
+
+// The prospective exact text of replacing [start, end) with inserted.
+prospective: (edit, start, end, inserted) => {
+    before: edit.data.text
+    Index.scalarSlice(before, 0, start) + inserted + Index.scalarSlice(before, end, before.size())
+}
+
+/// Applies one rich replacement through the model's own transaction. A
+/// chooser Name refuses an oversized prospective text with its diagnostic.
+richReplace: (edit, widget, start, end, inserted) => {
+    admitted: true
+    if(edit.hasSlot("chooser")) {
+        admitted = Choosers.nameFits(prospective(edit, start, end, inserted))
+    }
+    if(admitted) {
+        widget.replaceRange(start, end, inserted)
+        reread(edit, widget)
+        if(edit.hasSlot("chooser")) { edit.chooser.setMessage(null) }
+    } else {
+        edit.chooser.setMessage(Choosers.NAME_TOO_LONG)
+    }
+    admitted
+}
+
+/// Introduces typed text (insert or overwrite by the holder mode).
+richInsert: (edit, widget, text) => {
+    admitInput(text)
+    // The true model text and selection, through the shared editing kernel.
+    reread(edit, widget)
+    current: { bounds: edit.index; selection: widget.selection() }
+    range: Document.prospect(current, text, edit.mode == "overwrite")
+    richReplace(edit, widget, range.start, range.end, text)
+}
+
+/// Deletes the selection, or one whole grapheme before or after the caret.
+richErase: (edit, widget, backward) => {
+    range: selectedRange(edit)
+    if(range[0] == range[1]) {
+        bounds: edit.data.bounds
+        rank: lower(bounds, edit.caret)
+        if(backward) {
+            range = Array(bounds[maximum(0, rank - 1)], edit.caret)
+        } else {
+            range = Array(edit.caret, bounds[minimum(bounds.size() - 1, rank + 1)])
+        }
+    }
+    changed: false
+    if(range[0] != range[1]) { changed = richReplace(edit, widget, range[0], range[1], "") }
+    changed
+}
+
+/// One exact undo (forward false) or redo of the model; answers its result.
+richTravel: (edit, widget, forward) => {
+    answer: false
+    if(forward) { answer = widget.redo() } else { answer = widget.undo() }
+    reread(edit, widget)
+    answer
+}
+
+/// Recalls one committed entry as a single replacement of the whole text.
+richRecall: (edit, widget, value) => {
+    richReplace(edit, widget, 0, edit.data.text.size(), value)
+}
+
+/// Toggles the holder-local insert/overwrite mode.
+toggleMode: (edit) => {
+    if(edit.mode == "insert") { edit.mode = "overwrite" } else { edit.mode = "insert" }
+    null
 }
 
 /// External replacement clamps to the greatest surviving boundary.
@@ -264,6 +421,14 @@ prepare: (screen, edit, cells, modern: false) => {
     data: edit.data
     bounds: data.bounds
     caret: lower(bounds, edit.caret)
+    // A rich selection is decorated per whole visible token.
+    range: Array(0, 0)
+    if(edit.rich) { range = selectedRange(edit) }
+    mark: (piece, rank) => {
+        selected: (bounds[rank] >= range[0]) && (bounds[rank] < range[1])
+        { text: piece.text; width: piece.width; selected: selected
+            start: bounds[rank]; end: bounds[rank + 1] }.freeze()
+    }
 
     // Preserve the established reserved caret cell in both focus states.
     capacity: maximum(0, cells - 1)
@@ -309,7 +474,7 @@ prepare: (screen, edit, cells, modern: false) => {
         count: token.width - cut
 
         if(count > 0) {
-            before.add(fragment(screen, token, cut, count))
+            before.add(mark(fragment(screen, token, cut, count), rank))
             used = used + count
         }
 
@@ -325,11 +490,11 @@ prepare: (screen, edit, cells, modern: false) => {
         room: capacity - used
 
         if(token.width <= room) {
-            after.add(fragment(screen, token, 0, token.width))
+            after.add(mark(fragment(screen, token, 0, token.width), rank))
             used = used + token.width
         } else {
             if(token.escaped) {
-                after.add(fragment(screen, token, 0, room))
+                after.add(mark(fragment(screen, token, 0, room), rank))
                 used = used + room
             }
 
@@ -351,6 +516,7 @@ prepare: (screen, edit, cells, modern: false) => {
 
     {
         source: data
+        caret: edit.caret
         offset: bounds[start]
         skip: skip
         before: before.toArray().freeze()
@@ -358,6 +524,8 @@ prepare: (screen, edit, cells, modern: false) => {
         leftWidth: leftWidth
         width: used
         cells: cells
+        rich: edit.rich
+        overwrite: edit.rich && (edit.mode == "overwrite")
     }.freeze()
 }
 
@@ -371,26 +539,38 @@ commit: (edit, plan) => {
 }
 
 /// Paints prepared whole graphemes and generated ASCII fragments
-/// through the existing widget's complete style writer.
-paint: (row, column, plan, focused, write, modern: false) => {
+/// through the existing widget's complete style writer. A rich selection is
+/// painted through writeSelected. With managed (a presentation caret
+/// preference), no bar character is painted: the caret cell is the cell
+/// following the text before the caret. With managed, answers the caret
+/// column when focused, otherwise null; without managed, always null.
+paint: (row, column, plan, focused, write, modern: false, writeSelected: null,
+        managed: false) => {
     at: column
-
-    for(piece in plan.before) {
-        write(row, at, piece.text)
-        at = at + piece.width
+    caretColumn: null
+    piece: (value) => {
+        if(value.selected && (writeSelected !== null)) {
+            writeSelected(row, at, value.text)
+        } else {
+            write(row, at, value.text)
+        }
+        at = at + value.width
     }
+
+    for(value in plan.before) { piece(value) }
 
     if(focused) {
-        write(row, at, "|")
-        at = at + 1
+        caretColumn = at
+        if(!managed) {
+            write(row, at, "|")
+            at = at + 1
+        }
     }
 
-    for(piece in plan.after) {
-        write(row, at, piece.text)
-        at = at + piece.width
-    }
+    for(value in plan.after) { piece(value) }
 
     stop: column + plan.cells
+    if(managed) { stop = stop - 1 }
     blank: ""
 
     while(at < stop) {
@@ -400,7 +580,37 @@ paint: (row, column, plan, focused, write, modern: false) => {
 
     ending: "]"
     if(modern) { ending = " " }
+    if(managed) { ending = " " + ending }
     write(row, stop - blank.size(), blank + ending)
 
-    null
+    // Only a managed caret answers its column; legacy calls answer null.
+    answer: null
+    if(managed) { answer = caretColumn }
+    answer
+}
+
+/// The boundary under a pointer x cells right of a painted field's value
+/// start: the start of the occupied visible grapheme, the caret itself on a
+/// painted bar cell, or the last visible boundary beyond the value. x is
+/// clamped at zero. Uses only the committed plan, never the Screen.
+pointerOffset: (plan, x, managed) => {
+    answer: null
+    at: 0
+    for(piece in plan.before) {
+        if((answer === null) && (x < (at + piece.width))) { answer = piece.start }
+        at = at + piece.width
+    }
+    if(!managed) {
+        if((answer === null) && (x <= at)) { answer = plan.caret }
+        at = at + 1
+    }
+    for(piece in plan.after) {
+        if((answer === null) && (x < (at + piece.width))) { answer = piece.start }
+        at = at + piece.width
+    }
+    if(answer === null) {
+        answer = plan.caret
+        if(plan.after.size() > 0) { answer = plan.after[plan.after.size() - 1].end }
+    }
+    answer
 }

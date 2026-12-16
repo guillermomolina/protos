@@ -560,5 +560,33 @@ tests: [
         key(screen.nextEvent(0), "enter")
         require(screen.nextEvent(0) === null)
         require(double.state.inputIndex == 8)
+    }),
+    Test("the seven native editing keys use their literal ncurses codes", () => {
+        codes: Array(331, 393, 402, 391, 386, 408, 371)
+        names: Array("insert", "shiftLeft", "shiftRight", "shiftHome", "shiftEnd", "undo", "redo")
+        for(profile in Array("basic", "editing", "desktop")) {
+            double: Support.abi()
+            (screen, ignored, counts): Support.open(double, keys: profile, editingKeys: true)
+            double.state.inputs = native(codes)
+            for(name in names) { key(screen.nextEvent(0), name) }
+        }
+    }),
+    Test("KEY_PREVIOUS 370 is skipped in every profile and opt-in", () => {
+        for(opted in Array(false, true)) {
+            double: Support.abi()
+            (screen, ignored, counts): Support.open(double, keys: "desktop", editingKeys: opted)
+            double.state.inputs = native(Array(370))
+            require(screen.nextEvent(0) === null)
+        }
+    }),
+    Test("editing keys stay skipped without the opt-in; Ctrl+C and C0 are unchanged", () => {
+        (screen, double): profiled("desktop", Array(Array(KEY_CODE_YES, 331), Array(KEY_CODE_YES, 408),
+            Array(OK, 3), Array(OK, 1), Array(OK, 9)))
+        key(screen.nextEvent(0), "tab")
+        require(double.state.inputIndex == 5)
+        opted: Support.abi()
+        (rich, ignored, counts): Support.open(opted, editingKeys: true)
+        opted.state.inputs = Array(Array(OK, 3), Array(OK, 26), Array(KEY_CODE_YES, 331))
+        key(rich.nextEvent(0), "insert")
     })
 ]

@@ -1,0 +1,212 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Real-terminal acceptance of the managed Screen cursor, the optional native
+// editing keys and real Overwrite editing through the public API only, driven
+// by dist/terminal_screen_pty.py (run_managed_cursor) under controlled
+// terminfo profiles. Every presentation is bracketed by "before"/"after"
+// stages and gated on the harness's "g" key. The image uses unique witness
+// characters so the harness can read the effective rendition of each cell.
+// With the argument "signal" the program establishes a blinking bar and waits
+// suspended, exactly as cooperative-interruption.protos does, for SIGINT.
+
+Screen: import("std:terminal/screen")
+Editors: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+
+CheckFailure: Error {}
+
+check: (label, condition) => {
+    (condition === true).ifFalse(() => {
+        failure: CheckFailure { label: label }
+        failure.signal()
+    })
+    null
+}
+
+args: process.args()
+signalMode: (args.size() > 0) && (args.at(0) == "signal")
+out: TextWriter(process.stdout(), process.stdoutEncoding())
+stage: (name) => { out.writeLine("STAGE " + name).value(); null }
+
+gate: (screen) => {
+    found: false
+    polls: 0
+    while(!found && (polls < 200)) {
+        event: screen.nextEvent(100)
+        if(event !== null) {
+            if((event.kind == "text") && (event.text == "g")) { found = true }
+        }
+        polls = polls + 1
+    }
+    check("harness answered", found)
+}
+
+at: (row, column, style) => { { row: row; column: column; style: style } }
+
+// Witness cells, as the harness declares them.
+CELLS: {
+    p: at(0, 0, null); q: at(0, 1, null); r: at(0, 2, null)
+    t: at(1, 0, null); v: at(1, 3, null)
+    wide: at(2, 0, null); combining: at(2, 2, null); w: at(2, 4, null)
+    eof: at(3, 0, null)
+}
+cue: (name, style) => {
+    answer: null
+    if(name !== null) {
+        cell: CELLS.slotValue(name)
+        answer = at(cell.row, cell.column, style)
+    }
+    answer
+}
+
+FRAMES: Array(
+    Array("cursor-base", null, null), Array("cursor-bar", "q", "bar"),
+    Array("cursor-underline", "q", "barUnderline"), Array("cursor-move", "r", "barUnderline"),
+    Array("cursor-colored", "t", "barUnderline"), Array("cursor-extended", "v", "barUnderline"),
+    Array("cursor-reverse-cell", "w", "barUnderline"), Array("cursor-blinking", "t", "blinkingBar"),
+    Array("cursor-block", "p", "block"), Array("cursor-combining", "combining", "bar"),
+    Array("cursor-wide", "wide", "bar"), Array("cursor-eof", "eof", "bar"),
+    Array("cursor-hidden", null, null), Array("cursor-forced", "q", "bar"))
+
+stage("open")
+screen: Screen.openControlling(mouse: "drag", keys: "editing",
+    colorPairs: Array(Array("#e2e8f0", "#1e293b")), cursor: "managed", editingKeys: true)
+
+draw: () => {
+    screen.clear()
+    screen.put(0, 0, "pqrs")
+    screen.put(1, 0, "tu", "red")
+    screen.put(1, 3, "v", "#e2e8f0", "#1e293b")
+    screen.put(2, 0, "\u{754C}e\u{301}")
+    screen.put(2, 4, "w", reverse: true)
+    null
+}
+
+if(signalMode) {
+    // The cooperative-interruption custody: one waiting notification, a
+    // bounded Screen access, then the consumer suspends on the Future.
+    waitKey: () => {
+        first: true
+        readEvent: () => {
+            notification: null
+            if(first) {
+                first = false
+                notification = out.writeLine("STAGE waiting")
+            }
+            event: screen.nextEvent(100)
+            if(notification !== null) { notification.value() }
+            event
+        }
+        found: false
+        while(!found) {
+            event: readEvent.future().value()
+            if(event !== null) {
+                if(event.kind == "key") { found = event.key == "escape" }
+            }
+        }
+    }
+    (() => {
+        draw()
+        screen.present(cursor: cue("t", "blinkingBar"))
+        waitKey()
+    }).ensure(() => {
+        close: screen.close()
+        close.value()
+        stage("closed")
+    })
+} else {
+    (() => {
+        draw()
+        for(frame in FRAMES) {
+            stage("before " + frame[0])
+            gate(screen)
+            check("presentation answers the Screen",
+                screen.present(forceRedraw: frame[0] == "cursor-forced",
+                    cursor: cue(frame[1], frame[2])) === screen)
+            stage("after " + frame[0])
+            gate(screen)
+        }
+        // Real editing through the UI library: Insert toggles overwrite and
+        // Q replaces the next whole grapheme; Escape ends.
+        EditorModel: Editors.Editor
+        editor: EditorModel("xyz")
+        view: Terminal.editorOn(screen, editor, caret: "bar", editing: true)
+
+        renderEditor: () => {
+            size: screen.size()
+            screen.clear()
+            check("editor draw", view.draw(0, 0, size.rows, size.columns))
+            screen.present(cursor: view.caret())
+            null
+        }
+
+        readEditing: () => {
+            received: null
+            polls: 0
+            while((received === null) && (polls < 300)) {
+                received = screen.nextEvent(100)
+                polls = polls + 1
+            }
+            check("editing input arrived", received !== null)
+            received
+        }
+
+        renderEditor()
+        check("initial bar", view.caret().style == "bar")
+        stage("editing")
+
+        insert: readEditing()
+        check("native Insert",
+            (insert.kind == "key") && (insert.key == "insert"))
+        check("Insert consumed", view.handle(insert))
+        check("Insert keeps text", editor.text() == "xyz")
+
+        renderEditor()
+        check("overwrite block", view.caret().style == "block")
+        stage("overwrite")
+
+        replacement: readEditing()
+        check("replacement input",
+            (replacement.kind == "text") && (replacement.text == "Q"))
+        check("replacement consumed", view.handle(replacement))
+        check("overwrite result", editor.text() == "Qyz")
+
+        renderEditor()
+        check("overwrite retained", view.caret().style == "block")
+        stage("replacement")
+
+        finish: readEditing()
+        check("editing finished",
+            (finish.kind == "key") && (finish.key == "escape"))
+        stage("edited " + editor.text())
+        stage("keys")
+        done: false
+        polls: 0
+        while(!done && (polls < 600)) {
+            event: screen.nextEvent(100)
+            if(event !== null) {
+                if(event.kind == "key") { stage("key " + event.key) }
+                if((event.kind == "text") && (event.text == "q")) { done = true }
+            }
+            polls = polls + 1
+        }
+        check("harness finished keys", done)
+    }).ensure(() => {
+        screen.close().value()
+    })
+    stage("closed")
+    print("TERMINAL-MANAGED-CURSOR-PASS")
+}

@@ -135,6 +135,9 @@ instead.
 | Compose non-modal Panel, ProgressBar and controls on a borrowed region (`presentationOn`, manual terminal) | [`ui/regional-presentation.protos`](ui/regional-presentation.protos) |
 | Select finite options, preview a combo, edit Unicode and use a separator (manual terminal) | [`ui/selection-form.protos`](ui/selection-form.protos) |
 | Browse an explicitly granted directory and report exact Path intent (manual terminal, Filesystem grant, no file open/write) | [`ui/file-chooser.protos`](ui/file-chooser.protos) |
+| Edit with the managed terminal cursor, INS/OVR, Shift selection and undo/redo (`editorOn(caret:, editing:)`, manual terminal) | [`ui/managed-editor.protos`](ui/managed-editor.protos) |
+| Edit a rich TextBox with a caller-supplied entry history and optional explicit clipboard paste (manual terminal, optional compositor) | [`ui/editable-textbox.protos`](ui/editable-textbox.protos) |
+| Activate ListBox rows by explicit double-click with application-sampled monotonic time (`doubleClickMs`, manual terminal, Timing grant) | [`ui/timed-listbox.protos`](ui/timed-listbox.protos) |
 | Compose a real invoice across root and dependency MODULE exports | `modules/package-invoice/` (`protos run Main`) |
 
 The three matching examples above run through the normal CLI without imports
@@ -408,3 +411,22 @@ appearance or input selection. The example redraws after events rather than
 on idle polls. Modern uses a compact Up arrow, separate Name value surface
 and inset footer buttons within one continuous dialog surface. See lessons 12 and 13 in
 [terminal and UI](../tutorials/19-terminal-and-ui/README.md).
+It also accepts `--location <absolute directory>`: a caller-asserted
+presentation location shown verbatim, never resolved by the chooser. Its Name
+is a rich TextBox and the desktop publishes the managed bar caret.
+`ui/selection-form.protos --rich` switches its Name to a rich TextBox with a
+history popup and the managed caret.
+
+## Managed caret, rich editing and explicit activation
+
+[ui/managed-editor.protos](ui/managed-editor.protos) acquires the Screen with
+`cursor: "managed"` and `editingKeys: true` and passes `view.caret()` to its
+single `present(cursor:)`; Insert toggles INS/OVR (bar versus block).
+[ui/editable-textbox.protos](ui/editable-textbox.protos) shows a rich TextBox
+with a caller-supplied committed-entry history in `showModal(caret: "bar")` and
+an optional explicit `--paste <socket> <seat>` composition with
+`std:clipboard`. [ui/timed-listbox.protos](ui/timed-listbox.protos) enables
+`desktopOn(doubleClickMs: 400)` and passes `timing.monotonicNanoseconds()` to
+`handle(event, observedAt:)`; it needs `--allow-timing`. Cursor shapes and
+native keys depend on the terminal; see the
+[terminal guide](../../docs/guide/library/terminal.md#managed-cursor).

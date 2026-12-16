@@ -16,6 +16,9 @@
 // Finite choices, separate activation and exact Unicode field data.
 // Run with the terminal library grants. Pass --plain explicitly to
 // retain textual state indications independently of physical colors.
+// Pass --rich to make the Name a rich editable TextBox with a caller
+// supplied history (Down opens it) and the managed bar caret; without it the
+// basic TextBox and the previous acquisition are kept exactly.
 
 UI: import("std:ui")
 Terminal: import("std:ui/terminal")
@@ -32,9 +35,15 @@ Dialog: UI.Dialog
 
 appearance: "modern"
 
+rich: false
+
 for(argument in process.args()) {
-    (argument == "--plain").ifFalse(() => Error().signal())
-    appearance = "plain"
+    if(argument == "--rich") {
+        rich = true
+    } else {
+        (argument == "--plain").ifFalse(() => Error().signal())
+        appearance = "plain"
+    }
 }
 
 status: Label("Choose a row; Enter activates it")
@@ -74,7 +83,13 @@ radio: RadioGroup(Array(
     "Inspect"
 ), label: "Mode", selected: 0)
 
-name: TextBox("Name", text: "Cafe\u{301} 界 \\ \u{9}")
+name: null
+if(rich) {
+    name = TextBox("Name", text: "Cafe\u{301} 界 \\ \u{9}", editing: true,
+        history: Array("Cafe\u{301}", "界", "Reference"))
+} else {
+    name = TextBox("Name", text: "Cafe\u{301} 界 \\ \u{9}")
+}
 
 content: Column(Array(
     list,
@@ -90,9 +105,13 @@ dialog: Dialog("Selection and Unicode",
     acceptLabel: "Apply",
     cancelLabel: "Cancel")
 
+caret: null
+if(rich) { caret = "bar" }
+
 accepted: Terminal.showModal(dialog,
     appearance: appearance,
-    extendedColors: true)
+    extendedColors: true,
+    caret: caret)
 
 // Terminal ownership has ended. Report data, not rendered captions.
 if(accepted) {

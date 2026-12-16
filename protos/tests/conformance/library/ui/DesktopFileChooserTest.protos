@@ -997,6 +997,65 @@ tests: [
         }
 
         true
+    }),
+    Test("legacy, known and unknown locations are captioned honestly", () => {
+        legacy: fixture()
+        draw(legacy)
+        require(S.shows(legacy.screen, "Location: /"))
+        screen: S.screen(rows: 24, columns: 80)
+        chooser: FileChooser("open", root, Array(), (event) => null, () => null,
+            location: "/srv/data", editing: true)
+        desktop: Terminal.desktopOn(screen, appearance: "plain")
+        desktop.add(Window("Document", Label("x")))
+        desktop.setOverlay(chooser)
+        s: { screen: screen; desktop: desktop }
+        draw(s)
+        require(S.shows(screen, "/srv/data"))
+        chooser.setDirectory(root, Array())
+        draw(s)
+        require(!S.shows(screen, "/srv/data"))
+        // The granted root is the relative ".", never a host "/", and the
+        // absolute location is explicitly unavailable.
+        require(S.shows(screen, "Location: . (absolute unavailable)"))
+        true
+    }),
+    Test("Up is disabled at the granted root and enabled below it", () => {
+        s: fixture(directory: Paths.parse("sub"))
+        draw(s)
+        before: s.requests().size()
+        s.parts.up.activate()
+        require(s.requests().size() == (before + 1))
+        atRoot: fixture()
+        draw(atRoot)
+        atRoot.parts.up.activate()
+        require(atRoot.requests().size() == 0)
+        true
+    }),
+    Test("a rich Name uses caret-only edit mode feedback", () => {
+        screen: S.screen(rows: 24, columns: 80)
+        chooser: FileChooser("saveAs", root, Array(), (event) => null, () => null,
+            name: "a", editing: true)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", caret: "bar")
+        desktop.add(Window("Document", Label("x")))
+        desktop.setOverlay(chooser)
+        s: { screen: screen; desktop: desktop }
+        draw(s)
+        require(!S.shows(screen, " INS"))
+        require(!S.shows(screen, " OVR"))
+        step(s, S.text("b"))
+        require(chooser.parts().name.text() == "ab")
+        draw(s)
+        require(desktop.caret() !== null)
+        require(desktop.caret().style == "bar")
+        step(s, S.key("insert"))
+        draw(s)
+        require(desktop.caret().style == "block")
+        require(!S.shows(screen, " INS"))
+        require(!S.shows(screen, " OVR"))
+        step(s, S.key("insert"))
+        draw(s)
+        require(desktop.caret().style == "bar")
+        true
     })
 ]
 

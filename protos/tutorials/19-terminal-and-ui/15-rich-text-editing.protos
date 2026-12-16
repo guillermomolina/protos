@@ -1,0 +1,53 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Lesson 15: rich text editing without a terminal. A rich TextBox owns its
+// exact text, grapheme selection, revision and bounded undo/redo, like the
+// Editor; presentations only project it.
+UI: import("std:ui")
+TextBox: UI.TextBox
+Model: import("std:ui/editor")
+Editor: Model.Editor
+
+box: TextBox("Name", text: "Hello", editing: true)
+print(box.role())                  // editableTextBox
+print(box.selection().caret)       // 5: the initial caret is at the end
+
+// replaceRange substitutes an explicit grapheme range; replaceSelection the
+// current selection. Each changed text is one undo unit and one revision.
+box.replaceRange(0, 5, "Hi")
+box.replaceSelection(" there")
+print(box.text())                  // Hi there
+print(box.revision())              // 2
+
+// Undo and redo are exact inverses, even after a later combining join.
+box.replaceRange(2, 2, "\u{301}")
+print(box.text().size())           // 9 scalars: the accent joined "i"
+print(box.undo())                  // true
+print(box.text())                  // Hi there
+
+// setText resets the selection and the edit history, even for equal text.
+box.setText("Hi there")
+print(box.undo())                  // false
+print(box.revision())              // 4: undo counted, equal setText did not
+
+// The Editor shares the same transaction and adds a 1 MiB document limit.
+editor: Editor("abc")
+editor.select(3, 0)
+editor.replaceRange(1, 2, "B")
+print(editor.text())               // aBc
+print(editor.selection().anchor)   // 2: replaceRange collapses after the text
+editor.undo()
+print(editor.selection().anchor)   // 3: the genuine previous selection

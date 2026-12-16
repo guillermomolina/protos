@@ -693,9 +693,34 @@ drawNode: (screen, node, view, state, appearance,
             writeValue = (row, column, text) =>
                 draw(screen, row, column, text, style: valueStyle)
         }
-        Fields.paint(rect.row,
+        // A rich selection toggles reverse over the value's own style.
+        writeSelected: null
+        if(node.rich) {
+            writeSelected = (row, column, text) => {
+                base: null
+                if(appearance.modern) {
+                    base = fieldStyle(state, widget, appearance, surface, focused)
+                } else {
+                    base = style
+                }
+                selected: { foreground: "default"; background: "default"; reverse: true }
+                if(base !== null) {
+                    selected = { foreground: base.foreground; background: base.background
+                        reverse: !base.reverse }
+                }
+                draw(screen, row, column, text, style: selected)
+            }
+        }
+        managed: state.caret !== null
+        caretColumn: Fields.paint(rect.row,
             rect.column + node.prefixWidth,
-            node.fieldPlan, focused, writeValue, modern: appearance.modern)
+            node.fieldPlan, focused, writeValue, modern: appearance.modern,
+            writeSelected: writeSelected, managed: managed)
+        if(managed && (caretColumn !== null)) {
+            caretStyle: state.caret
+            if(node.fieldPlan.overwrite) { caretStyle = "block" }
+            state.caretCell = { row: rect.row; column: caretColumn; style: caretStyle }.freeze()
+        }
     }
     if(role == "fileChooser") {
         paintChooserCaption(node.locationRect,
@@ -762,7 +787,21 @@ drawNode: (screen, node, view, state, appearance,
 }
 
 /// Replaces only the region's pending image, without publication.
+/// The one caret descriptor of a completed composition: the painted caret
+/// cell of the focused field unless the prepared popup covers it.
+caretDescriptor: (state, popup) => {
+    answer: null
+    if((state.caret !== null) && (state.caretCell !== null)) {
+        cell: state.caretCell
+        covered: false
+        if(popup !== null) { covered = Popup.contains(popup.rect, cell.row, cell.column) }
+        if(!covered) { answer = { row: cell.row; column: cell.column; style: cell.style }.freeze() }
+    }
+    answer
+}
+
 composeRegion: (screen, view, rectangle, state, appearance) => {
+    state.caretCell = null
     prepareChoices(screen, view, state, appearance)
 
     popup: preparePopup(screen, view, state,
@@ -782,12 +821,14 @@ composeRegion: (screen, view, rectangle, state, appearance) => {
     commitChoices(view, state)
     commitPopup(state, rectangle, popup)
 
+    state.caretCell = caretDescriptor(state, popup)
     null
 }
 
 /// Recomposes the complete pending image from the validated view and the
 /// presentation state, then presents it explicitly.
 compose: (screen, view, layout, state, appearance) => {
+    state.caretCell = null
     status: state.status
     if(layout.fits && (status !== null)) {
         // The complete message is admitted before the pending image changes;
@@ -841,7 +882,13 @@ compose: (screen, view, layout, state, appearance) => {
     }
     drawPopup(screen, popup, state, appearance)
 
-    screen.present()
+    // A legacy modal keeps its exact publication; an opted one publishes the
+    // eligible caret of this composition.
+    if(state.caret === null) {
+        screen.present()
+    } else {
+        screen.present(cursor: caretDescriptor(state, popup))
+    }
 
     if(layout.fits) {
         commitChoices(view, state)

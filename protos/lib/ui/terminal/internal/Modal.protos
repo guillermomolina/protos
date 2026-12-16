@@ -44,9 +44,10 @@ recompose: (screen, root, established, state, appearance) => {
 /// `established`, with the admitted `appearance` and Boolean `extendedColors`. A dialog answers true after successful validated
 /// acceptance and false after Cancel or Escape; the acknowledgement-only
 /// message presentation answers null. Errors and non-local returns of
-/// callbacks propagate unchanged.
-run: (screen, root, established, appearance, extendedColors: false) => {
-    state: Interaction.create()
+/// callbacks propagate unchanged. A non-null caret preference publishes the
+/// eligible caret with each successful recomposition.
+run: (screen, root, established, appearance, extendedColors: false, caret: null) => {
+    state: Interaction.create(caret: caret)
     // One decoration selection state for the whole invocation.
     decoration: Appearance.create(appearance, extendedColors: extendedColors)
     recompose(screen, root, established, state, decoration)
