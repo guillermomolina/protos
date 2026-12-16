@@ -84,7 +84,30 @@ close: (state) => {
 retire: (state) => {
     close(state)
     state.choiceArea = null
+    state.historyFaces = null
     null
+}
+
+/// The confirmed history observation of the exact focused rich TextBox, when
+/// its drawn snapshot and edit holder still describe the current node.
+observed: (state, current) => {
+    result: null
+    faces: state.historyFaces
+    node: current.node
+
+    if((faces !== null) && (current.kind == "textBox") && node.rich) {
+        if(faces.containsKey(current.widget) &&
+                state.edits.containsKey(current.widget)) {
+            face: faces[current.widget]
+
+            if((face.history === node.history) &&
+                    (face.edit === state.edits[current.widget])) {
+                result = face
+            }
+        }
+    }
+
+    result
 }
 
 /// The currently focused target, when it still owns the dropdown.
@@ -123,6 +146,18 @@ compatible: (state, view, area) => {
         if(popup.history !== null) {
             result = node.rich && (node.history === popup.history) &&
                 ChoiceView.sameRect(area, popup.area)
+
+            if(result) {
+                face: observed(state, current)
+
+                result = (face !== null)
+
+                if(result) {
+                    result = (face.edit === popup.edit) &&
+                        (face.history === popup.history) &&
+                        ChoiceView.sameRect(face.rect, popup.face)
+                }
+            }
         } else {
             result = (node.items === popup.items) &&
                 (node.selectedIndex == popup.selectedIndex) &&
@@ -210,24 +245,42 @@ historyItems: (history) => {
 }
 
 /// Opens the committed-entry history of a successfully drawn rich TextBox
-/// below or above its face. The preview starts at the most recent entry.
+/// below or above its confirmed face. A freshly read node without allocated
+/// geometry uses that face; an allocated one must still match it. The
+/// preview starts at the most recent entry.
 openHistory: (state, current) => {
     opened: false
     node: current.node
     area: state.choiceArea
-    history: node.history
-    if((state.popup === null) && (area !== null) && node.rich && (history !== null) &&
-            node.hasSlot("rect")) {
-        if((history.size() > 0) && (node.rect !== null)) {
-            rect: geometry(area, node.rect, history.size())
+
+    if((state.popup === null) && (area !== null) &&
+            (current.kind == "textBox") && node.rich) {
+        history: node.history
+        face: null
+
+        if(history !== null) {
+            if(history.size() > 0) { face = observed(state, current) }
+        }
+
+        valid: face !== null
+
+        if(valid && node.hasSlot("rect")) {
+            if(node.rect !== null) {
+                valid = ChoiceView.sameRect(face.rect, node.rect)
+            }
+        }
+
+        if(valid) {
+            rect: geometry(area, face.rect, history.size())
             if(rect !== null) {
                 state.popup = {
                     widget: current.widget
                     history: history
+                    edit: face.edit
                     items: historyItems(history)
                     selectedIndex: null
                     preview: history.size() - 1
-                    face: node.rect
+                    face: face.rect
                     area: area
                     rect: rect
                     viewport: ChoiceView.create()
@@ -272,12 +325,45 @@ prepare: (screen, state, view, area, appearance) => {
 }
 
 /// Retains geometry only after the existing draw transaction succeeds.
-commit: (state, area, node) => {
+/// The drawn faces of rich TextBoxes with a nonempty history replace every
+/// previous observation; each keeps the exact snapshot and edit holder.
+commit: (state, area, node, view) => {
     state.choiceArea = area
 
     if((state.popup !== null) && (node !== null)) {
         ChoiceView.commit(state.popup.viewport, node.choicePlan)
     }
+
+    faces: null
+
+    for(target in view.targets) {
+        if(target.kind == "textBox") {
+            drawn: target.node
+            eligible: drawn.rich && drawn.hasSlot("fieldPlan") &&
+                drawn.hasSlot("rect")
+
+            if(eligible) {
+                eligible = (drawn.history !== null) && (drawn.rect !== null)
+            }
+
+            if(eligible) {
+                eligible = (drawn.history.size() > 0) &&
+                    state.edits.containsKey(target.widget)
+            }
+
+            if(eligible) {
+                if(faces === null) { faces = IdentityMap() }
+
+                faces[target.widget] = {
+                    rect: drawn.rect
+                    history: drawn.history
+                    edit: state.edits[target.widget]
+                }.freeze()
+            }
+        }
+    }
+
+    state.historyFaces = faces
 
     null
 }
