@@ -107,7 +107,7 @@ import java.util.Optional;
 abstract class ProtosLexicalSelectionNode extends Node {
 
     /**
-     * Selects from an exact activation or the running root's admitted B5 arguments.
+     * Selects from an exact activation or the running root's admitted ordinary invocation arguments.
      * A Java null result requests the existing full activation-based resolution;
      * guest null is a non-null value. Without the executing root's physical
      * layout, a compact state always requests full resolution. Returns the value

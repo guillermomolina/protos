@@ -150,7 +150,7 @@ final class ProtosI115HStaticClosureCallTest {
     }
 
     /**
-     * The admitted unary call uses the existing B5+ contract: the five-slot
+     * The admitted unary call uses the existing B5+ contract: the six-slot
      * header with the Closure in slot 0, the exact module caller in slot 3, the
      * primitive-accepting ReturnHome marker and the supplied argument at
      * {@link ProtosFrameArguments#SUPPLIED_ARGUMENT_OFFSET}.
@@ -167,10 +167,11 @@ final class ProtosI115HStaticClosureCallTest {
                     ProtosFrameArguments.compactAdmittedTerminalClosureCallOneNoHome(
                             closure, module, supplied);
 
-            assertEquals(5, ProtosFrameArguments.HEADER_LENGTH);
-            assertEquals(5, ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
+            assertEquals(6, ProtosFrameArguments.HEADER_LENGTH);
+            assertEquals(6, ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
             assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, arguments.length);
-            assertSame(supplied, arguments[5]);
+            assertSame(null, arguments[5]);
+            assertSame(supplied, arguments[6]);
             assertSame(supplied, ProtosFrameArguments.compactSuppliedArgumentOrNull(arguments, 0));
             assertSame(ProtosNullValue.INSTANCE,
                     ProtosFrameArguments.compactSuppliedArgumentOrNull(arguments, 1));

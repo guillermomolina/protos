@@ -1000,8 +1000,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 }
                 return arguments;
             }
-            // publishing this root's own activation is a caller need.
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
+            // Publication observes this invocation, not its caller.
             return ProtosFrameArguments.activation(frame);
         }
 
@@ -1225,14 +1224,14 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     /*
      * The activation of this frame for a cold lexical miss, an error or a
      * publication: the published one, or this compact frame's own activation,
-     * published exactly as CurrentActivation does (a caller need of this root).
+     * published exactly as CurrentActivation does, without requesting
+     * the identity of an enclosing invocation.
      */
     static ProtosActivation lexicalActivation(VirtualFrame frame, ProtosBytecodeRootNode root) {
         Object[] arguments = frame.getArguments();
         if (ProtosFrameArguments.hasPublishedActivation(arguments)) {
             return ProtosFrameArguments.publishedActivation(arguments);
         }
-        root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
         return ProtosFrameArguments.activation(frame);
     }
 
@@ -6902,7 +6901,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHome().orElse(null),
                     activation.prelude().orElse(null),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
+                    activation.definingModuleKeyForClosureCreation(),
                     capturedCells);
         }
     }
@@ -7074,7 +7073,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
+                    activation.definingModuleKeyForClosureCreation(),
                     capturedCells);
         }
 
@@ -7120,7 +7119,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
+                    activation.definingModuleKeyForClosureCreation(),
                     capturedCells);
         }
 
@@ -7147,7 +7146,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
+                    activation.definingModuleKeyForClosureCreation(),
                     capturedCells);
         }
 

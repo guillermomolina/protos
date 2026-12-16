@@ -1719,13 +1719,15 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                 }
                 0
                 """;
+        org.graalvm.polyglot.Source source =
+                org.graalvm.polyglot.Source.create(ProtosLanguage.ID, program);
         try (Engine engine = Engine.create();
                 Context first = builder(engine).build();
                 Context second = builder(engine).build()) {
             var declaration = ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH;
             List<Map<Long, BuiltinExecution>> observations = new java.util.ArrayList<>();
             for (Context context : List.of(first, second)) {
-                context.eval(ProtosLanguage.ID, program);
+                context.eval(source);
                 Map<Long, BuiltinExecution> observed = new java.util.HashMap<>();
                 observations.add(observed);
                 context.enter();
@@ -1837,6 +1839,8 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             } finally {
                 first.leave();
             }
+        } finally {
+            java.lang.ref.Reference.reachabilityFence(source);
         }
     }
 

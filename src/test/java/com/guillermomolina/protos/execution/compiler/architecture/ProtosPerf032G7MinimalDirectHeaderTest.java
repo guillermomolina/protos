@@ -56,9 +56,9 @@ import org.junit.jupiter.api.Test;
  * shortened (A: no Task, unobservable home; B: no Task, physical home; C:
  * explicit Task, unobservable home; D: explicit Task, physical home), the
  * zero-argument immediate method call, and the rich entry that already owns
- * its activation all use the single five-slot header
- * {@code [closure|activation, receiver|direct, methodHome|task, caller,
- * returnHome, supplied...]}. Publication replaces argument 0 only.
+ * its activation all use the single six-slot header
+ * {@code [closure|activation, receiver|direct, methodHome, caller,
+ * returnHome, task, supplied...]}. Publication replaces argument 0 only.
  */
 final class ProtosPerf032G7MinimalDirectHeaderTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
@@ -72,7 +72,8 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
 
             assertEquals(ProtosFrameArguments.HEADER_LENGTH, arguments.length);
             assertSame(literal, arguments[0]);
-            assertNull(arguments[2], "no explicit Task");
+            assertNull(arguments[2], "no selected methodHome");
+            assertNull(arguments[5], "no explicit Task");
             assertSame(module, arguments[3]);
             assertSame(ProtosReturnHome.unobservable(), arguments[4]);
             assertSame(ProtosReturnHome.unobservable(),
@@ -117,7 +118,8 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
 
             assertEquals(ProtosFrameArguments.HEADER_LENGTH, arguments.length);
             assertSame(returning, arguments[0]);
-            assertNull(arguments[2], "no explicit Task");
+            assertNull(arguments[2], "no selected methodHome");
+            assertNull(arguments[5], "no explicit Task");
             assertSame(module, arguments[3]);
             ProtosReturnHome home = assertInstanceOf(ProtosReturnHome.class, arguments[4]);
             assertNotSame(ProtosReturnHome.unobservable(), home);
@@ -149,7 +151,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                                 ProtosCallRequest.taskEntry(literal, current, new Object[0], module);
                         argumentsRef.set(prepared.arguments());
                         currentRef.set(current);
-                        assertSame(current, prepared.arguments()[2]);
+                        assertSame(current, prepared.arguments()[5]);
                         ProtosBytecodeTaskExecution.executeRequest(current, prepared);
                     });
             assertTrue(module.executionDomain().dispatchOne());
@@ -158,7 +160,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertEquals("1", integerValue(task.result().orElseThrow()));
             Object[] arguments = argumentsRef.get();
             assertEquals(ProtosFrameArguments.HEADER_LENGTH, arguments.length);
-            assertSame(task, arguments[2]);
+            assertSame(task, arguments[5]);
             assertSame(module, arguments[3]);
             assertSame(ProtosReturnHome.unobservable(),
                     ProtosFrameArguments.compactReturnHome(arguments));
@@ -186,7 +188,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                                 ProtosCallRequest.taskEntry(returning, current, new Object[0], module);
                         Object[] arguments = prepared.arguments();
                         argumentsRef.set(arguments);
-                        assertSame(current, arguments[2]);
+                        assertSame(current, arguments[5]);
                         ProtosBytecodeTaskExecution.executeRequest(current, prepared);
                         assertEquals(ProtosFrameArguments.HEADER_LENGTH, arguments.length);
                         assertSame(module, arguments[3]);
@@ -370,7 +372,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             DirectEntry prepared =
                     fastDirect(identity, module, seven);
             Object[] direct = prepared.targetArguments();
-            assertEquals(6, direct.length);
+            assertEquals(7, direct.length);
             assertSame(module, direct[3]);
             assertEquals(1, ProtosFrameArguments.compactSuppliedArgumentCount(direct));
             assertSame(seven, ProtosFrameArguments.compactSuppliedArgument(direct, 0));
@@ -424,6 +426,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertEquals(ProtosFrameArguments.HEADER_LENGTH, zero.targetArguments().length);
             assertSame(literal, zero.targetArguments()[0]);
             assertNull(zero.targetArguments()[2]);
+            assertNull(zero.targetArguments()[5]);
             assertSame(module, zero.targetArguments()[3]);
             assertSame(
                     ProtosReturnHome.unobservable(),
@@ -436,10 +439,10 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
 
             // D203/I105: excess arguments enter the ordinary body root.
             assertSame(target, one.target());
-            assertEquals(6, one.targetArguments().length);
+            assertEquals(7, one.targetArguments().length);
             assertSame(literal, one.targetArguments()[0]);
             assertSame(module, one.targetArguments()[3]);
-            assertSame(value, one.targetArguments()[5]);
+            assertSame(value, one.targetArguments()[6]);
             assertEquals(
                     1,
                     ProtosFrameArguments.compactSuppliedArgumentCount(
@@ -475,7 +478,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             RootCallTarget normal = fastDirect(literal, module).target();
             DirectEntry excess =
                     fastDirect(literal, module, integer(1));
-            assertEquals(6, excess.targetArguments().length);
+            assertEquals(7, excess.targetArguments().length);
             // D203/I105: no arity-rejection root exists; the B5 header is unchanged.
             assertSame(normal, excess.target());
         });
@@ -521,13 +524,14 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertFalse(ProtosFrameArguments.isUnmaterializedCompactCall(arguments));
             assertNull(arguments[3], "no caller is synthesized for a published entry");
             assertSame(activation.returnHome().orElseThrow(), arguments[4]);
+            assertSame(activation.taskForRuntime(), arguments[5]);
             assertEquals(1, ProtosFrameArguments.compactSuppliedArgumentCount(arguments));
             assertSame(seven, ProtosFrameArguments.compactSuppliedArgument(arguments, 0));
             if (activation.methodHome().isPresent()) {
                 assertSame(activation.receiver(), arguments[1]);
                 assertSame(activation.methodHome().orElseThrow(), arguments[2]);
             } else {
-                assertNull(arguments[2], "no explicit Task is claimed");
+                assertNull(arguments[2], "no selected methodHome is claimed");
             }
             assertSame(activation, ProtosFrameArguments.activation(arguments));
             assertNull(activation.materializedContextOrNullForRuntime(),
@@ -601,7 +605,8 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertSame(supplied[1], arguments[ProtosFrameArguments.HEADER_LENGTH + 1]);
             assertSame(reference.targetArguments()[4], arguments[4], "same ReturnHome mode");
             assertSame(ProtosReturnHome.unobservable(), arguments[4]);
-            assertNull(arguments[2], "no Task is invented");
+            assertNull(arguments[2], "no selected methodHome");
+            assertNull(arguments[5], "no Task is invented");
             assertSame(module, arguments[3], "caller payload is unchanged");
             assertEquals(ProtosFrameArguments.hasPublishedActivation(reference.targetArguments()),
                     ProtosFrameArguments.hasPublishedActivation(arguments));
@@ -624,7 +629,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                 taskOutcome.set(dispatchDirect(proven, owned, module));
             });
             assertTrue(module.executionDomain().dispatchOne());
-            assertSame(task, taskArguments.get()[2], "the inherited Task is retained");
+            assertSame(task, taskArguments.get()[5], "the inherited Task is retained");
             assertSame(module, taskArguments.get()[3]);
             assertFalse(ProtosTailCallContinuation.isSuspended(taskOutcome.get()));
             assertEquals("8", integerValue(
@@ -973,13 +978,11 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
     }
 
     /**
-     * B5[2] is shared by a function call's explicit Task and a method call's
-     * methodHome. The compiled Task accessor tells them apart by type alone:
-     * a function header keeps its marker and answers its explicit Task before
-     * the inherited one; a method header keeps its receiver and methodHome,
-     * never reads the methodHome as a Task and takes the Task from B5[3]; a
-     * published activation answers its own Task; an unadmitted header is
-     * rejected by the general accessor.
+     * Task and methodHome occupy independent physical positions.
+     * The Task accessor gives transported Task identity precedence over
+     * exact caller inheritance, independently of the invocation role.
+     * A published activation answers its own Task; an unadmitted header
+     * is rejected by the general accessor.
      */
     @Test
     void sharedTaskAndMethodHomeSlotKeepsBothProvenances() throws Exception {
@@ -1000,13 +1003,15 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                     callee, owner, null, supplied);
             assertSame(ProtosFrameArguments.functionCallMarker(), inheritedCall[1]);
             assertNull(inheritedCall[2]);
+            assertNull(inheritedCall[5]);
             assertSame(inherited, ProtosFrameArguments.admittedCompactTask(inheritedCall));
             assertSame(inherited, ProtosFrameArguments.compactTask(inheritedCall));
 
             Object[] explicitCall = ProtosFrameArguments.compactDirectClosureCallOne(
                     callee, owner, explicit, supplied);
             assertSame(ProtosFrameArguments.functionCallMarker(), explicitCall[1]);
-            assertSame(explicit, explicitCall[2]);
+            assertNull(explicitCall[2]);
+            assertSame(explicit, explicitCall[5]);
             assertSame(explicit, ProtosFrameArguments.admittedCompactTask(explicitCall),
                     "the explicit Task wins over the inherited one");
             assertSame(explicit, ProtosFrameArguments.compactTask(explicitCall));
@@ -1019,7 +1024,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertSame(receiver, methodCall[1]);
             assertSame(methodHome, methodCall[2]);
             assertSame(inherited, ProtosFrameArguments.admittedCompactTask(methodCall),
-                    "a methodHome is never a Task; B5[3] supplies it");
+                    "an exact caller supplies the Task when slot 5 is empty");
             assertSame(inherited, ProtosFrameArguments.compactTask(methodCall));
             assertSame(methodHome, methodCall[2]);
 
@@ -1037,7 +1042,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                     "a published activation keeps its own provenance");
 
             Object[] unadmitted = {receiver, ProtosFrameArguments.functionCallMarker(),
-                    explicit, owner, ProtosReturnHome.unobservable()};
+                    null, owner, ProtosReturnHome.unobservable(), explicit};
             assertThrows(IllegalStateException.class,
                     () -> ProtosFrameArguments.admittedCompactTask(unadmitted));
             assertThrows(IllegalStateException.class,

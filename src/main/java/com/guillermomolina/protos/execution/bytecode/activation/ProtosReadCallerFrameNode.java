@@ -18,6 +18,10 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosTask;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -183,6 +187,153 @@ final class ProtosReadCallerFrameNode {
         }
 
         return caller;
+    }
+
+    /**
+     * Recovers execution authorities without publishing the intervening
+     * invocations or registering an exact-caller demand.
+     *
+     * The nearest lexical origins and Task take precedence. An already
+     * published activation or an explicitly transported caller completes
+     * the remaining execution provenance.
+     *
+     * Frames and the visitor remain confined to this cold operation.
+     * No ancestor argument array is retained or modified.
+     */
+    @TruffleBoundary
+    static ProtosActivation materializeFromCallerFrames(
+            Object[] calleeArguments) {
+        ProtosActivation result = Truffle.getRuntime().iterateFrames(
+                new FrameInstanceVisitor<ProtosActivation>() {
+                    private boolean foundCallee;
+                    private ProtosPrelude inheritedPrelude;
+                    private ProtosModuleKey inheritedModuleKey;
+                    private ProtosTask inheritedTask;
+
+                    @Override
+                    public ProtosActivation visitFrame(
+                            FrameInstance instance) {
+                        // Never force a virtual frame to materialize merely
+                        // to identify an invocation or read its authorities.
+                        // Non-virtual frames preserve the original argument
+                        // identity without forcing virtual-object materialization.
+                        Frame frame = instance.getFrame(
+                                foundCallee || instance.isVirtualFrame()
+                                        ? FrameInstance.FrameAccess.READ_ONLY
+                                        : FrameInstance.FrameAccess.READ_WRITE);
+
+                        RootNode root = ((RootCallTarget)
+                                instance.getCallTarget()).getRootNode();
+
+                        if (!foundCallee) {
+                            if (frame.getArguments() != calleeArguments) {
+                                if (root instanceof ContinuationRootNode continuation) {
+                                    Frame saved = savedSourceFrame(
+                                            frame, continuation);
+                                    if (saved != null
+                                            && saved.getArguments() == calleeArguments) {
+                                        throw new IllegalStateException(
+                                                "Resumed invocation has no sealed caller provenance");
+                                    }
+                                }
+                                return null;
+                            }
+
+                            if (!isSemanticRoot(root)) {
+                                throw new IllegalStateException(
+                                        "Execution provenance requires a semantic activation root");
+                            }
+
+                            foundCallee = true;
+                            return null;
+                        }
+
+                        boolean continuationCaller =
+                                root instanceof ContinuationRootNode;
+
+                        if (root instanceof ContinuationRootNode continuation) {
+                            frame = savedSourceFrame(frame, continuation);
+
+                            if (frame == null) {
+                                throw new IllegalStateException(
+                                        "Continuation caller has no saved semantic source frame");
+                            }
+                        } else if (!isSemanticRoot(root)
+                                || !ProtosFrameArguments.hasActivation(frame)) {
+                            return null;
+                        }
+
+                        Object[] arguments = frame.getArguments();
+
+                        if (ProtosFrameArguments.hasPublishedActivation(arguments)) {
+                            return finish(
+                                    ProtosFrameArguments.publishedActivation(arguments));
+                        }
+
+                        ProtosClosureValue closure =
+                                ProtosFrameArguments.compactClosure(arguments);
+
+                        if (inheritedPrelude == null) {
+                            inheritedPrelude =
+                                    closure.preludeOrNullForRuntime();
+                        }
+
+                        if (inheritedModuleKey == null) {
+                            inheritedModuleKey =
+                                    closure.definingModuleKeyOrNullForRuntime();
+                        }
+
+                        if (inheritedTask == null) {
+                            inheritedTask =
+                                    ProtosFrameArguments.compactTask(arguments);
+                        }
+
+                        ProtosActivation transported =
+                                ProtosFrameArguments.transportedCallerOrNull(arguments);
+
+                        if (transported != null) {
+                            return finish(transported);
+                        }
+
+                        // A suspended source's resumer is never a source
+                        // of its original execution provenance.
+                        if (continuationCaller) {
+                            throw new IllegalStateException(
+                                    "Continuation caller has no sealed execution provenance");
+                        }
+
+                        return null;
+                    }
+
+                    private ProtosActivation finish(
+                            ProtosActivation provenance) {
+                        return ProtosFrameArguments.createCompactActivation(
+                                calleeArguments,
+                                provenance,
+                                inheritedPrelude != null
+                                        ? inheritedPrelude
+                                        : provenance.preludeOrNullForRuntime(),
+                                inheritedModuleKey != null
+                                        ? inheritedModuleKey
+                                        : provenance.currentModuleKey().orElse(null),
+                                inheritedTask != null
+                                        ? inheritedTask
+                                        : provenance.taskForRuntime());
+                    }
+                });
+
+        if (result == null) {
+            throw new IllegalStateException(
+                    "Caller execution provenance unavailable for stack recovery");
+        }
+
+        return result;
+    }
+
+    private static boolean isSemanticRoot(RootNode root) {
+        return root instanceof ProtosBuiltinCallRootNode
+                || (root instanceof ProtosBytecodeRootNode source
+                        && source.isSemanticActivationRoot());
     }
 
     /**

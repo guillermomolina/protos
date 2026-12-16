@@ -133,12 +133,14 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
                 assertSame(receiver, method[1]);
                 assertSame(home, method[2]);
                 assertSame(module, method[3]);
+                assertSame(null, method[5]);
                 assertInstanceOf(
                         com.guillermomolina.protos.runtime.control.ProtosReturnHome.class,
                         method[4]);
                 assertEquals(supplied.length,
                         ProtosFrameArguments.compactSuppliedArgumentCount(method));
                 for (int index = 0; index < supplied.length; index++) {
+                    assertSame(supplied[index], method[6 + index]);
                     assertSame(supplied[index],
                             ProtosFrameArguments.compactSuppliedArgumentWithinCount(
                                     method, index));
@@ -184,6 +186,7 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
             assertSame(receiver, arguments[1]);
             assertSame(home, arguments[2]);
             assertSame(module, arguments[3]);
+            assertSame(null, arguments[5]);
             assertSame(
                     com.guillermomolina.protos.runtime.control.ProtosReturnHome.unobservable(),
                     arguments[4]);

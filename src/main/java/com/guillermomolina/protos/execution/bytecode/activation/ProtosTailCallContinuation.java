@@ -51,7 +51,7 @@ import java.util.Objects;
  *
  * <p>Caller provenance: every suspended frame retained here (directly or
  * through a nested {@link ContinuationResult} or transport) had its exact
- * caller sealed into its B5[3] by the dispatcher at its original suspension
+ * caller sealed into its invocation argument 3 by the dispatcher at its original suspension
  * boundary ({@link ProtosFrameArguments#sealSuspendedCaller}). Resumption
  * never recovers that caller by walking the resumer's stack.
  *
@@ -175,7 +175,7 @@ final class ProtosTailCallContinuation implements TruffleObject {
      * proved suspended} by the caller; the caller location is materialized
      * only here, inside the cold transport construction. The transport never
      * reads caller, Task or dynamic-control state: the suspended callee frame
-     * keeps its B5 arguments unchanged.
+     * keeps its invocation arguments unchanged.
      */
     @TruffleBoundary
     static Object deferDirect(

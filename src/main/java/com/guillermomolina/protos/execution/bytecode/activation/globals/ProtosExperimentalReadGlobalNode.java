@@ -60,7 +60,7 @@ import com.oracle.truffle.api.strings.TruffleString;
  * <p>{@link #readOwnCached} (depth 0) is guarded by the identity of the
  * module context, and {@link #readCapturedCached} (depth {@code >= 1}) by
  * the identity of the invoked Closure, read from argument 0 of a still-compact
- * B5 header (at most three entries each). Neither identity's module context
+ * invocation header (at most three entries each). Neither identity's module context
  * or store ever changes, which justifies reusing the {@link
  * ProtosModuleBindingLocation} resolved once at specialization: the hot read
  * is one inlined {@code DynamicObject} get of the current value. A binding
@@ -248,7 +248,7 @@ abstract class ProtosExperimentalReadGlobalNode extends Node {
     }
 
     /*
-     * Depth >= 1: the invoked Closure of a still-compact B5 call (argument 0);
+     * Depth >= 1: the invoked Closure of a still-compact ordinary call (argument 0);
      * a published activation is deliberately not admitted by the PIC.
      */
     static ProtosClosureValue compactClosureOrNull(Object[] arguments) {
@@ -316,7 +316,7 @@ abstract class ProtosExperimentalReadGlobalNode extends Node {
     }
 
     /*
-     * Depth >= 1: the captured module scope of the invocation, from its B5
+     * Depth >= 1: the captured module scope of the invocation, from its invocation
      * header: a still-compact call's Closure, or the published activation's.
      */
     static ProtosLexicalEnvironment capturedModuleOrNull(

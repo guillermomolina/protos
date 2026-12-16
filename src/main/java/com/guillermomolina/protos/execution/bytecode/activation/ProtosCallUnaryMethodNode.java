@@ -47,7 +47,7 @@ import com.oracle.truffle.api.profiles.InlinedConditionProfile;
  * native Closure, a {@link ProtosBoundMethod} produced by {@code GetMethod}
  * (its receiver is not counted among the arguments) or any other object.
  *
- * <p>The B5 frame-argument array is built once here and becomes the callee
+ * <p>The ordinary frame-argument array is built once here and becomes the callee
  * frame's arguments. Source functions use an identity-keyed
  * unary direct-call cache, then a cache keyed by the shared prepared
  * execution plan, before entering the existing call dispatcher.

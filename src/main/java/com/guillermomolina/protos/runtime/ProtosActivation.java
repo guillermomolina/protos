@@ -603,7 +603,19 @@ public final class ProtosActivation {
 
     /** Source of the captured-cell layout; null for non-invocation activations. */
     public ProtosClosureValue invokedClosureOrNullForRuntime() {
-        return invokedClosure;
+        return construction ? null : invokedClosure;
+    }
+
+    /**
+     * Lexical origin inherited by a newly created source Closure.
+     * An invoked Closure's absent origin remains absent; the effective
+     * module used for resolution is not captured as a lexical origin.
+     * Module entry activations supply their own module identity.
+     */
+    public ProtosModuleKey definingModuleKeyForClosureCreation() {
+        return invokedClosure == null
+                ? currentModuleKey
+                : invokedClosure.definingModuleKeyOrNullForRuntime();
     }
 
     public static ProtosActivation forObjectConstruction(
@@ -625,6 +637,7 @@ public final class ProtosActivation {
                 enclosing.currentModuleKey,
                 enclosing.executionDomain,
                 enclosing.deferredSuppliedArguments);
+        construction.invokedClosure = enclosing.invokedClosure;
         if (enclosing.task().isPresent()) {
             construction.attachTask(enclosing.task().orElseThrow());
         } else {

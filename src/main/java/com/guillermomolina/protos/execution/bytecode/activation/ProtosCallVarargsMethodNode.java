@@ -42,7 +42,7 @@ import com.oracle.truffle.api.object.Shape;
  * native Closure, a {@link ProtosBoundMethod} produced by {@code GetMethod}
  * (its receiver is not counted among the arguments) or any other object.
  *
- * <p>The B5 frame-argument array is built once here and becomes the callee
+ * <p>The ordinary frame-argument array is built once here and becomes the callee
  * frame's arguments. A source function goes straight to the shared
  * function PIC; a bound source method writes its receiver and methodHome
  * and uses the same PIC; every other callable takes {@link
