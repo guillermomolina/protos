@@ -587,7 +587,7 @@ class ForeignPlanTests(unittest.TestCase):
             "sqlite": 24,
             "sqlite-durable": 9,
             "ffi": 20,
-            "screen": 8 + len(foreign.I211_TERMINAL_KEYS) + len(foreign.I214_KEYS) + len(foreign.I213_COLOR_KEYS),
+            "screen": 8 + len(foreign.I211_TERMINAL_KEYS) + len(foreign.I214_KEYS) + len(foreign.I213_COLOR_KEYS) + len(foreign.I216_CURSOR_KEYS),
             "tui-results": 7,
             "tui-control": 19,
             "tui-repository": 1,
@@ -600,7 +600,7 @@ class ForeignPlanTests(unittest.TestCase):
         })
 
         self.assertEqual(
-            (137 if compositor_available else 136) + len(foreign.I211_KEYS) + len(foreign.I214_KEYS) + len(foreign.I213_COLOR_KEYS),
+            (137 if compositor_available else 136) + len(foreign.I211_KEYS) + len(foreign.I214_KEYS) + len(foreign.I213_COLOR_KEYS) + len(foreign.I216_CURSOR_KEYS),
             len(plan),
         )
 
