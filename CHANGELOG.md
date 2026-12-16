@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.298
+
+- Replace dynamic predicates in the eight canonical value-family recognition builtins with concrete Truffle DSL kernels, preserving exact receiver and arity checks, installation-local authority, and shared executable ownership.
+
 ## 0.4.297
 
 - I215: Implement reusable terminal ListBox, ComboBox, RadioGroup and Separator

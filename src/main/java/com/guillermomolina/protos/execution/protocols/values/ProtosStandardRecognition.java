@@ -18,14 +18,18 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosArrayValue;
+import com.guillermomolina.protos.runtime.ProtosComplexNumericSupport;
+import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
+import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import java.util.List;
-import java.util.function.Predicate;
 
 /**
  * The standard exact-owner recognition operation.
@@ -36,40 +40,28 @@ final class ProtosStandardRecognition {
 
     private ProtosStandardRecognition() {}
 
-    static ProtosNativeClosureBody body(
-            ProtosObjectValue owner, Predicate<Object> member) {
-        return new Body(owner, member);
+    static ProtosNativeClosureBody body(ProtosObjectValue owner) {
+        return new Body(owner);
     }
 
     private static final class Body implements ProtosNativeClosureBody {
         private final ProtosObjectValue owner;
-        private final Predicate<Object> member;
 
-        private Body(
-                ProtosObjectValue owner,
-                Predicate<Object> member) {
+        private Body(ProtosObjectValue owner) {
             this.owner = owner;
-            this.member = member;
-        }
-
-        private boolean recognize(
-                Object receiver,
-                ProtosPrelude prelude,
-                int suppliedCount,
-                Object value) {
-            if (receiver != owner || suppliedCount != 1) {
-                throw ProtosBuiltinKernelNode.error(prelude);
-            }
-
-            return member.test(value);
         }
 
         @Override
         public Object execute(
                 ProtosActivation activation, List<?> supplied) {
+            var declaration = activation.invokedClosureOrNullForRuntime()
+                    .builtinDeclarationOrNullForRuntime();
+            var node = (RecognizesNode) declaration.kernelFactoryOrNull()
+                    .getUncachedInstance();
             int count = supplied.size();
 
-            return recognize(
+            return node.executeWithCount(
+                    this,
                     activation.receiver(),
                     activation.preludeOrNullForRuntime(),
                     count,
@@ -77,21 +69,115 @@ final class ProtosStandardRecognition {
         }
     }
 
-    @GenerateNodeFactory
     abstract static class RecognizesNode extends ProtosBuiltinKernelNode {
 
-        @Specialization
-        static boolean doRecognizes(
-                VirtualFrame frame,
-                ProtosNativeClosureBody body) {
+        @Override
+        final Object execute(
+                VirtualFrame frame, ProtosNativeClosureBody body) {
             Object[] arguments = frame.getArguments();
             int count = argumentCount(arguments);
 
-            return ((Body) body).recognize(
+            return executeWithCount(
+                    (Body) body,
                     ProtosFrameArguments.currentReceiver(arguments),
                     ProtosFrameArguments.preludeOrNull(arguments),
                     count,
                     count == 1 ? argument(arguments, 0) : null);
+        }
+
+        final boolean executeWithCount(
+                Body body,
+                Object receiver,
+                ProtosPrelude prelude,
+                int suppliedCount,
+                Object value) {
+            if (receiver != body.owner || suppliedCount != 1) {
+                throw ProtosBuiltinKernelNode.error(prelude);
+            }
+
+            return executeRecognition(value);
+        }
+
+        abstract boolean executeRecognition(Object value);
+    }
+
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class StringNode extends RecognizesNode {
+
+        @Specialization
+        static boolean doRecognizes(Object value) {
+            return value instanceof ProtosStringValue;
+        }
+    }
+
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class IntegerNode extends RecognizesNode {
+
+        @Specialization
+        static boolean doRecognizes(Object value) {
+            return ProtosNumericValueSupport.isCurrentInteger(value);
+        }
+    }
+
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class SmallIntegerNode extends RecognizesNode {
+
+        @Specialization
+        static boolean doRecognizes(Object value) {
+            return ProtosNumericValueSupport.isIntegerInLongRange(value);
+        }
+    }
+
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class BigIntegerNode extends RecognizesNode {
+
+        @Specialization
+        static boolean doRecognizes(Object value) {
+            return ProtosNumericValueSupport.isLargeInteger(value);
+        }
+    }
+
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class FractionNode extends RecognizesNode {
+
+        @Specialization
+        static boolean doRecognizes(Object value) {
+            return ProtosNumericValueSupport.isFraction(value);
+        }
+    }
+
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class FloatNode extends RecognizesNode {
+
+        @Specialization
+        static boolean doRecognizes(Object value) {
+            return ProtosNumericValueSupport.isCurrentFloat(value);
+        }
+    }
+
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class ComplexNode extends RecognizesNode {
+
+        @Specialization
+        static boolean doRecognizes(Object value) {
+            return ProtosComplexNumericSupport.isComplex(value);
+        }
+    }
+
+    @GenerateNodeFactory
+    @GenerateUncached
+    abstract static class ArrayNode extends RecognizesNode {
+
+        @Specialization
+        static boolean doRecognizes(Object value) {
+            return value instanceof ProtosArrayValue;
         }
     }
 }

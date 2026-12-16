@@ -47,9 +47,7 @@ public final class ProtosStandardFloatProtocol {
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
                         ProtosBuiltinDeclaration.STANDARD_FLOAT_PROTOCOL_RECOGNIZES,
-                        ProtosStandardRecognition.body(
-                                floatPrototype,
-                                ProtosNumericValueSupport::isCurrentFloat)));
+                        ProtosStandardRecognition.body(floatPrototype)));
 
         installBinary(floatPrototype, "+", ProtosBuiltinDeclaration.FLOAT_ADD);
         installBinary(floatPrototype, "-", ProtosBuiltinDeclaration.FLOAT_SUBTRACT);
