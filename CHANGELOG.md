@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.300
+
+- Fixed rich TextBox history popups in borrowed terminal desktops by using the exact successfully drawn field geometry and preserving widget, holder and history identity. History recall no longer triggers overlay acceptance.
+- Added regression coverage for keyboard and pointer history recall, popup cancellation, stale observations, resizing and modal and regional presentations.
+
 ## 0.4.299
 
 - I216 (D303-C1-R2): `std:terminal/screen` adds the opt-in managed cursor (`openControlling(cursor: "managed")`, `present(cursor:)`) with native bar, blinking-bar and block shapes, optional underline, reverse-toggle degradation and declared visibility/shape restoration, plus opt-in native editing keys (`editingKeys: true`: insert, shiftLeft, shiftRight, shiftHome, shiftEnd, undo, redo).
