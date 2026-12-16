@@ -668,6 +668,18 @@ final class ProtosSharedEngineExecutableOwnershipTest {
 
                 var targets = new java.util.HashSet<RootCallTarget>();
 
+                var factories = List.of(
+                        ProtosStandardRecognitionFactory.StringNodeFactory.getInstance(),
+                        ProtosStandardRecognitionFactory.IntegerNodeFactory.getInstance(),
+                        ProtosStandardRecognitionFactory.SmallIntegerNodeFactory.getInstance(),
+                        ProtosStandardRecognitionFactory.BigIntegerNodeFactory.getInstance(),
+                        ProtosStandardRecognitionFactory.FractionNodeFactory.getInstance(),
+                        ProtosStandardRecognitionFactory.FloatNodeFactory.getInstance(),
+                        ProtosStandardRecognitionFactory.ComplexNodeFactory.getInstance(),
+                        ProtosStandardRecognitionFactory.ArrayNodeFactory.getInstance());
+
+                assertEquals(8, new java.util.HashSet<>(factories).size());
+
                 for (int family = 0; family < owners.size(); family++) {
                     ProtosObjectValue owner = owners.get(family);
 
@@ -678,8 +690,11 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     var declaration = closure.builtinDeclarationOrNullForRuntime();
 
                     assertSame(
-                            ProtosStandardRecognitionFactory.RecognizesNodeFactory.getInstance(),
+                            factories.get(family),
                             declaration.kernelFactoryOrNull());
+
+                    assertNotNull(
+                            declaration.kernelFactoryOrNull().getUncachedInstance());
 
                     var target =
                             ProtosLanguageContext.current().builtinCallTarget(closure);
@@ -693,6 +708,17 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                                 invokeCompactKernel(
                                         caller, owner, "recognizes", candidates[candidate]),
                                 "family=" + family + ", candidate=" + candidate);
+
+                        var supplied = List.of(candidates[candidate]);
+                        var bound = closure.bindMethod(owner, owner);
+                        var activation = ProtosActivation.forClosureInvocation(
+                                bound, supplied, prelude);
+
+                        assertEquals(
+                                expected[family][candidate],
+                                closure.nativeBodyOrNullForRuntime().execute(
+                                        activation, supplied),
+                                "native body entry must preserve recognition semantics");
                     }
 
                     // Canonical owner prototypes are not family members.

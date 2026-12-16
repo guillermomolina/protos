@@ -1,0 +1,1 @@
+- Replace dynamic predicates in the eight canonical value-family recognition builtins with concrete Truffle DSL kernels, preserving exact receiver and arity checks, installation-local authority, and shared executable ownership.

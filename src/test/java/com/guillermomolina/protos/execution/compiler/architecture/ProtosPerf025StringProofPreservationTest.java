@@ -112,18 +112,56 @@ final class ProtosPerf025StringProofPreservationTest {
         assertFalse(executable.contains("ProtosFrameArguments.activation("));
         assertFalse(executable.contains("body.execute("));
         assertFalse(executable.contains("getUncached()"));
+        assertFalse(executable.contains("getUncachedInstance()"));
+        assertFalse(recognition.contains("java.util.function.Predicate"));
+        assertFalse(recognition.contains("member.test("));
+        assertFalse(recognition.contains("switch ("));
+        assertTrue(recognition.contains("abstract boolean executeRecognition(Object value)"));
+        assertTrue(recognition.contains(".getUncachedInstance()"));
 
         String declaration = Files.readString(main.resolve(
                 "execution/bytecode/activation/ProtosBuiltinDeclaration.java"));
 
-        String factory =
-                "ProtosStandardRecognitionFactory.RecognizesNodeFactory.getInstance()";
+        String factory = "ProtosStandardRecognitionFactory.";
 
         long count = declaration.lines()
                 .filter(line -> line.contains(factory))
                 .count();
 
         assertEquals(8L, count);
+
+        assertTrue(declaration.lines().anyMatch(line ->
+                line.stripLeading().startsWith("STANDARD_STRING_PROTOCOL_RECOGNIZES(")
+                        && line.contains(factory + "StringNodeFactory.getInstance()")));
+
+        assertTrue(declaration.lines().anyMatch(line ->
+                line.stripLeading().startsWith("INTEGER_RECOGNIZES(")
+                        && line.contains(factory + "IntegerNodeFactory.getInstance()")));
+
+        assertTrue(declaration.lines().anyMatch(line ->
+                line.stripLeading().startsWith("SMALL_INTEGER_RECOGNIZES(")
+                        && line.contains(factory + "SmallIntegerNodeFactory.getInstance()")));
+
+        assertTrue(declaration.lines().anyMatch(line ->
+                line.stripLeading().startsWith("BIG_INTEGER_RECOGNIZES(")
+                        && line.contains(factory + "BigIntegerNodeFactory.getInstance()")));
+
+        assertTrue(declaration.lines().anyMatch(line ->
+                line.stripLeading().startsWith("STANDARD_FRACTION_PROTOCOL_RECOGNIZES(")
+                        && line.contains(factory + "FractionNodeFactory.getInstance()")));
+
+        assertTrue(declaration.lines().anyMatch(line ->
+                line.stripLeading().startsWith("STANDARD_FLOAT_PROTOCOL_RECOGNIZES(")
+                        && line.contains(factory + "FloatNodeFactory.getInstance()")));
+
+        assertTrue(declaration.lines().anyMatch(line ->
+                line.stripLeading().startsWith("COMPLEX_RECOGNIZES(")
+                        && line.contains(factory + "ComplexNodeFactory.getInstance()")));
+
+        assertTrue(declaration.lines().anyMatch(line ->
+                line.stripLeading().startsWith("STANDARD_ARRAY_PROTOCOL_RECOGNIZES(")
+                        && line.contains(factory + "ArrayNodeFactory.getInstance()")));
+
     }
 
     @Test

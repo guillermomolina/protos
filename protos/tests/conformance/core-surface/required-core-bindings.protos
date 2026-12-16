@@ -268,6 +268,22 @@ tests: [
             true
         }
         Assertions.require(tool009LegacyCase() === true)
+    }),
+    Test("standard recognition preserves dynamic method selection", () => {
+        recognize: (owner, value) => owner.recognizes(value)
+
+        custom: String {
+            recognizes: (value) => false
+        }
+
+        Assertions.require(recognize(String, "x") === true)
+        Assertions.require(recognize(custom, "x") === false)
+
+        custom.recognizes = (value) => true
+
+        Assertions.require(recognize(custom, 1) === true)
+        Assertions.require(recognize(String, 1) === false)
+        Assertions.require(recognize(String, "x") === true)
     })
 ]
 tests.freeze()
