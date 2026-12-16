@@ -2256,6 +2256,49 @@ class DesktopExtendedColorHarnessTest(unittest.TestCase):
             program,
         )
 
+    def test_resize_grip_requires_owning_capture_rendition(self) -> None:
+        script = self.harness.DESKTOP_WIDGET_SCRIPT
+        prefix = "desktop-choice-after-appearance-"
+
+        for stage, rendition in (
+            ("grip-press", (7, 4, False)),
+            ("grip-drag", (0, 6, False)),
+            ("grip-release", (0, 6, False)),
+            ("resized-close-press", (7, 4, False)),
+        ):
+            with self.subTest(stage=stage):
+                self.assertIn(
+                    ("glyph-choice", b"GLY-GRIP",
+                     ("◢".encode("utf-8"),), (b"+",), rendition),
+                    script[prefix + stage],
+                )
+
+    def test_disabled_menu_mnemonics_have_independent_witnesses(self) -> None:
+        for term in self.harness.DESKTOP_COLOR_PROFILES:
+            script = self.harness.desktop_color_script(term)
+
+            for stage in (
+                "menu", "menu-separator-release",
+                "menu-next", "menu-close", "menu-enabled",
+            ):
+                with self.subTest(term=term, stage=stage):
+                    selected = stage != "menu-enabled"
+                    foreground = "d9c79a" if selected else "9a6a64"
+                    body = "b8cbd8" if selected else "526474"
+                    background = "17567b" if selected else "dce6ef"
+                    steps = script["desktop-colors-after-" + stage]
+
+                    for value, color in ((b"D", foreground), (b"isabled", body)):
+                        self.assertIn(
+                            ("styled", value, self.harness.desktop_color_rendition(
+                                term, color, background)),
+                            steps,
+                        )
+
+                    self.assertFalse(any(
+                        step[:2] == ("styled", b"Disabled") for step in steps
+                    ))
+
     def test_previous_frame_cannot_satisfy_color_witness(self) -> None:
         term = "xterm-direct"
         script = self.harness.desktop_color_script(term)

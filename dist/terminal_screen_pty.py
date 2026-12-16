@@ -1746,6 +1746,8 @@ def _desktop_widget_script() -> dict:
         (WHITE, BLUE, False),
     )
 
+    grip_pressed = (*grip_family[:3], pressed)
+
     def appearance_frame(
         name, witnesses, event, *,
         families=(), absent=(), drag_profile=False,
@@ -1806,13 +1808,13 @@ def _desktop_widget_script() -> dict:
     appearance_frame(
         "grip-drag", (b"Original",),
         point(34, 8, "drag"),
-        families=(grip_family,),
+        families=(grip_pressed,),
     )
 
     appearance_frame(
         "grip-release", (b"Original",),
         release(34, 8),
-        families=(grip_family,),
+        families=(grip_pressed,),
     )
 
     appearance_frame(
@@ -3018,6 +3020,8 @@ _DC_MENU_DISABLED = "526474"
 _DC_MENU_SELECTED_DISABLED = "b8cbd8"
 _DC_MENU_MNEMONIC = "8c241b"
 _DC_MENU_SELECTED_MNEMONIC = "ffe29a"
+_DC_MENU_DISABLED_MNEMONIC = "9a6a64"
+_DC_MENU_SELECTED_DISABLED_MNEMONIC = "d9c79a"
 
 # Independent oracle for the controlled eight-color, 32-pair
 # profile. Acquisition establishes eight foreground/default and
@@ -3147,7 +3151,9 @@ DESKTOP_COLOR_FRAMES = {
         (
             (b"File", _DC_MENU_SELECTED_TEXT,
              _DC_MENU_SELECTED, False),
-            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+            (b"D", _DC_MENU_SELECTED_DISABLED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"isabled", _DC_MENU_SELECTED_DISABLED,
              _DC_MENU_SELECTED, False),
             (b"R", _DC_MENU_MNEMONIC,
              _DC_MENU_BODY, False),
@@ -3164,7 +3170,9 @@ DESKTOP_COLOR_FRAMES = {
     "menu-separator-release": (
         b"DCLR-G7",
         (
-            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+            (b"D", _DC_MENU_SELECTED_DISABLED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"isabled", _DC_MENU_SELECTED_DISABLED,
              _DC_MENU_SELECTED, False),
         ),
         b"\x1b[<0;4;4m",
@@ -3173,7 +3181,9 @@ DESKTOP_COLOR_FRAMES = {
     "menu-next": (
         b"DCLR-H8",
         (
-            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+            (b"D", _DC_MENU_SELECTED_DISABLED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"isabled", _DC_MENU_SELECTED_DISABLED,
              _DC_MENU_SELECTED, False),
         ),
         b"\x1bOB",
@@ -3182,7 +3192,9 @@ DESKTOP_COLOR_FRAMES = {
     "menu-enabled": (
         b"DCLR-J9",
         (
-            (b"Disabled", _DC_MENU_DISABLED,
+            (b"D", _DC_MENU_DISABLED_MNEMONIC,
+             _DC_MENU_BODY, False),
+            (b"isabled", _DC_MENU_DISABLED,
              _DC_MENU_BODY, False),
             (b"R", _DC_MENU_SELECTED_MNEMONIC,
              _DC_MENU_SELECTED, False),
@@ -3227,7 +3239,9 @@ DESKTOP_COLOR_FRAMES = {
         (
             (b"File", _DC_MENU_SELECTED_TEXT,
              _DC_MENU_SELECTED, False),
-            (b"Disabled", _DC_MENU_SELECTED_DISABLED,
+            (b"D", _DC_MENU_SELECTED_DISABLED_MNEMONIC,
+             _DC_MENU_SELECTED, False),
+            (b"isabled", _DC_MENU_SELECTED_DISABLED,
              _DC_MENU_SELECTED, False),
         ),
         b"\x1b[21~",

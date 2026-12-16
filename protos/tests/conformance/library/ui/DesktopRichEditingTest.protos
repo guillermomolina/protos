@@ -1,0 +1,206 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Rich desktop editing, admission and managed caret conformance.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Models: import("std:ui/editor")
+Terminal: import("std:ui/terminal")
+S: import("./DesktopScreenSupport.protos")
+Editor: Models.Editor
+EditorView: Models.EditorView
+Window: UI.Window
+Label: UI.Label
+TextBox: UI.TextBox
+MenuBar: UI.MenuBar
+Menu: UI.Menu
+MenuItem: UI.MenuItem
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+
+draw: (s) => require(s.desktop.draw(0, 0, s.screen.rows, s.screen.columns))
+
+tests: [
+
+    Test("Editable EditorView requires replaceRange and keeps legacy exact", () => {
+        editor: Editor("abc")
+        legacy: EditorView(editor)
+        require(legacy.role() == "editorView")
+        require(legacy.slotNames().size() == 2)
+        rejects(() => EditorView(editor, admitEdit: (edit) => true))
+        rejects(() => EditorView(editor, admitInsertion: (text) => true, editing: true))
+        rich: EditorView(editor, editing: true, admitEdit: (edit) => true)
+        require(rich.role() == "editableEditorView")
+        require(rich.admitEdit(0, 1, "z") === true)
+        rejects(() => EditorView(editor, editing: true).admitEdit("0", 1, "z"))
+    }),
+    Test("admitEdit sees one frozen prospective range and false consumes", () => {
+        seen: Array()
+        answer: { value: false }
+        screen: S.screen(rows: 8, columns: 30)
+        editor: Editor("abc")
+        view: EditorView(editor, editing: true, admitEdit: (edit) => {
+            Assertions.signals(Error, () => { edit.start = 9 })
+            require(edit.slotNames().size() == 3)
+            seen = Array(...seen, edit)
+            answer.value
+        })
+        desktop: Terminal.desktopOn(screen, appearance: "plain", caret: "bar")
+        desktop.add(Window("Document", view))
+        s: { screen: screen; editor: editor; view: view; desktop: desktop }
+        draw(s)
+        require(desktop.handle(S.text("x")))
+        require(editor.text() == "abc")
+        require((seen.size() == 1) && (seen[0].start == 0) && (seen[0].end == 0))
+        answer.value = true
+        desktop.setEditMode(view, "overwrite")
+        require(desktop.editMode(view) == "overwrite")
+        draw(s)
+        require(desktop.handle(S.text("x")))
+        require(editor.text() == "xbc")
+        require((seen[1].start == 0) && (seen[1].end == 1) && (seen[1].text == "x"))
+        // Navigation, deletion, undo and redo never consult the callback.
+        draw(s)
+        desktop.handle(S.key("right"))
+        draw(s)
+        desktop.handle(S.key("backspace"))
+        draw(s)
+        desktop.handle(S.key("undo"))
+        require(seen.size() == 2)
+    }),
+    Test("a non-Boolean admitEdit answer and reentrant changes signal", () => {
+        screen: S.screen(rows: 8, columns: 30)
+        editor: Editor("abc")
+        mode: { value: "truthy" }
+        view: EditorView(editor, editing: true, admitEdit: (edit) => {
+            result: 1
+            if(mode.value == "reentrant") {
+                editor.select(1, 1)
+                result = true
+            }
+            result
+        })
+        desktop: Terminal.desktopOn(screen, appearance: "plain")
+        desktop.add(Window("Document", view))
+        s: { screen: screen; editor: editor; view: view; desktop: desktop }
+        draw(s)
+        rejects(() => desktop.handle(S.text("x")))
+        require(editor.text() == "abc")
+        mode.value = "reentrant"
+        draw(s)
+        rejects(() => desktop.handle(S.text("x")))
+        require(editor.text() == "abc")
+    }),
+    Test("desktop caret follows the focused editable view and its mode", () => {
+        screen: S.screen(rows: 8, columns: 30)
+        editor: Editor("abc")
+        view: EditorView(editor, editing: true)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", caret: "blinkingBar")
+        window: Window("Document", view)
+        desktop.add(window)
+        require(desktop.caret() === null)
+        require(desktop.draw(0, 0, 8, 30))
+        first: desktop.caret()
+        require(first.style == "blinkingBar")
+        require(first.slotNames().size() == 3)
+        desktop.setEditMode(view, "overwrite")
+        require(desktop.caret() === null)
+        require(desktop.draw(0, 0, 8, 30))
+        require(desktop.caret().style == "block")
+        require((desktop.caret().row == first.row) && (desktop.caret().column == first.column))
+        rejects(() => desktop.setEditMode(view, "replace"))
+        rejects(() => desktop.setEditMode(EditorView(editor), "insert"))
+        // Removal and re-addition starts again in insert mode.
+        desktop.remove(window)
+        desktop.add(window)
+        require(desktop.editMode(view) == "insert")
+        // Legacy desktops answer neither caret() nor edit modes.
+        legacy: Terminal.desktopOn(S.screen(), appearance: "plain")
+        require(!legacy.hasSlot("caret"))
+        require(!legacy.hasSlot("setEditMode") && !legacy.hasSlot("editMode"))
+    }),
+    Test("an open menu hides the desktop caret", () => {
+        screen: S.screen(rows: 8, columns: 30)
+        bar: MenuBar(Array(Menu("File", Array(MenuItem("Quit", () => null)), mnemonic: "F")))
+        desktop: Terminal.desktopOn(screen, menuBar: bar, appearance: "plain", caret: "bar")
+        desktop.add(Window("Document", EditorView(Editor("abc"), editing: true)))
+        require(desktop.draw(0, 0, 8, 30))
+        require(desktop.caret() !== null)
+        require(desktop.handle(S.key("f10")))
+        require(desktop.draw(0, 0, 8, 30))
+        require(desktop.caret() === null)
+    }),
+    Test("edit modes also address an exact rich TextBox holder", () => {
+        screen: S.screen(rows: 8, columns: 40)
+        box: TextBox("Name", text: "ab", editing: true)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", caret: "bar")
+        window: Window("Form", box)
+        desktop.add(window)
+        require(desktop.draw(0, 0, 8, 40))
+        require(desktop.editMode(box) == "insert")
+        desktop.setEditMode(box, "overwrite")
+        require(desktop.editMode(box) == "overwrite")
+        require(desktop.draw(0, 0, 8, 40))
+        require(desktop.caret().style == "block")
+        rejects(() => desktop.editMode(TextBox("Name", text: "ab")))
+        rejects(() => desktop.editMode(TextBox("Name", editing: true)))
+        desktop.remove(window)
+        desktop.add(window)
+        require(desktop.editMode(box) == "insert")
+    }),
+    Test("a structural change between editorView roles is incompatible", () => {
+        editor: Editor("abc")
+        rich: { value: false }
+        view: {
+            role: () => {
+                answer: "editorView"
+                if(rich.value) { answer = "editableEditorView" }
+                answer
+            }
+            editor: () => editor
+            admitInsertion: (text) => true
+            admitEdit: (start, end, text) => true
+        }
+        screen: S.screen(rows: 8, columns: 30)
+        desktop: Terminal.desktopOn(screen, appearance: "plain")
+        desktop.add(Window("Document", view))
+        require(desktop.draw(0, 0, 8, 30))
+        rich.value = true
+        rejects(() => desktop.draw(0, 0, 8, 30))
+    }),
+    Test("a structural editable view needs no admitInsertion", () => {
+        editor: Editor("abc")
+        view: {
+            role: () => "editableEditorView"
+            editor: () => editor
+            admitEdit: (start, end, text) => true
+        }
+        desktop: Terminal.desktopOn(S.screen(rows: 8, columns: 30), appearance: "plain")
+        desktop.add(Window("Document", view))
+        require(desktop.draw(0, 0, 8, 30))
+        // One stable model: the structural contract keeps its identity.
+        legacyEditor: Editor("x")
+        legacyView: {
+            role: () => "editorView"
+            editor: () => legacyEditor
+            admitInsertion: (text) => true
+        }
+        other: Terminal.desktopOn(S.screen(rows: 8, columns: 30), appearance: "plain")
+        other.add(Window("Document", legacyView))
+        require(other.draw(0, 0, 8, 30))
+    })
+]
+tests.freeze()
