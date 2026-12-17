@@ -737,8 +737,9 @@ overlayPlan: (d, plan, workspace) => {
                     region(part, "shadow"))
             }
 
+            // A designated cancel Button already expresses the action.
             cancelHint: (holder.cancel !== null) &&
-                (width >= 14)
+                (holder.cancelButton === null) && (width >= 14)
 
             if(d.decoration.modern && (title !== null)) {
                 cancelHint = false

@@ -1240,7 +1240,8 @@ setExtend(view, Boolean) -> receiver
 reveal(view) -> receiver
 maximize() -> receiver
 restore() -> receiver
-setOverlay(content, accept:null, cancel:null, title:null) -> receiver
+setOverlay(content, accept:null, cancel:null, title:null,
+    defaultButton:null, cancelButton:null) -> receiver
 clearOverlay() -> receiver
 arrange(kind) -> Boolean
 beginMove() -> Boolean
@@ -1670,6 +1671,20 @@ reserving close. Normal modern titled overlays omit redundant bottom `Esc Cancel
 text while retaining Escape cancellation. Plain, untitled and no-fit cancellation
 retain their existing affordance policy. No-fit exposes no title-close hit.
 No callback result implicitly clears the overlay or affects another window.
+
+Designated Buttons (D304-A). `defaultButton` and `cancelButton` are null
+or exact Button focus targets of the candidate content, never the same
+Button; `defaultButton` with non-null `accept`, or `cancelButton` with
+non-null `cancel`, signals an ordinary Error before replacement, and a
+FileChooser overlay rejects both. A designation replaces the corresponding
+callback: every rule above that invokes accept or cancel (Enter from a
+fitting prompt or TextBox, Escape, title close, no-fit Escape) instead
+activates the designated Button exactly as its own activation, only while it
+is enabled and, in a fitting overlay, drawn in the committed frame; otherwise
+the input is consumed without a callback. A focused Button, CheckBox and
+selection widget keep their own Enter; popups keep priority. With
+`cancelButton`, no bottom `Esc Cancel` text is drawn while the overlay fits;
+no-fit keeps its exact ASCII affordance rule.
 
 FileChooser overlay requires explicit accept and cancel arguments null. Its
 own submit/cancel supply those operations (§16). Default title is `Open file`

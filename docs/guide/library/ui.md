@@ -472,7 +472,7 @@ Desktop operations:
 | `setMode("tabs" or "windows")`, `setTabs("horizontal" or "vertical")` | Receiver |
 | `setExtend(view,Boolean)`, `reveal(view)` | Receiver |
 | `maximize()`, `restore()` | Receiver |
-| `setOverlay(content,accept:null,cancel:null,title:null)`, `clearOverlay()` | Receiver |
+| `setOverlay(content,accept:null,cancel:null,title:null,defaultButton:null,cancelButton:null)`, `clearOverlay()` | Receiver; a designated default/cancel Button receives Enter/Escape and replaces the `Esc Cancel` hint |
 | `arrange("tileHorizontal" or "tileVertical" or "tileGrid" or "cascade")` | Boolean |
 | `beginMove()`, `beginResize()` | Boolean |
 | `focus(view,part:"content")`, with content/vertical/horizontal | Boolean |
