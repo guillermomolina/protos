@@ -35,6 +35,40 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.533] - 2026-12-17
+
+### D304-A — Explicit default and cancel Buttons for desktop overlays
+
+- `spec/ui/WIDGETS.md` §14.1 and §14.8: `setOverlay` admits optional
+  `defaultButton` and `cancelButton`, exact Button focus targets of the overlay
+  content that replace the `accept`/`cancel` callbacks; Enter, Escape, title
+  close and no-fit Escape activate them only while enabled and, when fitting,
+  drawn; a designated cancel Button removes the fitting `Esc Cancel` text.
+
+### D304-B — Label diagnostic severity
+
+- `spec/ui/WIDGETS.md` §3.1 and §7.1: `Label(text, severity: null)` answers
+  `severity()`/`setSeverity(value)` with exactly `null`, `"error"`, `"warning"`
+  or `"info"`; plain draws an `Error: `, `Warning: ` or `Info: ` prefix measured
+  whole; modern draws the text alone with red, yellow or cyan basic styles and
+  declared extended styles.
+
+### D304-C — Widget-owned enablement for Button and CheckBox
+
+- `spec/ui/WIDGETS.md` §3.2, §3.4, §6.4 and §10.2: Button and CheckBox accept
+  `enabled: true` and answer `enabled()`/`setEnabled(value)`; a disabled Button's
+  `activate()` answers null; effective enablement combines the widget state with
+  the regional presentation-local Button value; disabled Buttons and CheckBoxes
+  are not focus targets and ignore Space, Enter and mouse; plain disabled
+  CheckBox face `"![x] label!"`, modern disabled style.
+
+### LIB035 — FileChooser location overflow keeps the location suffix
+
+- `spec/ui/WIDGETS.md` §16.3: a clipped read-only FileChooser location keeps
+  its whole `Location: ` caption, a leading ASCII tilde and the longest suffix
+  of complete projected tokens that fits; clipped messages keep their leading
+  tokens as before.
+
 ## [0.1.532] - 2026-12-16
 
 ### D303-C1-R2 — Managed terminal cursor, rich text editing and explicit activation
