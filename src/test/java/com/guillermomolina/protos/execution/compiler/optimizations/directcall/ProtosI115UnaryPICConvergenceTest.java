@@ -1109,7 +1109,7 @@ final class ProtosI115UnaryPICConvergenceTest {
                     .bytecodeActivationTargetForComposition();
             ProtosBytecodeRootNode callee = (ProtosBytecodeRootNode) target.getRootNode();
             assertTrue(callee.taskObservationProvenAbsent());
-            assertTrue(callee.admitsTaskTransportOmission());
+            assertTrue(callee.admitsSimpleTaskTransport());
             assertFalse(rootOf("callOne\n", module).taskObservationProvenAbsent());
 
             for (int i = 0; i < 4 * PAST_CACHE_LIMITS; i++) {
@@ -1131,7 +1131,7 @@ final class ProtosI115UnaryPICConvergenceTest {
 
             callee.requestCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
             assertTrue(callee.taskObservationProvenAbsent(), "the static proof is kept");
-            assertFalse(callee.admitsTaskTransportOmission(), "the omission is withdrawn");
+            assertFalse(callee.admitsSimpleTaskTransport(), "the omission is withdrawn");
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 assertInteger(1, evaluate("run()\n", "i115-task-free-run-after.protos", module));
                 assertInteger(i, evaluate("callOne(makeIdentity(), " + i + ")\n",

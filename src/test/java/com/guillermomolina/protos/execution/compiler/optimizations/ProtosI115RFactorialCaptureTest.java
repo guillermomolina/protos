@@ -1044,8 +1044,6 @@ final class ProtosI115RFactorialCaptureTest {
                 assertEquals(EXPECTED,
                         session.prepareTopLevel("run").executable().execute().asLong());
             }
-            assertTrue(!root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE),
-                    "no Prelude transport without a request");
             assertSame(stability, root.callerNeedsStability());
             assertTrue(stability.isValid());
         }

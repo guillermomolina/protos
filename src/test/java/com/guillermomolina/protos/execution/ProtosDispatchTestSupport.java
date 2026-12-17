@@ -28,10 +28,13 @@ import java.util.Objects;
 
 /**
  * I115 test support: entries into a source Closure's CallTarget with exactly
- * the B5 header {@link ProtosFunctionCallDispatchers} writes (Closure,
- * function marker or receiver/methodHome, caller reference as given, and the
- * ReturnHome the dispatcher selects), so tests can inspect the header before
- * and after the callee runs. Rich entries use the published-activation header.
+ * the invocation header {@link ProtosFunctionCallDispatchers} writes
+ * (Closure, function marker or receiver/methodHome, the exact caller
+ * Activation when one is given, the ReturnHome the dispatcher selects, the
+ * transported Task and the execution authorities inherited from the given
+ * caller Activation or caller header), so tests can inspect the header
+ * before and after the callee runs. Rich entries use the published-activation
+ * header.
  */
 public final class ProtosDispatchTestSupport {
     private ProtosDispatchTestSupport() {}
@@ -50,11 +53,29 @@ public final class ProtosDispatchTestSupport {
                 closure, ProtosLanguageContext.currentIfEnteredForRuntime());
     }
 
-    /** A function call of {@code closure} by {@code caller} (activation or caller header). */
+    /**
+     * A function call of {@code closure} by {@code caller}: an exact caller
+     * Activation, transported in the caller slot, or the caller's own header,
+     * whose authorities are inherited without transporting a caller.
+     */
     public static DirectEntry direct(ProtosClosureValue closure, Object caller, Object... supplied) {
         RootCallTarget target = target(closure);
         Object[] arguments = ProtosFrameArguments.functionCallArguments(supplied);
-        ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, homeFor(closure, target, caller));
+        complete(arguments, closure, target, caller, caller instanceof ProtosActivation ? caller : null);
+        return new DirectEntry(target, arguments);
+    }
+
+    /**
+     * A function call of {@code closure} whose execution authorities and Task
+     * are those {@code authority} transmits, while the caller slot stays
+     * empty: an untransported caller, as the dispatcher leaves it for a
+     * callee without a registered caller need.
+     */
+    public static DirectEntry directWithoutCaller(
+            ProtosClosureValue closure, ProtosActivation authority, Object... supplied) {
+        RootCallTarget target = target(closure);
+        Object[] arguments = ProtosFrameArguments.functionCallArguments(supplied);
+        complete(arguments, closure, target, authority, null);
         return new DirectEntry(target, arguments);
     }
 
@@ -67,7 +88,7 @@ public final class ProtosDispatchTestSupport {
             Object... supplied) {
         RootCallTarget target = target(closure);
         Object[] arguments = ProtosFrameArguments.methodCallArguments(receiver, methodHome, supplied);
-        ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, homeFor(closure, target, caller));
+        complete(arguments, closure, target, caller, caller instanceof ProtosActivation ? caller : null);
         return new DirectEntry(target, arguments);
     }
 
@@ -96,17 +117,32 @@ public final class ProtosDispatchTestSupport {
         }
     }
 
-    /* The dispatcher's ReturnHome selection (ProtosFunctionCallDispatchers). */
-    private static ProtosReturnHome homeFor(
-            ProtosClosureValue closure, RootCallTarget target, Object caller) {
+    /*
+     * The dispatcher's preparation (ProtosFunctionCallDispatchers): caller
+     * slot, ReturnHome selection, execution authorities and Task, all before
+     * the callee is entered.
+     */
+    private static void complete(
+            Object[] arguments,
+            ProtosClosureValue closure,
+            RootCallTarget target,
+            Object source,
+            Object transportedCaller) {
         ProtosBytecodeRootNode root = ProtosFunctionCallDispatchers.calleeRootOrNull(target);
         ProtosReturnHome home = closure.invocationReturnHomeUnderTemplateProofForRuntime(
                 root != null && root.returnHomeProvenUnobservable());
-        var task = caller instanceof ProtosActivation activation
+        var task = source instanceof ProtosActivation activation
                 ? activation.taskForRuntime()
-                : caller instanceof Object[] arguments
-                        ? ProtosFrameArguments.admittedCompactTask(arguments) : null;
+                : source instanceof Object[] callerArguments
+                        ? ProtosFrameArguments.admittedCompactTask(callerArguments) : null;
+        ProtosFrameArguments.completeDispatchedHeader(arguments, closure, transportedCaller, home);
+        // An Object[] source is only the caller's arguments; an Activation is the explicit caller.
+        ProtosFrameArguments.prepareExecutionAuthorities(
+                arguments,
+                closure,
+                source instanceof Object[] callerArguments ? callerArguments : null,
+                source instanceof ProtosActivation ? source : null);
+        ProtosFrameArguments.inheritInvocationTask(arguments, task);
         ProtosFrameArguments.bindOwnedReturnHome(closure, home, task);
-        return home;
     }
 }

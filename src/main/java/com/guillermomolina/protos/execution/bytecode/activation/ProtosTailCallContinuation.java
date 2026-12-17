@@ -49,11 +49,13 @@ import java.util.Objects;
  * exact owned home; captured homes continue unwinding. On abandonment it closes, innermost
  * first, the homes the abandoned frames own.
  *
- * <p>Caller provenance: every suspended frame retained here (directly or
- * through a nested {@link ContinuationResult} or transport) had its exact
- * caller sealed into its invocation argument 3 by the dispatcher at its original suspension
- * boundary ({@link ProtosFrameArguments#sealSuspendedCaller}). Resumption
- * never recovers that caller by walking the resumer's stack.
+ * <p>Caller provenance: every suspended source frame retained here (directly
+ * or through a nested {@link ContinuationResult} or transport) sealed its own
+ * exact caller into its invocation caller slot at its source suspension
+ * boundary, the {@code SuspendSourceFrame} yield of that frame ({@link
+ * ProtosFrameArguments#sealSuspendedCaller}), before its continuation result
+ * was created. Resumption never recovers that caller by walking the
+ * resumer's stack.
  *
  * <p>Like a Bytecode root, the transport reports a control transfer leaving it
  * directly as {@link ControlFlowException}.

@@ -35,7 +35,6 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.RootCallTarget;
-import com.oracle.truffle.api.bytecode.ContinuationResult;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -64,11 +63,12 @@ import com.oracle.truffle.api.profiles.InlinedConditionProfile;
  * ({@code CallNode} and {@code CallDispatchers}).
  *
  * <p>Every call enters {@link CallNode} with an already evaluated callable and
- * a B6 argument array whose receiver/methodHome slots ({@code [1]}, {@code
- * [2]}) and positional arguments ({@code [6..]}) were written by the call
- * operation; the dispatcher writes the Closure ({@code [0]}), the caller
- * reference ({@code [3]}), the exact invocation home ({@code [4]})
- * and independently transported Task ({@code [5]}) on direct and indirect calls.
+ * an invocation argument array whose receiver/methodHome slots ({@code [1]},
+ * {@code [2]}) and positional arguments ({@code [11..]}) were written by the
+ * call operation; the dispatcher writes the Closure ({@code [0]}), the caller
+ * reference ({@code [3]}), the exact invocation home ({@code [4]}), the
+ * independently transported Task ({@code [5]}) and the execution authorities
+ * ({@code [6..10]}) on direct and indirect calls, before the callee is entered.
  * The entered frame owns its invocation arguments; argument profiling may
  * copy the outgoing array.
  *
@@ -214,7 +214,7 @@ final class ProtosFunctionCallDispatchers {
          * @param frame the caller frame, or {@code null} for a host-side call
          * @param terminal whether a suspended result is returned in a terminal transport
          * @param callable the evaluated callable
-         * @param arguments the B6 array described in the class comment
+         * @param arguments the invocation header array described in the class comment
          * @param callerReference optional explicit host/native caller;
          *     source call sites supply null
          * @param root the calling Bytecode root, or {@code null} for a host-side call
@@ -690,10 +690,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached("classifyReturnHome(cachedClosure, cachedCallee, cachedMethodInvocation)")
                         ReturnHomeMode cachedHomeMode,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
-                @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
-                @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
+                @Exclusive @Cached PrepareInvocationTaskNode prepareTask) {
             return invokeCachedClosure(
-                    frame, inliningTarget, cachedHomeMode, prepareTask, suspensionPresence, invoke,
+                    frame, inliningTarget, cachedHomeMode, prepareTask, invoke,
                     callNode, cachedCallee, closure, arguments, callerReference);
         }
 
@@ -706,7 +705,7 @@ final class ProtosFunctionCallDispatchers {
         }
 
         /*
-         * The B6 invocation role is part of the identity cache key: the same
+         * The invocation role in the invocation header is part of the identity cache key: the same
          * Closure and CallTarget reached as an immediate method owns its home,
          * while an ordinary invocation may run under the captured one.
          */
@@ -727,7 +726,7 @@ final class ProtosFunctionCallDispatchers {
          *
          * Closures sharing this target may capture different homes and arrive in either
          * invocation role, so no ReturnHome mode is cached here; the general invocation selects
-         * the home per call from the actual Closure and B6 arguments.
+         * the home per call from the actual Closure and invocation header arguments.
          */
         @Specialization(
                 guards = {
@@ -754,10 +753,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
                         ProtosBytecodeRootNode cachedCallee,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
-                @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
-                @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
+                @Exclusive @Cached PrepareInvocationTaskNode prepareTask) {
             return invokeSharedTarget(
-                    frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
+                    frame, inliningTarget, prepareTask, invoke, callNode,
                     cachedCallee, closure, arguments, callerReference);
         }
 
@@ -796,10 +794,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
                         ProtosBytecodeRootNode cachedCallee,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
-                @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
-                @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
+                @Exclusive @Cached PrepareInvocationTaskNode prepareTask) {
             return invokeSharedTarget(
-                    frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
+                    frame, inliningTarget, prepareTask, invoke, callNode,
                     cachedCallee, closure, arguments, callerReference);
         }
 
@@ -1098,29 +1095,18 @@ final class ProtosFunctionCallDispatchers {
     }
 
     /**
-     * select only the caller state requested by the effective
-     * callee root. The ordinary source-call case transports null.
-     *
-     * NEEDS_CALLER_PRELUDE transports a Prelude; NEEDS_EXACT_ACTIVATION
-     * transports the exact Activation. Callee slot 3 never contains arrays.
+     * Select the caller identity requested by the effective callee root:
+     * the ordinary source-call case transports null and NEEDS_EXACT_ACTIVATION
+     * transports the exact Activation. Callee slot 3 never contains arrays
+     * or partial state; the effective Prelude and the other execution
+     * authorities are prepared separately ({@link #prepareAuthorities}).
      * Frame-null host entry retains its explicit caller, as does entry
      * without a source Bytecode callee root.
-     *
-     * A selected source Closure without its own Prelude inherits the
-     * observing caller's admitted Prelude. It is transported even before
-     * the effective root has registered NEEDS_CALLER_PRELUDE, so the first
-     * invocation never depends on an older physical caller frame (a resumed
-     * caller has none). Nothing is published to obtain it.
      */
     private static Object prepareCallerForCallee(
             VirtualFrame frame,
             ProtosBytecodeRootNode callee,
-            ProtosClosureValue closure,
             Object explicitCaller) {
-
-        if (frame == null || callee == null) {
-            return explicitCaller;
-        }
 
         /*
          * A structured call request (CallRequest.perform) supplies its
@@ -1131,19 +1117,47 @@ final class ProtosFunctionCallDispatchers {
             return explicitCaller;
         }
 
-        if (callee.hasCallerNeed(
-                ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION)) {
+        if (frame != null
+                && callee != null
+                && callee.hasCallerNeed(
+                        ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION)) {
             return ProtosFrameArguments.activation(frame);
         }
 
-        if (callee.hasCallerNeed(
-                ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE)
-                || inheritsCallerPrelude(closure)) {
-            return ProtosFrameArguments.admittedPreludeOrNull(
-                    frame.getArguments());
-        }
-
         return null;
+    }
+
+    /**
+     * Establishes the invocation's execution authorities before the
+     * effective call target is entered: inherited from the explicit caller
+     * Activation, otherwise from the current caller frame's arguments, with
+     * the selected Closure's own Prelude and defining module key taking
+     * precedence. Nothing is published.
+     */
+    private static void prepareAuthorities(
+            VirtualFrame frame,
+            ProtosClosureValue closure,
+            Object[] arguments,
+            Object explicitCaller) {
+        if (explicitCaller instanceof ProtosActivation) {
+            ProtosFrameArguments.prepareExecutionAuthorities(
+                    arguments, closure, null, explicitCaller);
+            return;
+        }
+        if (frame == null) {
+            CompilerDirectives.transferToInterpreter();
+            throw new IllegalStateException(
+                    "invocation entry requires a caller frame or an explicit caller Activation");
+        }
+        Object[] frameArguments = frame.getArguments();
+        if (explicitCaller != null && explicitCaller != frameArguments) {
+            CompilerDirectives.transferToInterpreter();
+            throw new IllegalStateException(
+                    "an explicit caller header must be the current frame's arguments");
+        }
+        // A transient caller header is read only, never stored in the callee header.
+        ProtosFrameArguments.prepareExecutionAuthorities(
+                arguments, closure, frameArguments, null);
     }
 
     private static boolean defersBuiltinCaller(
@@ -1161,44 +1175,32 @@ final class ProtosFunctionCallDispatchers {
                 && frame.getFrameDescriptor() == callerRoot.getFrameDescriptor();
     }
 
+    /**
+     * The caller identity of a builtin entry. A kernel admitting a deferred
+     * caller, and a canonical-arithmetic method body, need only the
+     * transported execution authorities, so no caller is published for them;
+     * any other builtin body receives its exact caller.
+     */
     private static Object prepareCallerForBuiltin(
             VirtualFrame frame,
-            Node inliningTarget,
             ProtosClosureValue closure,
             Object explicitCaller,
             boolean methodInvocation,
             boolean deferredCaller) {
-        if (frame == null || explicitCaller instanceof ProtosActivation) {
+        if (explicitCaller instanceof ProtosActivation) {
             return explicitCaller;
         }
-
-        if (deferredCaller) {
-            if (!inheritsCallerPrelude(closure)) {
-                return null;
-            }
-            ProtosBytecodeRootNode callerRoot =
-                    (ProtosBytecodeRootNode) inliningTarget.getRootNode();
-            ProtosPrelude prelude =
-                    admittedCallerPrelude(callerRoot, frame.getArguments());
-            if (prelude != null) {
-                return prelude;
-            }
-
-            // Missing admitted provenance requires the exact caller.
-            return ProtosFrameArguments.activation(frame);
+        if (frame == null) {
+            return null;
         }
 
-        if (methodInvocation
-                && ProtosStandardIntegerProtocol.isCanonicalArithmetic(closure)) {
-            return ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments());
+        if (deferredCaller
+                || (methodInvocation
+                        && ProtosStandardIntegerProtocol.isCanonicalArithmetic(closure))) {
+            return null;
         }
 
         return ProtosFrameArguments.activation(frame);
-    }
-
-    /** The selected Closure owns no Prelude, so it inherits its caller's. */
-    private static boolean inheritsCallerPrelude(ProtosClosureValue closure) {
-        return closure != null && closure.preludeOrNullForRuntime() == null;
     }
 
     /**
@@ -1293,7 +1295,6 @@ final class ProtosFunctionCallDispatchers {
             Node inliningTarget,
             ReturnHomeMode homeMode,
             PrepareInvocationTaskNode prepareTask,
-            InlinedConditionProfile suspensionPresence,
             FunctionDirectInvokeNode invoke,
             DirectCallNode callNode,
             ProtosBytecodeRootNode callee,
@@ -1302,12 +1303,12 @@ final class ProtosFunctionCallDispatchers {
             Object explicitCaller) {
         if (homeMode == ReturnHomeMode.UNOBSERVABLE) {
             return invokeUnobservableHome(
-                    frame, inliningTarget, prepareTask, suspensionPresence,
+                    frame, inliningTarget, prepareTask,
                     callNode, callee, closure, arguments, explicitCaller);
         }
         if (homeMode == ReturnHomeMode.CAPTURED) {
             return invokeCapturedHome(
-                    frame, inliningTarget, prepareTask, suspensionPresence,
+                    frame, inliningTarget, prepareTask,
                     callNode, callee, closure, arguments, explicitCaller);
         }
         return invoke.execute(
@@ -1361,37 +1362,36 @@ final class ProtosFunctionCallDispatchers {
      * closed or consumed here and no non-local return handler is installed;
      * transfers crossing the CallTarget propagate unchanged. The Task is
      * inherited unless the cached callee root admits omitting its transport
-     * (see omitsTaskTransport), and a Task-free invocation may still suspend
-     * and is sealed.
+     * (see usesSimpleTaskTransport). A suspending callee seals its own caller at
+     * its yielding source frame.
      */
     static Object invokeUnobservableHome(
             VirtualFrame frame,
             Node inliningTarget,
             PrepareInvocationTaskNode prepareTask,
-            InlinedConditionProfile suspensionPresence,
             DirectCallNode callNode,
             ProtosBytecodeRootNode callee,
             ProtosClosureValue closure,
             Object[] arguments,
             Object explicitCaller) {
-        Object caller = prepareCallerForCallee(frame, callee, closure, explicitCaller);
+        Object caller = prepareCallerForCallee(frame, callee, explicitCaller);
         ProtosFrameArguments.completeDispatchedHeader(
                 arguments, closure, caller, ProtosReturnHome.unobservable());
-        if (!omitsTaskTransport(frame, callee, explicitCaller)) {
+        prepareAuthorities(frame, closure, arguments, explicitCaller);
+        if (usesSimpleTaskTransport(frame, callee, explicitCaller)) {
+            ProtosFrameArguments.inheritInvocationTask(
+                    arguments,
+                    ProtosFrameArguments.admittedCompactTask(
+                            frame.getArguments()));
+        } else {
             prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         }
-        Object outcome = callNode.call(arguments);
-        if (callee != null && callee.provablyNonSuspendingBody()) {
-            return outcome;
-        }
-        return sealIfSuspended(
-                frame, callee, explicitCaller, outcome,
-                inliningTarget, suspensionPresence);
+        return callNode.call(arguments);
     }
 
     /**
      * CAPTURED route (ordinary invocations only; an immediate method never
-     * runs under a captured home): B6[4] carries the exact captured home. Its owner
+     * runs under a captured home): invocation header [4] carries the exact captured home. Its owner
      * invocation binds its Task and closes it; a return targeting it is
      * consumed only by that owner, after PLAT070 unwinds intermediate ensure
      * regions, so this boundary neither binds, closes nor catches anything.
@@ -1400,24 +1400,18 @@ final class ProtosFunctionCallDispatchers {
             VirtualFrame frame,
             Node inliningTarget,
             PrepareInvocationTaskNode prepareTask,
-            InlinedConditionProfile suspensionPresence,
             DirectCallNode callNode,
             ProtosBytecodeRootNode callee,
             ProtosClosureValue closure,
             Object[] arguments,
             Object explicitCaller) {
-        Object caller = prepareCallerForCallee(frame, callee, closure, explicitCaller);
+        Object caller = prepareCallerForCallee(frame, callee, explicitCaller);
         ProtosFrameArguments.completeDispatchedHeader(
                 arguments, closure, caller,
                 closure.capturedReturnHomeOrNullForRuntime());
+        prepareAuthorities(frame, closure, arguments, explicitCaller);
         prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
-        Object outcome = callNode.call(arguments);
-        if (callee != null && callee.provablyNonSuspendingBody()) {
-            return outcome;
-        }
-        return sealIfSuspended(
-                frame, callee, explicitCaller, outcome,
-                inliningTarget, suspensionPresence);
+        return callNode.call(arguments);
     }
 
     /**
@@ -1433,7 +1427,6 @@ final class ProtosFunctionCallDispatchers {
             VirtualFrame frame,
             Node inliningTarget,
             PrepareInvocationTaskNode prepareTask,
-            InlinedConditionProfile suspensionPresence,
             FunctionDirectInvokeNode invoke,
             DirectCallNode callNode,
             ProtosBytecodeRootNode callee,
@@ -1443,7 +1436,7 @@ final class ProtosFunctionCallDispatchers {
         if (ProtosFrameArguments.isFunctionCall(arguments)
                 && closure.capturedReturnHomeOrNullForRuntime() != null) {
             return invokeCapturedHome(
-                    frame, inliningTarget, prepareTask, suspensionPresence,
+                    frame, inliningTarget, prepareTask,
                     callNode, callee, closure, arguments, explicitCaller);
         }
         if (!closure.hasNativeBody()
@@ -1451,7 +1444,7 @@ final class ProtosFunctionCallDispatchers {
                 && callee != null
                 && callee.returnHomeProvenUnobservable()) {
             return invokeUnobservableHome(
-                    frame, inliningTarget, prepareTask, suspensionPresence,
+                    frame, inliningTarget, prepareTask,
                     callNode, callee, closure, arguments, explicitCaller);
         }
         return invoke.execute(
@@ -1460,20 +1453,20 @@ final class ProtosFunctionCallDispatchers {
     }
 
     /*
-     * Task demand of the callee. The callee is the root of the cached
+     * Whether the callee takes the simple Task transport: the caller frame's
+     * Task is copied directly into the Task position without the general
+     * preparation node; the Task identity is always transported. The callee is the root of the cached
      * effective CallTarget, so its capability is a compilation constant and
      * the caller-needs Assumption held by every consuming site deoptimizes
      * this decision when an exact activation becomes needed. Only a guest
-     * caller frame without an explicit caller Activation qualifies: then
-     * the Task the callee would have inherited is exactly the Task of the
-     * caller that cold recovery finds on the active stack, so a later
-     * materialization observes the same Task. An explicit Task already in
-     * B6[5] is never replaced and B6[2] methodHome is untouched.
+     * caller frame without an explicit caller Activation qualifies. An
+     * explicit Task already in the Task position is never replaced and the
+     * methodHome position is untouched.
      */
-    private static boolean omitsTaskTransport(
+    private static boolean usesSimpleTaskTransport(
             VirtualFrame frame, ProtosBytecodeRootNode callee, Object explicitCaller) {
         return callee != null
-                && callee.admitsTaskTransportOmission()
+                && callee.admitsSimpleTaskTransport()
                 && frame != null
                 && !(explicitCaller instanceof ProtosActivation);
     }
@@ -1500,30 +1493,24 @@ final class ProtosFunctionCallDispatchers {
                 Node inliningTarget,
                 Object[] arguments,
                 Object explicitCaller,
-                @Cached InlinedConditionProfile explicitTaskPresence,
                 @Cached InlinedConditionProfile publishedActivationPresence,
-                @Cached InlinedConditionProfile closureHeaderPresence,
-                @Cached InlinedConditionProfile callerActivationPresence) {
+                @Cached InlinedConditionProfile closureHeaderPresence) {
             prepareInvocationTask(
                     frame, arguments, explicitCaller, inliningTarget,
-                    explicitTaskPresence,
-                    publishedActivationPresence, closureHeaderPresence,
-                    callerActivationPresence);
+                    publishedActivationPresence, closureHeaderPresence);
         }
     }
 
     /**
-     * Preserve the invocation's Task and owning ReturnHome.
-     * A kernel with deferred caller transport resolves its exact
-     * invocation state before any operation requiring an activation.
+     * Transmits the invocation's actual Task: the explicit caller
+     * Activation's, otherwise the current caller frame's. An explicitly
+     * assigned Task already in the arguments is preserved.
      */
     private static ProtosTask prepareInvocationTask(
             VirtualFrame frame, Object[] arguments, Object explicitCaller,
             Node inliningTarget,
-            InlinedConditionProfile explicitTaskPresence,
             InlinedConditionProfile publishedActivationPresence,
-            InlinedConditionProfile closureHeaderPresence,
-            InlinedConditionProfile callerActivationPresence) {
+            InlinedConditionProfile closureHeaderPresence) {
         ProtosTask inherited =
                 explicitCaller instanceof ProtosActivation activation
                         ? activation.taskForRuntime()
@@ -1531,10 +1518,8 @@ final class ProtosFunctionCallDispatchers {
                                 ? ProtosFrameArguments.admittedCompactTask(
                                         frame.getArguments(),
                                         inliningTarget,
-                                        explicitTaskPresence,
                                         publishedActivationPresence,
-                                        closureHeaderPresence,
-                                        callerActivationPresence)
+                                        closureHeaderPresence)
                                 : null;
         return ProtosFrameArguments.inheritInvocationTask(arguments, inherited);
     }
@@ -1555,62 +1540,6 @@ final class ProtosFunctionCallDispatchers {
             owned.closeOwned();
         }
         throw transfer;
-    }
-
-    /**
-     * Seal the caller while it is still live, using the arguments of the
-     * source frame actually retained by the suspended interpreter.
-     *
-     * Terminal transports and native suspension leaves do not retain
-     * a source frame for this invocation. Nested source frames were
-     * sealed at their own invocation boundaries.
-     *
-     * Ordinary results remain unchanged and do not publish the caller.
-     */
-    private static Object sealIfSuspended(
-            VirtualFrame frame,
-            ProtosBytecodeRootNode callee,
-            Object explicitCaller,
-            Object outcome,
-            Node inliningTarget,
-            InlinedConditionProfile suspensionPresence) {
-        if (frame == null) {
-            return sealRetainedSuspension(
-                    callee, null, explicitCaller, outcome);
-        }
-
-        boolean suspended = ProtosTailCallContinuation.isSuspended(outcome);
-
-        if (!suspensionPresence.profile(inliningTarget, suspended)) {
-            return outcome;
-        }
-
-        return sealRetainedSuspension(
-                callee, frame.getArguments(), explicitCaller, outcome);
-    }
-
-    /**
-     * The retained source frame, not the outgoing call arguments,
-     * is authoritative after suspension.
-     */
-    @TruffleBoundary
-    private static Object sealRetainedSuspension(
-            ProtosBytecodeRootNode callee,
-            Object[] callerFrameArguments,
-            Object explicitCaller,
-            Object outcome) {
-        if (callee != null
-                && outcome instanceof ContinuationResult continuation
-                && continuation.getContinuationRootNode().getSourceRootNode()
-                        instanceof ProtosBytecodeRootNode source
-                && source.getFrameDescriptor() == callee.getFrameDescriptor()) {
-            ProtosFrameArguments.sealSuspendedCaller(
-                    continuation.getFrame().getArguments(),
-                    callerFrameArguments,
-                    explicitCaller);
-        }
-
-        return outcome;
     }
 
     /** {@code CallDispatchers.FunctionDirectInvokeNode}. */
@@ -1637,11 +1566,8 @@ final class ProtosFunctionCallDispatchers {
                 ProtosClosureValue closure,
                 Object[] arguments,
                 Object explicitCaller,
-                @Cached InlinedConditionProfile explicitTaskPresence,
                 @Cached InlinedConditionProfile publishedActivationPresence,
-                @Cached InlinedConditionProfile closureHeaderPresence,
-                @Cached InlinedConditionProfile callerActivationPresence,
-                @Cached InlinedConditionProfile suspensionPresence) {
+                @Cached InlinedConditionProfile closureHeaderPresence) {
             boolean methodInvocation = !ProtosFrameArguments.isFunctionCall(arguments);
             ProtosBuiltinCallRootNode builtin =
                     callee == null
@@ -1650,21 +1576,20 @@ final class ProtosFunctionCallDispatchers {
             boolean deferredCaller =
                     defersBuiltinCaller(frame, inliningTarget, builtin, explicitCaller);
             Object caller = builtin == null
-                    ? prepareCallerForCallee(frame, callee, closure, explicitCaller)
+                    ? prepareCallerForCallee(frame, callee, explicitCaller)
                     : prepareCallerForBuiltin(
-                            frame, inliningTarget, closure, explicitCaller,
+                            frame, closure, explicitCaller,
                             methodInvocation, deferredCaller);
             ProtosReturnHome home = invocationHome(closure, callee, methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
+            prepareAuthorities(frame, closure, arguments, explicitCaller);
             ProtosTask task = prepareInvocationTask(
-                    frame, arguments, explicitCaller,
-                    inliningTarget, explicitTaskPresence,
-                    publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
+                    frame, arguments, explicitCaller, inliningTarget,
+                    publishedActivationPresence, closureHeaderPresence);
             ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
 
-            Object outcome;
             try {
-                outcome = callNode.call(arguments);
+                return callNode.call(arguments);
             } catch (ControlFlowException transfer) {
                 if (home.isMaterialized()
                         && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
@@ -1672,12 +1597,6 @@ final class ProtosFunctionCallDispatchers {
                 }
                 throw transfer;
             }
-            if (callee != null && callee.provablyNonSuspendingBody()) {
-                return outcome;
-            }
-            return sealIfSuspended(
-                    frame, callee, explicitCaller, outcome,
-                    inliningTarget, suspensionPresence);
         }
     }
 
@@ -1706,11 +1625,8 @@ final class ProtosFunctionCallDispatchers {
                 Object[] arguments,
                 Object explicitCaller,
                 @Cached(inline = false) IndirectCallNode callNode,
-                @Cached InlinedConditionProfile explicitTaskPresence,
                 @Cached InlinedConditionProfile publishedActivationPresence,
-                @Cached InlinedConditionProfile closureHeaderPresence,
-                @Cached InlinedConditionProfile callerActivationPresence,
-                @Cached InlinedConditionProfile suspensionPresence) {
+                @Cached InlinedConditionProfile closureHeaderPresence) {
             boolean methodInvocation = !ProtosFrameArguments.isFunctionCall(arguments);
             ProtosBuiltinCallRootNode builtin =
                     callee == null
@@ -1719,21 +1635,20 @@ final class ProtosFunctionCallDispatchers {
             boolean deferredCaller =
                     defersBuiltinCaller(frame, inliningTarget, builtin, explicitCaller);
             Object caller = builtin == null
-                    ? prepareCallerForCallee(frame, callee, closure, explicitCaller)
+                    ? prepareCallerForCallee(frame, callee, explicitCaller)
                     : prepareCallerForBuiltin(
-                            frame, inliningTarget, closure, explicitCaller,
+                            frame, closure, explicitCaller,
                             methodInvocation, deferredCaller);
             ProtosReturnHome home = invocationHome(closure, calleeRootOrNull(target), methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
+            prepareAuthorities(frame, closure, arguments, explicitCaller);
             ProtosTask task = prepareInvocationTask(
-                    frame, arguments, explicitCaller,
-                    inliningTarget, explicitTaskPresence,
-                    publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
+                    frame, arguments, explicitCaller, inliningTarget,
+                    publishedActivationPresence, closureHeaderPresence);
             ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
 
-            Object outcome;
             try {
-                outcome = callNode.call(target, arguments);
+                return callNode.call(target, arguments);
             } catch (ControlFlowException transfer) {
                 if (home.isMaterialized()
                         && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
@@ -1741,9 +1656,6 @@ final class ProtosFunctionCallDispatchers {
                 }
                 throw transfer;
             }
-            return sealIfSuspended(
-                    frame, callee, explicitCaller, outcome,
-                    inliningTarget, suspensionPresence);
         }
     }
 
@@ -1769,13 +1681,9 @@ final class ProtosFunctionCallDispatchers {
             Object receiver, Object callerReference, ProtosBytecodeRootNode root) {
         ProtosPrelude prelude = admittedCallerPrelude(root, callerReference);
         if (prelude == null) {
-            prelude =
-                    exactCaller(root, callerReference)
-                            .prelude()
-                            .orElseThrow(
-                                    () ->
-                                            new IllegalStateException(
-                                                    "polymorphic invocation requires an owning Core prelude"));
+            // The effective Prelude is prepared before entry; no caller is published for it.
+            throw new IllegalStateException(
+                    "polymorphic invocation requires its prepared effective Prelude");
         }
         java.util.Optional<ProtosSlotLookupResult> found;
         try {
@@ -1930,8 +1838,8 @@ final class ProtosFunctionCallDispatchers {
     /**
      * Observes the exact activation of the caller. An argument array here
      * is the running caller root's own current header: publishing it records
-     * NEEDS_EXACT_ACTIVATION. It is never retained in a callee's B6[3], whose
-     * payload is only null, Prelude, or exact Activation. Frame-null host
+     * NEEDS_EXACT_ACTIVATION. It is never retained in a callee's caller slot,
+     * whose payload is only null or an exact Activation. Frame-null host
      * entry retains its explicit caller instead of recovering a source frame.
      */
     static ProtosActivation exactCaller(ProtosBytecodeRootNode root, Object caller) {
@@ -1950,26 +1858,17 @@ final class ProtosFunctionCallDispatchers {
 
 
     /**
-     * Reads a transported Prelude or exact Activation, or the running
-     * caller root's own admitted header. That array is current-frame input
-     * to this helper, never a callee's B6[3] payload. An untransported
-     * inherited Prelude registers NEEDS_CALLER_PRELUDE once so subsequent
-     * calls transport it; this read itself publishes no activation.
+     * The effective Prelude of an exact caller Activation or of the running
+     * caller root's own admitted header, read from its published activation
+     * or its effective Prelude position. That array is current-frame input
+     * to this helper, never a callee's caller-slot payload. Nothing is
+     * published and no caller need is registered.
      */
     static ProtosPrelude admittedCallerPrelude(ProtosBytecodeRootNode root, Object caller) {
-        if (caller instanceof ProtosPrelude prelude) {
-            return prelude;
-        }
         if (caller instanceof ProtosActivation activation) {
             return activation.preludeOrNullForRuntime();
         }
         if (caller instanceof Object[] currentFrameArguments) {
-            if (root != null
-                    && ProtosFrameArguments.inheritsUntransportedCallerPrelude(
-                            currentFrameArguments)) {
-                root.requestCallerNeed(
-                        ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE);
-            }
             return ProtosFrameArguments.admittedPreludeOrNull(currentFrameArguments);
         }
         return null;
@@ -1978,9 +1877,6 @@ final class ProtosFunctionCallDispatchers {
 
     /** The prelude a caller reference denotes, without publishing anything. */
     static ProtosPrelude callerPrelude(Object caller) {
-        if (caller instanceof ProtosPrelude prelude) {
-            return prelude;
-        }
         if (caller instanceof ProtosActivation activation) {
             return activation.preludeOrNullForRuntime();
         }

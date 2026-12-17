@@ -197,20 +197,6 @@ final class CanonicalToBytecodeLowerer {
      */
     private boolean currentRootEmittedTerminalInvocation;
     /*
-     * an emitted '+' site of the physical root being lowered (its
-     * inline Closure bodies included) whose IsStandardNumericSelection may need
-     * the observing Prelude to select the standard String behavior, and
-     * whose demand is not yet discharged by a caller-need registration. A
-     * nested capturing root propagates its undischarged demand to its
-     * creator, whose Prelude it captures. Saved and restored per root.
-     *
-     * A dynamically dispatched invocation (noteDynamicInvocation) is the
-     * same demand: its callee may be a non-capturing Closure that owns no
-     * Prelude and declares NEEDS_CALLER_PRELUDE, which this root can only
-     * forward if its own caller transported one.
-     */
-    private boolean currentRootMayRequirePrelude;
-    /*
      * I091: exact host descriptors of the number literals of this lowering, parsed once per
      * literal node however many lowering decisions consult it.
      */
@@ -1046,24 +1032,6 @@ final class CanonicalToBytecodeLowerer {
         var savedInlineContextCallback = currentInlineContextCallback;
         boolean savedContinuationPath = currentRootEmittedContinuationPath;
         boolean savedTerminalInvocation = currentRootEmittedTerminalInvocation;
-        boolean savedMayRequirePrelude = currentRootMayRequirePrelude;
-        /*
-         * exactly the MaterializeCurrentClosure flags its creator
-         * emits (with the creator's analysis, still current here). When all
-         * three are false the Closure is the lightweight non-capturing
-         * representation, which owns no Prelude: its root reads only a
-         * Prelude its caller transports. A creator with an explicit
-         * activation (inline object region) emits MaterializeClosure, which
-         * always retains the creator's Prelude.
-         */
-        boolean mayLackOwnPrelude = activationDefinition != null
-                && savedActivationLocal == null
-                && !CanonicalCompilationFacts.capturesCreatorContext(
-                        activationDefinition, savedAnalysis)
-                && !CanonicalCompilationFacts.requiresInheritedLexicalEnvironment(
-                        activationDefinition, savedAnalysis)
-                && !compilationFacts.mayObserveReturnHome(activationDefinition);
-        boolean rootMayRequirePrelude = false;
         try {
             nextInlineCallbackRegion = 0;
             currentInlineCallbackRegion = 0;
@@ -1080,7 +1048,6 @@ final class CanonicalToBytecodeLowerer {
             currentInlineContextCallback = null;
             currentRootEmittedContinuationPath = false;
             currentRootEmittedTerminalInvocation = false;
-            currentRootMayRequirePrelude = false;
             /*
              * I096-B1: a Closure created by a module root owns a fresh
              * ReturnHome, which the carrier never admits, so a module root
@@ -1109,23 +1076,10 @@ final class CanonicalToBytecodeLowerer {
                     sequence,
                     activationDefinition,
                     rootPlan);
-            rootMayRequirePrelude = currentRootMayRequirePrelude;
-            if (rootMayRequirePrelude && mayLackOwnPrelude) {
-                /*
-                 * A non-capturing Closure retains its creator's Prelude, so
-                 * its root needs no caller transport declared in advance; the
-                 * rare creator without an admitted Prelude is covered by the
-                 * runtime caller-need registration. The creator does not
-                 * inherit this root's Prelude requirement.
-                 */
-                rootMayRequirePrelude = false;
-            }
             return root;
         } finally {
             nextInlineCallbackRegion = savedNextInlineCallbackRegion;
             currentInlineCallbackRegion = savedInlineCallbackRegion;
-            currentRootMayRequirePrelude =
-                    savedMayRequirePrelude || rootMayRequirePrelude;
             currentRootEmittedContinuationPath = savedContinuationPath;
             currentRootEmittedTerminalInvocation = savedTerminalInvocation;
             currentRootAnalysis = savedAnalysis;
@@ -1611,15 +1565,6 @@ final class CanonicalToBytecodeLowerer {
         ProtosBytecodeRootNode result = builder.endRoot();
         result.markSemanticActivationRoot();
         if (activationDefinition != null) {
-            // A rest parameter constructs a Core Array during parameter binding.
-            // Declare its caller Prelude dependency before the first invocation.
-            for (CanonicalParameter parameter : activationDefinition.parameters()) {
-                if (parameter.rest()) {
-                    result.requestCallerNeed(
-                            ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE);
-                    break;
-                }
-            }
             result.recordReturnHomeProvenUnobservable(
                     !compilationFacts.mayObserveReturnHome(activationDefinition));
         }
@@ -2602,7 +2547,7 @@ final class CanonicalToBytecodeLowerer {
     /**
      * binds every parameter of {@code definition}, left to right,
      * directly into its classified storage. Each supplied value is read from
-     * the B5 call ABI, whose supplied positions keep their offsets after
+     * the invocation header call ABI, whose supplied positions keep their offsets after
      * publication, so no activation is materialized to bind a parameter.
      *
      * <p>D203: parameter {@code k} reads supplied position {@code k}; an
@@ -3504,7 +3449,6 @@ final class CanonicalToBytecodeLowerer {
             CanonicalExpression expression) {
 
         currentRootEmittedTerminalInvocation = true;
-        noteDynamicInvocation();
 
         SourceSpan span = expression instanceof CanonicalCall call
                 ? call.span()
@@ -4097,7 +4041,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal resumeValue,
             boolean primitiveCarrierResult,
             boolean stackResult) {
-        noteDynamicInvocation();
 
         // The operation stores its result in outcome and answers whether to compose it.
         builder.beginIfThen();
@@ -4207,7 +4150,6 @@ final class CanonicalToBytecodeLowerer {
             Runnable emitArgument,
             boolean primitiveCarrierResult,
             boolean terminal) {
-        noteDynamicInvocation();
         if (!primitiveCarrierResult) {
             builder.beginMaterializePrimitiveNumericCarrier(true);
         }
@@ -4308,7 +4250,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal childResult,
             BytecodeLocal resumeValue,
             boolean primitiveCarrierResult) {
-        currentRootMayRequirePrelude = true;
         builder.beginConditional();
         builder.beginAdmitsStandardLongMatch();
         loadMatcher.run();
@@ -4339,7 +4280,6 @@ final class CanonicalToBytecodeLowerer {
                     childResult, resumeValue, primitiveCarrierResult);
             return;
         }
-        noteDynamicInvocation();
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
         builder.beginBindStackValue();
@@ -4410,8 +4350,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal outcome,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-        noteDynamicInvocation();
-        currentRootMayRequirePrelude = true;
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginIfThenElse();
         builder.beginAdmitsStandardLongMatch();
@@ -8980,7 +8918,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal resumeValue,
             OperandStager stager,
             boolean primitiveCarrierResult) {
-        noteDynamicInvocation();
         BytecodeLocal operand = null;
         BytecodeLocal negationResult = builder.createLocal("numericResult", null);
         BytecodeLocal negationResume = builder.createLocal("numericResume", null);
@@ -9041,7 +8978,7 @@ final class CanonicalToBytecodeLowerer {
      * The selected callable and the complete P,K packet are passed to
      * the shared named dispatcher. It associates labels against the
      * actually selected implementation. No named metadata enters the
-     * positional Call*Method operations or their B5 headers.
+     * positional Call*Method operations or their invocation headers.
      * The enclosing invocation emitter owns the operand Block; the shared
      * dispatched-call composition runs after that Block has ended.
      */
@@ -9116,7 +9053,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal result,
             BytecodeLocal resumeValue,
             boolean primitiveCarrierResult) {
-        noteDynamicInvocation();
         builder.beginStoreLocal(outcome);
         invocation.run();
         builder.endStoreLocal();
@@ -9269,7 +9205,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal resumeValue,
             OperandStager stager,
             boolean primitiveCarrierResult) {
-        noteDynamicInvocation();
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
         BytecodeLocal factory = builder.createLocal("rangeFactory", null);
@@ -9297,7 +9232,6 @@ final class CanonicalToBytecodeLowerer {
      */
     private void emitTerminalStandardRangeConstruction(
             ProtosBytecodeRootNodeGen.Builder builder, CanonicalCall call) {
-        noteDynamicInvocation();
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
         BytecodeLocal factory = builder.createLocal("terminalCallable", null);
@@ -9408,7 +9342,6 @@ final class CanonicalToBytecodeLowerer {
             OperandStager stager,
             SpreadStager spreadStager,
             boolean primitiveCarrierResult) {
-        noteDynamicInvocation();
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
 
@@ -9462,7 +9395,6 @@ final class CanonicalToBytecodeLowerer {
     private void emitTerminalStandardArrayConstruction(
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalCall call) {
-        noteDynamicInvocation();
         java.util.List<CanonicalExpression> arguments = call.arguments();
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
@@ -9614,18 +9546,6 @@ final class CanonicalToBytecodeLowerer {
         }
     }
 
-    /**
-     * this physical root (its inline Closure bodies included) emits a
-     * dispatched invocation whose callee is selected at run time. Its
-     * prepareCallerForCallee can forward only the Prelude this root itself
-     * observes, so a root that may lack its own Prelude declares
-     * NEEDS_CALLER_PRELUDE before publication (lowerRoot), exactly like a
-     * '+' site. Never an exact Activation: a Prelude is sufficient.
-     */
-    private void noteDynamicInvocation() {
-        currentRootMayRequirePrelude = true;
-    }
-
     /** a send of already staged locals: GetMethod, then the dispatched call. */
     private void emitDispatchedSendOfLocals(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -9692,9 +9612,9 @@ final class CanonicalToBytecodeLowerer {
         builder.beginBlock();
 
         builder.beginStoreLocal(resumeValue);
-        builder.beginYield();
+        builder.beginSuspendSourceFrame();
         builder.emitLoadLocal(childResult);
-        builder.endYield();
+        builder.endSuspendSourceFrame();
         builder.endStoreLocal();
 
         // The resumption value is consumed here and is cleared at this last use.
@@ -10592,7 +10512,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal commitCell,
             BytecodeLocal commitLocal,
             SourceSection assignmentSection) {
-        noteDynamicInvocation();
         BytecodeLocal numericResult = builder.createLocal("numericResult", null);
         BytecodeLocal numericResume = builder.createLocal("numericResume", null);
         builder.beginIfThen();
@@ -10665,7 +10584,6 @@ final class CanonicalToBytecodeLowerer {
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalSend send) {
         currentRootEmittedTerminalInvocation = true;
-        noteDynamicInvocation();
         BytecodeLocal terminalResult = builder.createLocal("terminalNumericResult", null);
         builder.beginBlock();
         beginNumericOperation(builder, send.message(), true, terminalResult, terminalResult, false,
@@ -11622,7 +11540,6 @@ final class CanonicalToBytecodeLowerer {
             return;
         }
         // The generic selection observes the Prelude, like GetMethod.
-        currentRootMayRequirePrelude = true;
 
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
@@ -11777,7 +11694,6 @@ final class CanonicalToBytecodeLowerer {
         boolean hasAny = keys.length < table.entries().size();
         boolean negatedKeys = table.entries().stream()
                 .limit(keys.length).anyMatch(entry -> entry.key() instanceof CanonicalSend);
-        currentRootMayRequirePrelude = true;
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
         BytecodeLocal subject = builder.createLocal("directCaseSubject", null);
@@ -11963,8 +11879,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal evaluatedAny,
             BytecodeLocal anyEvaluated) {
         // The selection observes the Prelude, like GetMethod.
-        currentRootMayRequirePrelude = true;
-        noteDynamicInvocation();
 
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
@@ -12347,7 +12261,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal resumeValue) {
         OperandStager stager = this::emitBodyExpressionToLocal;
         // The generic selection observes the Prelude, like GetMethod.
-        currentRootMayRequirePrelude = true;
         boolean stepped = "eachStep".equals(send.message());
 
         builder.beginTag(StandardTags.CallTag.class);
@@ -12621,7 +12534,6 @@ final class CanonicalToBytecodeLowerer {
             throw new AssertionError("each send result/scratch locals were not allocated");
         }
         // The generic selection observes the Prelude, like GetMethod.
-        currentRootMayRequirePrelude = true;
 
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();

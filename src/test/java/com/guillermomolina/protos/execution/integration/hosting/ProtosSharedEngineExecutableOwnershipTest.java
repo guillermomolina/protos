@@ -595,15 +595,18 @@ final class ProtosSharedEngineExecutableOwnershipTest {
         Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
                 closure, receiver, selected.home(), caller, home, supplied);
 
-        // Only the owning Core is transported. No exact caller is required.
-        arguments[3] = prelude;
+        // Only the owning Core is transported, in its own position. No exact caller is required.
+        arguments[3] = null;
 
         try {
             return target.call(arguments);
         } finally {
             assertSame(closure, arguments[0],
                     selector + " must keep the invocation compact");
-            assertSame(prelude, arguments[3]);
+            assertSame(null, arguments[3], "no caller is recovered or published");
+            assertSame(closure.preludeOrNullForRuntime() != null
+                            ? closure.preludeOrNullForRuntime() : prelude,
+                    arguments[6], "the effective Prelude position");
             assertFalse(home.isActive(),
                     selector + " must close its owning return home");
         }

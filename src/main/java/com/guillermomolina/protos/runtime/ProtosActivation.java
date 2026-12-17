@@ -55,6 +55,13 @@ public final class ProtosActivation {
     private static final ProtosLexicalCell[] NO_CAPTURED_CELLS = new ProtosLexicalCell[0];
     private ProtosLexicalCell[] capturedCells = NO_CAPTURED_CELLS;
     private ProtosClosureValue invokedClosure;
+    /*
+     * Lexical module origin inherited by Closures created in this execution, independent of
+     * the effective currentModuleKey used for module resolution: a module entry's own key, an
+     * invoked Closure's defining key (possibly absent), or an object construction's enclosing
+     * origin.
+     */
+    private final ProtosModuleKey lexicalModuleOrigin;
 
     /*
      * I143: allocated only for a name-bearing invocation. It describes
@@ -304,7 +311,9 @@ public final class ProtosActivation {
                         false,
                         actorModuleState,
                         lexicalInvocationModuleKey(closure, currentModuleKey),
-                        Objects.requireNonNull(executionDomain, "executionDomain")),
+                        Objects.requireNonNull(executionDomain, "executionDomain"),
+                        null,
+                        closure.definingModuleKeyOrNullForRuntime()),
                 closure);
     }
 
@@ -368,7 +377,9 @@ public final class ProtosActivation {
                         false,
                         actorModuleState,
                         lexicalInvocationModuleKey(closure, currentModuleKey),
-                        Objects.requireNonNull(executionDomain, "executionDomain")),
+                        Objects.requireNonNull(executionDomain, "executionDomain"),
+                        null,
+                        closure.definingModuleKeyOrNullForRuntime()),
                 closure);
     }
 
@@ -486,7 +497,8 @@ public final class ProtosActivation {
                         actorModuleState,
                         lexicalInvocationModuleKey(closure, currentModuleKey),
                         Objects.requireNonNull(executionDomain, "executionDomain"),
-                        new DeferredSuppliedArguments(supplied)),
+                        new DeferredSuppliedArguments(supplied),
+                        closure.definingModuleKeyOrNullForRuntime()),
                 closure);
     }
 
@@ -517,7 +529,8 @@ public final class ProtosActivation {
                 actorModuleState,
                 currentModuleKey,
                 executionDomain,
-                null);
+                null,
+                currentModuleKey);
     }
 
     private ProtosActivation(
@@ -546,7 +559,8 @@ public final class ProtosActivation {
                 actorModuleState,
                 currentModuleKey,
                 executionDomain,
-                null);
+                null,
+                currentModuleKey);
     }
 
     private ProtosActivation(
@@ -562,7 +576,8 @@ public final class ProtosActivation {
             ProtosActorModuleState actorModuleState,
             ProtosModuleKey currentModuleKey,
             ProtosActorExecutionDomain executionDomain,
-            DeferredSuppliedArguments deferredSuppliedArguments) {
+            DeferredSuppliedArguments deferredSuppliedArguments,
+            ProtosModuleKey lexicalModuleOrigin) {
         if (context == null
                 && (prelude == null || deferredSuppliedArguments == null)) {
             throw new NullPointerException(
@@ -581,6 +596,7 @@ public final class ProtosActivation {
         this.actorModuleState = Objects.requireNonNull(actorModuleState, "actorModuleState");
         this.currentModuleKey = currentModuleKey;
         this.executionDomain = Objects.requireNonNull(executionDomain, "executionDomain");
+        this.lexicalModuleOrigin = lexicalModuleOrigin;
     }
 
     /*
@@ -603,19 +619,17 @@ public final class ProtosActivation {
 
     /** Source of the captured-cell layout; null for non-invocation activations. */
     public ProtosClosureValue invokedClosureOrNullForRuntime() {
-        return construction ? null : invokedClosure;
+        return invokedClosure;
     }
 
     /**
-     * Lexical origin inherited by a newly created source Closure.
-     * An invoked Closure's absent origin remains absent; the effective
-     * module used for resolution is not captured as a lexical origin.
-     * Module entry activations supply their own module identity.
+     * Lexical origin inherited by a newly created source Closure: the
+     * immutable {@link #lexicalModuleOrigin}. An invoked Closure's absent
+     * origin remains absent; the effective module used for resolution is not
+     * captured as a lexical origin.
      */
     public ProtosModuleKey definingModuleKeyForClosureCreation() {
-        return invokedClosure == null
-                ? currentModuleKey
-                : invokedClosure.definingModuleKeyOrNullForRuntime();
+        return lexicalModuleOrigin;
     }
 
     public static ProtosActivation forObjectConstruction(
@@ -636,8 +650,8 @@ public final class ProtosActivation {
                 enclosing.actorModuleState,
                 enclosing.currentModuleKey,
                 enclosing.executionDomain,
-                enclosing.deferredSuppliedArguments);
-        construction.invokedClosure = enclosing.invokedClosure;
+                enclosing.deferredSuppliedArguments,
+                enclosing.lexicalModuleOrigin);
         if (enclosing.task().isPresent()) {
             construction.attachTask(enclosing.task().orElseThrow());
         } else {
@@ -834,6 +848,9 @@ public final class ProtosActivation {
 
     public Optional<ProtosModuleKey> currentModuleKey() { return Optional.ofNullable(currentModuleKey); }
 
+    /** The effective module key used for module resolution, or {@code null}. */
+    public ProtosModuleKey currentModuleKeyOrNullForRuntime() { return currentModuleKey; }
+
     public ProtosActorExecutionDomain executionDomain() { return executionDomain; }
 
     /** Internal execution context used only by cooperative Actor-local task evaluation. */
@@ -926,11 +943,19 @@ public final class ProtosActivation {
         if (inherited.isEmpty()) {
             return;
         }
+        inheritDirectDynamicControlState(inherited.orElseThrow());
+    }
+
+    /**
+     * Attaches a directly transported direct dynamic-control state, with the
+     * same identity checks as {@link #inheritDynamicControlState}.
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    public void inheritDirectDynamicControlState(ProtosDynamicControlState state) {
         synchronized (this) {
             if (task != null) {
                 return;
             }
-            ProtosDynamicControlState state = inherited.orElseThrow();
             if (directDynamicControlState != null && directDynamicControlState != state) {
                 throw new IllegalStateException(
                         "activation already belongs to another direct dynamic-control flow");

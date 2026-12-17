@@ -369,10 +369,6 @@ final class ProtosI115StringAdditionTest {
         try (ProtosStandaloneHostedSession session = open(source)) {
             ProtosBytecodeRootNode add = root(session, "add");
             ProtosBytecodeRootNode inc = root(session, "inc");
-            assertFalse(add.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE),
-                    "a Closure that retains its Prelude needs no caller transport");
-            assertFalse(inc.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE),
-                    "a number-literal receiver needs no caller Prelude");
             List<String> addNames = names(add);
             assertTrue(addNames.stream().anyMatch(name -> name.startsWith("c.NumberAdd")),
                     "missing c.NumberAdd in " + addNames);
@@ -429,7 +425,7 @@ final class ProtosI115StringAdditionTest {
     /**
      * I115 regression: a non-capturing Closure that only forwards a
      * dynamically supplied Closure contains no '+' itself, yet its callee
-     * may be a non-capturing Closure that declares NEEDS_CALLER_PRELUDE.
+     * may be a non-capturing Closure that owns no Prelude of its own.
      * Each dynamic invocation makes the forwarding root declare the caller
      * Prelude need during lowering, so the very first invocation already
      * transports the Prelude through every level.
@@ -478,9 +474,6 @@ final class ProtosI115StringAdditionTest {
                 ProtosBytecodeRootNode forwarder = root(session, name);
                 // Owner decision: every non-capturing Closure retains its
                 // creator's Prelude, so no forwarding level needs transport.
-                assertFalse(forwarder.hasCallerNeed(
-                                ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE),
-                        name + " retains its Prelude and needs no caller transport");
                 assertFalse(forwarder.hasCallerNeed(
                                 ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION),
                         name + " does not request the exact Activation");

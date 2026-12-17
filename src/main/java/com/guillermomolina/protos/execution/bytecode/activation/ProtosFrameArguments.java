@@ -18,7 +18,12 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
+import com.guillermomolina.protos.runtime.ProtosActorModuleState;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosDynamicControlState;
+import com.guillermomolina.protos.runtime.ProtosIoOperation;
+import com.guillermomolina.protos.runtime.ProtosIoReleaseExecution;
 import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
@@ -43,21 +48,38 @@ final class ProtosFrameArguments {
      * [0] invoked Closure or published activation
      * [1] receiver or direct-call marker
      * [2] selected method home, null for a direct Closure call
-     * [3] null, caller Prelude or exact caller Activation, by callee need
-     *     or the cold suspension seal (sealSuspendedCaller)
+     * [3] null or exact caller Activation, by callee need or the
+     *     suspension seal at the yielding source frame (sealSuspendedCaller)
      * [4] return home
      * [5] independently transported Task, or null
-     * [6...] supplied positional arguments
-     * No invocation argument array or wrapper is retained by another invocation.
-     * Publication of this invocation replaces only its own slot 0.
+     * [6] effective Prelude, or null
+     * [7] effective module key used for module resolution, or null
+     * [8] ActorModuleState
+     * [9] ExecutionDomain
+     * [10] Task-free direct ProtosDynamicControlState, or null
+     * [11] Task-free deferred ProtosIoOperation, or null
+     * [12] Task-free deferred ProtosIoReleaseExecution, or null
+     * [13...] supplied positional arguments
+     * Slots 6 to 12 are the invocation's own execution authorities, written
+     * before the effective callee is entered; they are never recovered from
+     * another invocation. No invocation argument array or wrapper is
+     * retained by another invocation. Publication of this invocation
+     * replaces only its own slot 0.
      */
     private static final int CLOSURE_INDEX = 0;
     private static final int RECEIVER_INDEX = 1;
     private static final int METHOD_HOME_INDEX = 2;
-    private static final int TASK_INDEX = 5;
     private static final int CALLER_INDEX = 3;
     private static final int RETURN_HOME_INDEX = 4;
-    static final int HEADER_LENGTH = 6;
+    private static final int TASK_INDEX = 5;
+    private static final int PRELUDE_INDEX = 6;
+    private static final int MODULE_KEY_INDEX = 7;
+    private static final int ACTOR_MODULE_STATE_INDEX = 8;
+    private static final int EXECUTION_DOMAIN_INDEX = 9;
+    private static final int DIRECT_DYNAMIC_CONTROL_INDEX = 10;
+    private static final int DEFERRED_OPERATION_INDEX = 11;
+    private static final int DEFERRED_RELEASE_INDEX = 12;
+    static final int HEADER_LENGTH = 13;
     static final int SUPPLIED_ARGUMENT_OFFSET = HEADER_LENGTH;
 
     /** Private kind marker; never a guest value, so never a method receiver. */
@@ -110,14 +132,6 @@ final class ProtosFrameArguments {
             ProtosReturnHome returnHome,
             Object[] supplied) {
         bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime(), true);
-        if (supplied.length == 0) {
-            return new Object[] {closure, receiver, methodHome, caller, returnHome, null};
-        }
-        if (supplied.length == 1) {
-            return new Object[] {
-                closure, receiver, methodHome, caller, returnHome, null, supplied[0]
-            };
-        }
         return headerWithSupplied(
                 closure, receiver, methodHome, caller, returnHome, null, supplied);
     }
@@ -130,7 +144,12 @@ final class ProtosFrameArguments {
             ProtosActivation caller,
             ProtosReturnHome returnHome) {
         bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime(), true);
-        return new Object[] {closure, receiver, methodHome, caller, returnHome, null};
+        return withAuthoritiesOf(
+                new Object[] {
+                    closure, receiver, methodHome, caller, returnHome,
+                    null, null, null, null, null, null, null, null
+                },
+                caller);
     }
 
     /**
@@ -145,9 +164,12 @@ final class ProtosFrameArguments {
             ProtosReturnHome returnHome,
             Object supplied0) {
         bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime(), true);
-        return new Object[] {
-            closure, receiver, methodHome, caller, returnHome, null, supplied0
-        };
+        return withAuthoritiesOf(
+                new Object[] {
+                    closure, receiver, methodHome, caller, returnHome,
+                    null, null, null, null, null, null, null, null, supplied0
+                },
+                caller);
     }
 
     /**
@@ -166,14 +188,6 @@ final class ProtosFrameArguments {
         ProtosReturnHome returnHome = ProtosClosureCallPreparation.invocationHomeForColdEntry(closure);
         bindOwnedReturnHome(
                 closure, returnHome, task != null ? task : caller.taskForRuntime());
-        if (supplied.length == 0) {
-            return new Object[] {closure, DIRECT_CLOSURE_CALL, null, caller, returnHome, task};
-        }
-        if (supplied.length == 1) {
-            return new Object[] {
-                closure, DIRECT_CLOSURE_CALL, null, caller, returnHome, task, supplied[0]
-            };
-        }
         return headerWithSupplied(
                 closure, DIRECT_CLOSURE_CALL, null, caller, returnHome, task, supplied);
     }
@@ -187,7 +201,12 @@ final class ProtosFrameArguments {
             ProtosActivation caller,
             ProtosReturnHome returnHome) {
         bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime());
-        return new Object[] {closure, DIRECT_CLOSURE_CALL, null, caller, returnHome, null};
+        return withAuthoritiesOf(
+                new Object[] {
+                    closure, DIRECT_CLOSURE_CALL, null, caller, returnHome,
+                    null, null, null, null, null, null, null, null
+                },
+                caller);
     }
 
     /**
@@ -200,9 +219,12 @@ final class ProtosFrameArguments {
             ProtosReturnHome returnHome,
             Object supplied0) {
         bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime());
-        return new Object[] {
-            closure, DIRECT_CLOSURE_CALL, null, caller, returnHome, null, supplied0
-        };
+        return withAuthoritiesOf(
+                new Object[] {
+                    closure, DIRECT_CLOSURE_CALL, null, caller, returnHome,
+                    null, null, null, null, null, null, null, null, supplied0
+                },
+                caller);
     }
 
     /**
@@ -219,15 +241,11 @@ final class ProtosFrameArguments {
         ProtosReturnHome returnHome = ProtosClosureCallPreparation.invocationHomeForColdEntry(closure);
         bindOwnedReturnHome(
                 closure, returnHome, task != null ? task : caller.taskForRuntime());
-        return new Object[] {
-            closure,
-            DIRECT_CLOSURE_CALL,
-            null,
-            caller,
-            returnHome,
-            task,
-            supplied0
+        Object[] arguments = new Object[] {
+            closure, DIRECT_CLOSURE_CALL, null, caller, returnHome,
+            task, null, null, null, null, null, null, null, supplied0
         };
+        return withAuthoritiesOf(arguments, caller);
     }
 
     /*
@@ -291,9 +309,12 @@ final class ProtosFrameArguments {
             ProtosActivation caller) {
         Objects.requireNonNull(closure, "closure");
         Objects.requireNonNull(caller, "caller");
-        return new Object[] {
-            closure, DIRECT_CLOSURE_CALL, null, caller, ProtosReturnHome.unobservable(), null
-        };
+        return withAuthoritiesOf(
+                new Object[] {
+                    closure, DIRECT_CLOSURE_CALL, null, caller, ProtosReturnHome.unobservable(),
+                    null, null, null, null, null, null, null, null
+                },
+                caller);
     }
 
     /**
@@ -306,34 +327,31 @@ final class ProtosFrameArguments {
             Object supplied0) {
         Objects.requireNonNull(closure, "closure");
         Objects.requireNonNull(caller, "caller");
-        return new Object[] {
-            closure,
-            DIRECT_CLOSURE_CALL,
-            null,
-            caller,
-            ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(),
-            null,
-            supplied0
-        };
+        return withAuthoritiesOf(
+                new Object[] {
+                    closure, DIRECT_CLOSURE_CALL, null, caller,
+                    ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(),
+                    null, null, null, null, null, null, null, null, supplied0
+                },
+                caller);
     }
 
     /**
-     * Validated B6+ Call1 construction. Slot 3 accepts exactly null, a
-     * transported {@link ProtosPrelude}, or the exact {@link ProtosActivation}.
-     * The source dispatcher transports the state requested by the effective
-     * callee root: no need gives null, NEEDS_CALLER_PRELUDE gives a Prelude,
-     * and NEEDS_EXACT_ACTIVATION gives the exact caller. No caller frame
-     * arguments or wrapper are retained. Cold exact recovery requires an
-     * active guest caller; a synthetic off-stack header cannot supply it.
+     * Validated Call1 construction. Slot 3 accepts exactly null or the exact
+     * {@link ProtosActivation}; the source dispatcher transports the exact
+     * caller only when the effective callee root requested it. The execution
+     * authorities are written separately (see {@link
+     * #establishExecutionAuthorities}); an exact caller supplies them here.
+     * No caller frame arguments or wrapper are retained. Cold exact recovery
+     * requires an active guest caller; a synthetic off-stack header cannot
+     * supply it.
      */
     static Object[] compactDirectClosureCallOneNoHome(
             ProtosClosureValue closure,
             Object callerReference,
             Object supplied0) {
         Objects.requireNonNull(closure, "closure");
-        if (callerReference != null
-                && !(callerReference instanceof ProtosActivation)
-                && !(callerReference instanceof ProtosPrelude)) {
+        if (callerReference != null && !(callerReference instanceof ProtosActivation)) {
             throw new IllegalArgumentException(
                     "Invalid direct Closure-call caller payload");
         }
@@ -343,29 +361,27 @@ final class ProtosFrameArguments {
 
 
     /**
-     * Trusted B6+ construction after direct-call admission. The caller payload
-     * is already null, a Prelude, or an exact Activation, according to callee
-     * needs. This skips validation but does not broaden the legal ABI. No
-     * caller publication or copy occurs here; no ancestral argument array is
-     * stored. The Object-overload retains validation for untrusted inputs.
+     * Trusted construction after direct-call admission. The caller payload is
+     * already null or an exact Activation, according to callee needs. This
+     * skips validation but does not broaden the legal ABI. No caller
+     * publication or copy occurs here; no ancestral argument array is stored.
+     * The Object-overload retains validation for untrusted inputs.
      */
     static Object[] compactAdmittedTerminalClosureCallOneNoHome(
             ProtosClosureValue closure,
             Object callerReference,
             Object supplied0) {
-        return new Object[] {
-            closure,
-            DIRECT_CLOSURE_CALL,
-            null,
-            callerReference,
-            ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(),
-            null,
-            supplied0
-        };
+        return withAuthoritiesOfCaller(
+                new Object[] {
+                    closure, DIRECT_CLOSURE_CALL, null, callerReference,
+                    ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(),
+                    null, null, null, null, null, null, null, null, supplied0
+                },
+                callerReference);
     }
 
     /**
-     * B6 direct source-call header with an exact invocation ReturnHome.
+     * Direct source-call header with an exact invocation ReturnHome.
      *
      * The caller is transported without publication. The invocation
      * home is selected once by the caller and retained by identity.
@@ -375,42 +391,48 @@ final class ProtosFrameArguments {
             Object callerReference,
             ProtosReturnHome returnHome,
             Object supplied0) {
-        return new Object[] {
-            closure,
-            DIRECT_CLOSURE_CALL,
-            null,
-            callerReference,
-            returnHome,
-            null,
-            supplied0
-        };
+        return withAuthoritiesOfCaller(
+                new Object[] {
+                    closure, DIRECT_CLOSURE_CALL, null, callerReference, returnHome,
+                    null, null, null, null, null, null, null, null, supplied0
+                },
+                callerReference);
     }
 
     /*
-     * The single B6 construction of every
-     * call entered through ProtosFunctionCallDispatchers. A function call
-     * writes the direct-call marker and no methodHome; a selected method
-     * writes its receiver and methodHome. The caller is transported as is
-     * (exact or deferred) and the ReturnHome is the exact object selected by
-     * the dispatcher: captured, freshly owned, or the unobservable marker.
+     * The single construction of every call entered through
+     * ProtosFunctionCallDispatchers. A function call writes the direct-call
+     * marker and no methodHome; a selected method writes its receiver and
+     * methodHome. The caller is transported as is (exact or deferred) and the
+     * ReturnHome is the exact object selected by the dispatcher: captured,
+     * freshly owned, or the unobservable marker. The Task and execution
+     * authority positions stay empty here; the dispatcher establishes them
+     * before entering the effective callee.
      */
     static Object[] dispatchedCall0(
             ProtosClosureValue closure, Object receiverSlot, Object methodHomeSlot,
             Object callerReference, ProtosReturnHome returnHome) {
-        return new Object[] {closure, receiverSlot, methodHomeSlot, callerReference, returnHome, null};
+        return new Object[] {
+            closure, receiverSlot, methodHomeSlot, callerReference, returnHome,
+            null, null, null, null, null, null, null, null
+        };
     }
 
     static Object[] dispatchedCall1(
             ProtosClosureValue closure, Object receiverSlot, Object methodHomeSlot,
             Object callerReference, ProtosReturnHome returnHome, Object a0) {
-        return new Object[] {closure, receiverSlot, methodHomeSlot, callerReference, returnHome, null, a0};
+        return new Object[] {
+            closure, receiverSlot, methodHomeSlot, callerReference, returnHome,
+            null, null, null, null, null, null, null, null, a0
+        };
     }
 
     static Object[] dispatchedCall2(
             ProtosClosureValue closure, Object receiverSlot, Object methodHomeSlot,
             Object callerReference, ProtosReturnHome returnHome, Object a0, Object a1) {
         return new Object[] {
-            closure, receiverSlot, methodHomeSlot, callerReference, returnHome, null, a0, a1
+            closure, receiverSlot, methodHomeSlot, callerReference, returnHome,
+            null, null, null, null, null, null, null, null, a0, a1
         };
     }
 
@@ -419,7 +441,8 @@ final class ProtosFrameArguments {
             Object callerReference, ProtosReturnHome returnHome,
             Object a0, Object a1, Object a2) {
         return new Object[] {
-            closure, receiverSlot, methodHomeSlot, callerReference, returnHome, null, a0, a1, a2
+            closure, receiverSlot, methodHomeSlot, callerReference, returnHome,
+            null, null, null, null, null, null, null, null, a0, a1, a2
         };
     }
 
@@ -428,7 +451,8 @@ final class ProtosFrameArguments {
             Object callerReference, ProtosReturnHome returnHome,
             Object a0, Object a1, Object a2, Object a3) {
         return new Object[] {
-            closure, receiverSlot, methodHomeSlot, callerReference, returnHome, null, a0, a1, a2, a3
+            closure, receiverSlot, methodHomeSlot, callerReference, returnHome,
+            null, null, null, null, null, null, null, null, a0, a1, a2, a3
         };
     }
 
@@ -445,7 +469,7 @@ final class ProtosFrameArguments {
         return arguments;
     }
 
-    /** A B6 function-call array with the dispatcher-owned slots still empty. */
+    /** A function-call array with the dispatcher-owned slots still empty. */
     static Object[] functionCallArguments(Object[] supplied) {
         return dispatchedCallN(null, DIRECT_CLOSURE_CALL, null, null, null, supplied);
     }
@@ -465,7 +489,7 @@ final class ProtosFrameArguments {
         return dispatchedCall2(null, DIRECT_CLOSURE_CALL, null, null, null, a0, a1);
     }
 
-    /** A B6 method-call array with the dispatcher-owned slots still empty. */
+    /** A method-call array with the dispatcher-owned slots still empty. */
     static Object[] methodCallArguments(
             Object receiver, ProtosObjectValue methodHome, Object[] supplied) {
         return dispatchedCallN(null, receiver, methodHome, null, null, supplied);
@@ -501,25 +525,35 @@ final class ProtosFrameArguments {
                 : (ProtosObjectValue) arguments[METHOD_HOME_INDEX];
     }
 
-    /** Whether a B6 array built for the dispatcher is an unbound function call. */
+    /** Whether a invocation header array built for the dispatcher is an unbound function call. */
     static boolean isFunctionCall(Object[] arguments) {
         return arguments[RECEIVER_INDEX] == DIRECT_CLOSURE_CALL;
     }
 
     /**
      * Transports Task identity independently of the invocation role,
-     * caller, method home and return home. An explicit Task takes precedence.
+     * caller, method home and return home, through the dedicated Task
+     * position. An explicitly assigned Task takes precedence and is never
+     * overwritten by the inherited one.
      */
-    static ProtosTask inheritInvocationTask(Object[] arguments, ProtosTask inherited) {
+    static ProtosTask inheritInvocationTask(
+            Object[] arguments, ProtosTask inherited) {
         Object explicit = arguments[TASK_INDEX];
-        if (explicit instanceof ProtosTask task) {
-            return task;
+        if (explicit != null && !(explicit instanceof ProtosTask)) {
+            throw new IllegalArgumentException(
+                    "Task slot has an invalid representation");
         }
-        if (explicit != null) {
-            throw new IllegalArgumentException("Task slot has an invalid representation");
+        ProtosTask task = explicit instanceof ProtosTask assigned
+                ? assigned : inherited;
+
+        arguments[TASK_INDEX] = task;
+
+        if (task != null) {
+            arguments[DIRECT_DYNAMIC_CONTROL_INDEX] = null;
+            arguments[DEFERRED_OPERATION_INDEX] = null;
+            arguments[DEFERRED_RELEASE_INDEX] = null;
         }
-        arguments[TASK_INDEX] = inherited;
-        return inherited;
+        return task;
     }
 
     /** Writes the receiver and methodHome of a selected method. */
@@ -539,6 +573,125 @@ final class ProtosFrameArguments {
         arguments[RETURN_HOME_INDEX] = Objects.requireNonNull(returnHome, "returnHome");
     }
 
+    /**
+     * Establishes the execution authorities of the invocation in {@code
+     * arguments} before its effective callee is entered. The inherited state
+     * comes from the authoritative explicit caller Activation when one is
+     * supplied, otherwise from the current caller frame's own arguments (its
+     * published Activation or its transported authority positions); a
+     * resumer frame never substitutes for an explicit caller. The selected
+     * Closure's own Prelude and defining module key take precedence over the
+     * inherited ones, independently. ActorModuleState and ExecutionDomain are
+     * the inherited identities. Nothing is published, allocated or recovered
+     * from another invocation; with no source the positions stay empty.
+     */
+    static void prepareExecutionAuthorities(
+            Object[] arguments,
+            ProtosClosureValue closure,
+            Object[] callerFrameArgumentsOrNull,
+            Object explicitCaller) {
+        if (explicitCaller instanceof ProtosActivation caller) {
+            establishExecutionAuthorities(arguments, closure, caller);
+        } else if (callerFrameArgumentsOrNull != null) {
+            inheritExecutionAuthorities(arguments, closure, callerFrameArgumentsOrNull);
+        }
+    }
+
+    /** Writes the authorities inherited from the exact {@code source} execution. */
+    static void establishExecutionAuthorities(
+            Object[] arguments, ProtosClosureValue closure, ProtosActivation source) {
+        ProtosPrelude own = closure.preludeOrNullForRuntime();
+        arguments[PRELUDE_INDEX] = own != null ? own : source.preludeOrNullForRuntime();
+        ProtosModuleKey origin = closure.definingModuleKeyOrNullForRuntime();
+        arguments[MODULE_KEY_INDEX] =
+                origin != null ? origin : source.currentModuleKeyOrNullForRuntime();
+        arguments[ACTOR_MODULE_STATE_INDEX] = source.actorModuleState();
+        arguments[EXECUTION_DOMAIN_INDEX] = source.executionDomain();
+        writeTaskFreeControl(arguments, source);
+    }
+
+    private static void inheritExecutionAuthorities(
+            Object[] arguments, ProtosClosureValue closure, Object[] callerArguments) {
+        if (callerArguments.length > CLOSURE_INDEX
+                && callerArguments[CLOSURE_INDEX] instanceof ProtosActivation published) {
+            establishExecutionAuthorities(arguments, closure, published);
+            return;
+        }
+        if (callerArguments.length < HEADER_LENGTH
+                || !(callerArguments[CLOSURE_INDEX] instanceof ProtosClosureValue)) {
+            return;
+        }
+        ProtosPrelude own = closure.preludeOrNullForRuntime();
+        arguments[PRELUDE_INDEX] = own != null ? own : callerArguments[PRELUDE_INDEX];
+        ProtosModuleKey origin = closure.definingModuleKeyOrNullForRuntime();
+        arguments[MODULE_KEY_INDEX] =
+                origin != null ? origin : callerArguments[MODULE_KEY_INDEX];
+        arguments[ACTOR_MODULE_STATE_INDEX] = callerArguments[ACTOR_MODULE_STATE_INDEX];
+        arguments[EXECUTION_DOMAIN_INDEX] = callerArguments[EXECUTION_DOMAIN_INDEX];
+        arguments[DIRECT_DYNAMIC_CONTROL_INDEX] = callerArguments[DIRECT_DYNAMIC_CONTROL_INDEX];
+        arguments[DEFERRED_OPERATION_INDEX] = callerArguments[DEFERRED_OPERATION_INDEX];
+        arguments[DEFERRED_RELEASE_INDEX] = callerArguments[DEFERRED_RELEASE_INDEX];
+    }
+
+    /*
+     * Fixed-shape producers given the exact caller: the Task and execution
+     * authorities are those an invocation made by that caller inherits.
+     */
+    private static Object[] withAuthoritiesOf(Object[] arguments, ProtosActivation caller) {
+        establishExecutionAuthorities(
+                arguments, (ProtosClosureValue) arguments[CLOSURE_INDEX], caller);
+        inheritInvocationTask(arguments, caller.taskForRuntime());
+        return arguments;
+    }
+
+    /*
+     * Writes the Task-free dynamic-control authorities of {@code source}, each
+     * in its own position; a Task-owned invocation carries none of them.
+     */
+    @TruffleBoundary
+    private static void writeTaskFreeControl(
+            Object[] arguments, ProtosActivation source) {
+        arguments[DIRECT_DYNAMIC_CONTROL_INDEX] = null;
+        arguments[DEFERRED_OPERATION_INDEX] = null;
+        arguments[DEFERRED_RELEASE_INDEX] = null;
+
+        if (source.taskForRuntime() != null
+                || arguments[TASK_INDEX] != null) {
+            return;
+        }
+
+        ProtosIoReleaseExecution release =
+                source.deferredCPrimeReleaseForRuntime().orElse(null);
+        if (release != null) {
+            arguments[DEFERRED_RELEASE_INDEX] = release;
+            return;
+        }
+
+        ProtosIoOperation operation =
+                source.deferredCPrimeOperationForRuntime().orElse(null);
+        if (operation != null) {
+            arguments[DEFERRED_OPERATION_INDEX] = operation;
+            return;
+        }
+
+        arguments[DIRECT_DYNAMIC_CONTROL_INDEX] =
+                source.dynamicControlStateIfPresent().orElse(null);
+    }
+
+    /*
+     * Without an exact caller only the selected Closure's own authorities
+     * are known: its Prelude and defining module key.
+     */
+    private static Object[] withAuthoritiesOfCaller(Object[] arguments, Object callerReference) {
+        if (callerReference instanceof ProtosActivation caller) {
+            return withAuthoritiesOf(arguments, caller);
+        }
+        ProtosClosureValue closure = (ProtosClosureValue) arguments[CLOSURE_INDEX];
+        arguments[PRELUDE_INDEX] = closure.preludeOrNullForRuntime();
+        arguments[MODULE_KEY_INDEX] = closure.definingModuleKeyOrNullForRuntime();
+        return arguments;
+    }
+
     /** The receiver slot value of an unbound function call. */
     static Object functionCallMarker() {
         return DIRECT_CLOSURE_CALL;
@@ -548,7 +701,7 @@ final class ProtosFrameArguments {
      * The materialized ReturnHome this
      * activation owns, or {@code null} when its home is captured from an
      * outer activation by an ordinary invocation, is the unobservable marker,
-     * or the arguments are not a B6 Closure header. An immediate method
+     * or the arguments are not a invocation header Closure header. An immediate method
      * invocation owns the home in its header even when its Closure captured
      * another one. Read from the header, so the identity is exactly the one
      * the dispatcher wrote.
@@ -577,10 +730,10 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * PERF038-I: trusted B6+ construction for the admitted direct tier of
+     * PERF038-I: trusted invocation header construction for the admitted direct tier of
      * InvokeMethodOneTail: an immediate method call (slots 1 and 2 hold the
      * receiver and the selected method home) whose caller slot carries the
-     * demand-selected null, Prelude, or exact Activation. The guarded selection proved
+     * demand-selected null or exact Activation. The guarded selection proved
      * a source Closure with an unobservable ReturnHome; the primitive-result
      * accepting marker lets the callee return a numeric carrier, which the
      * caller root's return epilogue projects. No validation, caller
@@ -592,21 +745,19 @@ final class ProtosFrameArguments {
             ProtosObjectValue methodHome,
             Object callerReference,
             Object supplied0) {
-        return new Object[] {
-            closure,
-            receiver,
-            methodHome,
-            callerReference,
-            ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(),
-            null,
-            supplied0
-        };
+        return withAuthoritiesOfCaller(
+                new Object[] {
+                    closure, receiver, methodHome, callerReference,
+                    ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(),
+                    null, null, null, null, null, null, null, null, supplied0
+                },
+                callerReference);
     }
 
     /**
      * Returns an already transported exact caller Activation unchanged.
-     * Null and Prelude payloads contain insufficient information and are
-     * rejected here, as are arrays and wrappers. Cold recovery is performed
+     * A null payload is rejected here, as are arrays and wrappers. Cold
+     * recovery is performed
      * by {@link #resolveCallerSlot} only while the guest caller is active;
      * it registers exact-activation demand for later calls.
      */
@@ -629,126 +780,73 @@ final class ProtosFrameArguments {
 
 
     /**
-     * Resolves this invocation's legal B6[3] payload. An exact Activation
-     * answers directly; null or Prelude requires cold active-stack recovery,
-     * which records NEEDS_EXACT_ACTIVATION on the callee. The current frame's
-     * arguments identify the invocation in that walk and are never retained
-     * by another invocation.
+     * Resolves this invocation's caller identity for a genuine caller
+     * observation. An exact Activation answers directly; null requires cold
+     * active-stack recovery of the single requested caller, which records
+     * NEEDS_EXACT_ACTIVATION on the callee. The current frame's arguments
+     * identify the invocation in that walk and are never retained by another
+     * invocation. Execution authorities are never obtained this way.
      */
     private static ProtosActivation resolveCallerSlot(Object[] arguments) {
-        return resolveCallerSlot(arguments, true);
-    }
-
-    private static ProtosActivation resolveCallerSlot(
-            Object[] arguments, boolean registerCallerDemand) {
         Object callerReference = arguments[CALLER_INDEX];
-
-        // A transported Prelude is only partial caller information.
-        // Recover the exact activation on first demand, then let the
-        // callee register NEEDS_EXACT_ACTIVATION for subsequent calls.
-        if (callerReference == null || callerReference instanceof ProtosPrelude) {
-            return ProtosReadCallerFrameNode.resolve(arguments, registerCallerDemand);
+        if (callerReference == null) {
+            return ProtosReadCallerFrameNode.resolve(arguments, true);
         }
-
         return resolveExactCaller(callerReference);
     }
 
     /**
-     * cold suspension-boundary caller seal.
-     *
-     * <p>Called by the dispatcher only after the invocation described by
-     * {@code calleeArguments} returned a suspended outcome, while the caller
-     * frame is still live. The pending continuation retains this exact B6
-     * array; once resumed, the original caller frame is no longer on the
-     * active stack, so {@link ProtosReadCallerFrameNode} cannot answer it.
-     * Sealing replaces an insufficient null or Prelude B6[3] with the exact
-     * caller Activation established now.
-     *
-     * <p>A published B6[0] already carries its provenance, and an exact
-     * B6[3] is kept, so repeated suspension is idempotent. B6[0], B6[1],
-     * B6[2], B6[4], B6[5] and the supplied arguments are never touched. The caller
-     * comes only from the live caller frame arguments or the explicit
-     * host/native caller; nothing is synthesized and the Task is never a
-     * substitute. No caller demand is registered on either root: the
-     * ordinary non-suspending path keeps its compact header unchanged.
-     *
-     * @param callerFrameArguments the live caller frame's arguments, or
-     *     {@code null} for a frame-less host/native entry
-     * @param explicitCaller the explicit caller of a host/native entry: an
-     *     exact Activation, the live caller root's own header, or other
-     *     partial information that is not used
+     * Whether the yielding source frame whose arguments are {@code arguments}
+     * still lacks its exact caller: an unpublished compact invocation whose
+     * caller slot is empty. A published activation already carries its
+     * provenance and an exact caller is kept, so repeated suspension does
+     * nothing.
+     */
+    static boolean needsSuspendedCallerSeal(Object[] arguments) {
+        return arguments.length >= HEADER_LENGTH
+                && arguments[CLOSURE_INDEX] instanceof ProtosClosureValue
+                && !(arguments[CALLER_INDEX] instanceof ProtosActivation);
+    }
+
+    /**
+     * Suspension-boundary caller seal, performed on the actual retained
+     * source frame of the yielding invocation before its continuation result
+     * is created. The caller is still on the active stack; once resumed, the
+     * original caller frame has returned and the resumer can never stand in
+     * for it. The single requested caller is recovered without registering a
+     * caller need, because a suspension alone is no caller observation, and
+     * its exact Activation is written into this invocation's own caller slot.
+     * No other slot is touched.
      */
     @TruffleBoundary
-    static void sealSuspendedCaller(
-            Object[] calleeArguments,
-            Object[] callerFrameArguments,
-            Object explicitCaller) {
-        if (calleeArguments == null
-                || calleeArguments.length < HEADER_LENGTH
-                || calleeArguments[CLOSURE_INDEX] instanceof ProtosActivation
-                || calleeArguments[CALLER_INDEX] instanceof ProtosActivation
-                || !isCompactCall(calleeArguments)) {
+    static void sealSuspendedCaller(Object[] arguments) {
+        if (!needsSuspendedCallerSeal(arguments) || !isCompactCall(arguments)) {
             return;
         }
-        ProtosActivation caller = null;
-        if (callerFrameArguments != null) {
-            caller = liveCallerActivation(callerFrameArguments);
-        } else if (explicitCaller instanceof ProtosActivation activation) {
-            caller = activation;
-        } else if (explicitCaller instanceof Object[] liveCallerHeader) {
-            caller = liveCallerActivation(liveCallerHeader);
-        }
-        if (caller != null) {
-            calleeArguments[CALLER_INDEX] = caller;
-        }
+        arguments[CALLER_INDEX] = ProtosReadCallerFrameNode.resolve(arguments, false);
     }
-
-    /*
-     * The exact Activation of a live caller frame: its published B6[0], or
-     * the materialization of its compact header. A caller that was itself
-     * resumed was sealed when it suspended, so any cold recovery here runs
-     * only for a caller whose own caller is still active. Materialization
-     * publishes only the caller's own slot 0 and registers no demand.
-     */
-    private static ProtosActivation liveCallerActivation(Object[] callerArguments) {
-        if (callerArguments.length > CLOSURE_INDEX
-                && callerArguments[CLOSURE_INDEX] instanceof ProtosActivation activation) {
-            return activation;
-        }
-        if (!isCompactCall(callerArguments)) {
-            return null;
-        }
-        return materializeCompactActivation(callerArguments);
-    }
-
-
-
-
-
-
 
     /**
      * Admitted Send0 with a proven unobservable ReturnHome. The caller
-     * payload is null, a Prelude, or an exact Activation, as selected by the
-     * producer from callee demand. Construction does not publish a caller.
+     * payload is null or an exact Activation, as selected by the producer
+     * from callee demand. Construction does not publish a caller.
      */
     static Object[] compactImmediateMethodCallZeroNoHome(
             ProtosClosureValue closure,
             Object receiver,
             ProtosObjectValue methodHome,
             Object callerReference) {
-        return new Object[] {
-            closure,
-            receiver,
-            methodHome,
-            callerReference,
-            ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(),
-            null
-        };
+        return withAuthoritiesOfCaller(
+                new Object[] {
+                    closure, receiver, methodHome, callerReference,
+                    ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(),
+                    null, null, null, null, null, null, null, null
+                },
+                callerReference);
     }
 
     /**
-     * I102: the B6 frame arguments of an ordinary Closure entry whose exact
+     * I102: the invocation header frame arguments of an ordinary Closure entry whose exact
      * activation already exists (the generic, rich invocation path). The
      * activation is published in argument 0 from the start, so every reader
      * takes its published path and that activation remains the invocation's
@@ -757,7 +855,8 @@ final class ProtosFrameArguments {
      * <p>No caller, receiver or return home is synthesized. Slots 1 and 2
      * carry the activation's own receiver and method home when it has a method
      * home, otherwise the direct-call tag and no method home.
-     * Slot 5 carries the activation's Task. The caller slot is {@code null}:
+     * Slot 5 carries the activation's Task and slots 6 to 10 its execution
+     * authorities. The caller slot is {@code null}:
      * the activation
      * already holds every provenance field, so no caller is ever consulted in
      * published state. The return-home slot is the activation's exact home,
@@ -812,6 +911,11 @@ final class ProtosFrameArguments {
         }
         arguments[RETURN_HOME_INDEX] = returnHome;
         arguments[TASK_INDEX] = activation.taskForRuntime();
+        arguments[PRELUDE_INDEX] = activation.preludeOrNullForRuntime();
+        arguments[MODULE_KEY_INDEX] = activation.currentModuleKeyOrNullForRuntime();
+        arguments[ACTOR_MODULE_STATE_INDEX] = activation.actorModuleState();
+        arguments[EXECUTION_DOMAIN_INDEX] = activation.executionDomain();
+        writeTaskFreeControl(arguments, activation);
         for (int index = 0; index < supplied.size(); index++) {
             arguments[SUPPLIED_ARGUMENT_OFFSET + index] = supplied.get(index);
         }
@@ -834,7 +938,7 @@ final class ProtosFrameArguments {
         arguments[RETURN_HOME_INDEX] = returnHome;
         arguments[TASK_INDEX] = task;
         System.arraycopy(supplied, 0, arguments, SUPPLIED_ARGUMENT_OFFSET, supplied.length);
-        return arguments;
+        return withAuthoritiesOf(arguments, caller);
     }
 
     static boolean hasActivation(Frame frame) {
@@ -860,7 +964,7 @@ final class ProtosFrameArguments {
 
     /**
      * PERF038-C: true when argument 0 already holds the exact activation of
-     * this invocation (a published B6 entry, or a compact call whose
+     * this invocation (a published invocation header entry, or a compact call whose
      * activation was published by {@link #materializeCompactActivation}).
      * Exactly the first branch of {@link #activation(Object[])}, so a caller
      * that guards on it may read {@link #publishedActivation} without the
@@ -893,79 +997,52 @@ final class ProtosFrameArguments {
      * activation(Object[]) and is host-side object construction with no
      * partial-evaluation value; inlined, it was expanded into every operation
      * that may consult the current activation (several hundred nodes per site).
+     *
+     * The activation is built from this invocation's own Closure, receiver,
+     * method home, supplied range and ReturnHome, and from the execution
+     * authorities transported in its own arguments. No caller is resolved and
+     * no other invocation is materialized; publication changes only this
+     * invocation's slot 0.
      */
     @TruffleBoundary
-    private static ProtosActivation materializeCompactActivation(
-            Object[] arguments) {
+    private static ProtosActivation materializeCompactActivation(Object[] arguments) {
         if (!isCompactCall(arguments)) {
             throw new IllegalStateException(
                     "Execution node requires a Protos activation or compact source-call ABI");
         }
-
-        ProtosActivation transported = transportedCallerOrNull(arguments);
-
-        ProtosActivation materialized =
-                transported != null
-                        ? createCompactActivation(
-                                arguments,
-                                transported,
-                                transported.preludeOrNullForRuntime(),
-                                transported.currentModuleKey().orElse(null),
-                                transported.taskForRuntime())
-                        : ProtosReadCallerFrameNode.materializeFromCallerFrames(
-                                arguments);
-
-        // Only this invocation acquires an observable activation.
-        arguments[CLOSURE_INDEX] = materialized;
-        return materialized;
-    }
-
-    /**
-     * Returns only an already transported exact caller.
-     * Partial caller information never causes publication here.
-     */
-    static ProtosActivation transportedCallerOrNull(Object[] arguments) {
-        Object caller = arguments[CALLER_INDEX];
-        return caller instanceof ProtosActivation activation
-                ? activation
-                : null;
-    }
-
-    /**
-     * Constructs this invocation with independently recovered execution
-     * authorities. The provenance activation supplies the execution domain,
-     * module state and non-Task control owner, not the identity of this
-     * invocation or necessarily that of its immediate caller.
-     *
-     * Called only by the cold materialization path.
-     */
-    static ProtosActivation createCompactActivation(
-            Object[] arguments,
-            ProtosActivation provenance,
-            ProtosPrelude inheritedPrelude,
-            ProtosModuleKey inheritedModuleKey,
-            ProtosTask inheritedTask) {
         ProtosClosureValue closure =
                 (ProtosClosureValue) arguments[CLOSURE_INDEX];
-
-        ProtosReturnHome returnHome =
-                normalizedReturnHome(arguments[RETURN_HOME_INDEX]);
-
+        ProtosActorModuleState actorModuleState =
+                (ProtosActorModuleState) arguments[ACTOR_MODULE_STATE_INDEX];
+        ProtosActorExecutionDomain executionDomain =
+                (ProtosActorExecutionDomain) arguments[EXECUTION_DOMAIN_INDEX];
+        if (actorModuleState == null || executionDomain == null) {
+            throw new IllegalStateException(
+                    "invocation was entered without its execution authorities");
+        }
+        ProtosPrelude prelude = (ProtosPrelude) arguments[PRELUDE_INDEX];
+        ProtosModuleKey moduleKey = (ProtosModuleKey) arguments[MODULE_KEY_INDEX];
+        ProtosReturnHome returnHome = normalizedReturnHome(arguments[RETURN_HOME_INDEX]);
+        /*
+         * The supplied values stay backed by this frame-argument array: the
+         * user-argument range is written once by its constructor and never
+         * mutated, so the activation adopts it as a read-only view rather
+         * than copying it.
+         */
         List<?> supplied =
                 ProtosActivation.frameBackedSuppliedArgumentsForRuntime(
                         arguments, SUPPLIED_ARGUMENT_OFFSET);
 
         ProtosActivation materialized;
-
         if (isDirectClosureCall(arguments)) {
             materialized =
                     ProtosActivation.forDirectClosureInvocationWithReturnHomeForRuntime(
                             closure,
                             supplied,
-                            inheritedPrelude,
-                            provenance.actorModuleState(),
-                            inheritedModuleKey,
-                            provenance.executionDomain(),
+                            prelude,
+                            actorModuleState,
+                            moduleKey,
+                            executionDomain,
                             returnHome);
         } else {
             materialized =
@@ -974,24 +1051,47 @@ final class ProtosFrameArguments {
                             supplied,
                             arguments[RECEIVER_INDEX],
                             (ProtosObjectValue) arguments[METHOD_HOME_INDEX],
-                            inheritedPrelude,
-                            provenance.actorModuleState(),
-                            inheritedModuleKey,
-                            provenance.executionDomain(),
+                            prelude,
+                            actorModuleState,
+                            moduleKey,
+                            executionDomain,
                             returnHome);
         }
 
-        ProtosTask explicitTask = (ProtosTask) arguments[TASK_INDEX];
+        // The transported Task takes precedence over Task-free dynamic control.
+        ProtosTask task = explicitTask(arguments);
 
-        ProtosTask effectiveTask =
-                explicitTask != null ? explicitTask : inheritedTask;
-
-        if (effectiveTask != null) {
-            materialized.attachTask(effectiveTask);
+        if (task != null) {
+            materialized.attachTask(task);
         } else {
-            materialized.inheritDynamicControlState(provenance);
+            ProtosIoReleaseExecution release =
+                    (ProtosIoReleaseExecution)
+                            arguments[DEFERRED_RELEASE_INDEX];
+
+            ProtosIoOperation operation =
+                    (ProtosIoOperation)
+                            arguments[DEFERRED_OPERATION_INDEX];
+
+            ProtosDynamicControlState state =
+                    (ProtosDynamicControlState)
+                            arguments[DIRECT_DYNAMIC_CONTROL_INDEX];
+
+            if (release != null) {
+                materialized.attachDeferredCPrimeReleaseForRuntime(release);
+            } else if (operation != null) {
+                materialized.attachDeferredCPrimeOperationForRuntime(operation);
+            } else if (state != null) {
+                materialized.inheritDirectDynamicControlState(state);
+            }
         }
 
+        /*
+         * Debugger/NodeLibrary observation may request the activation before
+         * the semantic helper operation does. Publish the exact materialized
+         * activation back into this frame so every observer and the helper
+         * share one fresh guest execution-context identity.
+         */
+        arguments[CLOSURE_INDEX] = materialized;
         return materialized;
     }
 
@@ -1011,7 +1111,7 @@ final class ProtosFrameArguments {
      * <p>PLAT066-C: when {@code capturesCreatorContext} is false the
      * lowering classified {@code definition} as not capturing its creator's
      * execution context, and the new Closure receives the creator's own
-     * captured environment (the invoked Closure's, B6 argument 0) unchanged:
+     * captured environment (the invoked Closure's, invocation header argument 0) unchanged:
      * no deferred owner of this invocation is created, so nothing retains the
      * frame or its arguments. A recorded divergence from the unconditional
      * capture of {@code CALLABLES.md}, pending an owner decision.
@@ -1093,7 +1193,7 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * The lexical module origin of a Closure created from a B6 header the
+     * The lexical module origin of a Closure created from a invocation header header the
      * Bytecode DSL root has already admitted. Argument 0 alone discriminates
      * the published activation from the compact Closure (see {@link
      * #isUnmaterializedCompactCall}), so the header is neither revalidated nor
@@ -1112,7 +1212,7 @@ final class ProtosFrameArguments {
      * The compact creator Closure of an admitted Bytecode DSL root, or
      * {@code null} once its activation has been published.
      *
-     * <p>Precondition: {@code arguments} are the B6 frame arguments of a
+     * <p>Precondition: {@code arguments} are the invocation header frame arguments of a
      * Closure root whose header the root has already admitted (see {@link
      * #isUnmaterializedCompactCall}); argument 0 is then either the invoked
      * Closure or its published activation. Only argument 0 is read: the
@@ -1137,7 +1237,7 @@ final class ProtosFrameArguments {
      *
      * <p>PERF038-B: this is the compact/materialized discriminator of an
      * already admitted Closure-root (or inline-callback carrier) argument
-     * array, not an ABI validator. Every such array is a B6 array whose
+     * array, not an ABI validator. Every such array is a invocation header array whose
      * argument 0 is either the invoked Closure or the published activation,
      * built by one of this class's constructors and validated by its
      * call carrier
@@ -1159,7 +1259,7 @@ final class ProtosFrameArguments {
      * is a {@link ProtosClosureValue} (for example {@code {closure}}) yields
      * {@code true}.
      *
-     * <p>Precondition: {@code arguments} are the B6 frame arguments of a
+     * <p>Precondition: {@code arguments} are the invocation header frame arguments of a
      * Closure root admitted by the PERF034-C scalar-local lowering. It is
      * re-read at every use so a materialization between two instructions is
      * observed. Since PERF038-B this is the same discriminator as {@link
@@ -1194,79 +1294,37 @@ final class ProtosFrameArguments {
 
 
     /**
-     * The Prelude a new Closure retains from its creator, read from the
-     * creator's admitted header without publishing an activation, registering
-     * caller needs or writing the header. A published activation yields its
-     * own Prelude; a compact Closure header yields the Closure's own Prelude,
-     * otherwise the caller-transported one, either possibly null. Both are
-     * the complete answer for that header, so no second recovery read
-     * follows. Inputs in neither admitted shape keep the non-publishing
-     * recovery behind a boundary.
+     * The Prelude a new Closure retains from its creator: the creator's
+     * effective Prelude, read from its published activation or its effective
+     * Prelude position without publishing an activation, registering caller
+     * needs or writing the header.
      */
     static ProtosPrelude creatorPreludeForClosureCreation(Object[] arguments) {
-        if (arguments.length >= HEADER_LENGTH) {
-            Object first = arguments[CLOSURE_INDEX];
-            if (first instanceof ProtosActivation activation) {
-                return activation.preludeOrNullForRuntime();
-            }
-            if (first instanceof ProtosClosureValue closure) {
-                ProtosPrelude own = closure.preludeOrNullForRuntime();
-                if (own != null) {
-                    return own;
-                }
-                return callerPreludeOrNull(arguments);
-            }
-        }
-        return recoveredCreatorPrelude(arguments);
+        return admittedPreludeOrNull(arguments);
     }
 
-    @TruffleBoundary
-    private static ProtosPrelude recoveredCreatorPrelude(Object[] arguments) {
-        return preludeOrNull(arguments);
-    }
-
+    /** The effective Prelude of a published or compact invocation, possibly null. */
     static ProtosPrelude preludeOrNull(Object[] arguments) {
         if (hasPublishedActivation(arguments)) {
             return publishedActivation(arguments).preludeOrNullForRuntime();
         }
-        ProtosPrelude own = compactClosure(arguments).preludeOrNullForRuntime();
-        return own != null ? own : callerPreludeOrNull(arguments);
+        requireCompactCall(arguments);
+        return (ProtosPrelude) arguments[PRELUDE_INDEX];
     }
 
-
     /**
-     * Reads the running root's admitted arguments without publishing an activation.
-     * A published activation is admitted independently of the B6 header length.
-     * A published activation or the Closure's own Prelude takes precedence;
-     * otherwise slot 3 supplies a Prelude or an exact Activation's Prelude.
-     * Null means no transported Prelude. The dispatcher registers inherited
-     * Prelude demand when needed so later source calls transport it. This
-     * accessor does not recover an exact caller from a synthetic header.
+     * Reads the running root's admitted arguments without publishing an
+     * activation: the published activation's Prelude, otherwise the
+     * effective Prelude position. Null means the invocation has none. Any
+     * other header leaves compiled code for the general accessor.
      */
     static ProtosPrelude admittedPreludeOrNull(Object[] arguments) {
         if (hasPublishedActivation(arguments)) {
             return publishedActivation(arguments).preludeOrNullForRuntime();
         }
-        if (arguments.length >= HEADER_LENGTH) {
-            Object first = arguments[CLOSURE_INDEX];
-            if (first instanceof ProtosClosureValue closure) {
-                ProtosPrelude own = closure.preludeOrNullForRuntime();
-                if (own != null) {
-                    return own;
-                }
-                ProtosPrelude transported = callerPreludeOrNull(arguments);
-                if (transported == null
-                        && arguments[CALLER_INDEX] == null
-                        && CompilerDirectives.inInterpreter()) {
-                    /*
-                     * The caller does not transport the inherited Prelude yet:
-                     * the root registers the demand so later calls transport it,
-                     * and this once it is read from the calling frames.
-                     */
-                    return callingFramePreludeOrNull(arguments);
-                }
-                return transported;
-            }
+        if (arguments.length >= HEADER_LENGTH
+                && arguments[CLOSURE_INDEX] instanceof ProtosClosureValue) {
+            return (ProtosPrelude) arguments[PRELUDE_INDEX];
         }
         CompilerDirectives.transferToInterpreter();
         return preludeOrNull(arguments);
@@ -1274,11 +1332,11 @@ final class ProtosFrameArguments {
 
     /**
      * The running compact invocation's own Closure, or {@code null} when the
-     * arguments are not a B6 header or the invocation already published its
-     * activation. Callers that cache this identity may derive the Closure's
-     * captured Prelude once from its final field; a null answer leaves the
-     * Prelude to {@link #admittedPreludeOrNull}, which keeps caller
-     * inheritance. Nothing is published, materialized or sent.
+     * arguments are not an invocation header or the invocation already
+     * published its activation. Callers that cache this identity may derive
+     * the Closure's captured Prelude once from its final field; a null answer
+     * leaves the Prelude to {@link #admittedPreludeOrNull}. Nothing is
+     * published, materialized or sent.
      */
     static ProtosClosureValue capturedClosureForSelectionOrNull(
             Object[] arguments) {
@@ -1290,74 +1348,7 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * The Prelude of the nearest calling Protos frame that observes one, read
-     * by walking the stack. Only the first invocation of a root whose caller
-     * did not yet transport its inherited Prelude takes this path.
-     */
-    @TruffleBoundary
-    private static ProtosPrelude callingFramePreludeOrNull(Object[] current) {
-        return com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frameInstance -> {
-            if (!(frameInstance.getCallTarget() instanceof com.oracle.truffle.api.RootCallTarget target)
-                    || !(target.getRootNode() instanceof ProtosBytecodeRootNode)) {
-                return null;
-            }
-            Object[] frameArguments = frameInstance
-                    .getFrame(com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_ONLY)
-                    .getArguments();
-            if (frameArguments == current || frameArguments.length <= CLOSURE_INDEX) {
-                return null;
-            }
-            Object first = frameArguments[CLOSURE_INDEX];
-            if (first instanceof ProtosActivation activation) {
-                return activation.preludeOrNullForRuntime();
-            }
-            if (first instanceof ProtosClosureValue closure
-                    && frameArguments.length >= HEADER_LENGTH) {
-                ProtosPrelude own = closure.preludeOrNullForRuntime();
-                return own != null ? own : callerPreludeOrNull(frameArguments);
-            }
-            return null;
-        });
-    }
-
-
-    static boolean inheritsUntransportedCallerPrelude(Object[] arguments) {
-        return arguments.length >= HEADER_LENGTH
-                && arguments[CLOSURE_INDEX] instanceof ProtosClosureValue closure
-                && closure.preludeOrNullForRuntime() == null
-                && arguments[CALLER_INDEX] == null;
-    }
-
-
-
-    private static ProtosPrelude callerPreludeOrNull(Object[] arguments) {
-        Object caller = arguments[CALLER_INDEX];
-        if (caller instanceof ProtosPrelude prelude) {
-            return prelude;
-        }
-        if (caller instanceof ProtosActivation activation) {
-            return activation.preludeOrNullForRuntime();
-        }
-        return null;
-    }
-
-
-    /*
-     * recovery of an inherited prelude that was not transported (the
-     * first invocations before the need was registered, or a producer that
-     * cannot consult its callee's needs). The general walker validates every
-     * link it follows, rejects cycles of any length and publishes nothing.
-     * Its @TruffleBoundary is the physical separation; it makes no explicit
-     * transfer to the interpreter, so a producer that never transports does
-     * not invalidate compiled code repeatedly.
-     */
-
-
-
-
-
-    /**
-     * Supplied positional argument count of a B6 call, before or after
+     * Supplied positional argument count of a invocation header call, before or after
      * publication: the length never changes and the supplied values always
      * start at {@link #SUPPLIED_ARGUMENT_OFFSET}.
      */
@@ -1391,8 +1382,8 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * D203: supplied positional argument {@code index} of a B6 call, or
-     * canonical null when the call supplied fewer arguments. The B6 header is
+     * D203: supplied positional argument {@code index} of a invocation header call, or
+     * canonical null when the call supplied fewer arguments. The invocation header header is
      * unchanged; only the supplied suffix length is consulted.
      */
     static Object compactSuppliedArgumentOrNull(Object[] arguments, int index) {
@@ -1402,7 +1393,7 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * the number of supplied positional arguments of a B6 call, in
+     * the number of supplied positional arguments of a invocation header call, in
      * either state (publication never changes the supplied suffix).
      */
     static int suppliedArgumentCount(Object[] arguments) {
@@ -1412,7 +1403,7 @@ final class ProtosFrameArguments {
     /**
      * D237 / presence of a supplied formal parameter.
      *
-     * Positional compact calls retain the B6 suffix-count test.
+     * Positional compact calls retain the invocation header suffix-count test.
      * Published named calls use their association presence mask;
      * an explicitly supplied canonical null is still present.
      */
@@ -1432,7 +1423,7 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * the value of a rest parameter, read from the B6 supplied suffix:
+     * the value of a rest parameter, read from the invocation header supplied suffix:
      * the frozen Array of the supplied arguments after the first {@code
      * positionalParametersBeforeRest}, as guest values.
      */
@@ -1452,7 +1443,7 @@ final class ProtosFrameArguments {
         return prelude.newFrozenArray(rest);
     }
 
-    /** Supplied positional argument {@code index} of a B6 call. */
+    /** Supplied positional argument {@code index} of a invocation header call. */
     static Object compactSuppliedArgument(Object[] arguments, int index) {
         if (index < 0) {
             /* Never expose a header slot as a guest argument. */
@@ -1514,7 +1505,8 @@ final class ProtosFrameArguments {
      * caller's prelude (the Closure has none of its own, or the same one),
      * else {@code null}. PERF038-E: reads the nullable prelude directly, so
      * no {@code Optional} is built. Only an exact Activation in slot 3
-     * answers this relation; partial null/Prelude payloads return null
+     * answers this relation, and only when the transported Task and
+     * effective Prelude are that caller's; a null payload returns null
      * without attempting cold recovery.
      */
     private static ProtosActivation callerIfPreludeInherited(
@@ -1523,17 +1515,11 @@ final class ProtosFrameArguments {
         if (!(caller instanceof ProtosActivation activation)) {
             return null;
         }
-        Object transportedTask = arguments[TASK_INDEX];
-        if (transportedTask != null
-                && transportedTask != activation.taskForRuntime()) {
+        if (arguments[TASK_INDEX] != activation.taskForRuntime()
+                || arguments[PRELUDE_INDEX] != activation.preludeOrNullForRuntime()) {
             return null;
         }
-        ProtosPrelude own =
-                ((ProtosClosureValue) arguments[CLOSURE_INDEX])
-                        .preludeOrNullForRuntime();
-        return own == null || own == activation.preludeOrNullForRuntime()
-                ? activation
-                : null;
+        return activation;
     }
 
 
@@ -1541,7 +1527,7 @@ final class ProtosFrameArguments {
      * PERF038-D: exactly {@link #compactInheritedProvenanceCaller} for the
      * still-unmaterialized frame arguments of an admitted Closure root (the
      * {@link #isUnmaterializedCompactCall} precondition), decided by the
-     * fixed B6 slots instead of re-validating the ABI. A transported Task
+     * fixed invocation header slots instead of re-validating the ABI. A transported Task
      * must agree with the exact caller's Task before provenance is reused.
      */
     static ProtosActivation unmaterializedInheritedProvenanceCaller(Object[] arguments) {
@@ -1559,17 +1545,16 @@ final class ProtosFrameArguments {
      */
     static boolean isUnmaterializedInheritingFullHeader(Object[] arguments) {
         return isUnmaterializedCompactCall(arguments)
-                && (arguments[TASK_INDEX] == null
-                        || (arguments[CALLER_INDEX] instanceof ProtosActivation activation
-                                && arguments[TASK_INDEX] == activation.taskForRuntime()));
+                && (!(arguments[CALLER_INDEX] instanceof ProtosActivation activation)
+                        || arguments[TASK_INDEX] == activation.taskForRuntime());
     }
 
     /**
-     * PERF038-F: the caller slot of a B6 header. Precondition: {@link
+     * PERF038-F: the caller slot of a invocation header header. Precondition: {@link
      * #isUnmaterializedInheritingFullHeader}; every such header was built
-     * with a caller payload that is never rewritten. An exact Activation
-     * answers directly; partial null/Prelude information requires cold
-     * recovery from the active guest stack.
+     * with a caller payload rewritten only by the suspension seal. An exact
+     * Activation answers directly; a null payload requires cold recovery
+     * from the active guest stack.
      */
     static ProtosActivation unmaterializedFullHeaderCaller(Object[] arguments) {
         Object caller = arguments[CALLER_INDEX];
@@ -1608,7 +1593,7 @@ final class ProtosFrameArguments {
      * result. Only a fused direct source call or send writes the private
      * marker into the home slot; argument 0 publication keeps it. The length
      * test admits the frame arguments of non-Closure roots, whose entry
-     * contracts are not B6.
+     * contracts are not invocation header.
      */
     static boolean acceptsPrimitiveResult(Object[] arguments) {
         return arguments.length > RETURN_HOME_INDEX
@@ -1623,10 +1608,10 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * The exact caller of this invocation. Slot 3 holds null, a Prelude, or
-     * an exact Activation; only the latter answers directly. Cold recovery
-     * for partial payloads requires an active guest stack and registers the
-     * callee's exact-activation demand. No linked argument arrays are followed.
+     * The exact caller of this invocation. Slot 3 holds null or an exact
+     * Activation; only the latter answers directly. Cold recovery for a null
+     * payload requires an active guest stack and registers the callee's
+     * exact-activation demand. No linked argument arrays are followed.
      */
     static ProtosActivation compactCaller(Object[] arguments) {
         return resolveCallerSlot(arguments);
@@ -1634,46 +1619,33 @@ final class ProtosFrameArguments {
 
     /**
      * Reads the invocation's Task without materialization. A published
-     * activation answers directly; otherwise an explicit Task in slot 5 wins,
-     * then an exact Activation in slot 3 supplies its Task. A null or Prelude
-     * caller payload supplies no Task. No ancestral frame arrays are retained
-     * or traversed.
+     * activation answers directly; otherwise the dedicated Task position is
+     * the invocation's Task, or {@code null} for a Task-free invocation. No
+     * caller and no ancestral frame arrays are consulted.
      */
     static ProtosTask compactTask(Object[] arguments) {
         if (hasPublishedActivation(arguments)) {
             return publishedActivation(arguments).taskForRuntime();
         }
         requireCompactCall(arguments);
-        ProtosTask explicit = explicitTask(arguments);
-        if (explicit != null) {
-            return explicit;
-        }
-        Object caller = arguments[CALLER_INDEX];
-        return caller instanceof ProtosActivation activation
-                ? activation.taskForRuntime()
-                : null;
+        return explicitTask(arguments);
     }
-
-
 
     /**
      * Compiled-path form of {@link #compactTask}: a published activation
      * answers its exact Task; an unpublished admitted header answers its
-     * explicit Task, then its exact caller's Task, otherwise {@code null}.
-     * Any other header leaves compiled code for the general accessor.
+     * typed Task position. Any other header leaves compiled code for the
+     * general accessor.
      */
     static ProtosTask admittedCompactTask(Object[] arguments) {
-        return admittedCompactTask(
-                arguments, null, null, null, null, null);
+        return admittedCompactTask(arguments, null, null, null);
     }
 
     static ProtosTask admittedCompactTask(
             Object[] arguments,
             Node inliningTarget,
-            InlinedConditionProfile explicitTaskPresence,
             InlinedConditionProfile publishedActivationPresence,
-            InlinedConditionProfile closureHeaderPresence,
-            InlinedConditionProfile callerActivationPresence) {
+            InlinedConditionProfile closureHeaderPresence) {
         boolean published = hasPublishedActivation(arguments);
         if (publishedActivationPresence != null
                 ? publishedActivationPresence.profile(inliningTarget, published)
@@ -1686,35 +1658,12 @@ final class ProtosFrameArguments {
             if (closureHeaderPresence != null
                     ? closureHeaderPresence.profile(inliningTarget, sourceClosure)
                     : sourceClosure) {
-                Object explicit = arguments[TASK_INDEX];
-                boolean hasExplicitTask = explicit instanceof ProtosTask;
-
-                if (explicitTaskPresence != null
-                        ? explicitTaskPresence.profile(inliningTarget, hasExplicitTask)
-                        : hasExplicitTask) {
-                    return (ProtosTask) explicit;
-                }
-                if (explicit != null) {
-                    CompilerDirectives.transferToInterpreter();
-                    return compactTask(arguments);
-                }
-
-                Object caller = arguments[CALLER_INDEX];
-                boolean hasCallerActivation = caller instanceof ProtosActivation;
-                if (callerActivationPresence != null
-                        ? callerActivationPresence.profile(inliningTarget, hasCallerActivation)
-                        : hasCallerActivation) {
-                    return ((ProtosActivation) caller).taskForRuntime();
-                }
-                return null;
+                return explicitTask(arguments);
             }
         }
         CompilerDirectives.transferToInterpreter();
         return compactTask(arguments);
     }
-
-
-    /* Non-admitted headers use the general Task accessor. */
 
 
     /** The independently transported Task, or {@code null}. */
@@ -1741,21 +1690,37 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * Full validation of an unpublished B6 header (slow and carrier paths
-     * only). The caller slot must be null, a Prelude, or an exact Activation.
-     * Structural validation does not attempt cold stack recovery.
+     * Full validation of an unpublished invocation header (slow and carrier
+     * paths only). The caller slot must be null or an exact Activation, and
+     * each authority position null or of its own type. Structural validation
+     * does not attempt cold stack recovery.
      */
     private static boolean hasCompactHeader(Object[] arguments) {
         return arguments != null
                 && arguments.length >= HEADER_LENGTH
                 && arguments[CLOSURE_INDEX] instanceof ProtosClosureValue
                 && (arguments[CALLER_INDEX] == null
-                        || arguments[CALLER_INDEX] instanceof ProtosPrelude
                         || arguments[CALLER_INDEX] instanceof ProtosActivation)
                 && (arguments[RETURN_HOME_INDEX] == null
                         || arguments[RETURN_HOME_INDEX] instanceof ProtosReturnHome)
                 && (arguments[TASK_INDEX] == null
-                        || arguments[TASK_INDEX] instanceof ProtosTask);
+                        || arguments[TASK_INDEX] instanceof ProtosTask)
+                && (arguments[PRELUDE_INDEX] == null
+                        || arguments[PRELUDE_INDEX] instanceof ProtosPrelude)
+                && (arguments[MODULE_KEY_INDEX] == null
+                        || arguments[MODULE_KEY_INDEX] instanceof ProtosModuleKey)
+                && (arguments[ACTOR_MODULE_STATE_INDEX] == null
+                        || arguments[ACTOR_MODULE_STATE_INDEX] instanceof ProtosActorModuleState)
+                && (arguments[EXECUTION_DOMAIN_INDEX] == null
+                        || arguments[EXECUTION_DOMAIN_INDEX]
+                                instanceof ProtosActorExecutionDomain)
+                && (arguments[DIRECT_DYNAMIC_CONTROL_INDEX] == null
+                        || arguments[DIRECT_DYNAMIC_CONTROL_INDEX]
+                                instanceof ProtosDynamicControlState)
+                && (arguments[DEFERRED_OPERATION_INDEX] == null
+                        || arguments[DEFERRED_OPERATION_INDEX] instanceof ProtosIoOperation)
+                && (arguments[DEFERRED_RELEASE_INDEX] == null
+                        || arguments[DEFERRED_RELEASE_INDEX] instanceof ProtosIoReleaseExecution);
     }
 
 

@@ -387,9 +387,6 @@ final class ProtosPerf038ICompilationGraphTest {
         System.out.println(prefix + "FALLBACK_INSTANTIATED=" + fallback);
         System.out.println(prefix + "CALLER_MATERIALIZATION_NEED="
                 + run.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
-        // I115: whether run's callers must transport its inherited prelude.
-        System.out.println(prefix + "CALLER_PRELUDE_NEED="
-                + run.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
     }
 
     private static Object field(Object owner, String name) throws ReflectiveOperationException {

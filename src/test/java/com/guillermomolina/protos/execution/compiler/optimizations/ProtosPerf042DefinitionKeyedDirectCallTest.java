@@ -1416,7 +1416,7 @@ final class ProtosPerf042DefinitionKeyedDirectCallTest {
             }
             assertTrue(provenRoot.taskObservationProvenAbsent(),
                     "a saturated identity PIC keeps the root's proof");
-            assertTrue(provenRoot.admitsTaskTransportOmission());
+            assertTrue(provenRoot.admitsSimpleTaskTransport());
             for (String unproven : List.of("apply", "calling", "capturing", "contextual", "run")) {
                 assertFalse(functionRoot(unproven, module).taskObservationProvenAbsent(), unproven);
             }
