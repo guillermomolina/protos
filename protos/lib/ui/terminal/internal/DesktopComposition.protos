@@ -1390,7 +1390,7 @@ commit: (d, plan) => {
             }
 
             Rendering.commitPopup(holder.interaction,
-                plan.choiceAreas[holder], popup)
+                plan.choiceAreas[holder], popup, holder.view)
         } else {
             Interaction.retirePopup(holder.interaction)
         }
@@ -1409,7 +1409,7 @@ commit: (d, plan) => {
             }
 
             Rendering.commitPopup(holder.interaction,
-                plan.choiceAreas[holder], popup)
+                plan.choiceAreas[holder], popup, holder.view)
         } else {
             Interaction.retirePopup(holder.interaction)
         }

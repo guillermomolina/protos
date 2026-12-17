@@ -25,6 +25,7 @@ EditorView: Models.EditorView
 Window: UI.Window
 Label: UI.Label
 TextBox: UI.TextBox
+Column: UI.Column
 MenuBar: UI.MenuBar
 Menu: UI.Menu
 MenuItem: UI.MenuItem
@@ -32,6 +33,71 @@ require: (value) => Assertions.require(value)
 rejects: (body) => Assertions.signals(Error, body)
 
 draw: (s) => require(s.desktop.draw(0, 0, s.screen.rows, s.screen.columns))
+Marker: Error {}
+
+// A borrowed 32 x 100 desktop with an ordinary background window and an
+// input overlay holding two Labels above a rich TextBox with a two-entry
+// committed history.
+historyPrompt: (appearance: "modern") => {
+    screen: S.screen(rows: 32, columns: 100)
+    desktop: Terminal.desktopOn(screen, appearance: appearance, caret: "barUnderline")
+    desktop.add(Window("Background", Label("background")))
+    box: TextBox("Name", text: "seed", editing: true, history: Array("older", "newer"))
+    f: { screen: screen; desktop: desktop; box: box; accepted: S.counter()
+        cancelled: S.counter(); shown: 0 }
+    prompt(f)
+    f
+}
+
+// Installs a fresh overlay holder over the fixture's exact TextBox.
+prompt: (f) => {
+    f.desktop.setOverlay(Column(Array(Label("First"), Label("Second"), f.box)),
+        accept: f.accepted.action, cancel: f.cancelled.action, title: "Input")
+    f
+}
+
+// Draws the borrowed desktop and then presents the image, as its owner does.
+show: (f) => {
+    require(f.desktop.draw(0, 0, f.screen.rows, f.screen.columns))
+    f.screen.present()
+    f.shown = f.shown + 1
+    f
+}
+
+// Only the owner presented; the desktop never polled or closed the Screen.
+borrowed: (f) => {
+    require((f.screen.presents == f.shown) && (f.screen.polls == 0) && (f.screen.closes == 0))
+}
+
+handled: (f, event) => require(f.desktop.handle(event))
+
+// No callback ran and the text is exactly `text`.
+quiet: (f, text) => {
+    require((f.accepted.calls == 0) && (f.cancelled.calls == 0))
+    require(f.box.text() == text)
+}
+
+// The first cell of `part` in the logical image, scanning rows from the top.
+locate: (screen, part) => {
+    found: null
+    row: 0
+    while((found === null) && (row < screen.rows)) {
+        column: 0
+        while((found === null) && ((column + part.size()) <= screen.columns)) {
+            matching: true
+            index: 0
+            while(matching && (index < part.size())) {
+                matching = S.cell(screen, row, column + index) == part[index]
+                index = index + 1
+            }
+            if(matching) { found = { row: row; column: column } }
+            column = column + 1
+        }
+        row = row + 1
+    }
+    require(found !== null)
+    found
+}
 
 tests: [
 
@@ -201,6 +267,271 @@ tests: [
         other: Terminal.desktopOn(S.screen(rows: 8, columns: 30), appearance: "plain")
         other.add(Window("Document", legacyView))
         require(other.draw(0, 0, 8, 30))
+    }),
+    Test("overlay rich TextBox history opens and recalls without acceptance", () => {
+        f: historyPrompt()
+        box: f.box
+        history: box.history()
+        revision: box.revision()
+        selection: box.selection()
+        show(f)
+        require(S.shows(f.screen, "seed"))
+        require(!S.shows(f.screen, "older") && !S.shows(f.screen, "newer"))
+        handled(f, S.key("down"))
+        quiet(f, "seed")
+        require((box.revision() == revision) && (box.history() === history))
+        require((box.selection().anchor == selection.anchor) &&
+            (box.selection().caret == selection.caret))
+        show(f)
+        require(S.shows(f.screen, "older") && S.shows(f.screen, "newer"))
+        handled(f, S.key("enter"))
+        quiet(f, "newer")
+        require(box.revision() == (revision + 1))
+        require(box.history() === history)
+        require((history.size() == 2) && (history[0] == "older") && (history[1] == "newer"))
+        show(f)
+        require(!S.shows(f.screen, "older"))
+        handled(f, S.key("enter"))
+        require((f.accepted.calls == 1) && (f.cancelled.calls == 0))
+        require(box.text() == "newer")
+        borrowed(f)
+    }),
+    Test("history preview navigation and Escape close only the popup", () => {
+        f: historyPrompt()
+        box: f.box
+        revision: box.revision()
+        show(f)
+        handled(f, S.key("down"))
+        show(f)
+        handled(f, S.key("up"))
+        quiet(f, "seed")
+        require(box.revision() == revision)
+        show(f)
+        require(S.shows(f.screen, "older"))
+        handled(f, S.key("escape"))
+        quiet(f, "seed")
+        show(f)
+        require(!S.shows(f.screen, "older") && S.shows(f.screen, "seed"))
+        // The overlay survived; a later Down opens the history again.
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "older") && S.shows(f.screen, "newer"))
+        handled(f, S.key("enter"))
+        quiet(f, "newer")
+        borrowed(f)
+    }),
+    Test("a history replaced before opening never uses the drawn observation", () => {
+        f: historyPrompt()
+        box: f.box
+        show(f)
+        box.setHistory(Array("alpha", "beta"))
+        handled(f, S.key("down"))
+        quiet(f, "seed")
+        show(f)
+        require(!S.shows(f.screen, "alpha") && !S.shows(f.screen, "older"))
+        // An equivalent snapshot is still a different snapshot.
+        box.setHistory(Array("alpha", "beta"))
+        handled(f, S.key("down"))
+        show(f)
+        require(!S.shows(f.screen, "alpha") && !S.shows(f.screen, "beta"))
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "alpha") && S.shows(f.screen, "beta"))
+        require(!S.shows(f.screen, "older") && !S.shows(f.screen, "newer"))
+        handled(f, S.key("enter"))
+        quiet(f, "beta")
+        borrowed(f)
+    }),
+    Test("a history replaced while the popup is open consumes Enter without recall", () => {
+        f: historyPrompt()
+        box: f.box
+        revision: box.revision()
+        show(f)
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "older"))
+        box.setHistory(Array("other"))
+        handled(f, S.key("enter"))
+        quiet(f, "seed")
+        require(box.revision() == revision)
+        show(f)
+        require(!S.shows(f.screen, "older") && !S.shows(f.screen, "other"))
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "other"))
+        handled(f, S.key("enter"))
+        quiet(f, "other")
+        borrowed(f)
+    }),
+    Test("a new overlay holder needs its own successful draw before history opens", () => {
+        f: historyPrompt()
+        box: f.box
+        show(f)
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "older"))
+        // The exact same widget in a fresh holder.
+        prompt(f)
+        f.desktop.handle(S.key("enter"))
+        f.desktop.handle(S.key("down"))
+        quiet(f, "seed")
+        show(f)
+        require(!S.shows(f.screen, "older"))
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "older"))
+        f.desktop.clearOverlay()
+        f.desktop.handle(S.key("enter"))
+        quiet(f, "seed")
+        show(f)
+        require(!S.shows(f.screen, "older") && !S.shows(f.screen, "newer"))
+        prompt(f)
+        f.desktop.handle(S.key("down"))
+        quiet(f, "seed")
+        show(f)
+        require(!S.shows(f.screen, "older"))
+        handled(f, S.key("down"))
+        show(f)
+        handled(f, S.key("enter"))
+        quiet(f, "newer")
+        borrowed(f)
+    }),
+    Test("resize and no-fit retire history geometry until a sufficient draw", () => {
+        f: historyPrompt()
+        box: f.box
+        revision: box.revision()
+        show(f)
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "older"))
+        f.desktop.handle(S.resize(f.screen, 32, 100))
+        require(!f.desktop.handle(S.key("enter")))
+        require(!f.desktop.handle(S.key("down")))
+        quiet(f, "seed")
+        show(f)
+        require(!S.shows(f.screen, "older"))
+        // One Label above the field leaves no room for the popup: Down keeps
+        // its ordinary meaning and nothing is drawn outside the overlay.
+        f.desktop.setOverlay(Column(Array(Label("First"), box)),
+            accept: f.accepted.action, cancel: f.cancelled.action, title: "Input")
+        show(f)
+        handled(f, S.key("down"))
+        quiet(f, "seed")
+        show(f)
+        require(!S.shows(f.screen, "older") && !S.shows(f.screen, "newer"))
+        handled(f, S.key("enter"))
+        require(f.accepted.calls == 1)
+        require((box.text() == "seed") && (box.revision() == revision))
+        f.accepted.calls = 0
+        prompt(f)
+        show(f)
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "older") && S.shows(f.screen, "newer"))
+        handled(f, S.key("enter"))
+        quiet(f, "newer")
+        borrowed(f)
+    }),
+    Test("pointer release recalls exactly the drawn history row", () => {
+        f: historyPrompt(appearance: "plain")
+        box: f.box
+        history: box.history()
+        show(f)
+        handled(f, S.key("down"))
+        show(f)
+        older: locate(f.screen, "older")
+        handled(f, S.press(older.row, older.column))
+        quiet(f, "seed")
+        show(f)
+        f.desktop.handle(S.release(older.row, older.column))
+        quiet(f, "older")
+        require(box.history() === history)
+        // A mismatching release recalls nothing.
+        show(f)
+        handled(f, S.key("down"))
+        show(f)
+        newer: locate(f.screen, "newer")
+        handled(f, S.press(newer.row, newer.column))
+        show(f)
+        f.desktop.handle(S.release(0, 0))
+        quiet(f, "older")
+        // A capture invalidated by a new snapshot never confirms old data.
+        g: historyPrompt(appearance: "plain")
+        show(g)
+        handled(g, S.key("down"))
+        show(g)
+        entry: locate(g.screen, "newer")
+        handled(g, S.press(entry.row, entry.column))
+        g.box.setHistory(Array("older", "newer"))
+        show(g)
+        g.desktop.handle(S.release(entry.row, entry.column))
+        quiet(g, "seed")
+        borrowed(f)
+        borrowed(g)
+    }),
+    Test("a failed draw cannot open history from retired geometry", () => {
+        f: historyPrompt()
+        box: f.box
+        show(f)
+        f.screen.putFailures["Second"] = Marker {}
+        rejects(() => f.desktop.draw(0, 0, 32, 100))
+        require(!f.desktop.handle(S.key("down")))
+        f.screen.putFailures = Map()
+        show(f)
+        require(!S.shows(f.screen, "older"))
+        handled(f, S.key("down"))
+        show(f)
+        require(S.shows(f.screen, "older"))
+        // A failure while the popup is open retires it as well.
+        f.screen.putFailures["Second"] = Marker {}
+        rejects(() => f.desktop.draw(0, 0, 32, 100))
+        require(!f.desktop.handle(S.key("enter")))
+        quiet(f, "seed")
+        f.screen.putFailures = Map()
+        show(f)
+        require(!S.shows(f.screen, "older"))
+        handled(f, S.key("down"))
+        show(f)
+        handled(f, S.key("enter"))
+        quiet(f, "newer")
+        borrowed(f)
+    }),
+    Test("a window TextBox recalls history and an inactive window keeps no authority", () => {
+        screen: S.screen(rows: 32, columns: 100)
+        desktop: Terminal.desktopOn(screen, appearance: "plain", caret: "barUnderline")
+        box: TextBox("Name", text: "seed", editing: true, history: Array("older", "newer"))
+        other: Window("Other", Label("elsewhere"))
+        form: Window("Form", Column(Array(Label("First"), Label("Second"), box)))
+        desktop.add(other)
+        desktop.add(form)
+        desktop.activate(form)
+        draw({ screen: screen; desktop: desktop })
+        require(desktop.handle(S.key("down")))
+        draw({ screen: screen; desktop: desktop })
+        require(S.shows(screen, "older") && S.shows(screen, "newer"))
+        require(desktop.handle(S.key("enter")))
+        require(box.text() == "newer")
+        draw({ screen: screen; desktop: desktop })
+        require(desktop.handle(S.key("down")))
+        draw({ screen: screen; desktop: desktop })
+        require(S.shows(screen, "older"))
+        desktop.activate(other)
+        desktop.handle(S.key("enter"))
+        require(box.text() == "newer")
+        draw({ screen: screen; desktop: desktop })
+        desktop.handle(S.key("down"))
+        desktop.handle(S.key("enter"))
+        require(box.text() == "newer")
+        desktop.activate(form)
+        draw({ screen: screen; desktop: desktop })
+        require(!S.shows(screen, "older"))
+        require(desktop.handle(S.key("down")))
+        draw({ screen: screen; desktop: desktop })
+        require(desktop.handle(S.key("up")))
+        draw({ screen: screen; desktop: desktop })
+        require(desktop.handle(S.key("enter")))
+        require(box.text() == "older")
+        require((screen.polls == 0) && (screen.closes == 0))
     })
 ]
 tests.freeze()

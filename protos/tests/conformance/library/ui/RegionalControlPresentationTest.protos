@@ -102,6 +102,25 @@ recording: (probe: null) => {
     { screen: screen; calls: calls }
 }
 
+// A borrowed region over a rich TextBox with a two-entry history.
+historyRegion: () => {
+    screen: S.screen(12, 40, Array(), probe: S.admitAll)
+    box: TextBox("Name", text: "seed", editing: true, history: Array("older", "newer"))
+    p: Terminal.presentationOn(screen, box, appearance: "plain")
+    { screen: screen; box: box; p: p }
+}
+
+// Whether any row of the pending regional image contains `part`.
+pending: (screen, part) => {
+    found: false
+    row: 0
+    while(row < screen.rows) {
+        if(S.has(line(screen, row), part)) { found = true }
+        row = row + 1
+    }
+    found
+}
+
 // A probe answering `value` for every glyph.
 answering: (value) => (glyph) => value
 
@@ -978,6 +997,120 @@ tests: [
         presentation: Terminal.presentationOn(fake(), TextBox("A", editing: true), caret: "bar")
         Assertions.require(!presentation.draw(0, 0, 1, 3))
         Assertions.require(presentation.caret() === null)
+    }),
+    Test("regional history previews the newest entry and recalls it", () => {
+        r: historyRegion()
+        history: r.box.history()
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(!pending(r.screen, "older"))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.box.text() == "seed")
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(pending(r.screen, "older") && pending(r.screen, "newer"))
+        Assertions.require(r.p.handle(enter))
+        Assertions.require((r.box.text() == "newer") && (r.box.history() === history))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(!pending(r.screen, "older"))
+        Assertions.require(untouched(r.screen))
+    }),
+    Test("regional Escape cancels the history popup without change", () => {
+        r: historyRegion()
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(S.key("up")))
+        Assertions.require(r.p.handle(escape))
+        Assertions.require((r.box.text() == "seed") && (r.box.revision() == 0))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(!pending(r.screen, "older"))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(enter))
+        Assertions.require(r.box.text() == "newer")
+        Assertions.require(untouched(r.screen))
+    }),
+    Test("regional history replaced before opening needs a new draw", () => {
+        r: historyRegion()
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        r.box.setHistory(Array("alpha"))
+        r.p.handle(S.key("down"))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(!pending(r.screen, "alpha"))
+        r.box.setHistory(Array("alpha"))
+        r.p.handle(S.key("down"))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(!pending(r.screen, "alpha"))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(pending(r.screen, "alpha") && !pending(r.screen, "older"))
+        Assertions.require(r.p.handle(enter))
+        Assertions.require(r.box.text() == "alpha")
+        Assertions.require(untouched(r.screen))
+    }),
+    Test("regional history replaced while open recalls nothing", () => {
+        r: historyRegion()
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        r.box.setHistory(Array("other"))
+        Assertions.require(r.p.handle(enter))
+        Assertions.require((r.box.text() == "seed") && (r.box.revision() == 0))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(!pending(r.screen, "other"))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(enter))
+        Assertions.require(r.box.text() == "other")
+        Assertions.require(untouched(r.screen))
+    }),
+    Test("a region too small for history keeps ordinary Down and recovers", () => {
+        r: historyRegion()
+        Assertions.require(r.p.draw(0, 0, 1, 30))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.box.text() == "seed")
+        r.screen.puts = Array()
+        Assertions.require(r.p.draw(0, 0, 1, 30))
+        for(record in r.screen.puts) { Assertions.require(record.row == 0) }
+        Assertions.require(!r.p.handle(enter))
+        Assertions.require(r.box.text() == "seed")
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(pending(r.screen, "older"))
+        Assertions.require(r.p.handle(enter))
+        Assertions.require(r.box.text() == "newer")
+        Assertions.require(untouched(r.screen))
+    }),
+    Test("a changed region rectangle retires the history popup", () => {
+        r: historyRegion()
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.draw(2, 0, 8, 30))
+        Assertions.require(!r.p.handle(enter))
+        Assertions.require(r.box.text() == "seed")
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(2, 0, 8, 30))
+        Assertions.require(r.p.handle(enter))
+        Assertions.require(r.box.text() == "newer")
+        Assertions.require(untouched(r.screen))
+    }),
+    Test("a resize retires the history popup and its observation", () => {
+        r: historyRegion()
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        r.p.handle(S.resize(12, 40))
+        Assertions.require(!r.p.handle(enter))
+        Assertions.require(!r.p.handle(S.key("down")))
+        Assertions.require(r.box.text() == "seed")
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(!pending(r.screen, "older"))
+        Assertions.require(r.p.handle(S.key("down")))
+        Assertions.require(r.p.draw(0, 0, 8, 30))
+        Assertions.require(r.p.handle(enter))
+        Assertions.require(r.box.text() == "newer")
+        Assertions.require(untouched(r.screen))
     })
 ]
 tests.freeze()
