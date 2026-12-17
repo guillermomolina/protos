@@ -643,6 +643,23 @@ tests: [
         declared(screen)
         true
     }),
+    Test("diagnostic Labels use declared severity colors on desktop surfaces", () => {
+        screen: S.screen(rows: 16, columns: 60)
+        status: Label("Search wrapped", severity: "warning")
+        desktop: desk(screen, status: status)
+        desktop.add(Window("Messages", Column(Array(
+            Label("Disk full", severity: "error"),
+            Label("Unsaved changes", severity: "warning"),
+            Label("Line 3", severity: "info")), spacing: "none")))
+        draw(screen, desktop)
+        captionStyle(screen, "Disk full", INVALID, SURFACE)
+        captionStyle(screen, "Unsaved changes", WARNING, SURFACE)
+        captionStyle(screen, "Line 3", ACCENT, SURFACE)
+        require(S.shows(screen, "Search wrapped"))
+        require(!S.shows(screen, "Warning: "))
+        declared(screen)
+        true
+    }),
     Test("overlay widgets use the same initial style composition", () => {
         screen: S.screen(rows: 16, columns: 60)
         desktop: desk(screen)

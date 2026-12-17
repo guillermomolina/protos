@@ -21,6 +21,7 @@ UiColumn: UI.Column
 UiComboBox: UI.ComboBox
 UiRadioGroup: UI.RadioGroup
 UiTextBox: UI.TextBox
+UiCheckBox: UI.CheckBox
 Model: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 S: import("./DesktopScreenSupport.protos")
@@ -46,6 +47,32 @@ setup: (content: null, bar: null, rows: 12, columns: 40) => {
 }
 draw: (s) => require(s.desktop.draw(0, 0, s.screen.rows, s.screen.columns))
 step: (s, event) => { draw(s); s.desktop.handle(event) }
+
+// A Find overlay with a disabled "Find in selection" CheckBox.
+findOverlay: () => {
+    s: setup(Label("background"), rows: 24, columns: 80)
+    box: UiTextBox("Find", editing: true)
+    selection: UiCheckBox("Find in selection", enabled: false)
+    whole: UiCheckBox("Whole word")
+    s.desktop.setOverlay(UiColumn(Array(box, selection, whole)))
+    { screen: s.screen; desktop: s.desktop; selection: selection; whole: whole }
+}
+
+// The first cell where `text` starts on the logical image, or null.
+cellOf: (screen, text) => {
+    answer: null
+    row: 0
+    while((answer === null) && (row < screen.rows)) {
+        line: S.line(screen, row)
+        column: 0
+        while((answer === null) && ((column + text.size()) <= line.size())) {
+            if(S.at(line, column, text)) { answer = { row: row; column: column } }
+            column = column + 1
+        }
+        row = row + 1
+    }
+    answer
+}
 
 escapeHome: () => {
     s: setup(Button("Leave", () => { ^"escaped" }))
@@ -330,6 +357,127 @@ tests: [
         require(step(s, S.text("Z")))
         require(promptModel.text() == "ZPrompt")
         require(save.calls == 0)
+    }),
+    Test("designated overlay Buttons receive Enter and Escape without the Esc hint", () => {
+        ok: S.counter()
+        cancel: S.counter()
+        s: setup(Label("background"), rows: 24, columns: 80)
+        box: UiTextBox("Find", text: "x", editing: true)
+        okButton: Button("OK", ok.action)
+        cancelButton: Button("Cancel", cancel.action)
+        s.desktop.setOverlay(UiColumn(Array(box, okButton, cancelButton)),
+            defaultButton: okButton, cancelButton: cancelButton)
+        draw(s)
+        require(!S.shows(s.screen, "Esc Cancel"))
+        // Enter from the focused TextBox activates the default Button once.
+        require(step(s, S.key("enter")))
+        require((ok.calls == 1) && (cancel.calls == 0))
+        // Escape activates the cancel Button; the overlay stays installed.
+        require(step(s, S.key("escape")))
+        require((ok.calls == 1) && (cancel.calls == 1))
+        // A focused Button keeps its own Enter.
+        require(step(s, S.key("tab")))
+        require(step(s, S.key("tab")))
+        require(step(s, S.key("enter")))
+        require((ok.calls == 1) && (cancel.calls == 2))
+        // History-free typing still edits the TextBox, not a Button.
+        require(step(s, S.key("backTab")))
+        require(step(s, S.key("backTab")))
+        require(step(s, S.text("y")))
+        require(box.text() == "xy")
+        require((ok.calls == 1) && (cancel.calls == 2))
+    }),
+    Test("designated overlay Buttons keep the exact no-fit cancellation rule", () => {
+        ok: S.counter()
+        cancel: S.counter()
+        s: setup(Label("background"), rows: 24, columns: 80)
+        box: UiTextBox("Find", editing: true)
+        okButton: Button("OK", ok.action)
+        cancelButton: Button("Cancel", cancel.action)
+        s.desktop.setOverlay(UiColumn(Array(box, okButton, cancelButton)),
+            defaultButton: okButton, cancelButton: cancelButton)
+        draw(s)
+        s.desktop.handle(S.resize(s.screen, 2, 12))
+        draw(s)
+        require(S.shows(s.screen, "Esc Cancel"))
+        // Hidden Enter never accepts; the visible affordance cancels.
+        require(step(s, S.key("enter")))
+        require(ok.calls == 0)
+        require(step(s, S.key("escape")))
+        require(cancel.calls == 1)
+        s.desktop.handle(S.resize(s.screen, 1, 4))
+        draw(s)
+        require(step(s, S.key("escape")))
+        require(cancel.calls == 1)
+    }),
+    Test("a disabled CheckBox shows the plain disabled markers", () => {
+        s: findOverlay()
+        draw(s)
+        require(S.shows(s.screen, "![ ] Find in selection!"))
+        s.selection.setEnabled(true)
+        draw(s)
+        require(!S.shows(s.screen, "![ ] Find in selection!"))
+        require(S.shows(s.screen, "[ ] Find in selection"))
+    }),
+    Test("Tab skips a disabled CheckBox and Space toggles the next one", () => {
+        s: findOverlay()
+        draw(s)
+        require(step(s, S.key("tab")))
+        require(step(s, S.text(" ")))
+        require(s.whole.checked())
+        require(!s.selection.checked())
+    }),
+    Test("a click never toggles a disabled CheckBox until it is enabled", () => {
+        s: findOverlay()
+        draw(s)
+        cell: cellOf(s.screen, "![ ] Find in selection!")
+        require(cell !== null)
+        step(s, S.press(cell.row, cell.column + 2))
+        step(s, S.release(cell.row, cell.column + 2))
+        require(!s.selection.checked())
+        s.selection.setEnabled(true)
+        step(s, S.press(cell.row, cell.column + 2))
+        step(s, S.release(cell.row, cell.column + 2))
+        require(s.selection.checked())
+    }),
+    Test("a disabled designated default Button makes Enter a consumed no-op", () => {
+        ok: S.counter()
+        s: setup(Label("background"), rows: 24, columns: 80)
+        box: UiTextBox("Find", editing: true)
+        okButton: Button("OK", ok.action, enabled: false)
+        s.desktop.setOverlay(UiColumn(Array(box, okButton)), defaultButton: okButton)
+        draw(s)
+        require(step(s, S.key("enter")))
+        require(ok.calls == 0)
+        // The disabled Button is not a focus target either.
+        require(step(s, S.key("tab")))
+        require(step(s, S.text("q")))
+        require(box.text() == "q")
+        okButton.setEnabled(true)
+        require(step(s, S.key("enter")))
+        require(ok.calls == 1)
+    }),
+    Test("overlay Button designations are admitted before replacement", () => {
+        s: setup(Label("background"), rows: 24, columns: 80)
+        okButton: Button("OK", () => null)
+        cancelButton: Button("Cancel", () => null)
+        stranger: Button("Elsewhere", () => null)
+        content: UiColumn(Array(okButton, cancelButton))
+        rejects(() => s.desktop.setOverlay(content, accept: () => null,
+            defaultButton: okButton))
+        rejects(() => s.desktop.setOverlay(content, cancel: () => null,
+            cancelButton: cancelButton))
+        rejects(() => s.desktop.setOverlay(content, defaultButton: okButton,
+            cancelButton: okButton))
+        rejects(() => s.desktop.setOverlay(content, defaultButton: stranger))
+        rejects(() => s.desktop.setOverlay(content, cancelButton: Label("x")))
+        // Failed admissions installed nothing: the background still works.
+        draw(s)
+        require(!S.shows(s.screen, "OK"))
+        s.desktop.setOverlay(content, defaultButton: okButton)
+        draw(s)
+        require(S.shows(s.screen, "OK"))
+        true
     }),
     Test("overlay replacement cancels stale armed buttons", () => {
         c: S.counter()

@@ -40,6 +40,35 @@ visit: (widget, seen) => {
     null
 }
 
+/// Whether the delegation chain of `widget` defines a slot `name`. Only the
+/// protocol is consulted, never prototype identity; Object, the structural
+/// root, has no parent.
+defines: (widget, name) => {
+    holder: widget
+    found: holder.hasSlot(name)
+    while(!found && (holder !== Object)) {
+        holder = holder.parent()
+        found = holder.hasSlot(name)
+    }
+    found
+}
+
+/// The widget-owned enablement; a structural substitute without an `enabled`
+/// protocol is enabled.
+enabledOf: (widget) => {
+    answer: true
+    if(defines(widget, "enabled")) { answer = Domains.boolean(widget.enabled()) }
+    answer
+}
+
+/// The diagnostic severity of a Label; a structural substitute without a
+/// `severity` protocol has none.
+severityOf: (widget) => {
+    answer: null
+    if(defines(widget, "severity")) { answer = Domains.severity(widget.severity()) }
+    answer
+}
+
 // Appends a focus target to the shared accumulator record.
 addTarget: (accumulated, kind, widget, node) => {
     target: { kind: kind; widget: widget; node: node }
@@ -103,10 +132,12 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
     if(role == "label") {
         known = true
         node.text = Domains.text(widget.text())
+        node.severity: severityOf(widget)
     }
     if(role == "button") {
         known = true
         node.label = Domains.nonemptyText(widget.label())
+        node.enabled: enabledOf(widget)
         addTarget(accumulated, "button", widget, node)
     }
     if(role == "textBox") {
@@ -163,6 +194,7 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
         known = true
         node.label = Domains.nonemptyText(widget.label())
         node.checked = Domains.boolean(widget.checked())
+        node.enabled: enabledOf(widget)
         addTarget(accumulated, "checkBox", widget, node)
     }
     if(Selection.isRole(role)) {
@@ -485,7 +517,7 @@ compatible: (old, fresh) => {
     oldRich: old.hasSlot("rich")
     if(oldRich != fresh.hasSlot("rich")) { result = false }
     if(oldRich && fresh.hasSlot("rich")) { result = result && (old.rich == fresh.rich) }
-    for(name in Array("text", "label", "checked", "title", "value", "maximum",
+    for(name in Array("text", "label", "checked", "severity", "title", "value", "maximum",
             "mnemonic", "key", "enabled", "orientation", "modelText", "modelRevision",
             "modelAnchor", "modelCaret", "revision", "anchor", "caret")) {
         if(old.hasSlot(name)) {

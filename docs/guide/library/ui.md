@@ -102,10 +102,10 @@ semantic Strings.
 
 | Prototype | Construction | Messages |
 |---|---|---|
-| `Label` | `Label(text)` (may be empty) | `role()` → `"label"`, `text()`, `setText(value)` → receiver |
-| `Button` | `Button(label, action)` | `role()` → `"button"`, `label()`, `activate()` → the action's exact result |
+| `Label` | `Label(text, severity: null)` (text may be empty) | `role()` → `"label"`, `text()`, `setText(value)` → receiver, `severity()`, `setSeverity(value)` with `null`, `"error"`, `"warning"` or `"info"`: modern colors the text, plain adds `Error: `, `Warning: ` or `Info: ` |
+| `Button` | `Button(label, action, enabled: true)` | `role()` → `"button"`, `label()`, `enabled()`, `setEnabled(value)`, `activate()` → the action's exact result, or `null` when disabled |
 | `TextBox` | `TextBox(label, text: "")` | `role()` → `"textBox"`, `label()`, `text()`, `setText(value)` → receiver |
-| `CheckBox` | `CheckBox(label, checked: false)` | `role()` → `"checkBox"`, `label()`, `checked()`, `setChecked(value)`, `toggle()` → receiver |
+| `CheckBox` | `CheckBox(label, checked: false, enabled: true)` | `role()` → `"checkBox"`, `label()`, `checked()`, `setChecked(value)`, `toggle()` → receiver, `enabled()`, `setEnabled(value)` |
 | `Row` | `Row(children, spacing: "normal", weights: null)` | `role()` → `"row"`, `children()`, `spacing()`, `weights()` |
 | `Column` | `Column(children, spacing: "normal", weights: null)` | `role()` → `"column"`, `children()`, `spacing()`, `weights()` |
 | `Panel` | `Panel(title, content)` | `role()` → `"panel"`, `title()`, `content()` (exact supplied object) |
@@ -472,7 +472,7 @@ Desktop operations:
 | `setMode("tabs" or "windows")`, `setTabs("horizontal" or "vertical")` | Receiver |
 | `setExtend(view,Boolean)`, `reveal(view)` | Receiver |
 | `maximize()`, `restore()` | Receiver |
-| `setOverlay(content,accept:null,cancel:null,title:null)`, `clearOverlay()` | Receiver |
+| `setOverlay(content,accept:null,cancel:null,title:null,defaultButton:null,cancelButton:null)`, `clearOverlay()` | Receiver; a designated default/cancel Button receives Enter/Escape and replaces the `Esc Cancel` hint |
 | `arrange("tileHorizontal" or "tileVertical" or "tileGrid" or "cascade")` | Boolean |
 | `beginMove()`, `beginResize()` | Boolean |
 | `focus(view,part:"content")`, with content/vertical/horizontal | Boolean |

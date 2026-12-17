@@ -43,6 +43,7 @@ viewport: State.viewport
 findView: State.findView
 holderCompatible: State.holderCompatible
 cancelCapture: State.cancelCapture
+
 invalidateTargets: State.invalidateTargets
 layoutChange: State.layoutChange
 splitterOf: State.splitterOf
@@ -54,6 +55,25 @@ minimumOf: Composition.minimumOf
 Input: import("./DesktopInput.protos")
 handleEvent: Input.handleEvent
 compatibleFrame: Input.compatibleFrame
+
+/// Activates a designated overlay Button exactly as its own activation, only
+/// while it is enabled and, in a fitting overlay, drawn in the committed
+/// frame. Otherwise the request is consumed without any callback.
+activateDesignated: (d, holder, button) => {
+    usable: Interaction.eligible(holder.interaction, { kind: "button"; widget: button })
+    if(usable && (d.frame.overlay !== null)) {
+        drawn: false
+        for(region in d.frame.regions) {
+            if((region.kind == "control") && (region.holder === holder) &&
+                    (region.ref === button)) {
+                drawn = true
+            }
+        }
+        usable = drawn
+    }
+    if(usable) { button.activate() }
+    null
+}
 
 /// Validates every argument and the fixed structure without any Screen call
 /// and answers the desktop object. `guarded` is the shared Actor-local guard.
@@ -262,7 +282,8 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded,
         /// Installs the one modal overlay after validating the candidate.
         /// A nonnull title is drawn in the existing upper frame row.
         setOverlay: (content, accept: null, cancel: null,
-                title: null) => guarded(() => {
+                title: null, defaultButton: null,
+                cancelButton: null) => guarded(() => {
             Domains.optionalInvokable(accept)
             Domains.optionalInvokable(cancel)
 
@@ -274,11 +295,38 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded,
             views: readAll(d, windowList(d), content)
             requireAll(d, views, d.members.size())
 
+            // A designated Button replaces its callback and must be an exact
+            // Button target of this content.
+            ((defaultButton === null) || (accept === null)).ifFalse(() => fail())
+            ((cancelButton === null) || (cancel === null)).ifFalse(() => fail())
+            ((defaultButton === null) || (defaultButton !== cancelButton))
+                .ifFalse(() => fail())
+            for(designated in Array(defaultButton, cancelButton)) {
+                if(designated !== null) {
+                    found: false
+                    for(target in views.overlay.targets) {
+                        if((target.kind == "button") && (target.widget === designated)) {
+                            found = true
+                        }
+                    }
+                    found.ifFalse(() => fail())
+                }
+            }
+
             chosenAccept: accept
             chosenCancel: cancel
+            holder: null
+
+            if(defaultButton !== null) {
+                chosenAccept = () => activateDesignated(d, holder, defaultButton)
+            }
+            if(cancelButton !== null) {
+                chosenCancel = () => activateDesignated(d, holder, cancelButton)
+            }
 
             if(views.overlay.body.role == "fileChooser") {
-                ((accept === null) && (cancel === null))
+                ((accept === null) && (cancel === null) &&
+                        (defaultButton === null) && (cancelButton === null))
                     .ifFalse(() => fail())
 
                 chosenAccept = () => content.submit()
@@ -296,9 +344,10 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded,
             prior: null
             if(d.active !== null) { prior = memberOf(d, d.active) }
             if(d.overlay !== null) { prior = d.overlay.prior }
-            holder: owner(d, views.overlay)
+            holder = owner(d, views.overlay)
             holder.accept = chosenAccept
             holder.cancel = chosenCancel
+            holder.cancelButton = cancelButton
             holder.overlayTitle = caption
             holder.prior = prior
             cancelCapture(d)

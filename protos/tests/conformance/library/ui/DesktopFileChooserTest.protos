@@ -1019,6 +1019,50 @@ tests: [
         require(S.shows(screen, "Location: . (absolute unavailable)"))
         true
     }),
+    Test("a long location keeps its informative suffix after a leading tilde", () => {
+        for(appearance in Array("plain", "modern")) {
+            filler: ""
+            count: 0
+            while(count < 40) {
+                filler = filler + "segment/"
+                count = count + 1
+            }
+            long: "/srv/" + filler + "project/src/文界"
+            screen: S.screen(rows: 24, columns: 80)
+            chooser: FileChooser("open", root, Array(), (event) => null, () => null,
+                location: "/srv/data", editing: true)
+            desktop: Terminal.desktopOn(screen, appearance: appearance)
+            desktop.add(Window("Document", Label("x")))
+            desktop.setOverlay(chooser)
+            s: { screen: screen; desktop: desktop }
+
+            // A short location is shown whole, without a marker.
+            draw(s)
+            require(S.shows(screen, "Location: /srv/data"))
+            require(!S.shows(screen, "Location: ~"))
+
+            // A long location keeps its end, including whole wide graphemes.
+            chooser.setDirectory(root, Array(), location: long)
+            draw(s)
+            require(S.shows(screen, "Location: ~"))
+            require(S.shows(screen, "project/src/文"))
+            require(!S.shows(screen, "/srv/"))
+            require(chooser.snapshot().location == long)
+
+            // A narrower terminal still shows the suffix.
+            s.desktop.handle(S.resize(screen, 24, 40))
+            draw(s)
+            require(S.shows(screen, "Location: ~"))
+            require(S.shows(screen, "src/文"))
+
+            // Navigation replaces the shown suffix.
+            chooser.setDirectory(root, Array(), location: "/srv/" + filler + "other")
+            draw(s)
+            require(S.shows(screen, "segment/other"))
+            require(!S.shows(screen, "project"))
+        }
+        true
+    }),
     Test("Up is disabled at the granted root and enabled below it", () => {
         s: fixture(directory: Paths.parse("sub"))
         draw(s)

@@ -61,6 +61,7 @@ owner: (d, view) => {
         // A non-focused rendering view of the same local control state.
         // Legacy presentations allocate neither this nor desktop leaf state.
         passive: { focus: null; edits: interaction.edits; enabled: interaction.enabled
+            owned: interaction.owned
             choices: interaction.choices
             styles: interaction.styles; desktop: d.painter
             caret: interaction.caret; caretCell: null }
@@ -68,6 +69,7 @@ owner: (d, view) => {
         preferred: null
         accept: null
         cancel: null
+        cancelButton: null
         overlayTitle: null
         prior: null
     }

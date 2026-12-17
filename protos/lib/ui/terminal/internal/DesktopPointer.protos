@@ -69,7 +69,11 @@ activateRegion: (d, target) => {
                 node.widget.activate()
             }
         }
-        if(node.kind == "checkBox") { node.widget.toggle() }
+        if(node.kind == "checkBox") {
+            if(Rendering.buttonEnabled(target.holder.interaction, node.widget)) {
+                node.widget.toggle()
+            }
+        }
     }
     if(kind == "choiceRow") {
         item: target.item
@@ -317,7 +321,7 @@ pressRegion: (d, target, event) => {
     admitted: true
 
     if(kind == "control") {
-        if(target.target.kind == "button") {
+        if((target.target.kind == "button") || (target.target.kind == "checkBox")) {
             admitted = Rendering.buttonEnabled(
                 holder.interaction, target.ref)
         }

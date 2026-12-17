@@ -83,9 +83,24 @@ buttonFace: (node, focused, appearance, enabled: true) => {
     face
 }
 
+/// The drawable String of a Label. Plain names a diagnostic severity with a
+/// fixed word prefix; modern conveys it by style alone.
+labelText: (node, modern: false) => {
+    result: node.text
+    if(!modern && (node.severity !== null)) {
+        prefix: "Info: "
+        if(node.severity == "error") { prefix = "Error: " }
+        if(node.severity == "warning") { prefix = "Warning: " }
+        result = prefix + node.text
+    }
+    result
+}
+
 /// The drawable String of a check box. Modern retains the reserved
-/// focus cell without the redundant textual marker.
-checkText: (label, checked, focused, modern: false) => {
+/// focus cell without the redundant textual marker. A plain disabled check
+/// box is enclosed by the plain disabled markers; modern keeps its face and
+/// relies on the disabled style.
+checkText: (label, checked, focused, modern: false, enabled: true) => {
     mark: " "
 
     if(focused && !modern) {
@@ -98,7 +113,13 @@ checkText: (label, checked, focused, modern: false) => {
         box = "[x] "
     }
 
-    mark + box + label
+    result: mark + box + label
+
+    if(!enabled && !modern) {
+        result = "!" + box + label + "!"
+    }
+
+    result
 }
 
 /// The drawable label prefix of a text box.
@@ -156,7 +177,7 @@ gapOf: (node) => {
 measure: (screen, node, appearance, regional: false) => {
     role: node.role
     if(role == "label") {
-        width: screen.textWidth(node.text)
+        width: screen.textWidth(labelText(node, modern: appearance.modern))
         define(node, width, width, 1, 1)
     }
     if(role == "button") {
@@ -173,6 +194,11 @@ measure: (screen, node, appearance, regional: false) => {
     if(role == "checkBox") {
         width: larger(screen.textWidth(checkText(node.label, true, true)),
             screen.textWidth(checkText(node.label, false, false)))
+        // Plain enablement changes never move hits.
+        if(!appearance.modern) {
+            width = larger(width,
+                screen.textWidth(checkText(node.label, true, false, enabled: false)))
+        }
 
         if(appearance.modern) {
             width = larger(width,

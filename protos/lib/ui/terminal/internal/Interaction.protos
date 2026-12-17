@@ -45,6 +45,9 @@ create: (regional: false, caret: null) => {
         historyFaces: null
         status: null
         enabled: null
+        // Widget-owned enablement of Buttons and CheckBoxes, re-read at
+        // every refresh.
+        owned: IdentityMap()
         styles: null
     }
     if(regional) {
@@ -55,7 +58,8 @@ create: (regional: false, caret: null) => {
 }
 
 eligible: (state, target) => {
-    (target.kind != "button") || Rendering.buttonEnabled(state, target.widget)
+    ((target.kind != "button") && (target.kind != "checkBox")) ||
+        Rendering.buttonEnabled(state, target.widget)
 }
 
 focused: (state, view) => {
@@ -72,6 +76,11 @@ focused: (state, view) => {
 /// Creates the caret of every newly seen text box at the end of its text and
 /// clamps existing carets to the current text length.
 sync: (state, view) => {
+    for(target in view.targets) {
+        if((target.kind == "button") || (target.kind == "checkBox")) {
+            state.owned[target.widget] = target.node.enabled
+        }
+    }
     for(target in view.targets) {
         if(Selection.isRole(target.kind)) {
             if(state.choices === null) {

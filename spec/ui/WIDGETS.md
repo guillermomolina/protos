@@ -127,19 +127,33 @@ Widgets retain no Screen, presentation, focus, caret or presentation-local viewp
 ### 3.1 Label
 
 ```text
-Label(text)            text: text, possibly empty
+Label(text, severity: null)   text: text, possibly empty
 role()        -> "label"
 text()        -> String
 setText(value) -> receiver
+severity()    -> null, "error", "warning" or "info"
+setSeverity(value) -> receiver
 ```
+
+*Diagnostic severity (D304-B).* The severity domain is exactly `null`,
+`"error"`, `"warning"` and `"info"`; anything else signals an ordinary Error
+before mutation. A structural Label without a `severity` protocol in its
+delegation chain has severity null; a present `severity()` must answer the
+domain. It is re-read at every refresh. Plain draws `"Error: "`,
+`"Warning: "` or `"Info: "` before the text and measures and admits the
+complete drawable String whole (§6.1); modern draws the text alone with the
+severity style (§7.1). Severity changes no focus, event or acceptance
+behavior.
 
 ### 3.2 Button
 
 ```text
-Button(label, action)  label: nonempty text; action: callback, not null
+Button(label, action, enabled: true)  label: nonempty text; action: callback, not null
 role()        -> "button"
 label()       -> String
-activate()    -> exact normal result of action
+enabled()     -> Boolean
+setEnabled(value) -> receiver
+activate()    -> exact normal result of action, or null when disabled
 ```
 
 The exact supplied `action` value is stored. `activate()` retrieves it
@@ -147,6 +161,9 @@ without receiver rebinding and invokes it locally with zero supplied
 arguments; it is not invoked as a widget method. The normal result is
 answered unchanged: it is not wrapped, interpreted, awaited or adopted, even
 when it is a Future. Errors and non-local returns propagate unchanged.
+A disabled Button answers `null` from `activate()` without invoking the action
+(D304-C). Enablement is a canonical Boolean kept in the receiver's local state,
+as MenuItem (§3.9).
 
 ### 3.3 TextBox
 
@@ -170,15 +187,27 @@ state; `history` must then be `null`. The rich TextBox is defined in §17.2.
 ### 3.4 CheckBox
 
 ```text
-CheckBox(label, checked: false)   label: nonempty text; checked: Boolean
+CheckBox(label, checked: false, enabled: true)   label: nonempty text; checked, enabled: Boolean
 role()          -> "checkBox"
 label()         -> String
 checked()       -> Boolean
 setChecked(value) -> receiver
 toggle()        -> receiver
+enabled()       -> Boolean
+setEnabled(value) -> receiver
 ```
 
-`toggle()` changes only the receiver's own state.
+`toggle()` changes only the receiver's own state. Programmatic `toggle()` and
+`setChecked()` are unaffected by enablement.
+
+*Widget-owned enablement (D304-C).* The effective enablement of a Button or
+CheckBox in a presentation is its own `enabled()` and, for a regional Button,
+the presentation-local value of §10.2. A structural substitute without its own
+`enabled` slot is enabled; a present `enabled()` must answer a canonical
+Boolean. It is re-read at every refresh (§7.6). A disabled Button or CheckBox
+is not a focus target and Space, Enter and mouse never activate or toggle it;
+a focused target that becomes disabled moves focus to the next eligible target
+with wrap or removes focus.
 
 ### 3.5 Row and Column
 
@@ -614,6 +643,11 @@ The exact plain Button faces are:
 | focused | `">[ caption ]<"` |
 | disabled | `"![ caption ]!"` |
 
+A plain disabled CheckBox draws `"![x] label!"` or `"![ ] label!"`; plain
+CheckBox measurement reserves that face. Modern keeps the CheckBox face and
+paints it whole with the disabled style, which precedes checked and focus
+styles.
+
 Modern Button face is the exact caption padded by three spaces per side,
 except the generated FileChooser Up face (§16.3). The normal and focused
 faces have their own complete surface, distinct from their containing surface.
@@ -676,6 +710,7 @@ where every attribute not listed is `"default"` or `false`; `"modern"` with
 | focused modal footer target | reverse `true` |
 | disabled Button | foreground `"blue"`, background `"black"` |
 | actually armed Button | foreground `"black"`, background `"cyan"` |
+| error / warning / info Label | foreground `"red"` / `"yellow"` / `"cyan"` |
 
 Focus takes precedence over checked styling; Button precedence follows §6.4.
 Selection widgets use §15's complete state styles. Under the basic styles, status messages, the insufficient-size warning
@@ -1024,7 +1059,8 @@ including a Future, is ignored without observation, waiting or transformation.
 Error, non-local return and cancellation propagate unchanged.
 
 `setEnabled` accepts only an exact identity member whose role is button and a
-canonical Boolean, validated before mutation. Buttons start enabled. Disabling
+canonical Boolean, validated before mutation. Buttons start enabled. The
+effective enablement also requires the Button's own `enabled()` (§3.4). Disabling
 the focused Button selects the next eligible target with wrap or removes focus;
 enabling when no focus exists selects the first eligible target.
 
@@ -1240,7 +1276,8 @@ setExtend(view, Boolean) -> receiver
 reveal(view) -> receiver
 maximize() -> receiver
 restore() -> receiver
-setOverlay(content, accept:null, cancel:null, title:null) -> receiver
+setOverlay(content, accept:null, cancel:null, title:null,
+    defaultButton:null, cancelButton:null) -> receiver
 clearOverlay() -> receiver
 arrange(kind) -> Boolean
 beginMove() -> Boolean
@@ -1671,6 +1708,20 @@ text while retaining Escape cancellation. Plain, untitled and no-fit cancellatio
 retain their existing affordance policy. No-fit exposes no title-close hit.
 No callback result implicitly clears the overlay or affects another window.
 
+Designated Buttons (D304-A). `defaultButton` and `cancelButton` are null
+or exact Button focus targets of the candidate content, never the same
+Button; `defaultButton` with non-null `accept`, or `cancelButton` with
+non-null `cancel`, signals an ordinary Error before replacement, and a
+FileChooser overlay rejects both. A designation replaces the corresponding
+callback: every rule above that invokes accept or cancel (Enter from a
+fitting prompt or TextBox, Escape, title close, no-fit Escape) instead
+activates the designated Button exactly as its own activation, only while it
+is enabled and, in a fitting overlay, drawn in the committed frame; otherwise
+the input is consumed without a callback. A focused Button, CheckBox and
+selection widget keep their own Enter; popups keep priority. With
+`cancelButton`, no bottom `Esc Cancel` text is drawn while the overlay fits;
+no-fit keeps its exact ASCII affordance rule.
+
 FileChooser overlay requires explicit accept and cancel arguments null. Its
 own submit/cancel supply those operations (§16). Default title is `Open file`
 or `Save As` by mode; supplied title overrides. An ordinary overlay's ComboBox
@@ -1970,7 +2021,10 @@ content height H, zero-based rows:
 
 Files region H-5 rows including borders, H-7 visible rows. Reuse ordinary
 ListBox/TextBox/Button kernels. Read-only location/message fit via shared raw
-projection. Root display `/` is not a host absolute path. Empty/unavailable
+projection. A clipped message keeps its leading complete tokens; a clipped
+location keeps its whole `Location: ` caption, then the ASCII tilde and the
+longest suffix of complete projected tokens of the location that fits, so the
+end of the actual location stays visible. Root display `/` is not a host absolute path. Empty/unavailable
 notices are distinct, never selectable entries or fake parent. Up retains
 ordinary semantic label/identity with visual `↑`/`^` arrow; its modern face
 is exactly one space, the admitted single-cell arrow and one space (three

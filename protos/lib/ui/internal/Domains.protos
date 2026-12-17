@@ -69,6 +69,17 @@ boolean: (value) => {
     value
 }
 
+/// Answers `value` when it is a diagnostic severity: null, "error",
+/// "warning" or "info".
+severity: (value) => {
+    if(value !== null) {
+        String.recognizes(value).ifFalse(() => fail())
+        ((value == "error") || (value == "warning") || (value == "info"))
+            .ifFalse(() => fail())
+    }
+    value
+}
+
 /// Admits a presentation caret preference: null, "barUnderline", "bar" or
 /// "blinkingBar".
 caret: (value) => {

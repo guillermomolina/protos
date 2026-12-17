@@ -249,6 +249,66 @@ fit: (screen, text, cells,
 }
 
 
+/// A bounded caption plan of a whole `prefix` followed by `text` that keeps
+/// the informative end of `text`: when clipped, the generated ASCII tilde
+/// leads the longest suffix of complete projected tokens that fits. When the
+/// prefix and the tilde cannot fit together, the ordinary trailing fit
+/// applies. Only the presentation is shortened, never the String.
+fitSuffix: (screen, prefix, text, cells) => {
+    result: fit(screen, prefix + text, cells)
+
+    if(result.clipped) {
+        head: fit(screen, prefix, cells)
+
+        if(!head.clipped && (head.width < cells)) {
+            markerWidth: Domains.positiveInteger(
+                screen.textWidth("~"))
+
+            (markerWidth == 1)
+                .ifFalse(() => Error().signal())
+
+            data: source(text)
+            room: cells - head.width - 1
+            parts: Builder.create()
+            width: 0
+            rank: data.bounds.size() - 2
+            done: false
+
+            while(!done && (rank >= 0)) {
+                part: token(screen, data, rank)
+
+                if((width + part.width) <= room) {
+                    parts.add(part)
+                    width = width + part.width
+                    rank = rank - 1
+                } else {
+                    done = true
+                }
+            }
+
+            marker: {
+                start: null
+                end: null
+                text: "~"
+                width: 1
+                escaped: false
+            }.freeze()
+
+            tokens: Arrays.concat(
+                Arrays.append(head.tokens, marker),
+                Arrays.reverse(parts.toArray()))
+
+            result = {
+                tokens: tokens.freeze()
+                width: head.width + 1 + width
+                clipped: true
+            }.freeze()
+        }
+    }
+
+    result
+}
+
 /// Shared token admission for ordinary raw data and exact chooser names.
 /// Every nonescaped cluster uses the same representability query.
 token: (screen, data, rank,
