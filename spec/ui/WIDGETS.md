@@ -1970,7 +1970,10 @@ content height H, zero-based rows:
 
 Files region H-5 rows including borders, H-7 visible rows. Reuse ordinary
 ListBox/TextBox/Button kernels. Read-only location/message fit via shared raw
-projection. Root display `/` is not a host absolute path. Empty/unavailable
+projection. A clipped message keeps its leading complete tokens; a clipped
+location keeps its whole `Location: ` caption, then the ASCII tilde and the
+longest suffix of complete projected tokens of the location that fits, so the
+end of the actual location stays visible. Root display `/` is not a host absolute path. Empty/unavailable
 notices are distinct, never selectable entries or fake parent. Up retains
 ordinary semantic label/identity with visual `↑`/`^` arrow; its modern face
 is exactly one space, the admitted single-cell arrow and one space (three

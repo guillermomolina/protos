@@ -452,6 +452,16 @@ prepare: (screen, edit, cells, modern: false) => {
         }
     }
 
+    // A kept start never leaves cells unused while earlier text is hidden:
+    // it never passes the earliest boundary whose tail still fits, so the
+    // end stays visible after deletion, a shorter text or a wider field.
+    tail: earliest(screen, data, bounds.size() - 1, capacity)
+
+    if(start > tail.rank) {
+        start = tail.rank
+        skip = tail.skip
+    }
+
     if(start == caret) {
         skip = 0
     }

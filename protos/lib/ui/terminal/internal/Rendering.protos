@@ -192,8 +192,9 @@ prepareChoices: (screen, view, state, appearance) => {
     if(view.body.role == "fileChooser") {
         body: view.body
 
-        location: ChooserCaption.fit(
-            screen, "Location: " + body.chooserLocation,
+        // The end of a long location is its informative part.
+        location: ChooserCaption.fitSuffix(
+            screen, "Location: ", body.chooserLocation,
             body.locationRect.width)
 
         if(body.hasSlot("locationPlan")) {
