@@ -136,10 +136,12 @@ setText(value) -> receiver
 ### 3.2 Button
 
 ```text
-Button(label, action)  label: nonempty text; action: callback, not null
+Button(label, action, enabled: true)  label: nonempty text; action: callback, not null
 role()        -> "button"
 label()       -> String
-activate()    -> exact normal result of action
+enabled()     -> Boolean
+setEnabled(value) -> receiver
+activate()    -> exact normal result of action, or null when disabled
 ```
 
 The exact supplied `action` value is stored. `activate()` retrieves it
@@ -147,6 +149,9 @@ without receiver rebinding and invokes it locally with zero supplied
 arguments; it is not invoked as a widget method. The normal result is
 answered unchanged: it is not wrapped, interpreted, awaited or adopted, even
 when it is a Future. Errors and non-local returns propagate unchanged.
+A disabled Button answers `null` from `activate()` without invoking the action
+(D304-C). Enablement is a canonical Boolean kept in the receiver's local state,
+as MenuItem (§3.9).
 
 ### 3.3 TextBox
 
@@ -170,15 +175,27 @@ state; `history` must then be `null`. The rich TextBox is defined in §17.2.
 ### 3.4 CheckBox
 
 ```text
-CheckBox(label, checked: false)   label: nonempty text; checked: Boolean
+CheckBox(label, checked: false, enabled: true)   label: nonempty text; checked, enabled: Boolean
 role()          -> "checkBox"
 label()         -> String
 checked()       -> Boolean
 setChecked(value) -> receiver
 toggle()        -> receiver
+enabled()       -> Boolean
+setEnabled(value) -> receiver
 ```
 
-`toggle()` changes only the receiver's own state.
+`toggle()` changes only the receiver's own state. Programmatic `toggle()` and
+`setChecked()` are unaffected by enablement.
+
+*Widget-owned enablement (D304-C).* The effective enablement of a Button or
+CheckBox in a presentation is its own `enabled()` and, for a regional Button,
+the presentation-local value of §10.2. A structural substitute without its own
+`enabled` slot is enabled; a present `enabled()` must answer a canonical
+Boolean. It is re-read at every refresh (§7.6). A disabled Button or CheckBox
+is not a focus target and Space, Enter and mouse never activate or toggle it;
+a focused target that becomes disabled moves focus to the next eligible target
+with wrap or removes focus.
 
 ### 3.5 Row and Column
 
@@ -614,6 +631,11 @@ The exact plain Button faces are:
 | focused | `">[ caption ]<"` |
 | disabled | `"![ caption ]!"` |
 
+A plain disabled CheckBox draws `"![x] label!"` or `"![ ] label!"`; plain
+CheckBox measurement reserves that face. Modern keeps the CheckBox face and
+paints it whole with the disabled style, which precedes checked and focus
+styles.
+
 Modern Button face is the exact caption padded by three spaces per side,
 except the generated FileChooser Up face (§16.3). The normal and focused
 faces have their own complete surface, distinct from their containing surface.
@@ -1024,7 +1046,8 @@ including a Future, is ignored without observation, waiting or transformation.
 Error, non-local return and cancellation propagate unchanged.
 
 `setEnabled` accepts only an exact identity member whose role is button and a
-canonical Boolean, validated before mutation. Buttons start enabled. Disabling
+canonical Boolean, validated before mutation. Buttons start enabled. The
+effective enablement also requires the Button's own `enabled()` (§3.4). Disabling
 the focused Button selects the next eligible target with wrap or removes focus;
 enabling when no focus exists selects the first eligible target.
 

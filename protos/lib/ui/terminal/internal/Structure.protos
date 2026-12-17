@@ -40,6 +40,22 @@ visit: (widget, seen) => {
     null
 }
 
+/// The widget-owned enablement of a widget whose delegation chain defines an
+/// `enabled` slot; a structural substitute without one is enabled. Only the
+/// protocol is consulted, never prototype identity.
+enabledOf: (widget) => {
+    answer: true
+    holder: widget
+    found: holder.hasSlot("enabled")
+    // Object, the structural root, has no parent and no `enabled` slot.
+    while(!found && (holder !== Object)) {
+        holder = holder.parent()
+        found = holder.hasSlot("enabled")
+    }
+    if(found) { answer = Domains.boolean(widget.enabled()) }
+    answer
+}
+
 // Appends a focus target to the shared accumulator record.
 addTarget: (accumulated, kind, widget, node) => {
     target: { kind: kind; widget: widget; node: node }
@@ -107,6 +123,7 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
     if(role == "button") {
         known = true
         node.label = Domains.nonemptyText(widget.label())
+        node.enabled: enabledOf(widget)
         addTarget(accumulated, "button", widget, node)
     }
     if(role == "textBox") {
@@ -163,6 +180,7 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
         known = true
         node.label = Domains.nonemptyText(widget.label())
         node.checked = Domains.boolean(widget.checked())
+        node.enabled: enabledOf(widget)
         addTarget(accumulated, "checkBox", widget, node)
     }
     if(Selection.isRole(role)) {

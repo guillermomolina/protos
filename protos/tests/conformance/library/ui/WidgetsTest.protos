@@ -207,6 +207,33 @@ tests: [
         }
         Assertions.require(box.checked() === false)
     }),
+    Test("Button and CheckBox own a canonical Boolean enablement", () => {
+        calls: 0
+        button: Button("Run", () => { calls = calls + 1; 7 })
+        Assertions.require(button.enabled() === true)
+        Assertions.require(button.setEnabled(false) === button)
+        // A disabled Button answers null without invoking its action.
+        Assertions.require(button.activate() === null)
+        Assertions.require(calls == 0)
+        button.setEnabled(true)
+        Assertions.require(button.activate() == 7)
+        Assertions.require(calls == 1)
+        Assertions.require(Button("Off", noop, enabled: false).enabled() === false)
+        box: CheckBox("Find in selection", enabled: false)
+        Assertions.require(box.enabled() === false)
+        // Programmatic state changes stay ordinary while disabled.
+        Assertions.require(box.toggle().checked() === true)
+        Assertions.require(box.setChecked(false).checked() === false)
+        Assertions.require(box.setEnabled(true) === box)
+        Assertions.require(box.enabled() === true)
+        for(value in Array(null, 0, 1, "true", Array(), 0.0)) {
+            rejects(() => Button("X", noop, enabled: value))
+            rejects(() => button.setEnabled(value))
+            rejects(() => CheckBox("X", enabled: value))
+            rejects(() => box.setEnabled(value))
+        }
+        Assertions.require(button.enabled() && box.enabled())
+    }),
     Test("toggle changes only its own receiver", () => {
         first: CheckBox("A")
         second: CheckBox("B")

@@ -53,21 +53,35 @@ Label: {
 
 /// A captioned command whose action is the exact supplied invokable value.
 Button: {
-    init: (label, action) => {
+    init: (label, action, enabled: true) => {
         caption: Domains.nonemptyText(label)
         Domains.invokable(action)
+        state: Domains.boolean(enabled)
         this.buttonLabel: caption
         this.buttonAction: action
+        this.buttonEnabled: state
     }
     /// Answers "button".
     role: () => "button"
     /// Answers the nonempty caption.
     label: () => local(this, "buttonLabel")
-    /// Invokes the stored action locally with no arguments, without receiver
+    /// Answers the current canonical Boolean enablement.
+    enabled: () => local(this, "buttonEnabled")
+    /// Replaces the enablement with a canonical Boolean; answers the receiver.
+    setEnabled: (value) => {
+        local(this, "buttonEnabled")
+        admitted: Domains.boolean(value)
+        this.buttonEnabled = admitted
+        this
+    }
+    /// Answers null without invoking the action when disabled; otherwise
+    /// invokes the stored action locally with no arguments, without receiver
     /// rebinding, and answers its exact normal result; nothing is awaited.
     activate: () => {
         action: local(this, "buttonAction")
-        action()
+        result: null
+        if(local(this, "buttonEnabled")) { result = action() }
+        result
     }
 }
 
@@ -249,16 +263,28 @@ TextBox: {
 
 /// A labelled canonical Boolean.
 CheckBox: {
-    init: (label, checked: false) => {
+    init: (label, checked: false, enabled: true) => {
         caption: Domains.nonemptyText(label)
         state: Domains.boolean(checked)
+        usable: Domains.boolean(enabled)
         this.checkBoxLabel: caption
         this.checkBoxChecked: state
+        this.checkBoxEnabled: usable
     }
     /// Answers "checkBox".
     role: () => "checkBox"
     /// Answers the nonempty label.
     label: () => local(this, "checkBoxLabel")
+    /// Answers the current canonical Boolean enablement.
+    enabled: () => local(this, "checkBoxEnabled")
+    /// Replaces the enablement with a canonical Boolean; answers the receiver.
+    /// Programmatic toggle and setChecked stay ordinary state changes.
+    setEnabled: (value) => {
+        local(this, "checkBoxEnabled")
+        admitted: Domains.boolean(value)
+        this.checkBoxEnabled = admitted
+        this
+    }
     /// Answers the current canonical Boolean.
     checked: () => local(this, "checkBoxChecked")
     /// Replaces the state with a canonical Boolean; answers the receiver.

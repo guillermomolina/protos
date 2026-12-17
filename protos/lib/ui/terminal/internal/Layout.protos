@@ -84,8 +84,10 @@ buttonFace: (node, focused, appearance, enabled: true) => {
 }
 
 /// The drawable String of a check box. Modern retains the reserved
-/// focus cell without the redundant textual marker.
-checkText: (label, checked, focused, modern: false) => {
+/// focus cell without the redundant textual marker. A plain disabled check
+/// box is enclosed by the plain disabled markers; modern keeps its face and
+/// relies on the disabled style.
+checkText: (label, checked, focused, modern: false, enabled: true) => {
     mark: " "
 
     if(focused && !modern) {
@@ -98,7 +100,13 @@ checkText: (label, checked, focused, modern: false) => {
         box = "[x] "
     }
 
-    mark + box + label
+    result: mark + box + label
+
+    if(!enabled && !modern) {
+        result = "!" + box + label + "!"
+    }
+
+    result
 }
 
 /// The drawable label prefix of a text box.
@@ -173,6 +181,11 @@ measure: (screen, node, appearance, regional: false) => {
     if(role == "checkBox") {
         width: larger(screen.textWidth(checkText(node.label, true, true)),
             screen.textWidth(checkText(node.label, false, false)))
+        // Plain enablement changes never move hits.
+        if(!appearance.modern) {
+            width = larger(width,
+                screen.textWidth(checkText(node.label, true, false, enabled: false)))
+        }
 
         if(appearance.modern) {
             width = larger(width,

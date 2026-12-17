@@ -103,9 +103,9 @@ semantic Strings.
 | Prototype | Construction | Messages |
 |---|---|---|
 | `Label` | `Label(text)` (may be empty) | `role()` → `"label"`, `text()`, `setText(value)` → receiver |
-| `Button` | `Button(label, action)` | `role()` → `"button"`, `label()`, `activate()` → the action's exact result |
+| `Button` | `Button(label, action, enabled: true)` | `role()` → `"button"`, `label()`, `enabled()`, `setEnabled(value)`, `activate()` → the action's exact result, or `null` when disabled |
 | `TextBox` | `TextBox(label, text: "")` | `role()` → `"textBox"`, `label()`, `text()`, `setText(value)` → receiver |
-| `CheckBox` | `CheckBox(label, checked: false)` | `role()` → `"checkBox"`, `label()`, `checked()`, `setChecked(value)`, `toggle()` → receiver |
+| `CheckBox` | `CheckBox(label, checked: false, enabled: true)` | `role()` → `"checkBox"`, `label()`, `checked()`, `setChecked(value)`, `toggle()` → receiver, `enabled()`, `setEnabled(value)` |
 | `Row` | `Row(children, spacing: "normal", weights: null)` | `role()` → `"row"`, `children()`, `spacing()`, `weights()` |
 | `Column` | `Column(children, spacing: "normal", weights: null)` | `role()` → `"column"`, `children()`, `spacing()`, `weights()` |
 | `Panel` | `Panel(title, content)` | `role()` → `"panel"`, `title()`, `content()` (exact supplied object) |

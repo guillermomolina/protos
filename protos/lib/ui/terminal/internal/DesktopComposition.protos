@@ -280,7 +280,9 @@ prepareContent: (d, plan, holder, area,
             if(target.kind == "checkBox") {
                 width = d.screen.textWidth(Layout.checkText(
                     node.label, node.checked, isFocused,
-                    modern: d.decoration.modern))
+                    modern: d.decoration.modern,
+                    enabled: Rendering.buttonEnabled(
+                        holder.interaction, target.widget)))
             }
             hit: Geometry.rect(rect.row, rect.column, 1, width)
             regions = Arrays.append(regions, region(hit, "control", holder: holder,

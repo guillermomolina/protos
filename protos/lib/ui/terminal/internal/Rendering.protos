@@ -141,11 +141,14 @@ styleOf: (state, widget, implicit) => {
 }
 
 /// Shared enablement query for rendering and keyboard eligibility.
+/// Effective enablement of a Button or CheckBox: its own widget state and,
+/// for a regional Button, the presentation-local value.
 buttonEnabled: (state, widget) => {
     result: true
     if(state.enabled !== null) {
         if(state.enabled.containsKey(widget)) { result = state.enabled[widget] }
     }
+    if(state.owned.containsKey(widget)) { result = result && state.owned[widget] }
     result
 }
 
@@ -174,6 +177,10 @@ implicitStyle: (node, view, state, appearance, surface, armed: null) => {
     if((role == "button") || (role == "checkBox") ||
             ((role == "textBox") && !appearance.modern)) {
         if(isFocused(view, state, widget)) { implicit = "focused" }
+    }
+    // A disabled check box takes the disabled style over checked and focus.
+    if((role == "checkBox") && !buttonEnabled(state, widget)) {
+        implicit = "disabled"
     }
     if(role == "button") {
         implicit = Appearance.buttonStyleName(
@@ -683,7 +690,8 @@ drawNode: (screen, node, view, state, appearance,
         paint(rect.row, rect.column,
             Layout.checkText(node.label, node.checked,
                 isFocused(view, state, widget),
-                modern: appearance.modern))
+                modern: appearance.modern,
+                enabled: buttonEnabled(state, widget)))
     }
     if(role == "textBox") {
         focused: isFocused(view, state, widget)
