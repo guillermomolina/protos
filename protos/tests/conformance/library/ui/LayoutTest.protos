@@ -424,6 +424,7 @@ tests: [
         widths[">[ 界 ]<"] = 8
         widths[" [ ] \u{301}x"] = 6
         widths[">[x] \u{301}x"] = 6
+        widths["![x] \u{301}x!"] = 7
         fake: show(Row(Array(Button("界", () => null), CheckBox("\u{301}x")), spacing: "none"), 6, 40, widths)
         Assertions.require(columnOf(fake, " [ ] \u{301}x") == 8)
     }),

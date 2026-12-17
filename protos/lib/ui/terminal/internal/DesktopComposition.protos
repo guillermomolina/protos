@@ -280,7 +280,9 @@ prepareContent: (d, plan, holder, area,
             if(target.kind == "checkBox") {
                 width = d.screen.textWidth(Layout.checkText(
                     node.label, node.checked, isFocused,
-                    modern: d.decoration.modern))
+                    modern: d.decoration.modern,
+                    enabled: Rendering.buttonEnabled(
+                        holder.interaction, target.widget)))
             }
             hit: Geometry.rect(rect.row, rect.column, 1, width)
             regions = Arrays.append(regions, region(hit, "control", holder: holder,
@@ -737,8 +739,9 @@ overlayPlan: (d, plan, workspace) => {
                     region(part, "shadow"))
             }
 
+            // A designated cancel Button already expresses the action.
             cancelHint: (holder.cancel !== null) &&
-                (width >= 14)
+                (holder.cancelButton === null) && (width >= 14)
 
             if(d.decoration.modern && (title !== null)) {
                 cancelHint = false

@@ -63,10 +63,14 @@ BASIC: {
     focused: style("default", "default", true)
     border: style("cyan", "default", false)
     status: null
+    // Diagnostic Label severities.
+    error: style("red", "default", false)
+    warning: style("yellow", "default", false)
+    info: style("cyan", "default", false)
 }.freeze()
 
-/// Initial extended modern styles. Editor and dashboard roles have their
-/// consumers in EditorPresentation and the Test Tool's interactive screen.
+/// Initial extended modern styles. Editor roles have their consumers in
+/// EditorPresentation; error, warning and info style diagnostic Labels.
 STYLES: {
     button: style("#172c3c", "#b7c8d8", false)
     buttonFocused: style("#ffffff", "#17567b", false)
@@ -83,6 +87,7 @@ STYLES: {
     success: style(PALETTE.success, "default", false)
     warning: style(PALETTE.warning, "default", false)
     error: style(PALETTE.error, "default", false)
+    info: style(PALETTE.accent, "default", false)
     editorText: style(PALETTE.text, PALETTE.surface, false)
     editorMuted: style(PALETTE.muted, PALETTE.surface, false)
     editorAccent: style(PALETTE.accent, PALETTE.surface, false)
@@ -96,7 +101,7 @@ STYLES: {
 STYLE_NAMES: Array("button", "buttonDisabled", "pressed", "disabled", "accent", "checked", "focused", "border", "status", "success",
     "warning", "error", "editorText", "editorMuted", "editorAccent", "editorSuccess",
     "editorWarning", "editorLiteral", "editorError", "editorStatus",
-    "buttonFocused", "field", "fieldFocused").freeze()
+    "buttonFocused", "field", "fieldFocused", "info").freeze()
 
 SURFACES: {
     workspace: { foreground: "white"; background: "black"; reverse: false }.freeze()
@@ -203,7 +208,7 @@ onSurface: (implicit, surface) => {
 DESKTOP_INITIAL_NAMES: Array(
     "accent", "checked", "focused", "border", "disabled",
     "button", "buttonDisabled", "pressed", "buttonFocused",
-    "field", "fieldFocused"
+    "field", "fieldFocused", "error", "warning", "info"
 ).freeze()
 
 // Shared by extended desktop painting and acquisition-plan construction.
@@ -302,6 +307,12 @@ colorPairs: () => {
         for(name in DESKTOP_INITIAL_NAMES) {
             entries = Array(...entries, desktopInitial(name, surface))
         }
+    }
+    // The passive status admits only Labels; diagnostic ones need their
+    // severity pairs on the status surface.
+    for(name in Array("error", "warning", "info")) {
+        entries = Array(...entries,
+            desktopInitial(name, EXTENDED_SURFACES.desktopStatus))
     }
     answer: Array()
     for(entry in entries) {

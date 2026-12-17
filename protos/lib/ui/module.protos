@@ -26,13 +26,18 @@
 Widgets: import("./internal/Widgets.protos")
 Chooser: import("./internal/FileChooser.protos")
 
-/// Label(text): static single-line text, possibly empty. Answers role
-/// "label", text() and setText(value) -> receiver.
+/// Label(text, severity: null): static single-line text, possibly empty.
+/// Answers role "label", text() and setText(value) -> receiver, severity()
+/// and setSeverity(value) -> receiver. A diagnostic severity of "error",
+/// "warning" or "info" colors the text under modern and adds an "Error: ",
+/// "Warning: " or "Info: " prefix under plain.
 this.Label: Widgets.Label
 
-/// Button(label, action): a nonempty caption and an invokable action stored by
-/// exact reference. activate() invokes it with no arguments and answers its
-/// exact normal result.
+/// Button(label, action, enabled: true): a nonempty caption and an invokable
+/// action stored by exact reference. activate() invokes it with no arguments
+/// and answers its exact normal result, or null without invoking it while
+/// disabled. enabled() and setEnabled(value) -> receiver own a canonical
+/// Boolean that every presentation honors.
 this.Button: Widgets.Button
 
 /// TextBox(label, text: "", editing: false, history: null): a nonempty
@@ -46,9 +51,11 @@ this.Button: Widgets.Button
 /// snapshot; it is never recorded, persisted or shared implicitly.
 this.TextBox: Widgets.TextBox
 
-/// CheckBox(label, checked: false): a nonempty label and a canonical Boolean.
-/// Answers role "checkBox", label(), checked(), setChecked(value) and
-/// toggle(), both answering the receiver.
+/// CheckBox(label, checked: false, enabled: true): a nonempty label and a
+/// canonical Boolean. Answers role "checkBox", label(), checked(),
+/// setChecked(value) and toggle(), both answering the receiver, and
+/// enabled() and setEnabled(value) -> receiver; a disabled CheckBox is not
+/// focused or toggled by input, while programmatic changes stay ordinary.
 this.CheckBox: Widgets.CheckBox
 
 /// Row(children, spacing: "normal", weights: null): horizontal composition of

@@ -16,6 +16,28 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.301
+
+- LIB035: desktop overlays accept `defaultButton:` and `cancelButton:` to
+  connect Enter and Escape to explicit Buttons (D304-A); the redundant
+  `Esc Cancel` text is omitted when a cancel Button is designated.
+
+- LIB035: Labels carry an optional diagnostic severity (`error`, `warning`,
+  `info`; D304-B): modern profiles color the text and plain profiles add an
+  `Error: `, `Warning: ` or `Info: ` prefix, so applications no longer need
+  leading punctuation such as `!`.
+
+- LIB035: Button and CheckBox can be disabled through `enabled:` and
+  `setEnabled(value)` (D304-C); every presenter skips them in focus traversal
+  and ignores their activation while disabled, and the plain CheckBox face
+  reserves its disabled markers.
+
+- LIB035: an overflowing FileChooser location now shows `Location: ~` followed
+  by the end of the location, in complete projected graphemes.
+- LIB035: a scrolled single-line TextBox no longer hides text behind empty
+  cells after deletion, a shorter replacement or a wider field; the viewport
+  start never passes the earliest boundary whose tail still fits.
+
 ## 0.4.300
 
 - Fixed rich TextBox history popups in borrowed terminal desktops by using the exact successfully drawn field geometry and preserving widget, holder and history identity. History recall no longer triggers overlay acceptance.

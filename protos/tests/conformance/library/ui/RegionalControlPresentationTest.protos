@@ -183,6 +183,123 @@ tests: [
         true
     }),
 
+    Test("diagnostic Labels use word prefixes in plain and colors in modern", () => {
+        body: () => Column(Array(
+            Label("Disk full", severity: "error"),
+            Label("Unsaved changes", severity: "warning"),
+            Label("Line 3", severity: "info"),
+            Label("Ready")), spacing: "none")
+        plainScreen: S.screen(6, 40, Array())
+        Assertions.require(Terminal.presentationOn(plainScreen, body(),
+            appearance: "plain").draw(0, 0, 4, 40))
+        Assertions.require(S.has(line(plainScreen, 0), "Error: Disk full"))
+        Assertions.require(S.has(line(plainScreen, 1), "Warning: Unsaved changes"))
+        Assertions.require(S.has(line(plainScreen, 2), "Info: Line 3"))
+        Assertions.require(!S.has(line(plainScreen, 3), ":"))
+        modernScreen: S.screen(6, 40, Array())
+        Assertions.require(Terminal.presentationOn(modernScreen, body(),
+            appearance: "modern").draw(0, 0, 4, 40))
+        Assertions.require(!S.has(line(modernScreen, 0), "Error"))
+        Assertions.require(lastPut(modernScreen, "Disk full").foreground == "red")
+        Assertions.require(lastPut(modernScreen, "Unsaved changes").foreground == "yellow")
+        Assertions.require(lastPut(modernScreen, "Line 3").foreground == "cyan")
+        Assertions.require(lastPut(modernScreen, "Ready").foreground == "default")
+        Assertions.require(untouched(modernScreen))
+    }),
+    Test("a Label severity change is re-read at the next draw", () => {
+        screen: S.screen(4, 40, Array())
+        message: Label("Saved")
+        p: Terminal.presentationOn(screen, message, appearance: "plain")
+        Assertions.require(p.draw(0, 0, 1, 40))
+        Assertions.require(!S.has(line(screen, 0), "Error: "))
+        message.setSeverity("error")
+        Assertions.require(p.draw(0, 0, 1, 40))
+        Assertions.require(S.has(line(screen, 0), "Error: Saved"))
+    }),
+    Test("TextBox viewport follows the caret and never hides text behind blanks", () => {
+        for(editing in Array(false, true)) {
+            screen: S.screen(4, 80, Array())
+            field: TextBox("Name", text: "abcdefghijklmnopqrstuvwxyz0123456789",
+                editing: editing)
+            p: Terminal.presentationOn(screen, field, appearance: "plain")
+
+            // The caret starts at the end, whose text is visible.
+            Assertions.require(p.draw(0, 0, 1, 30))
+            Assertions.require(S.has(line(screen, 0), "6789"))
+            Assertions.require(!S.has(line(screen, 0), "abc"))
+
+            // Home reaches the beginning and End returns to the end.
+            Assertions.require(p.handle(S.key("home")))
+            Assertions.require(p.draw(0, 0, 1, 30))
+            Assertions.require(S.has(line(screen, 0), "abc"))
+            Assertions.require(p.handle(S.key("end")))
+            Assertions.require(p.draw(0, 0, 1, 30))
+            Assertions.require(S.has(line(screen, 0), "6789"))
+
+            // Deleting at the end pulls earlier text back into view.
+            count: 0
+            while(count < 10) {
+                Assertions.require(p.handle(S.key("backspace")))
+                Assertions.require(p.draw(0, 0, 1, 30))
+                count = count + 1
+            }
+            Assertions.require(field.text() == "abcdefghijklmnopqrstuvwxyz")
+            // Without the clamp at most capacity - 10 cells would show text.
+            Assertions.require(S.has(line(screen, 0), "nopqrstuvwxyz"))
+
+            // A shorter replacement and a wider field show the whole text.
+            field.setText("short")
+            Assertions.require(p.draw(0, 0, 1, 30))
+            Assertions.require(S.has(line(screen, 0), "short"))
+            // The natural viewport is bounded, so widen from a narrow region.
+            field.setText("abcdefghijklmnopqrstuvwxyz0123456789")
+            p.handle(S.key("end"))
+            Assertions.require(field.text() == "abcdefghijklmnopqrstuvwxyz0123456789")
+            Assertions.require(p.draw(0, 0, 1, 16))
+            Assertions.require(p.draw(0, 0, 1, 30))
+            Assertions.require(S.has(line(screen, 0), "rstuvwxyz0123456789"))
+        }
+        true
+    }),
+
+    Test("TextBox viewport keeps whole wide graphemes while scrolling back", () => {
+        widths: Map()
+        widths["界"] = 2
+        probe: (text) => {
+            width: null
+            if(S.isAscii(text)) { width = text.size() }
+            if(text == "界") { width = 2 }
+            width
+        }
+        screen: S.screen(4, 30, Array(), widths: widths, probe: probe)
+        value: "q界界界界界界界界界界界界界z"
+        field: TextBox("Raw", text: value, editing: true)
+        p: Terminal.presentationOn(screen, field, appearance: "plain")
+        Assertions.require(p.draw(0, 0, 1, 30))
+        Assertions.require(S.has(line(screen, 0), "z"))
+        Assertions.require(!S.has(line(screen, 0), "q"))
+        count: 0
+        while(count < 6) {
+            Assertions.require(p.handle(S.key("backspace")))
+            Assertions.require(p.draw(0, 0, 1, 30))
+            count = count + 1
+        }
+        Assertions.require(field.text() == "q界界界界界界界界")
+        screen.puts = Array()
+        Assertions.require(p.draw(0, 0, 1, 30))
+        visible: 0
+        for(record in screen.puts) {
+            if(record.text == "界") {
+                Assertions.require(record.column + 2 <= 30)
+                visible = visible + 1
+            }
+        }
+        // The remaining text fits, so all of it is visible again.
+        Assertions.require(visible == 8)
+        Assertions.require(S.has(line(screen, 0), "q"))
+        true
+    }),
+
     Test("TextBox projects a long refused grapheme without changing raw data", () => {
         value: "e"
         count: 0
