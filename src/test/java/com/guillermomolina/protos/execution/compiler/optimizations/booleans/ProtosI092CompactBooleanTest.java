@@ -981,7 +981,7 @@ final class ProtosI092CompactBooleanTest {
 
         assertTrue(position(names, "CallNilaryMethod") >= 0, names.toString());
         assertTrue(position(names, "GetMethod") < 0, names.toString());
-        assertTrue(names.contains("yield"), names.toString());
+        assertTrue(names.contains("c.SuspendSourceFrame"), names.toString());
         assertFalse(names.stream().anyMatch(name -> name.contains("PrepareCanonicalIfTrue")));
         assertNoSyntheticIfTrueActivation();
     }
@@ -1109,7 +1109,7 @@ final class ProtosI092CompactBooleanTest {
         int selection = position(names, "GetMethod");
         int call = position(names, "CallVarargsMethod");
         assertTrue(packet >= 0 && selection > packet && call > selection, names.toString());
-        assertTrue(names.indexOf("yield") > call, names.toString());
+        assertTrue(names.indexOf("c.SuspendSourceFrame") > call, names.toString());
         assertNoSyntheticIfTrueActivation();
 
     }
@@ -1160,7 +1160,7 @@ final class ProtosI092CompactBooleanTest {
 
         assertTrue(position(names, "IsCanonicalBooleanOperand") >= 0, names.toString());
         assertTrue(position(names, "GetMethod") >= 0, names.toString());
-        assertTrue(names.contains("yield"), names.toString());
+        assertTrue(names.contains("c.SuspendSourceFrame"), names.toString());
         assertFalse(names.stream().anyMatch(name -> name.contains("PrepareCanonicalIfTrue")));
         assertNoSyntheticIfTrueActivation();
 

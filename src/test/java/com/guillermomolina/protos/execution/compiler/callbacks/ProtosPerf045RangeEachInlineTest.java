@@ -3581,7 +3581,7 @@ final class ProtosPerf045RangeEachInlineTest {
         if (name.contains("tag.")) {
             return "tags";
         }
-        if (name.contains("continuation") || name.contains("yield") || name.contains("resume")) {
+        if (name.contains("continuation") || name.contains("yield") || name.contains("SuspendSourceFrame") || name.contains("resume")) {
             return "continuations";
         }
         if (name.contains("cell") || name.contains("binding") || name.contains("capture")

@@ -1373,7 +1373,7 @@ final class ProtosI112TailContinuationTest {
         assertTrue(
                 instructions.stream().anyMatch(entry -> entry.split(" ", 2)[0].equals(operation)),
                 () -> operation + " missing in " + instructions);
-        for (String absent : List.of("yield", "c.IsPreparedClosureInvocation", "c.EnterClosureCall")) {
+        for (String absent : List.of("c.SuspendSourceFrame", "c.IsPreparedClosureInvocation", "c.EnterClosureCall")) {
             assertFalse(
                     instructions.stream().anyMatch(entry -> entry.split(" ", 2)[0].equals(absent)),
                     () -> absent + " in terminal root " + instructions);

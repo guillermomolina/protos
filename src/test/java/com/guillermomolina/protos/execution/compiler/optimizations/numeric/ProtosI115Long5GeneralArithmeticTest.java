@@ -109,7 +109,7 @@ final class ProtosI115Long5GeneralArithmeticTest {
                                     || name.startsWith("c.IsStandardNumericSelection")
                                     || name.startsWith("c.GetMethod")
                                     || name.startsWith("c.CallUnaryMethod")
-                                    || name.contains("yield"));
+                                    || name.contains("SuspendSourceFrame"));
                 }), "no direct general-operator root for c." + operation
                         + "; matching roots: "
                         + matches.stream().map(ProtosI115Long5GeneralArithmeticTest::names)
@@ -385,7 +385,7 @@ final class ProtosI115Long5GeneralArithmeticTest {
         long compositions = count(names, "c.IsContinuation");
         assertTrue(compositions <= operations,
                 function + " composes more than once per operation: " + names);
-        for (String part : List.of("yield", "c.ResumeDispatchedContinuation", "branch.backward")) {
+        for (String part : List.of("c.SuspendSourceFrame", "c.ResumeDispatchedContinuation", "branch.backward")) {
             assertTrue(count(names, part) <= compositions,
                     function + ": " + part + " outside a composition: " + names);
         }

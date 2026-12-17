@@ -126,7 +126,7 @@ final class ProtosI115DirectAdditionStructureExperimentTest {
 
     /* A terminal sum flows directly to return and needs no Yield. */
     private static void assertTerminal(List<String> instructions) {
-        assertTrue(instructions.stream().noneMatch(name -> name.contains("yield")),
+        assertTrue(instructions.stream().noneMatch(name -> name.contains("SuspendSourceFrame")),
                 "terminal sum must use the terminal transport: " + instructions);
         int add = lastIndexOfPrefix(instructions, "c.NumberAdd");
         int ret = lastIndexOfPrefix(instructions, "return");

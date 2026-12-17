@@ -205,7 +205,7 @@ final class ProtosPerf038ICompilationGraphTest {
                         "c.IsPreparedClosureInvocation",
                         "c.EnterNestedStructuredDispatch",
                         "c.ResumeContinuation",
-                        "yield")) {
+                        "c.SuspendSourceFrame")) {
                     assertFalse(runBytecode.contains(forbidden),
                             () -> "Unexpected operation in run: " + forbidden);
                 }

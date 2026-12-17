@@ -580,7 +580,8 @@ final class ProtosI108BCallNDispatchTest {
                         + expectedInvocation + " in " + instructions);
 
         // I115 terminal calls return their result or pending
-        // transport directly. Composed calls own Yield/Resume.
+        // transport directly. Composed calls own the source-frame
+        // suspension (SuspendSourceFrame) and Resume.
         boolean composed = !terminal;
 
         assertEquals(
@@ -596,7 +597,7 @@ final class ProtosI108BCallNDispatchTest {
 
         assertEquals(
                 composed,
-                containsOperation(instructions, "yield"),
+                containsOperation(instructions, "SuspendSourceFrame"),
                 description + ": Bytecode continuation yield");
 
         for (String retired : java.util.List.of(
