@@ -263,7 +263,7 @@ final class ProtosI115BDeferredCallerTest {
                 for (int arity = 0; arity < headers.size(); arity++) {
                     Object[] header = headers.get(arity);
 
-                    assertEquals(6 + arity, header.length);
+                    assertEquals(ProtosFrameArguments.HEADER_LENGTH + arity, header.length);
                     assertSame(callee, header[0]);
                     assertSame(receiverSlot, header[1]);
                     assertSame(methodHomeSlot, header[2]);
@@ -310,7 +310,7 @@ final class ProtosI115BDeferredCallerTest {
                                     header));
 
                     for (int index = 0; index < arity; index++) {
-                        assertSame(supplied[index], header[6 + index]);
+                        assertSame(supplied[index], header[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET + index]);
                         assertSame(supplied[index],
                                 ProtosFrameArguments.compactSuppliedArgument(
                                         header, index));
@@ -573,8 +573,10 @@ final class ProtosI115BDeferredCallerTest {
                         IllegalStateException.class,
                         () -> ProtosFrameArguments.compactTask(header));
 
+                // The admitted path trusts the typed Task position: a value of
+                // another type violates the slot contract and is not a Task.
                 assertThrows(
-                        IllegalStateException.class,
+                        ClassCastException.class,
                         () -> ProtosFrameArguments.admittedCompactTask(header));
 
                 assertUnpublished(header);
@@ -798,9 +800,8 @@ final class ProtosI115BDeferredCallerTest {
                 assertFalse(inner.active());
                 assertTrue(outer.active());
 
-                for (Object caller : new Object[] {
-                        module, module.prelude().orElseThrow(), null
-                }) {
+                // The caller slot carries only an exact Activation or null.
+                for (Object caller : new Object[] {module, null}) {
                     Object[] header =
                             ProtosFrameArguments.compactDirectClosureCallOneNoHome(
                                     callee, caller, SUPPLIED);
@@ -4138,8 +4139,7 @@ final class ProtosI115BDeferredCallerTest {
                 RootCallTarget target = directTarget(callee);
                 ProtosBytecodeRootNode root = (ProtosBytecodeRootNode) target.getRootNode();
                 assertFalse(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
-                Object[] callerArguments = ProtosDispatchTestSupport.directWithoutCaller(
-                        callerClosure, module, SUPPLIED).targetArguments();
+                Object[] callerArguments = callerHeaderWithoutCaller(callerClosure, module);
                 assertSame(other, callerArguments[6], "the caller's own Prelude prevails");
                 var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                         callerArguments,
@@ -4210,8 +4210,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosBytecodeRootNode outerRoot = (ProtosBytecodeRootNode) target.getRootNode();
             ProtosBytecodeRootNode innerRoot =
                     (ProtosBytecodeRootNode) directTarget(inner).getRootNode();
-            Object[] callerArguments = ProtosDispatchTestSupport.directWithoutCaller(
-                    callerClosure, module, SUPPLIED).targetArguments();
+            Object[] callerArguments = callerHeaderWithoutCaller(callerClosure, module);
             assertSame(other, callerArguments[6], "the caller's own Prelude prevails");
             var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                     callerArguments,
@@ -6059,6 +6058,22 @@ final class ProtosI115BDeferredCallerTest {
                 ProtosFunctionCallDispatchersFactory.PrepareInvocationTaskNodeGen.getUncached(),
                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                 root, callee, arguments, null);
+    }
+
+    /*
+     * The frame header of a caller that is never executed (it has no prepared
+     * plan), entered without a transported caller and with the real execution
+     * authorities of {@code authority}, exactly as the dispatcher prepares
+     * them: the Closure's own Prelude prevails.
+     */
+    private static Object[] callerHeaderWithoutCaller(
+            ProtosClosureValue callerClosure, ProtosActivation authority) {
+        Object[] header = ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
+        ProtosFrameArguments.completeDispatchedHeader(
+                header, callerClosure, null, ProtosReturnHome.unobservable());
+        ProtosFrameArguments.prepareExecutionAuthorities(header, callerClosure, null, authority);
+        ProtosFrameArguments.inheritInvocationTask(header, authority.taskForRuntime());
+        return header;
     }
 
     /*

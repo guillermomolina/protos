@@ -140,7 +140,7 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
                 assertEquals(supplied.length,
                         ProtosFrameArguments.compactSuppliedArgumentCount(method));
                 for (int index = 0; index < supplied.length; index++) {
-                    assertSame(supplied[index], method[6 + index]);
+                    assertSame(supplied[index], method[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET + index]);
                     assertSame(supplied[index],
                             ProtosFrameArguments.compactSuppliedArgumentWithinCount(
                                     method, index));
