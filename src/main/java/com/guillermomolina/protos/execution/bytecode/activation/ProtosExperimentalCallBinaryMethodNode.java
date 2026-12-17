@@ -413,8 +413,10 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
         ProtosBytesValue bytes = (ProtosBytesValue) method.receiver();
         // Read mutable state on every invocation; selection has already happened.
         if (!bytes.isOpen() || value < 0 || value > 255) {
-            throw new ProtosSignalException(ProtosCoreErrors.newError(
-                    ProtosFunctionCallDispatchers.exactCaller(root, frame.getArguments())));
+            throw new ProtosSignalException(ProtosCoreErrors.newOccurrence(
+                    ProtosCoreErrors.requireBootstrappedPrelude(
+                            ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments())),
+                    ProtosCoreErrors.StandardError.ERROR));
         }
         return bytes.indexedAddLong(value);
     }

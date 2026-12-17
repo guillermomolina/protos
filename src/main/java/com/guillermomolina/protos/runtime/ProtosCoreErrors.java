@@ -51,9 +51,19 @@ public final class ProtosCoreErrors {
 
     private static ProtosPrelude requirePrelude(ProtosActivation activation) {
         Objects.requireNonNull(activation, "activation");
-        return activation.prelude().orElseThrow(
-                () -> new IllegalStateException(
-                        "standard Error taxonomy is unavailable before Core prelude bootstrap"));
+        return requireBootstrappedPrelude(activation.prelude().orElse(null));
+    }
+
+    /**
+     * The effective Prelude that constructs a standard Error occurrence; its
+     * absence is the same host failure as an Activation without a Prelude.
+     */
+    public static ProtosPrelude requireBootstrappedPrelude(ProtosPrelude prelude) {
+        if (prelude == null) {
+            throw new IllegalStateException(
+                    "standard Error taxonomy is unavailable before Core prelude bootstrap");
+        }
+        return prelude;
     }
 
     public static ProtosObjectValue prototype(
@@ -105,8 +115,12 @@ public final class ProtosCoreErrors {
     }
 
     public static boolean isError(ProtosActivation activation, Object value) {
+        return isError(requirePrelude(activation), value);
+    }
+
+    private static boolean isError(ProtosPrelude prelude, Object value) {
         if (!(value instanceof ProtosObjectValue object)) return false;
-        ProtosObjectValue root = requirePrelude(activation).errorPrototype();
+        ProtosObjectValue root = prelude.errorPrototype();
         ProtosObjectValue current = object;
         while (true) {
             if (current == root) return true;
@@ -128,6 +142,34 @@ public final class ProtosCoreErrors {
                     "semantic signaling requires an Error object from the current Core prelude");
         }
         return selectHandlerIfNeeded(activation, new ProtosSignalException(error));
+    }
+
+    /**
+     * Signals a fresh standard Error from an invocation's own effective
+     * Prelude and dynamic-control state, without an Activation. A null state
+     * selects no handler.
+     */
+    public static ProtosSignalException signalNewError(
+            ProtosPrelude prelude, ProtosDynamicControlState state) {
+        ProtosSignalException transfer = new ProtosSignalException(
+                newOccurrence(requireBootstrappedPrelude(prelude), StandardError.ERROR));
+        if (state != null) {
+            selectMatchingHandlerFrame(state, transfer);
+        }
+        return transfer;
+    }
+
+    /**
+     * Selects the handler of {@code transfer} from a dynamic-control state;
+     * a null state or an already selected transfer selects nothing.
+     */
+    public static ProtosSignalException selectHandlerIfNeeded(
+            ProtosDynamicControlState state, ProtosSignalException transfer) {
+        Objects.requireNonNull(transfer, "transfer");
+        if (state != null && transfer.selectedHandlerFrame().isEmpty()) {
+            selectMatchingHandlerFrame(state, transfer);
+        }
+        return transfer;
     }
 
     public static ProtosSignalException selectHandlerIfNeeded(
@@ -152,6 +194,13 @@ public final class ProtosCoreErrors {
             ProtosActivation activation, ProtosSignalException transfer) {
         activation.dynamicControlStateIfPresent()
                 .flatMap(state -> state.selectMatchingHandler(transfer.error()))
+                .ifPresent(transfer::selectHandlerFrame);
+    }
+
+    @TruffleBoundary
+    private static void selectMatchingHandlerFrame(
+            ProtosDynamicControlState state, ProtosSignalException transfer) {
+        state.selectMatchingHandler(transfer.error())
                 .ifPresent(transfer::selectHandlerFrame);
     }
 

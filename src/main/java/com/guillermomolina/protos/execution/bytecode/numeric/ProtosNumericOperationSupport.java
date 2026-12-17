@@ -18,8 +18,6 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.execution.ProtosStandardNumberOrderingProtocol.Relation;
-import com.guillermomolina.protos.runtime.ProtosActivation;
-import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -120,14 +118,6 @@ final class ProtosNumericOperationSupport {
 
     /** Signals the guest Error of an unsupported numeric operand pair. */
     static ProtosSignalException unsupported(ProtosBytecodeRootNode root, VirtualFrame frame) {
-        root.requestCallerNeed(
-                ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
-        return unsupported(root, ProtosFrameArguments.activation(frame));
-    }
-
-    @TruffleBoundary
-    static ProtosSignalException unsupported(ProtosBytecodeRootNode root, Object caller) {
-        ProtosActivation activation = ProtosFunctionCallDispatchers.exactCaller(root, caller);
-        throw ProtosCoreErrors.signal(activation, ProtosCoreErrors.newError(activation));
+        throw ProtosFrameArguments.signalNewError(frame.getArguments());
     }
 }

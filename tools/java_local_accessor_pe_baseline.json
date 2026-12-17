@@ -1305,7 +1305,7 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.RequireCanonicalBooleanResultFromLocal",
-      "method": "doOther(LocalAccessor,VirtualFrame,BytecodeNode,ProtosBytecodeRootNode,Object)",
+      "method": "doOther(LocalAccessor,VirtualFrame,BytecodeNode,Object)",
       "family": "LocalAccessor",
       "operation": "clear",
       "receiver": "outcome",

@@ -1893,6 +1893,29 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     /**
+     * PLAT084 2C: a failing canonical control condition signals the fresh
+     * standard Error from the invocation's own effective Prelude and
+     * dynamic-control state. The enclosing handler is selected, and the
+     * failing root never demands the exact caller activation.
+     */
+    @Test
+    void signaledConditionErrorDemandsNoExactCaller() throws Exception {
+        withCore(module -> {
+            evaluate("""
+                    choose: (flag) => { flag.ifTrue(() => { 1 }) }
+                    guarded: (flag) => { Error.handle(() => { choose(flag) }, (caught) => { 0 }) }
+                    """, "plat084-2c-error-define.protos", module);
+            enterCachedTier("choose", module);
+            ProtosBytecodeRootNode root = functionRoot("choose", module);
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                assertInteger(0, evaluate("guarded(7)\n", "plat084-2c-error.protos", module));
+            }
+            assertFalse(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION),
+                    "a signaled Error must not demand the exact caller activation");
+        });
+    }
+
+    /**
      * A new Closure's creator Prelude is answered from the admitted header
      * alone, through its effective Prelude position: compact headers stay
      * unpublished, slot 3 keeps its payload and no caller need is registered

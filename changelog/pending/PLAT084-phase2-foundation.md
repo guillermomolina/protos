@@ -22,3 +22,10 @@
 - Keep the lexical module origin of created Closures, including those created
   during object construction, as an immutable activation property independent
   of the effective module used for resolution.
+- Construct and signal standard Errors from the invocation's own effective
+  Prelude and dynamic-control state: failing control conditions, loop Closure
+  and Boolean result checks and unsupported numeric operands neither
+  materialize nor publish an activation and no longer demand the exact caller
+  activation; caller-side selection failures are constructed from the
+  caller's effective Prelude; handler selection on root crossing reads the
+  crossed invocation's own transported dynamic-control state.

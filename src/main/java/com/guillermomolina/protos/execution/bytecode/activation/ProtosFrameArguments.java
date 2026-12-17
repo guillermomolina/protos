@@ -21,6 +21,7 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorModuleState;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosDynamicControlState;
 import com.guillermomolina.protos.runtime.ProtosIoOperation;
 import com.guillermomolina.protos.runtime.ProtosIoReleaseExecution;
@@ -30,6 +31,7 @@ import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosTask;
@@ -1665,6 +1667,37 @@ final class ProtosFrameArguments {
         return compactTask(arguments);
     }
 
+
+    /**
+     * The invocation's dynamic-control state, or null, read without
+     * materialization: a published activation answers directly; otherwise
+     * the transported Task and Task-free authorities, with the precedence of
+     * the materialized activation. No caller is consulted.
+     */
+    @TruffleBoundary
+    static ProtosDynamicControlState dynamicControlStateOrNull(Object[] arguments) {
+        if (hasPublishedActivation(arguments)) {
+            return publishedActivation(arguments).dynamicControlStateIfPresent().orElse(null);
+        }
+        requireCompactCall(arguments);
+        return ProtosActivation.dynamicControlStateIfPresentForRuntime(
+                        explicitTask(arguments),
+                        (ProtosIoOperation) arguments[DEFERRED_OPERATION_INDEX],
+                        (ProtosIoReleaseExecution) arguments[DEFERRED_RELEASE_INDEX],
+                        (ProtosDynamicControlState) arguments[DIRECT_DYNAMIC_CONTROL_INDEX])
+                .orElse(null);
+    }
+
+    /**
+     * Signals the fresh standard Error of the running invocation from its own
+     * effective Prelude and dynamic-control state. Neither this invocation
+     * nor its caller is materialized or published.
+     */
+    @TruffleBoundary
+    static ProtosSignalException signalNewError(Object[] arguments) {
+        return ProtosCoreErrors.signalNewError(
+                preludeOrNull(arguments), dynamicControlStateOrNull(arguments));
+    }
 
     /** The independently transported Task, or {@code null}. */
     private static ProtosTask explicitTask(Object[] arguments) {

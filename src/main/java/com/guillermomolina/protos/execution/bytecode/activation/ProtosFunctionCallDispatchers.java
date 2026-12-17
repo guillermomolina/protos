@@ -1673,8 +1673,8 @@ final class ProtosFunctionCallDispatchers {
     /*
      * Callable method lookup for the generic path: the ordinary `call` slot of
      * the receiver; a missing or non-Closure behavior is an Error. Selection
-     * reads only the caller's admitted Prelude; the exact caller activation is
-     * demanded only to construct a signaled Error.
+     * reads only the caller's admitted Prelude, which also constructs a
+     * signaled Error; no caller activation is demanded.
      */
     @TruffleBoundary
     static ProtosSlotLookupResult selectCall(
@@ -1689,18 +1689,19 @@ final class ProtosFunctionCallDispatchers {
         try {
             found = ProtosValueLookup.lookup(receiver, "call", prelude);
         } catch (UnsupportedOperationException unsupportedRepresentation) {
-            throw callSelectionError(root, callerReference);
+            throw callSelectionError(prelude);
         }
         if (found.isEmpty() || !(found.get().value() instanceof ProtosClosureValue)) {
-            throw callSelectionError(root, callerReference);
+            throw callSelectionError(prelude);
         }
         return found.get();
     }
 
-    private static ProtosSignalException callSelectionError(
-            ProtosBytecodeRootNode root, Object callerReference) {
+    private static ProtosSignalException callSelectionError(ProtosPrelude prelude) {
         return new ProtosSignalException(
-                ProtosCoreErrors.newError(exactCaller(root, callerReference)));
+                ProtosCoreErrors.newOccurrence(
+                        ProtosCoreErrors.requireBootstrappedPrelude(prelude),
+                        ProtosCoreErrors.StandardError.ERROR));
     }
 
     /**

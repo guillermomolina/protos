@@ -919,14 +919,17 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
         try {
             var found = ProtosValueLookup.lookup(receiver, selector, prelude);
             if (found.isEmpty()) {
-                throw new ProtosSignalException(
-                        ProtosCoreErrors.newSlotNotFound(exactCaller(root, caller)));
+                throw new ProtosSignalException(ProtosCoreErrors.newOccurrence(
+                        ProtosCoreErrors.requireBootstrappedPrelude(prelude),
+                        ProtosCoreErrors.StandardError.SLOT_NOT_FOUND));
             }
             selected = found.orElseThrow();
         } catch (UnsupportedOperationException unsupportedRepresentation) {
-            throw new ProtosSignalException(ProtosCoreErrors.newError(exactCaller(root, caller)));
+            throw new ProtosSignalException(ProtosCoreErrors.newOccurrence(
+                    ProtosCoreErrors.requireBootstrappedPrelude(prelude),
+                    ProtosCoreErrors.StandardError.ERROR));
         }
-        return bind(receiver, selected, root, caller);
+        return bind(receiver, selected, prelude);
     }
 
     /**
@@ -966,14 +969,15 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     private static Object bind(
             Object receiver,
             ProtosSlotLookupResult selected,
-            ProtosBytecodeRootNode root,
-            Object caller) {
+            ProtosPrelude prelude) {
         if (ProtosForeignProjectedOperations.isForeignMemberSelection(selected)) {
             // D188: the read foreign member is invoked as an ordinary callable.
             return selected.value();
         }
         if (!(selected.value() instanceof ProtosClosureValue closure)) {
-            throw new ProtosSignalException(ProtosCoreErrors.newError(exactCaller(root, caller)));
+            throw new ProtosSignalException(ProtosCoreErrors.newOccurrence(
+                    ProtosCoreErrors.requireBootstrappedPrelude(prelude),
+                    ProtosCoreErrors.StandardError.ERROR));
         }
         return new ProtosBoundMethod(closure, receiver, selected.home());
     }

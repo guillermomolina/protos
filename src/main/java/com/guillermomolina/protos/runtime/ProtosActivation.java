@@ -906,16 +906,31 @@ public final class ProtosActivation {
     }
 
     public synchronized Optional<ProtosDynamicControlState> dynamicControlStateIfPresent() {
+        return dynamicControlStateIfPresentForRuntime(
+                task, deferredCPrimeOperation, deferredCPrimeRelease, directDynamicControlState);
+    }
+
+    /**
+     * The dynamic-control state denoted by an invocation's own execution
+     * authorities, with the precedence of {@link #dynamicControlStateIfPresent}:
+     * the Task, then the deferred operation, then the deferred release, then
+     * the direct state. Any of them may be null.
+     */
+    public static Optional<ProtosDynamicControlState> dynamicControlStateIfPresentForRuntime(
+            ProtosTask task,
+            ProtosIoOperation deferredOperation,
+            ProtosIoReleaseExecution deferredRelease,
+            ProtosDynamicControlState directState) {
         if (task != null) {
             return task.dynamicControlStateIfPresent();
         }
-        if (deferredCPrimeOperation != null) {
-            return deferredCPrimeOperation.deferredCPrimeDynamicControlStateIfPresentForRuntime();
+        if (deferredOperation != null) {
+            return deferredOperation.deferredCPrimeDynamicControlStateIfPresentForRuntime();
         }
-        if (deferredCPrimeRelease != null) {
-            return deferredCPrimeRelease.deferredCPrimeDynamicControlStateIfPresentForRuntime();
+        if (deferredRelease != null) {
+            return deferredRelease.deferredCPrimeDynamicControlStateIfPresentForRuntime();
         }
-        return Optional.ofNullable(directDynamicControlState);
+        return Optional.ofNullable(directState);
     }
 
     /*
