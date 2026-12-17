@@ -207,6 +207,22 @@ tests: [
         }
         Assertions.require(box.checked() === false)
     }),
+    Test("Label owns an exact diagnostic severity", () => {
+        plain: Label("Ready")
+        Assertions.require(plain.severity() === null)
+        failed: Label("Disk full", severity: "error")
+        Assertions.require(failed.severity() == "error")
+        for(level in Array("warning", "info", null, "error")) {
+            Assertions.require(failed.setSeverity(level) === failed)
+            Assertions.require(failed.severity() == level)
+        }
+        for(value in Array("", "Error", "success", 0, true, Array())) {
+            rejects(() => Label("x", severity: value))
+            rejects(() => failed.setSeverity(value))
+        }
+        Assertions.require(failed.severity() == "error")
+        Assertions.require(failed.text() == "Disk full")
+    }),
     Test("Button and CheckBox own a canonical Boolean enablement", () => {
         calls: 0
         button: Button("Run", () => { calls = calls + 1; 7 })
@@ -372,7 +388,8 @@ tests: [
         Assertions.require(child.parent() === Label)
         Assertions.require(row.parent() === Row)
         Assertions.require(row.hasSlot("labelText") == false)
-        Assertions.require(child.slotNames().size() == 1)
+        // labelText and labelSeverity; no slot is delegated from the Row.
+        Assertions.require(child.slotNames().size() == 2)
         Assertions.signals(SlotNotFound, () => row.text())
     }),
     Test("Dialog defaults, named captions and exact body", () => {

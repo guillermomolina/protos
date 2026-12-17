@@ -102,7 +102,7 @@ semantic Strings.
 
 | Prototype | Construction | Messages |
 |---|---|---|
-| `Label` | `Label(text)` (may be empty) | `role()` → `"label"`, `text()`, `setText(value)` → receiver |
+| `Label` | `Label(text, severity: null)` (text may be empty) | `role()` → `"label"`, `text()`, `setText(value)` → receiver, `severity()`, `setSeverity(value)` with `null`, `"error"`, `"warning"` or `"info"`: modern colors the text, plain adds `Error: `, `Warning: ` or `Info: ` |
 | `Button` | `Button(label, action, enabled: true)` | `role()` → `"button"`, `label()`, `enabled()`, `setEnabled(value)`, `activate()` → the action's exact result, or `null` when disabled |
 | `TextBox` | `TextBox(label, text: "")` | `role()` → `"textBox"`, `label()`, `text()`, `setText(value)` → receiver |
 | `CheckBox` | `CheckBox(label, checked: false, enabled: true)` | `role()` → `"checkBox"`, `label()`, `checked()`, `setChecked(value)`, `toggle()` → receiver, `enabled()`, `setEnabled(value)` |

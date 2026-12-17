@@ -35,8 +35,11 @@ local: (receiver, name) => {
 
 /// Static single-line text; the text may be empty.
 Label: {
-    init: (text) => {
-        this.labelText: Domains.text(text)
+    init: (text, severity: null) => {
+        admitted: Domains.text(text)
+        level: Domains.severity(severity)
+        this.labelText: admitted
+        this.labelSeverity: level
     }
     /// Answers "label".
     role: () => "label"
@@ -47,6 +50,16 @@ Label: {
         local(this, "labelText")
         admitted: Domains.text(value)
         this.labelText = admitted
+        this
+    }
+    /// Answers null, "error", "warning" or "info".
+    severity: () => local(this, "labelSeverity")
+    /// Replaces the diagnostic severity after validating it; answers the
+    /// receiver.
+    setSeverity: (value) => {
+        local(this, "labelSeverity")
+        admitted: Domains.severity(value)
+        this.labelSeverity = admitted
         this
     }
 }

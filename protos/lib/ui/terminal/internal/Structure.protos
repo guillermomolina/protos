@@ -40,19 +40,32 @@ visit: (widget, seen) => {
     null
 }
 
-/// The widget-owned enablement of a widget whose delegation chain defines an
-/// `enabled` slot; a structural substitute without one is enabled. Only the
-/// protocol is consulted, never prototype identity.
-enabledOf: (widget) => {
-    answer: true
+/// Whether the delegation chain of `widget` defines a slot `name`. Only the
+/// protocol is consulted, never prototype identity; Object, the structural
+/// root, has no parent.
+defines: (widget, name) => {
     holder: widget
-    found: holder.hasSlot("enabled")
-    // Object, the structural root, has no parent and no `enabled` slot.
+    found: holder.hasSlot(name)
     while(!found && (holder !== Object)) {
         holder = holder.parent()
-        found = holder.hasSlot("enabled")
+        found = holder.hasSlot(name)
     }
-    if(found) { answer = Domains.boolean(widget.enabled()) }
+    found
+}
+
+/// The widget-owned enablement; a structural substitute without an `enabled`
+/// protocol is enabled.
+enabledOf: (widget) => {
+    answer: true
+    if(defines(widget, "enabled")) { answer = Domains.boolean(widget.enabled()) }
+    answer
+}
+
+/// The diagnostic severity of a Label; a structural substitute without a
+/// `severity` protocol has none.
+severityOf: (widget) => {
+    answer: null
+    if(defines(widget, "severity")) { answer = Domains.severity(widget.severity()) }
     answer
 }
 
@@ -119,6 +132,7 @@ readNode: (widget, seen, accumulated, readingContext: null) => {
     if(role == "label") {
         known = true
         node.text = Domains.text(widget.text())
+        node.severity: severityOf(widget)
     }
     if(role == "button") {
         known = true
@@ -503,7 +517,7 @@ compatible: (old, fresh) => {
     oldRich: old.hasSlot("rich")
     if(oldRich != fresh.hasSlot("rich")) { result = false }
     if(oldRich && fresh.hasSlot("rich")) { result = result && (old.rich == fresh.rich) }
-    for(name in Array("text", "label", "checked", "title", "value", "maximum",
+    for(name in Array("text", "label", "checked", "severity", "title", "value", "maximum",
             "mnemonic", "key", "enabled", "orientation", "modelText", "modelRevision",
             "modelAnchor", "modelCaret", "revision", "anchor", "caret")) {
         if(old.hasSlot(name)) {

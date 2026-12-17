@@ -26,8 +26,11 @@
 Widgets: import("./internal/Widgets.protos")
 Chooser: import("./internal/FileChooser.protos")
 
-/// Label(text): static single-line text, possibly empty. Answers role
-/// "label", text() and setText(value) -> receiver.
+/// Label(text, severity: null): static single-line text, possibly empty.
+/// Answers role "label", text() and setText(value) -> receiver, severity()
+/// and setSeverity(value) -> receiver. A diagnostic severity of "error",
+/// "warning" or "info" colors the text under modern and adds an "Error: ",
+/// "Warning: " or "Info: " prefix under plain.
 this.Label: Widgets.Label
 
 /// Button(label, action, enabled: true): a nonempty caption and an invokable

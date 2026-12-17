@@ -83,6 +83,19 @@ buttonFace: (node, focused, appearance, enabled: true) => {
     face
 }
 
+/// The drawable String of a Label. Plain names a diagnostic severity with a
+/// fixed word prefix; modern conveys it by style alone.
+labelText: (node, modern: false) => {
+    result: node.text
+    if(!modern && (node.severity !== null)) {
+        prefix: "Info: "
+        if(node.severity == "error") { prefix = "Error: " }
+        if(node.severity == "warning") { prefix = "Warning: " }
+        result = prefix + node.text
+    }
+    result
+}
+
 /// The drawable String of a check box. Modern retains the reserved
 /// focus cell without the redundant textual marker. A plain disabled check
 /// box is enclosed by the plain disabled markers; modern keeps its face and
@@ -164,7 +177,7 @@ gapOf: (node) => {
 measure: (screen, node, appearance, regional: false) => {
     role: node.role
     if(role == "label") {
-        width: screen.textWidth(node.text)
+        width: screen.textWidth(labelText(node, modern: appearance.modern))
         define(node, width, width, 1, 1)
     }
     if(role == "button") {

@@ -183,6 +183,39 @@ tests: [
         true
     }),
 
+    Test("diagnostic Labels use word prefixes in plain and colors in modern", () => {
+        body: () => Column(Array(
+            Label("Disk full", severity: "error"),
+            Label("Unsaved changes", severity: "warning"),
+            Label("Line 3", severity: "info"),
+            Label("Ready")), spacing: "none")
+        plainScreen: S.screen(6, 40, Array())
+        Assertions.require(Terminal.presentationOn(plainScreen, body(),
+            appearance: "plain").draw(0, 0, 4, 40))
+        Assertions.require(S.has(line(plainScreen, 0), "Error: Disk full"))
+        Assertions.require(S.has(line(plainScreen, 1), "Warning: Unsaved changes"))
+        Assertions.require(S.has(line(plainScreen, 2), "Info: Line 3"))
+        Assertions.require(!S.has(line(plainScreen, 3), ":"))
+        modernScreen: S.screen(6, 40, Array())
+        Assertions.require(Terminal.presentationOn(modernScreen, body(),
+            appearance: "modern").draw(0, 0, 4, 40))
+        Assertions.require(!S.has(line(modernScreen, 0), "Error"))
+        Assertions.require(lastPut(modernScreen, "Disk full").foreground == "red")
+        Assertions.require(lastPut(modernScreen, "Unsaved changes").foreground == "yellow")
+        Assertions.require(lastPut(modernScreen, "Line 3").foreground == "cyan")
+        Assertions.require(lastPut(modernScreen, "Ready").foreground == "default")
+        Assertions.require(untouched(modernScreen))
+    }),
+    Test("a Label severity change is re-read at the next draw", () => {
+        screen: S.screen(4, 40, Array())
+        message: Label("Saved")
+        p: Terminal.presentationOn(screen, message, appearance: "plain")
+        Assertions.require(p.draw(0, 0, 1, 40))
+        Assertions.require(!S.has(line(screen, 0), "Error: "))
+        message.setSeverity("error")
+        Assertions.require(p.draw(0, 0, 1, 40))
+        Assertions.require(S.has(line(screen, 0), "Error: Saved"))
+    }),
     Test("TextBox viewport follows the caret and never hides text behind blanks", () => {
         for(editing in Array(false, true)) {
             screen: S.screen(4, 80, Array())

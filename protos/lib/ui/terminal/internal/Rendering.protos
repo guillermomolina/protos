@@ -173,6 +173,8 @@ implicitStyle: (node, view, state, appearance, surface, armed: null) => {
     widget: node.widget
     implicit: null
     if((role == "panel") || (role == "progressBar")) { implicit = "accent" }
+    // A diagnostic Label takes its severity style.
+    if((role == "label") && (node.severity !== null)) { implicit = node.severity }
     if((role == "checkBox") && node.checked) { implicit = "checked" }
     if((role == "button") || (role == "checkBox") ||
             ((role == "textBox") && !appearance.modern)) {
@@ -679,7 +681,10 @@ drawNode: (screen, node, view, state, appearance,
     }
     paint: (row, column, text) => draw(screen, row, column, text, style: style)
     paintFrame: (row, column, text) => draw(screen, row, column, text, style: frame)
-    if(role == "label") { paint(rect.row, rect.column, node.text) }
+    if(role == "label") {
+        paint(rect.row, rect.column,
+            Layout.labelText(node, modern: appearance.modern))
+    }
     if(role == "button") {
         paint(rect.row, rect.column,
             Layout.buttonFace(node,

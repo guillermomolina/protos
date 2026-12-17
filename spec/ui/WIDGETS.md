@@ -127,11 +127,23 @@ Widgets retain no Screen, presentation, focus, caret or presentation-local viewp
 ### 3.1 Label
 
 ```text
-Label(text)            text: text, possibly empty
+Label(text, severity: null)   text: text, possibly empty
 role()        -> "label"
 text()        -> String
 setText(value) -> receiver
+severity()    -> null, "error", "warning" or "info"
+setSeverity(value) -> receiver
 ```
+
+*Diagnostic severity (D304-B).* The severity domain is exactly `null`,
+`"error"`, `"warning"` and `"info"`; anything else signals an ordinary Error
+before mutation. A structural Label without a `severity` protocol in its
+delegation chain has severity null; a present `severity()` must answer the
+domain. It is re-read at every refresh. Plain draws `"Error: "`,
+`"Warning: "` or `"Info: "` before the text and measures and admits the
+complete drawable String whole (§6.1); modern draws the text alone with the
+severity style (§7.1). Severity changes no focus, event or acceptance
+behavior.
 
 ### 3.2 Button
 
@@ -698,6 +710,7 @@ where every attribute not listed is `"default"` or `false`; `"modern"` with
 | focused modal footer target | reverse `true` |
 | disabled Button | foreground `"blue"`, background `"black"` |
 | actually armed Button | foreground `"black"`, background `"cyan"` |
+| error / warning / info Label | foreground `"red"` / `"yellow"` / `"cyan"` |
 
 Focus takes precedence over checked styling; Button precedence follows §6.4.
 Selection widgets use §15's complete state styles. Under the basic styles, status messages, the insufficient-size warning
