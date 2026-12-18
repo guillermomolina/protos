@@ -4,7 +4,7 @@ These instructions apply to release/distribution publication (`DISTxxx` and
 any release-adjacent work).
 
 Investigation contract: the release policy surface below plus the validation
-policy in `AGENTS.work/IMPLEMENTATION.md` for the exact candidate revision.
+policy in `AGENTS.work/VALIDATION.md` for the exact candidate revision.
 
 ## Release publication discipline
 
@@ -53,7 +53,7 @@ per-integration version increment into a public release.
 
 ## Release baseline, versioning and changelogs
 
-GITHUB034 per-integration versioning applies (`AGENTS.work/IMPLEMENTATION.md`
+GITHUB034 per-integration versioning applies (`AGENTS.work/VERSIONING.md`
 and `spec/AGENTS.md`); it supersedes the GITHUB028 release-cycle procedure.
 Every integrated revision of `main` already carries its own `V-SNAPSHOT`
 version, its consolidated `CHANGELOG.md` section and, when applicable, its

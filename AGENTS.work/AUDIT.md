@@ -114,7 +114,7 @@ retained executable evidence and its validation-dependency closure. If a slice
 cannot establish those facts, it falls back to the ordinary adaptive selector.
 
 All ordinary audit-related changes follow the mandatory Pull Request
-integration boundary defined in `AGENTS.md`:
+integration boundary defined in `AGENTS.work/PUBLICATION.md`:
 
 - use `Closes #N` / `Fixes #N` / `Resolves #N` only for a leaf Issue fully
   completed by merge;
@@ -131,4 +131,4 @@ Focal audit validation does not waive the mandatory exhaustive remote PR
 gate. The exact tested candidate is the prospective finalization of the
 Pull Request (GITHUB034), validated before the metadata commit is published;
 the published finalization must have exactly that tree. Branch protection and its activation follow the
-publication policy in `AGENTS.md`.
+publication policy in `AGENTS.work/PUBLICATION.md`.

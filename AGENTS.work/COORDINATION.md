@@ -7,7 +7,7 @@ routing for formal work.
 Live GitHub coordination governed by these rules is agent-executable under
 Human-executor mode (repository-root AGENTS.md). It is separate from
 repository-content publication, which is human-executed. GitHub connector/API
-write safety remains as defined in the repository-root AGENTS.md: capability
+write safety remains as defined in AGENTS.work/PUBLICATION.md: capability
 probes are read-only, sentinel artifacts are forbidden, and accidental
 mutations must be stopped and reported.
 
@@ -622,7 +622,7 @@ closed Issues merely for symmetry; reconcile an older closure only when current
 bounded work identifies durable project knowledge still worth preserving.
 
 Repository publication follows the publication and repository-content safety
-rules in the repository-root AGENTS.md. Live GitHub coordination does not reserve
+rules in AGENTS.work/PUBLICATION.md. Live GitHub coordination does not reserve
 mutable repository files or semantics; agents MUST still request a
 synchronization with current `origin/main`, inspect overlaps, and preserve
 concurrent work.
