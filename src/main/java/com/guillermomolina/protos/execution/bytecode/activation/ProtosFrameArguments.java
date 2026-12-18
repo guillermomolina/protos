@@ -51,7 +51,8 @@ final class ProtosFrameArguments {
      * [4] return home
      * [5] effective Prelude, or null
      * [6] dynamic-control owner (Task, deferred I/O operation, deferred
-     *     release or direct dynamic-control state), or null
+     *     release or direct dynamic-control state), or null; a function
+     *     call's explicit Task in [2] is also its owner here
      * [7...] supplied positional arguments
      * Slots 5 and 6 are written before the callee is entered: the Prelude
      * from the invoked Closure, otherwise from the caller, and the control
@@ -181,12 +182,12 @@ final class ProtosFrameArguments {
                 closure, returnHome, task != null ? task : caller.taskForRuntime());
         if (supplied.length == 0) {
             return new Object[] {closure, DIRECT_CLOSURE_CALL, task, caller, returnHome,
-                preludeFor(closure, caller), controlOwnerFor(caller)};
+                preludeFor(closure, caller), controlOwnerFor(caller, task)};
         }
         if (supplied.length == 1) {
             return new Object[] {
                 closure, DIRECT_CLOSURE_CALL, task, caller, returnHome,
-                preludeFor(closure, caller), controlOwnerFor(caller), supplied[0]
+                preludeFor(closure, caller), controlOwnerFor(caller, task), supplied[0]
             };
         }
         return headerWithSupplied(
@@ -243,7 +244,7 @@ final class ProtosFrameArguments {
             caller,
             returnHome,
             preludeFor(closure, caller),
-            controlOwnerFor(caller),
+            controlOwnerFor(caller, task),
             supplied0
         };
     }
@@ -538,6 +539,7 @@ final class ProtosFrameArguments {
         if (isFunctionCall(arguments)) {
             Object explicit = arguments[TASK_INDEX];
             if (explicit instanceof ProtosTask task) {
+                arguments[CONTROL_INDEX] = task;
                 return task;
             }
             if (explicit != null) {
@@ -856,7 +858,8 @@ final class ProtosFrameArguments {
         arguments[CALLER_INDEX] = caller;
         arguments[RETURN_HOME_INDEX] = returnHome;
         arguments[PRELUDE_INDEX] = preludeFor(closure, caller);
-        arguments[CONTROL_INDEX] = controlOwnerFor(caller);
+        arguments[CONTROL_INDEX] = controlOwnerFor(
+                caller, methodHomeOrTask instanceof ProtosTask task ? task : null);
         System.arraycopy(supplied, 0, arguments, SUPPLIED_ARGUMENT_OFFSET, supplied.length);
         return arguments;
     }
@@ -1262,6 +1265,11 @@ final class ProtosFrameArguments {
                 : null;
     }
 
+    /** The explicit Task of a Task-owned entry, otherwise the caller's control owner. */
+    private static Object controlOwnerFor(Object callerReference, ProtosTask explicitTask) {
+        return explicitTask != null ? explicitTask : controlOwnerFor(callerReference);
+    }
+
     /** The dynamic-control owner of an exact caller Activation, or null. */
     private static Object controlOwnerFor(Object callerReference) {
         return callerReference instanceof ProtosActivation caller
@@ -1306,10 +1314,9 @@ final class ProtosFrameArguments {
         }
         ProtosPrelude own = closure.preludeOrNullForRuntime();
         arguments[PRELUDE_INDEX] = own != null ? own : effectivePrelude(callerFrameArguments);
-        ProtosTask callerTask = explicitDirectTask(callerFrameArguments);
-        arguments[CONTROL_INDEX] = callerTask != null
-                ? callerTask
-                : callerFrameArguments[CONTROL_INDEX];
+        // The control position always holds the caller's effective owner,
+        // its explicit Task included, so it is copied without a type test.
+        arguments[CONTROL_INDEX] = callerFrameArguments[CONTROL_INDEX];
     }
 
     /**
