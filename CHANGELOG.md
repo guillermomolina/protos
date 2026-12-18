@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.303
+
+- Split agent guidance by task and phase, added shared skills and a Claude
+  entry point, and documented mandatory Truffle precedent for production Java.
+
 ## 0.4.302
 
 - PLAT084: Transport the effective Prelude in its own invocation header
