@@ -1255,9 +1255,9 @@ final class ProtosStructuredDispatchLowerer {
         builder.endIsContinuation();
         builder.beginBlock();
         builder.beginStoreLocal(resumeValue);
-        builder.beginSuspendSourceFrame();
+        builder.beginYield();
         builder.emitLoadLocal(childResult);
-        builder.endSuspendSourceFrame();
+        builder.endYield();
         builder.endStoreLocal();
         builder.beginStoreLocal(childResult);
         builder.beginResumeDispatchedContinuation();

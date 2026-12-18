@@ -45,9 +45,9 @@ import java.util.Objects;
 
 /**
  * The Truffle root of one statically declared builtin implementation, or of
- * the external-callable wrapper. Entered with the same ordinary invocation
- * header as a source function: Closure, receiver or function marker,
- * methodHome, caller, ReturnHome and Task, then the supplied arguments. Each language owns one root per
+ * the external-callable wrapper. Entered with the same B5 header as a source
+ * function: Closure, receiver or function marker, methodHome, caller and
+ * ReturnHome, then the supplied arguments. Each language owns one root per
  * declaration, indexed by the declaration
  * ({@link ProtosLanguage#builtinCallTarget}); the root retains no native body,
  * Context or guest object. A declaration with a kernel factory executes its
@@ -55,7 +55,7 @@ import java.util.Objects;
  * actual body of the invocation's current Closure, with that body's own
  * authority.
  *
- * <p>Standard Integer arithmetic consumes the invocation operands directly. Other native
+ * <p>Standard Integer arithmetic consumes the B5 operands directly. Other native
  * bodies materialize their activation only when their body requires one. A suspension-capable body running under a Task, a
  * deferred I/O operation or a suspendible host entry may return a
  * suspension leaf; the leaf is returned in a terminal transport so the
@@ -66,7 +66,7 @@ import java.util.Objects;
  * implemented here: callbacks re-enter {@link ProtosFunctionCallDispatchers}.
  */
 final class ProtosBuiltinCallRootNode extends RootNode {
-    /** The host entry convention {@code (activation, closure)}; never an ordinary invocation header. */
+    /** The host entry convention {@code (activation, closure)}; never a B5 header. */
     static final int PUBLISHED_ENTRY_LENGTH = 2;
 
     private final ProtosBuiltinDeclaration declaration;
@@ -157,7 +157,7 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         return result;
     }
 
-    /** A proven native numeric body needs only its invocation operands and owning Core. */
+    /** A proven native numeric body needs only its B5 operands and owning Core. */
     private static Object executeInteger(Object[] arguments,
             ProtosStandardIntegerProtocol.CanonicalIntegerOperation operation,
             ProtosPrelude prelude) {

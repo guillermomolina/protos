@@ -226,8 +226,7 @@ class ProtosI072PhaseDPreparedCallSeparationTest {
             assertEquals(ProtosFrameArguments.HEADER_LENGTH + supplied.length, arguments.length);
             assertTrue(ProtosFrameArguments.isFunctionCall(arguments));
             assertEquals(null, arguments[0], "dispatcher-owned Closure/Activation slot");
-            assertEquals(null, arguments[2], "no methodHome for an unbound call");
-            assertEquals(null, arguments[5], "dispatcher-owned Task slot");
+            assertEquals(null, arguments[2], "no methodHome/Task for an unbound call");
             assertEquals(null, arguments[3], "dispatcher-owned caller slot");
             assertEquals(null, arguments[4], "dispatcher-owned ReturnHome slot");
             for (int index = 0; index < supplied.length; index++) {

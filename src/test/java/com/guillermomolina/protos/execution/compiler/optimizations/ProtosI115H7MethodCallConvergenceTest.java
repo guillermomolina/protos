@@ -1866,7 +1866,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
     }
 
     /**
-     * Ordinary invocation invariant: the fixed six-slot header is followed by exactly the
+     * Ordinary invocation invariant: the fixed seven-slot header is followed by exactly the
      * supplied positional values in order, by identity; a position the call
      * did not supply reads canonical null (D203), never a header slot.
      */

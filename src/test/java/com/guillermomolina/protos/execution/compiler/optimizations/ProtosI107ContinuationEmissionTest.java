@@ -51,7 +51,7 @@ import org.junit.jupiter.api.Test;
  * pre-builder emission plan, so a nested constant Boolean-control site whose
  * selection is complete under the published standard root folds to its proven
  * literal and loses the ordinary send, its continuation composition ({@code
- * IsContinuation}, {@code SuspendSourceFrame}, {@code ResumeDispatchedContinuation}) and its
+ * IsContinuation}, {@code Yield}, {@code ResumeDispatchedContinuation}) and its
  * callback roots; the published root capability is the consumed EFFECTIVE_ROOT
  * proof. Every dynamic selection keeps its generic fallback.
  *
@@ -72,7 +72,7 @@ final class ProtosI107ContinuationEmissionTest {
             "() => { true.ifTrue() { false.ifFalse() { 7 + 0 } } }";
     /** Exact Bytecode instruction names of the continuation composition. */
     private static final List<String> CONTINUATION =
-            List.of("c.IsContinuation", "c.SuspendSourceFrame", "c.ResumeDispatchedContinuation");
+            List.of("c.IsContinuation", "yield", "c.ResumeDispatchedContinuation");
 
     @Test
     void nestedConstantControlFoldsToTheIndependentOracle() throws Exception {
@@ -422,7 +422,7 @@ final class ProtosI107ContinuationEmissionTest {
                     }
                 }
                 int yield = rawNames.subList(isContinuation, rawNames.size())
-                        .indexOf("c.SuspendSourceFrame");
+                        .indexOf("yield");
                 assertTrue(yield > 0,
                         () -> "Yield does not follow IsContinuation in " + rawNames);
                 int resume = rawNames.subList(isContinuation + yield, rawNames.size())
@@ -460,7 +460,7 @@ final class ProtosI107ContinuationEmissionTest {
                         .toList();
 
                 assertHasContinuation(instructions);
-                assertTrue(names.contains("c.SuspendSourceFrame"), () -> "SuspendSourceFrame missing in " + names);
+                assertTrue(names.contains("yield"), () -> "Yield missing in " + names);
                 assertTrue(names.contains("c.ResumeDispatchedContinuation"),
                         () -> "ResumeDispatchedContinuation missing in " + names);
                 assertFalse(names.contains("c.InvokeClosureOne"),

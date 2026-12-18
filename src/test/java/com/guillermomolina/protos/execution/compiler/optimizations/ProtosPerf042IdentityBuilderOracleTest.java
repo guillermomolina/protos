@@ -198,8 +198,8 @@ final class ProtosPerf042IdentityBuilderOracleTest {
             ProtosActivation caller,
             Object value) {
         // I102 / PLAT060-B5: use a real compact direct-call header,
-        // not null placeholders. The first positional value is at SUPPLIED_ARGUMENT_OFFSET.
-        assertEquals(13, ProtosFrameArguments.HEADER_LENGTH);
+        // not null placeholders. The first positional value is [7].
+        assertEquals(7, ProtosFrameArguments.HEADER_LENGTH);
         assertEquals(ProtosFrameArguments.HEADER_LENGTH,
                 ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
 

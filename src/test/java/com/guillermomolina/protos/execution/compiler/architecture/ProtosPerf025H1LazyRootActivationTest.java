@@ -333,7 +333,7 @@ final class ProtosPerf025H1LazyRootActivationTest {
 
     /**
      * I102-B: already-materialized ordinary invocations enter the same
-     * six-position ordinary argument layout, with their activation published
+     * five-position B5 argument layout, with their activation published
      * from the beginning. Binding never mistakes header fields for user
      * arguments: excess supplied values are ignored (D203/I105).
      */
@@ -459,7 +459,6 @@ final class ProtosPerf025H1LazyRootActivationTest {
             assertNull(arguments[3], "no invented dynamic caller");
             assertSame(receiver, arguments[1]);
             assertSame(methodHome, arguments[2]);
-            assertSame(activation.taskForRuntime(), arguments[5]);
             assertSame(
                     activation.returnHome().orElseThrow(),
                     arguments[4]);

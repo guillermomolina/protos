@@ -104,7 +104,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
                 String operation = operations.get(arity);
                 List<String> signature = names(fullSignature(root));
                 assertEquals(1L, signature.stream().filter(name -> name.contains(operation)).count());
-                assertFalse(signature.contains("c.SuspendSourceFrame"));
+                assertFalse(signature.contains("yield"));
                 assertFalse(root.getBytecodeNode().getLocals().stream()
                         .map(local -> String.valueOf(local.getName()))
                         .anyMatch(name -> List.of("terminalCallable", "terminalReceiver", "terminalArgument")
@@ -137,7 +137,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
             "c.IsPreparedClosureInvocation",
             "c.EnterClosureCall",
             "c.FinishClosureCall",
-            "c.SuspendSourceFrame");
+            "yield");
 
     @Test
     void terminalMethodSendUsesOnePhysicalInvocation() throws Exception {

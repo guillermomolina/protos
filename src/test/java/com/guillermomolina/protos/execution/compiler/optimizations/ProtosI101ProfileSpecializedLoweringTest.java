@@ -1722,7 +1722,7 @@ final class ProtosI101ProfileSpecializedLoweringTest {
                 String name = entry.split(" ", 2)[0];
                 assertTrue(
                         !name.startsWith("branch")
-                                && !name.equals("yield") && !name.equals("c.SuspendSourceFrame")
+                                && !name.equals("yield")
                                 && (!name.startsWith("c.")
                                         || name.equals("c.EnterRoot")
                                         || name.equals("c.EpilogForReturn")),

@@ -43,13 +43,14 @@ import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.PropertyGetter;
 import com.oracle.truffle.api.object.Shape;
+import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 
 /**
  * Fixed-arity Protos Bytecode DSL call operation.
  *
  * Ordinary CALL2 receives two positional arguments. Immediate SEND1
  * receives an independently transported receiver and one positional
- * argument. Both use the ordinary frame layout and dispatcher family.
+ * argument. Both use the existing B5 frame layout and dispatcher family.
  *
  * <p>SEND1 invokes the callable GetMethod already selected, in three
  * independent families: a raw source Closure ({@link #callDirectSourceSend},
@@ -113,12 +114,13 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
             @Cached("classifyMethodReturnHome(cachedCallable, cachedCallee)")
                     ProtosFunctionCallDispatchers.ReturnHomeMode cachedHomeMode,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask) {
+            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,
+            @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
         Object[] arguments = ProtosFrameArguments.dispatchedCall1(
                 null, receiver, receiverHomeOrNull(receiver),
                 null, null, a0);
         Object outcome = ProtosFunctionCallDispatchers.invokeCachedClosure(
-                frame, inliningTarget, cachedHomeMode, prepareTask, invoke,
+                frame, inliningTarget, cachedHomeMode, prepareTask, suspensionPresence, invoke,
                 callNode, cachedCallee, callable, arguments, null);
         // The cached effective root's compilation-final proof: a proven body
         // never yields a suspended outcome, so no terminal classification.
@@ -190,12 +192,13 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
             @Cached("classifyReturnHome(cachedCallable, cachedCallee)")
                     ProtosFunctionCallDispatchers.ReturnHomeMode cachedHomeMode,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask) {
+            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,
+            @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
         Object[] arguments = ProtosFrameArguments.dispatchedCall2(
                 null, ProtosFrameArguments.functionCallMarker(),
                 null, null, null, a0, a1);
         Object outcome = ProtosFunctionCallDispatchers.invokeCachedClosure(
-                frame, inliningTarget, cachedHomeMode, prepareTask, invoke,
+                frame, inliningTarget, cachedHomeMode, prepareTask, suspensionPresence, invoke,
                 callNode, cachedCallee, callable, arguments, null);
         // The cached effective root's compilation-final proof: a proven body
         // never yields a suspended outcome, so no terminal classification.
@@ -350,7 +353,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
     /*
      * SEND1 of a source method already selected by GetMethod as a bound
      * method (an inherited selection, or a non-direct own selection). No
-     * further selection is performed: the ordinary invocation header carries the one
+     * further selection is performed: the B5 header carries the one
      * positional argument, the selection's actual receiver and real
      * methodHome are written, and the selected Closure is invoked through
      * the cached function dispatcher, which keys the actual Closure, the
@@ -424,7 +427,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
     /*
      * Generic SEND1 covers every selected callable that is neither a source
      * Closure nor a bound method carrying one: native methods, bound native
-     * methods, foreign callables and any other callable value. Its supplied-argument suffix
+     * methods, foreign callables and any other callable value. Its B5 suffix
      * still contains exactly one supplied positional argument.
      */
     @Specialization(

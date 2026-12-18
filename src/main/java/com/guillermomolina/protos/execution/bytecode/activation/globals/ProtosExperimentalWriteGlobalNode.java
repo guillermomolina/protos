@@ -57,7 +57,7 @@ import com.oracle.truffle.api.strings.TruffleString;
  *
  * <p>{@link #selectOwnCached} is guarded by the identity of the module
  * context, {@link #selectCapturedCached} by the identity of the invoked
- * Closure (argument 0 of a still-compact invocation header); at most three entries
+ * Closure (argument 0 of a still-compact B5 header); at most three entries
  * each. Neither identity's module context ever changes, so the location
  * resolved once at specialization remains the binding's address; only its
  * presence is checked per execution. Published Closure activations and PIC

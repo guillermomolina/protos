@@ -606,7 +606,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             assertSame(null, arguments[3], "no caller is recovered or published");
             assertSame(closure.preludeOrNullForRuntime() != null
                             ? closure.preludeOrNullForRuntime() : prelude,
-                    arguments[6], "the effective Prelude position");
+                    arguments[5], "the effective Prelude position");
             assertFalse(home.isActive(),
                     selector + " must close its owning return home");
         }
@@ -1722,15 +1722,13 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                 }
                 0
                 """;
-        org.graalvm.polyglot.Source source =
-                org.graalvm.polyglot.Source.create(ProtosLanguage.ID, program);
         try (Engine engine = Engine.create();
                 Context first = builder(engine).build();
                 Context second = builder(engine).build()) {
             var declaration = ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH;
             List<Map<Long, BuiltinExecution>> observations = new java.util.ArrayList<>();
             for (Context context : List.of(first, second)) {
-                context.eval(source);
+                context.eval(ProtosLanguage.ID, program);
                 Map<Long, BuiltinExecution> observed = new java.util.HashMap<>();
                 observations.add(observed);
                 context.enter();
@@ -1842,8 +1840,6 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             } finally {
                 first.leave();
             }
-        } finally {
-            java.lang.ref.Reference.reachabilityFence(source);
         }
     }
 

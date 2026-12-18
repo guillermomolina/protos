@@ -377,7 +377,6 @@ class ProtosI143NamedArgumentVectorTest {
         assertSame(receiver, frame[1]);
         assertSame(home, frame[2]);
         assertSame(caller, frame[3]);
-        assertSame(null, frame[5]);
         assertEquals(1L, frame[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
         assertEquals(2L, frame[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET + 1]);
         assertEquals(3L, frame[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET + 2]);

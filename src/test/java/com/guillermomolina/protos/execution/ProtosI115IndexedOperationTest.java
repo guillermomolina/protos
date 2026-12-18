@@ -1489,7 +1489,7 @@ final class ProtosI115IndexedOperationTest {
         private boolean endsLinearRun(int position) {
             String name = names.get(position);
             return name.startsWith("branch") || name.startsWith("return")
-                    || name.startsWith("yield") || name.startsWith("c.SuspendSourceFrame") || name.startsWith("throw")
+                    || name.startsWith("yield") || name.startsWith("throw")
                     || name.startsWith("c.IsContinuation") || name.startsWith("c.Resume");
         }
 

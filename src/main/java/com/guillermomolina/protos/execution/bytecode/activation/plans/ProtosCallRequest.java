@@ -33,7 +33,7 @@ import java.util.Objects;
  * I115: the operands of one call a structured protocol (loop, ensure,
  * Error handler, collection iteration, Map hashing/equality, Boolean
  * control, Object.call, Task and I/O entries) wants made on its behalf: the
- * evaluated callable, the ordinary invocation argument array the shared dispatcher will
+ * evaluated callable, the B5 argument array the shared dispatcher will
  * complete, and the calling activation.
  *
  * <p>It is data, exactly the operands of {@code CallVarargsMethod}: it owns
@@ -63,7 +63,7 @@ final class ProtosCallRequest {
     }
 
     /**
-     * The ordinary invocation array of an unbound call of {@code supplied}, through the
+     * The B5 array of an unbound call of {@code supplied}, through the
      * specialized zero-, one- and two-position builders, so a callback
      * argument array allocated by the caller is never escaped or copied twice.
      */
@@ -124,11 +124,12 @@ final class ProtosCallRequest {
     }
 
     /**
-     * A Task-owned entry: the callee activation owns {@code task}.
-     * Both functions and selected methods carry the exact Task independently
-     * of their receiver, method home and caller.
-     * Method entries retain their existing cold-entry caller authority
-     * for signaling and invocation provenance.
+     * A Task-owned entry: the callee activation owns {@code task}. A Closure
+     * is entered as a function with the Task in its B5 header; any other
+     * callable (a {@link ProtosBoundMethod} or an object whose {@code call}
+     * is selected) is entered as a method whose caller is a provenance copy
+     * of {@code creator} that belongs to {@code task}, so the materialized
+     * callee activation inherits exactly that Task.
      */
     @TruffleBoundary
     static ProtosCallRequest taskEntry(
@@ -150,10 +151,9 @@ final class ProtosCallRequest {
             method = new ProtosBoundMethod(closure, callable, selected.home());
         }
         /*
-         * Cold-entry caller authority: this is not the execution of the
-         * selected method and owns no physical home. The actual invocation
-         * obtains its home through the dispatcher and transports its Task
-         * independently.
+         * Provenance-only carrier: it is not the execution of the selected
+         * method, so it owns no physical home. The actual method invocation
+         * obtains its own effective home through the dispatcher.
          */
         ProtosActivation taskCaller =
                 ProtosActivation.forImmediateMethodInvocationWithReturnHomeForRuntime(
@@ -167,10 +167,11 @@ final class ProtosCallRequest {
                         creator.executionDomain(),
                         ProtosReturnHome.unobservable());
         taskCaller.attachTask(task);
-        Object[] arguments = ProtosFrameArguments.methodCallArguments(
-                method.receiver(), method.methodHome(), supplied);
-        ProtosFrameArguments.inheritInvocationTask(arguments, task);
-        return new ProtosCallRequest(method.callable(), arguments, taskCaller);
+        return new ProtosCallRequest(
+                method.callable(),
+                ProtosFrameArguments.methodCallArguments(
+                        method.receiver(), method.methodHome(), supplied),
+                taskCaller);
     }
 
     /** Ordinary {@code call} selection of a non-Closure value (D013 lookup). */

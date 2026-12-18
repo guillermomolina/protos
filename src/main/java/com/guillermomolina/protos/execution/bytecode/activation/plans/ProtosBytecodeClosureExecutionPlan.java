@@ -341,7 +341,7 @@ final class ProtosBytecodeClosureExecutionPlan {
     }
 
     /**
-     * Execute through the ordinary Closure-call ABI with the
+     * Execute through the PLAT060-B5 ordinary Closure-call ABI with the
      * exact invocation activation already published in frame argument 0
      * ({@link ProtosFrameArguments#publishedInvocation}).
      */

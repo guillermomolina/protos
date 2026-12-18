@@ -277,7 +277,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
     }
 
     @Test
-    void inheritedPreludeFallbackDoesNotRequestExactCaller() throws Exception {
+    void inheritedPreludeFallbackStillRequestsExactCaller() throws Exception {
         withCore(module -> {
             ProtosObjectValue receiver = newObject();
             Object expected = newObject();
@@ -289,19 +289,9 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
                     reader, module, null, new Object[0]);
             assertSame(expected, target(reader).call(arguments));
-            ProtosActivation published =
-                    assertInstanceOf(ProtosActivation.class, arguments[0]);
-            assertSame(
-                    module.preludeOrNullForRuntime(),
-                    published.preludeOrNullForRuntime());
-            assertSame(module.actorModuleState(), published.actorModuleState());
-            assertSame(module.executionDomain(), published.executionDomain());
-
-            ProtosBytecodeRootNode root =
-                    (ProtosBytecodeRootNode) target(reader).getRootNode();
-
-            assertFalse(root.hasCallerNeed(
-                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
+            assertInstanceOf(ProtosActivation.class, arguments[0]);
+            ProtosBytecodeRootNode root = (ProtosBytecodeRootNode) target(reader).getRootNode();
+            assertTrue(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
         });
     }
 
@@ -2821,8 +2811,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 ProtosFrameArguments.bindOwnedReturnHome(child, home, inherited);
                 assertTrue(home.isActive());
                 assertSame(task, home.ownerTaskForRuntime(), "bound before target entry");
-                assertSame(method ? methodHome : null, arguments[2]);
-                assertSame(task, arguments[5]);
+                assertSame(method ? methodHome : task, arguments[2]);
                 if (method) {
                     assertNull(privateField(published, "context"));
                     assertSame(receiver, arguments[1]);
@@ -2848,10 +2837,8 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         .getUncached().execute(frame, null,
                                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                                 (ProtosBytecodeRootNode) target.getRootNode(), child, dispatched, null);
-                assertSame(method ? methodHome : null, dispatched[2]);
-                assertSame(task, dispatched[5]);
-                assertNull(dispatched[3],
-                        "Task transport alone does not require the exact caller");
+                assertSame(method ? methodHome : task, dispatched[2]);
+                assertSame(method ? published : null, dispatched[3]);
                 var dispatchedHome = ProtosFrameArguments.compactReturnHome(dispatched);
                 assertNotSame(home, dispatchedHome);
                 assertSame(dispatchedHome, assertInstanceOf(ProtosClosureValue.class, outcome)

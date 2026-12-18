@@ -9612,9 +9612,9 @@ final class CanonicalToBytecodeLowerer {
         builder.beginBlock();
 
         builder.beginStoreLocal(resumeValue);
-        builder.beginSuspendSourceFrame();
+        builder.beginYield();
         builder.emitLoadLocal(childResult);
-        builder.endSuspendSourceFrame();
+        builder.endYield();
         builder.endStoreLocal();
 
         // The resumption value is consumed here and is cleared at this last use.

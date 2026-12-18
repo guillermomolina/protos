@@ -39,6 +39,7 @@ import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.PropertyGetter;
 import com.oracle.truffle.api.object.Shape;
+import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 
 /**
  * Protos Bytecode DSL: the {@code CallNilaryMethod} operation, a call
@@ -46,7 +47,7 @@ import com.oracle.truffle.api.object.Shape;
  * native Closure, a {@link ProtosBoundMethod} produced by {@code GetMethod}
  * (its receiver is not counted among the arguments) or any other object.
  *
- * <p>The ordinary frame-argument array is built once here and becomes the callee
+ * <p>The B5 frame-argument array is built once here and becomes the callee
  * frame's arguments. A source function uses an identity-keyed direct-call
  * cache before the shared function PIC; a bound source method writes its receiver and methodHome
  * and uses the same PIC; every other callable takes {@link
@@ -115,12 +116,13 @@ abstract class ProtosCallNilaryMethodNode extends Node {
             @Cached("classifyReturnHome(cachedCallable, cachedCallee)")
                     ProtosFunctionCallDispatchers.ReturnHomeMode cachedHomeMode,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask) {
+            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,
+            @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
         Object[] arguments = ProtosFrameArguments.dispatchedCall0(
                 null, ProtosFrameArguments.functionCallMarker(),
                 null, null, null);
         Object outcome = ProtosFunctionCallDispatchers.invokeCachedClosure(
-                frame, inliningTarget, cachedHomeMode, prepareTask, invoke,
+                frame, inliningTarget, cachedHomeMode, prepareTask, suspensionPresence, invoke,
                 callNode, cachedCallee, callable, arguments, null);
         // The cached effective root's compilation-final proof: a proven body
         // never yields a suspended outcome, so no terminal classification.

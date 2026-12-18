@@ -50,7 +50,7 @@ import org.junit.jupiter.api.io.TempDir;
  * PLAT067-B / D208-A: there is no guest execution mode. Every Context lowers its executables
  * through the one proof-optimized path, and a debugger, attached at any time, observes that same
  * lowering: it never selects another one. I102 (PLAT060-B5): every host entry uses the same
- * six-slot header, and a debugger attached after a call was prepared or first executed observes
+ * seven-slot header, and a debugger attached after a call was prepared or first executed observes
  * the exact scope of every surviving executable location.
  *
  * <p>Historically PERF032 selected an immutable NORMAL/DEBUG mode here; the class keeps its name
@@ -664,8 +664,7 @@ final class ProtosPerf032ExecutionModeTest {
             ProtosHostExecutableClosure adapter, Object[] arguments) {
         assertEquals(ProtosFrameArguments.HEADER_LENGTH, arguments.length);
         assertSame(adapter.closure, arguments[0]);
-        assertNull(arguments[2], "no selected methodHome");
-        assertNull(arguments[5], "no explicit Task");
+        assertNull(arguments[2], "no explicit Task");
         assertSame(adapter.caller, arguments[3]);
         ProtosReturnHome home =
                 org.junit.jupiter.api.Assertions.assertInstanceOf(

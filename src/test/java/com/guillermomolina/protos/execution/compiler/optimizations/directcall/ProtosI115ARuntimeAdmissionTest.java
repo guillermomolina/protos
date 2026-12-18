@@ -177,7 +177,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                     assertInteger(42, dispatch.call(caller));
                     assertSame(parent, caller[0], "Task-only function transport does not publish");
                     assertNull(header[3]);
-                    assertSame(task, header[5]);
+                    assertSame(task, header[2]);
                     ProtosReturnHome home = assertInstanceOf(ProtosReturnHome.class, header[4]);
                     assertTrue(home.isMaterialized());
                     assertNotSame(previous, home);
@@ -199,7 +199,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                 caller[3] = null;
                 assertInteger(42, dispatch.call(caller));
                 assertNull(header[3]);
-                assertSame(task, header[5]);
+                assertSame(task, header[2]);
                 assertSame(capture == null ? ProtosReturnHome.unobservable() : captured, header[4]);
             }
             assertTrue(captured.isActive());
@@ -211,7 +211,6 @@ final class ProtosI115ARuntimeAdmissionTest {
             assertInteger(42, dispatch.call(taskFreeCaller));
             assertSame(parent, taskFreeCaller[0]);
             assertNull(taskFree[2]);
-            assertNull(taskFree[5]);
             assertNull(taskFree[3]);
             assertSame(ProtosReturnHome.unobservable(), taskFree[4]);
         });
@@ -337,7 +336,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                     } else {
                         assertSame(selected, header[0], "an ordinary call publishes nothing");
                     }
-                    assertSame(task, header[5], "the Task travels in every mode");
+                    assertSame(task, header[2], "the Task travels in every mode");
                     assertSame(parent, caller[0], "the caller is not published");
                     ProtosReturnHome home = assertInstanceOf(ProtosReturnHome.class, header[4]);
                     if (selected == owned) {
@@ -388,7 +387,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                             parent, module, task, new Object[] {selected, header});
                     caller[3] = null;
                     assertInteger(42, dispatch.call(caller));
-                    assertSame(task, header[5]);
+                    assertSame(task, header[2]);
                     ProtosReturnHome home = assertInstanceOf(ProtosReturnHome.class, header[4]);
                     if (capture == null) {
                         assertTrue(home.isMaterialized());
@@ -437,7 +436,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                     caller[3] = null;
                     assertInteger(expected, dispatch.call(caller));
                     assertSame(selected, header[0], "no Activation is published");
-                    assertSame(task, header[5]);
+                    assertSame(task, header[2]);
                     assertSame(parent, caller[0], "the caller is not published");
                     assertSame(ProtosReturnHome.unobservable(), header[4]);
                     assertFalse(((ProtosReturnHome) header[4]).isMaterialized());
@@ -479,7 +478,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                             parent, module, null, new Object[] {selected, header});
                     caller[3] = null;
                     assertInteger(expected, dispatch.call(caller));
-                    assertSame(task, header[5], "the Task is inherited unchanged");
+                    assertSame(task, header[2], "the Task is inherited unchanged");
                     assertSame(parent, caller[0], "the caller is not published");
                     ProtosReturnHome home = assertInstanceOf(ProtosReturnHome.class, header[4]);
                     assertTrue(home.isMaterialized());
@@ -531,7 +530,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                         assertSame(outer, transfer.target(), "the transfer keeps its owner");
                         assertInteger(expected, transfer.value());
                         assertSame(outer, header[4]);
-                        assertSame(task, header[5]);
+                        assertSame(task, header[2]);
                         assertTrue(outer.isActive(), "the intermediate call never closes the owner");
                         assertSame(task, outer.ownerTaskForRuntime());
                     }
@@ -733,10 +732,8 @@ final class ProtosI115ARuntimeAdmissionTest {
             Object[] caller = frame.getArguments();
             // This fixture is not a semantic source root, so host entries
             // supply their caller explicitly rather than asking for stack recovery.
-            int suppliedOffset = ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET;
             return dispatch.execute(hostCaller == null ? frame : null,
-                    false, caller[suppliedOffset],
-                    (Object[]) caller[suppliedOffset + 1], hostCaller, null);
+                    false, caller[5], (Object[]) caller[6], hostCaller, null);
         }
     }
 
@@ -805,129 +802,6 @@ final class ProtosI115ARuntimeAdmissionTest {
         });
     }
 
-
-    @Test
-    void factorialLocalTypeProfilesAcrossRecursiveCalls()
-            throws Exception {
-        withCore(module -> {
-            evaluate("""
-                    factorial: (n) => {
-                        result: 1
-                        (n > 1).ifTrue() {
-                            result = n * factorial(n - 1)
-                        }
-                        result
-                    }
-                    """, "i115-factorial-definition.protos", module);
-
-            ProtosClosureValue factorial =
-                    assertInstanceOf(
-                            ProtosClosureValue.class,
-                            module.context()
-                                    .readLocalSlot("factorial")
-                                    .orElseThrow());
-
-            ProtosBytecodeRootNode root = effectiveRoot(factorial);
-
-            System.out.println(
-                    "FACTORIAL_ROOT=" + root);
-
-            System.out.println(
-                    "FACTORIAL_TARGET=" + root.getCallTarget());
-
-            printFactorialProfiles(root, "BEFORE_FIRST_CALL");
-
-            int[] inputs = {0, 1, 5, 20};
-
-            long[] expected = {
-                    1L,
-                    1L,
-                    120L,
-                    2432902008176640000L
-            };
-
-            String[] sources = {
-                    "zero",
-                    "one",
-                    "five",
-                    "twenty"
-            };
-
-            for (int index = 0; index < inputs.length; index++) {
-                String phase = sources[index];
-
-                System.out.println(
-                        "FACTORIAL_PHASE_BEGIN=" + phase);
-
-                assertInteger(
-                        expected[index],
-                        evaluate(
-                                "factorial(" + inputs[index] + ")\n",
-                                "i115-factorial-" + phase + ".protos",
-                                module));
-
-                printFactorialProfiles(root, "AFTER_" + phase);
-
-                System.out.println(
-                        "FACTORIAL_PHASE_END=" + phase);
-            }
-
-            System.out.println("FACTORIAL_STEADY_BEGIN");
-
-            for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
-                System.out.println(
-                        "FACTORIAL_STEADY_ROUND=" + round);
-
-                assertInteger(
-                        2432902008176640000L,
-                        evaluate(
-                                "factorial(20)\n",
-                                "i115-factorial-twenty.protos",
-                                module));
-
-                assertSame(root, effectiveRoot(factorial));
-
-                printFactorialProfiles(
-                        root, "STEADY_" + round);
-            }
-
-            System.out.println("FACTORIAL_STEADY_END");
-            System.out.println("FACTORIAL_RESULT_IDENTITY=PASS");
-        });
-    }
-
-    private static void printFactorialProfiles(
-            ProtosBytecodeRootNode root,
-            String phase) {
-
-        var bytecode = root.getBytecodeNode();
-
-        for (var local : bytecode.getLocals()) {
-            System.out.println(
-                    "FACTORIAL_LOCAL"
-                    + " phase=" + phase
-                    + " index=" + local.getLocalIndex()
-                    + " offset=" + local.getLocalOffset()
-                    + " name=" + local.getName()
-                    + " start=" + local.getStartIndex()
-                    + " end=" + local.getEndIndex()
-                    + " profile=" + local.getTypeProfile());
-        }
-
-        if (phase.equals("BEFORE_FIRST_CALL")
-                || phase.equals("AFTER_five")
-                || phase.equals("STEADY_11")) {
-
-            for (var instruction : bytecode.getInstructions()) {
-                System.out.println(
-                        "FACTORIAL_INSTRUCTION"
-                        + " phase=" + phase
-                        + " bci=" + instruction.getBytecodeIndex()
-                        + " name=" + instruction.getName()
-                        + " instruction=" + instruction);
-            }
-        }
-    }
 
     @Test
     void i115FactorialUsesDynamicBooleanControl() throws Exception {

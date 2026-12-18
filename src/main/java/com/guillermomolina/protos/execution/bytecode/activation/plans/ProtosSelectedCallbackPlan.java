@@ -58,6 +58,6 @@ final class ProtosSelectedCallbackPlan {
                 activation.returnHome().orElse(null),
                 activation.prelude().orElse(null),
                 plan,
-                activation.definingModuleKeyForClosureCreation());
+                activation.currentModuleKey().orElse(null));
     }
 }

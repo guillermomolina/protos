@@ -263,9 +263,8 @@ final class ProtosPerf025DirectSourceClosureCompactInvocationTest {
                                             preparedRef.set(prepared);
                                             assertSame(
                                                     current,
-                                                    prepared.arguments()[5],
-                                                    "the independent Task slot of the entry");
-                                            assertNull(prepared.arguments()[2]);
+                                                    prepared.arguments()[2],
+                                                    "the B5 Task slot of the entry");
                                             ProtosBytecodeTaskExecution.executeRequest(
                                                     current, prepared);
                                         });

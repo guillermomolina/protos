@@ -39,6 +39,7 @@ import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.PropertyGetter;
 import com.oracle.truffle.api.object.Shape;
+import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 
 /**
  * Protos Bytecode DSL: the {@code CallUnaryMethod} operation, a call
@@ -46,7 +47,7 @@ import com.oracle.truffle.api.object.Shape;
  * native Closure, a {@link ProtosBoundMethod} produced by {@code GetMethod}
  * (its receiver is not counted among the arguments) or any other object.
  *
- * <p>The ordinary frame-argument array is built once here and becomes the callee
+ * <p>The B5 frame-argument array is built once here and becomes the callee
  * frame's arguments. Source functions use an identity-keyed
  * unary direct-call cache, then a cache keyed by the shared prepared
  * execution plan, before entering the existing call dispatcher.
@@ -123,12 +124,13 @@ abstract class ProtosCallUnaryMethodNode extends Node {
             @Cached("classifyReturnHome(cachedCallable, cachedCallee)")
                     ProtosFunctionCallDispatchers.ReturnHomeMode cachedHomeMode,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask) {
+            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,
+            @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
         Object[] arguments = ProtosFrameArguments.dispatchedCall1(
                 null, ProtosFrameArguments.functionCallMarker(),
                 null, null, null, a0);
         Object outcome = ProtosFunctionCallDispatchers.invokeCachedClosure(
-                frame, inliningTarget, cachedHomeMode, prepareTask, invoke,
+                frame, inliningTarget, cachedHomeMode, prepareTask, suspensionPresence, invoke,
                 callNode, cachedCallee, callable, arguments, null);
         // The cached effective root's compilation-final proof: a proven body
         // never yields a suspended outcome, so no terminal classification.
@@ -205,12 +207,13 @@ abstract class ProtosCallUnaryMethodNode extends Node {
             @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
                     ProtosBytecodeRootNode cachedCallee,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask) {
+            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,
+            @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
         Object[] arguments = ProtosFrameArguments.dispatchedCall1(
                 null, ProtosFrameArguments.functionCallMarker(),
                 null, null, null, a0);
         Object outcome = ProtosFunctionCallDispatchers.invokeSharedTarget(
-                frame, inliningTarget, prepareTask, invoke, callNode,
+                frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
                 cachedCallee, callable, arguments, null);
         // Compilation-final proof of the shared effective root.
         if (cachedCallee.provablyNonSuspendingBody()) {

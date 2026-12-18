@@ -28,19 +28,17 @@ import com.oracle.truffle.api.frame.FrameInstanceVisitor;
 import com.oracle.truffle.api.nodes.RootNode;
 
 /**
- * Cold recovery of a single requested caller.
+ * ReadFrameNode-style cold caller recovery.
  *
  * The ordinary dispatcher leaves the caller slot empty until the
  * effective callee requests it. On first demand, a Truffle stack walk
  * recovers the active caller and registers the callee's caller need.
- * Subsequent calls use the existing demand-driven caller transport.
- * Execution authorities are never recovered here: every invocation carries
- * its own in its arguments.
+ * Subsequent calls use the existing demand-driven B5 transport.
  *
  * FrameInstance observations and the temporary Frame remain confined to
  * this cold recovery operation while the caller is on the active stack.
  * Only the returned exact ProtosActivation may be retained by the invocation;
- * no frame or wrapper escapes into a caller slot. Escaping captures resolve
+ * no frame or wrapper escapes into a B5 caller slot. Escaping captures resolve
  * their owner before returning; this fallback cannot recover a completed frame.
  * The ordinary direct-call
  * path gains no persistent frame, wrapper, or allocation.
@@ -48,8 +46,8 @@ import com.oracle.truffle.api.nodes.RootNode;
  * <p>The active stack is not a source of caller identity after continuation
  * resumption: the original caller frame has returned, and whatever frames
  * now surround the resumed continuation are its resumer, not its caller. A
- * suspended invocation's exact caller is sealed into its own caller slot by
- * its yielding source frame at the original suspension boundary
+ * suspended invocation's exact caller is sealed into its B5[3] at the
+ * original suspension boundary
  * ({@link ProtosFrameArguments#sealSuspendedCaller}). When this walk finds
  * the invocation executing under a non-semantic (continuation) root, it
  * fails instead of reading any outer frame. There is no synthetic-frame,
@@ -103,7 +101,7 @@ final class ProtosReadCallerFrameNode {
                         /*
                          * The fallback runtime's READ_ONLY frame wraps getArguments()
                          * with a clone. Caller recovery requires identity with the
-                         * original callee argument array, not a read-only copy.
+                         * original callee B5 array, not a read-only copy.
                          * This cold @TruffleBoundary walk does not mutate frame locals.
                          */
                         Frame frame = instance.getFrame(
@@ -170,7 +168,8 @@ final class ProtosReadCallerFrameNode {
                 ProtosFrameArguments.activation(located.frame());
 
         /*
-         * Register the missing caller dependency and invalidate
+         * PRootNode.updateCallerFlags / ReadFrameNode:
+         * register the missing caller dependency and invalidate
          * incoming direct-call assumptions for subsequent calls.
          */
         if (registerCallerDemand) {

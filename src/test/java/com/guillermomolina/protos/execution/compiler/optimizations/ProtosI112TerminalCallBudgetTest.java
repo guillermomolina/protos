@@ -98,7 +98,7 @@ final class ProtosI112TerminalCallBudgetTest {
             "c.ResumeContinuation",
             "c.FinishClosureCall",
             "c.RequiresStructuredDispatch",
-            "c.SuspendSourceFrame");
+            "yield");
 
     @Test
     void normalIdentityMeetsTheTerminalFullInstructionTarget()
@@ -315,7 +315,7 @@ final class ProtosI112TerminalCallBudgetTest {
                         "c.IsPreparedClosureInvocation",
                         "c.EnterNestedStructuredDispatch",
                         "c.ResumeContinuation",
-                        "c.SuspendSourceFrame")) {
+                        "yield")) {
                     assertTrue(
                             !run.contains(forbidden),
                             () -> forbidden + " in run\n" + census.fullReport());

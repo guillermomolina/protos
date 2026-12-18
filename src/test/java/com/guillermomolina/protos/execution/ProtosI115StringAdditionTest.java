@@ -333,7 +333,7 @@ final class ProtosI115StringAdditionTest {
             assertTrue(names.stream().anyMatch(name -> name.startsWith("c.NumberAdd")),
                     "missing c.NumberAdd in " + names);
             assertNoSeparateSelection(names);
-            assertFalse(names.contains("c.SuspendSourceFrame"),
+            assertFalse(names.contains("yield"),
                     "a terminal '+' uses the terminal transport: " + names);
             for (int iteration = 0; iteration < 10; iteration++) {
                 assertEquals("hello", session.prepareTopLevel("run")

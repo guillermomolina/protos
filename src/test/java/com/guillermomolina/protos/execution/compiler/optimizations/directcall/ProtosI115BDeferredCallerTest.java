@@ -36,9 +36,6 @@ import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosDynamicControlState;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
-import com.guillermomolina.protos.runtime.ProtosIoLifecycle;
-import com.guillermomolina.protos.runtime.ProtosIoOperation;
-import com.guillermomolina.protos.runtime.ProtosIoReleaseExecution;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -99,7 +96,7 @@ final class ProtosI115BDeferredCallerTest {
                                     ? callerActivation : null,
                             arguments[3]);
                     assertSame(selected.prelude().orElse(module.prelude().orElseThrow()),
-                            arguments[6], "the effective Prelude is always prepared");
+                            arguments[5], "the effective Prelude is always prepared");
                     ProtosReturnHome home = assertInstanceOf(ProtosReturnHome.class, arguments[4]);
                     assertEquals(body.contains("^"), home.isMaterialized());
                     assertFalse(home.isActive());
@@ -191,17 +188,11 @@ final class ProtosI115BDeferredCallerTest {
             ProtosTask inherited = module.executionDomain().createTask(null, current -> {});
             Object[] function = ProtosFrameArguments.taskFunctionCallArguments(explicit, new Object[0]);
             assertSame(explicit, ProtosFrameArguments.inheritInvocationTask(function, inherited));
-            assertNull(function[2]);
-            assertSame(explicit, function[5]);
+            assertSame(explicit, function[2]);
             ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
             ProtosObjectValue methodHome = new ProtosObjectValue(ProtosObjectValue.rootObject());
             Object[] method = ProtosFrameArguments.methodCallArguments(receiver, methodHome, new Object[0]);
             assertSame(inherited, ProtosFrameArguments.inheritInvocationTask(method, inherited));
-            assertSame(inherited, method[5]);
-            assertSame(
-                    inherited,
-                    ProtosFrameArguments.inheritInvocationTask(method, explicit));
-            assertSame(inherited, method[5]);
             assertSame(methodHome, method[2]);
             assertSame(receiver, method[1]);
         });
@@ -209,382 +200,7 @@ final class ProtosI115BDeferredCallerTest {
 
     private static final Object SUPPLIED = ProtosNullValue.INSTANCE;
 
-
-    @Test
-    void independentTaskTransportPreservesAllDispatchedArities()
-            throws Exception {
-        withCore(module -> {
-            ProtosTask inherited =
-                    module.executionDomain().createTask(null, current -> {});
-            ProtosTask explicit =
-                    module.executionDomain().createTask(null, current -> {});
-
-            ProtosClosureValue callee =
-                    closure("(value) => { value }", module);
-
-            ProtosObjectValue receiver =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-            ProtosObjectValue methodHome =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-            ProtosReturnHome home = ProtosReturnHome.unobservable();
-
-            Object[] supplied = {11L, 22L, 33L, 44L, 55L};
-
-            for (boolean method : new boolean[] {false, true}) {
-                Object receiverSlot = method
-                        ? receiver
-                        : ProtosFrameArguments.functionCallMarker();
-
-                Object methodHomeSlot = method ? methodHome : null;
-
-                List<Object[]> headers = List.of(
-                        ProtosFrameArguments.dispatchedCall0(
-                                callee, receiverSlot, methodHomeSlot,
-                                module, home),
-                        ProtosFrameArguments.dispatchedCall1(
-                                callee, receiverSlot, methodHomeSlot,
-                                module, home, supplied[0]),
-                        ProtosFrameArguments.dispatchedCall2(
-                                callee, receiverSlot, methodHomeSlot,
-                                module, home, supplied[0], supplied[1]),
-                        ProtosFrameArguments.dispatchedCall3(
-                                callee, receiverSlot, methodHomeSlot,
-                                module, home, supplied[0], supplied[1],
-                                supplied[2]),
-                        ProtosFrameArguments.dispatchedCall4(
-                                callee, receiverSlot, methodHomeSlot,
-                                module, home, supplied[0], supplied[1],
-                                supplied[2], supplied[3]),
-                        ProtosFrameArguments.dispatchedCallN(
-                                callee, receiverSlot, methodHomeSlot,
-                                module, home, supplied));
-
-                for (int arity = 0; arity < headers.size(); arity++) {
-                    Object[] header = headers.get(arity);
-
-                    assertEquals(ProtosFrameArguments.HEADER_LENGTH + arity, header.length);
-                    assertSame(callee, header[0]);
-                    assertSame(receiverSlot, header[1]);
-                    assertSame(methodHomeSlot, header[2]);
-                    assertSame(module, header[3]);
-                    assertSame(home, header[4]);
-                    assertNull(header[5]);
-
-                    assertNull(ProtosFrameArguments.compactTask(header));
-                    assertNull(ProtosFrameArguments.admittedCompactTask(header));
-
-                    assertSame(inherited,
-                            ProtosFrameArguments.inheritInvocationTask(
-                                    header, inherited));
-
-                    assertSame(inherited, header[5]);
-
-                    assertSame(inherited,
-                            ProtosFrameArguments.inheritInvocationTask(
-                                    header, explicit));
-
-                    assertSame(inherited,
-                            ProtosFrameArguments.compactTask(header));
-
-                    assertSame(inherited,
-                            ProtosFrameArguments.admittedCompactTask(header));
-
-                    assertSame(callee, header[0]);
-                    assertSame(receiverSlot, header[1]);
-                    assertSame(methodHomeSlot, header[2]);
-                    assertSame(module, header[3]);
-                    assertSame(home, header[4]);
-
-                    assertNull(
-                            ProtosFrameArguments.compactInheritedProvenanceCaller(
-                                    header));
-
-                    assertFalse(
-                            ProtosFrameArguments.isUnmaterializedInheritingFullHeader(
-                                    header));
-
-                    assertEquals(
-                            arity,
-                            ProtosFrameArguments.compactSuppliedArgumentCount(
-                                    header));
-
-                    for (int index = 0; index < arity; index++) {
-                        assertSame(supplied[index], header[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET + index]);
-                        assertSame(supplied[index],
-                                ProtosFrameArguments.compactSuppliedArgument(
-                                        header, index));
-                    }
-
-                    Object[] copied = header.clone();
-                    assertSame(inherited,
-                            ProtosFrameArguments.admittedCompactTask(copied));
-
-                    for (int index = 0; index < header.length; index++) {
-                        assertSame(header[index], copied[index]);
-                    }
-
-                    assertUnpublished(header);
-                }
-            }
-
-            Object[] method =
-                    ProtosFrameArguments.compactImmediateMethodCallOne(
-                            callee, receiver, methodHome, module,
-                            home, supplied[0]);
-
-            assertSame(explicit,
-                    ProtosFrameArguments.inheritInvocationTask(
-                            method, explicit));
-
-            ProtosActivation published =
-                    ProtosFrameArguments.activation(method);
-
-            assertSame(published, method[0]);
-            assertSame(receiver, published.receiver());
-            assertSame(methodHome,
-                    published.methodHomeOrNullForRuntime());
-            assertSame(explicit, published.taskForRuntime());
-            assertSame(explicit, method[5]);
-            assertSame(supplied[0], method[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
-
-            Object[] rebuilt =
-                    ProtosFrameArguments.publishedInvocation(
-                            published, directTarget(callee));
-
-            assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, rebuilt.length);
-            assertSame(published, rebuilt[0]);
-            assertSame(receiver, rebuilt[1]);
-            assertSame(methodHome, rebuilt[2]);
-            assertNull(rebuilt[3]);
-            assertSame(home, rebuilt[4]);
-            assertSame(explicit, rebuilt[5]);
-            assertSame(supplied[0], rebuilt[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
-
-            System.out.println(
-                    "F02_INDEPENDENT_TASK_ARITIES=12");
-        });
-    }
-
-
-    @Test
-    void taskOwnedMethodEntryCarriesIndependentTaskBeforeDispatch()
-            throws Exception {
-        withCore(module -> {
-            ProtosClosureValue callee =
-                    closure("(value) => { value }", module);
-
-            ProtosObjectValue receiver =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-            ProtosObjectValue methodHome =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-            ProtosBoundMethod method =
-                    new ProtosBoundMethod(callee, receiver, methodHome);
-
-            var observations =
-                    new java.util.concurrent.atomic.AtomicInteger();
-
-            assertNull(module.taskForRuntime());
-
-            for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
-                ProtosTask task =
-                        module.executionDomain().createTask(null, current -> {
-                            ProtosCallRequest request =
-                                    ProtosCallRequest.taskEntry(
-                                            method,
-                                            current,
-                                            new Object[] {SUPPLIED},
-                                            module);
-
-                            Object[] arguments = request.arguments();
-
-                            assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, arguments.length);
-                            assertSame(receiver, arguments[1]);
-                            assertSame(methodHome, arguments[2]);
-                            assertSame(current, arguments[5]);
-                            assertSame(SUPPLIED, arguments[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
-
-                            assertNull(arguments[0]);
-                            assertNull(arguments[3]);
-                            assertNull(arguments[4]);
-
-                            ProtosActivation caller = request.caller();
-
-                            assertSame(current, caller.taskForRuntime());
-
-                            assertSame(
-                                    module.actorModuleState(),
-                                    caller.actorModuleState());
-
-                            assertSame(
-                                    module.executionDomain(),
-                                    caller.executionDomain());
-
-                            assertSame(
-                                    current.dynamicControlState(),
-                                    caller.dynamicControlState());
-
-                            ProtosBytecodeTaskExecution.executeRequest(
-                                    current, request);
-
-                            assertSame(receiver, arguments[1]);
-                            assertSame(methodHome, arguments[2]);
-                            assertSame(current, arguments[5]);
-                            assertSame(SUPPLIED, arguments[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
-
-                            assertSame(
-                                    current,
-                                    ProtosFrameArguments.admittedCompactTask(
-                                            arguments));
-
-                            observations.incrementAndGet();
-                        });
-
-                assertTrue(module.executionDomain().dispatchOne());
-
-                assertEquals(
-                        ProtosTask.State.COMPLETED,
-                        task.state());
-
-                assertSame(SUPPLIED, task.result().orElseThrow());
-
-                assertNull(module.taskForRuntime());
-            }
-
-            assertEquals(PAST_CACHE_LIMITS, observations.get());
-
-            System.out.println(
-                    "F02_TASK_OWNED_METHOD_ENTRY_OBSERVATIONS="
-                            + observations.get());
-        });
-    }
-
-
-    @Test
-    void independentTaskEntryBindingRejectsInvalidAuthorities()
-            throws Exception {
-        withCore(module -> {
-            ProtosClosureValue callee =
-                    closure("(value) => { value }", module);
-
-            ProtosObjectValue receiver =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-            ProtosObjectValue methodHome =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-            ProtosTask first =
-                    module.executionDomain().createTask(null, current -> {});
-
-            ProtosTask second =
-                    module.executionDomain().createTask(null, current -> {});
-
-            ProtosReturnHome home = ProtosReturnHome.unobservable();
-
-            Object[] method =
-                    ProtosFrameArguments.compactImmediateMethodCall(
-                            callee,
-                            receiver,
-                            methodHome,
-                            module,
-                            home,
-                            new Object[] {SUPPLIED});
-
-            assertSame(
-                    first,
-                    ProtosFrameArguments.inheritInvocationTask(
-                            method, first));
-
-            Object[] before = method.clone();
-
-            assertThrows(
-                    IllegalArgumentException.class,
-                    () -> ProtosFrameArguments.bindOwnedReturnHomeForTaskEntry(
-                            method, second));
-
-            for (int index = 0; index < method.length; index++) {
-                assertSame(before[index], method[index]);
-            }
-
-            assertSame(first, method[5]);
-            assertSame(methodHome, method[2]);
-            assertSame(SUPPLIED, method[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
-
-            Object[] function =
-                    ProtosFrameArguments.compactDirectClosureCallOne(
-                            callee, module, first, SUPPLIED);
-
-            ProtosFrameArguments.bindOwnedReturnHomeForTaskEntry(
-                    function, second);
-
-            assertNull(function[2]);
-            assertSame(first, function[5]);
-            assertSame(SUPPLIED, function[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
-
-            Object[] invalid = {
-                callee,
-                ProtosFrameArguments.functionCallMarker(),
-                null,
-                module,
-                home
-            };
-
-            assertThrows(
-                    IllegalStateException.class,
-                    () -> ProtosFrameArguments.bindOwnedReturnHomeForTaskEntry(
-                            invalid, first));
-
-            assertNull(module.taskForRuntime());
-
-            System.out.println(
-                    "F02_INVALID_TASK_ENTRY_AUTHORITIES=PASS");
-        });
-    }
-
-    @Test
-    void independentTaskSlotRejectsInvalidRepresentations()
-            throws Exception {
-        withCore(module -> {
-            ProtosClosureValue callee =
-                    closure("(value) => { value }", module);
-
-            ProtosObjectValue receiver =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-            ProtosObjectValue methodHome =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-            for (Object[] header : List.of(
-                    ProtosFrameArguments.compactDirectClosureCallOne(
-                            callee, module, null, SUPPLIED),
-                    ProtosFrameArguments.compactImmediateMethodCallOne(
-                            callee, receiver, methodHome, module,
-                            ProtosReturnHome.unobservable(), SUPPLIED))) {
-
-                header[5] = methodHome;
-
-                assertThrows(
-                        IllegalArgumentException.class,
-                        () -> ProtosFrameArguments.inheritInvocationTask(
-                                header, null));
-
-                assertThrows(
-                        IllegalStateException.class,
-                        () -> ProtosFrameArguments.compactTask(header));
-
-                // The admitted path trusts the typed Task position: a value of
-                // another type violates the slot contract and is not a Task.
-                assertThrows(
-                        ClassCastException.class,
-                        () -> ProtosFrameArguments.admittedCompactTask(header));
-
-                assertUnpublished(header);
-            }
-        });
-    }
-
-    // ---- Legal B6 payloads and publication ----------------------------------------
+    // ---- Legal B5 payloads and publication ----------------------------------------
 
     @Test
     void callerSlotAcceptsExactlyTheTwoCallerPayloadForms() throws Exception {
@@ -602,7 +218,9 @@ final class ProtosI115BDeferredCallerTest {
                 assertSame(null, header[2]);
                 assertSame(payload, header[3]);
                 assertSame(ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(), header[4]);
-                assertNull(header[5]);
+                assertSame(callee.preludeOrNullForRuntime(), header[5]);
+                assertSame(payload instanceof ProtosActivation caller
+                        ? caller.dynamicControlOwnerForRuntime() : null, header[6]);
                 assertSame(SUPPLIED, header[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
                 assertTrue(ProtosFrameArguments.acceptsPrimitiveResult(header));
                 assertUnpublished(header);
@@ -669,7 +287,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosPrelude prelude = module.prelude().orElseThrow();
             Object[] header = transportingPrelude(callee, prelude);
             assertNull(header[3], "the caller slot carries no Prelude");
-            assertSame(prelude, header[6], "the effective Prelude position");
+            assertSame(prelude, header[5], "the effective Prelude position");
             assertSame(prelude, ProtosFrameArguments.preludeOrNull(header));
             assertSame(prelude, ProtosFrameArguments.admittedPreludeOrNull(header));
             assertSame(null, ProtosFrameArguments.compactTask(header));
@@ -757,17 +375,12 @@ final class ProtosI115BDeferredCallerTest {
                 Object[] header = ProtosFrameArguments.compactDirectClosureCallOne(
                         callee, owner, supplied, SUPPLIED);
                 ProtosTask expected = supplied == null ? inherited : explicit;
-                assertNull(header[2]);
-                assertSame(expected, header[5], "the actual Task is transported directly");
-                assertSame(SUPPLIED, header[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
                 assertSame(owner, header[3]);
                 assertSame(expected, ProtosFrameArguments.compactTask(header));
                 assertSame(expected, ProtosFrameArguments.admittedCompactTask(header));
                 assertUnpublished(header);
                 assertSame(expected, ProtosFrameArguments.activation(header).task().orElseThrow());
                 assertSame(owner, header[3]);
-                assertSame(expected, header[5]);
-                assertSame(SUPPLIED, header[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
             }
         });
     }
@@ -932,7 +545,7 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     @Test
-    void realGuestContextObservationKeepsCallerNeedsStable() throws Exception {
+    void realGuestCallRegistersExactCallerNeedOnlyOnce() throws Exception {
         withCore(module -> {
             evaluate("""
                     callee: (value) => { context.hasSlot("value"); value }
@@ -942,19 +555,20 @@ final class ProtosI115BDeferredCallerTest {
             enterCachedTier("caller", module);
             root.getBytecodeNode().setUncachedThreshold(0);
             int need = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
-            assertFalse(root.hasCallerNeed(need));
+            boolean alreadyNeeded = root.hasCallerNeed(need);
             var before = root.callerNeedsStability();
-            assertTrue(before.isValid());
             assertInteger(9, evaluate("caller(9)\n", "i115-exact.protos", module));
-            assertFalse(root.hasCallerNeed(need));
-            assertSame(before, root.callerNeedsStability());
-            assertTrue(before.isValid());
+            assertTrue(root.hasCallerNeed(need));
+            var registered = root.callerNeedsStability();
+            if (!alreadyNeeded) {
+                assertFalse(before.isValid());
+                assertNotSame(before, registered);
+            }
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 assertInteger(9, evaluate("caller(9)\n", "i115-exact-repeat.protos", module));
             }
-            assertFalse(root.hasCallerNeed(need));
-            assertSame(before, root.callerNeedsStability());
-            assertTrue(before.isValid());
+            assertSame(registered, root.callerNeedsStability());
+            assertTrue(registered.isValid());
         });
     }
 
@@ -1426,138 +1040,46 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     /**
-     * A root that publishes its own still-compact activation for
-     * {@code context} preserves its caller needs and their Assumption.
-     * Each invocation retains its own activation and execution authorities.
+     * A root that publishes its own still-compact activation (here for
+     * {@code context}) registers NEEDS_EXACT_ACTIVATION with exactly one
+     * Assumption replacement; later publications of new invocations of the
+     * same root do not invalidate again.
      */
     @Test
-    void ownPublicationKeepsCallerNeedsStable() throws Exception {
+    void realPublicationRegistersTheExactActivationNeedOnce() throws Exception {
         withCore(module -> {
             evaluate("""
                     publishing: () => { (value) => {
-                        context
+                        context.hasSlot("value")
+                        value
                     } }
                     """, "i115-needs-publish-define.protos", module);
-
-            ProtosClosureValue callee =
-                    closure("publishing()\n", module);
-
+            ProtosClosureValue callee = closure("publishing()\n", module);
             RootCallTarget target = directTarget(callee);
-
             ProtosBytecodeRootNode root =
-                    assertInstanceOf(
-                            ProtosBytecodeRootNode.class,
-                            target.getRootNode());
+                    assertInstanceOf(ProtosBytecodeRootNode.class, target.getRootNode());
+            int need = ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+            assertFalse(root.hasCallerNeed(need), "a fresh root has no caller need");
+            com.oracle.truffle.api.Assumption before = root.callerNeedsStability();
 
-            int need =
-                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
+            Object[] first = ProtosFrameArguments.compactDirectClosureCallOne(
+                    callee, module, null, SUPPLIED);
+            target.call(first);
+            ProtosActivation published = assertInstanceOf(ProtosActivation.class, first[0]);
+            assertSameProvenance(module, published);
+            assertTrue(root.hasCallerNeed(need));
+            assertFalse(before.isValid(), "the first need invalidates once");
+            com.oracle.truffle.api.Assumption registered = root.callerNeedsStability();
+            assertTrue(registered.isValid());
 
-            assertFalse(
-                    root.hasCallerNeed(need),
-                    "a fresh root has no caller need");
-
-            com.oracle.truffle.api.Assumption before =
-                    root.callerNeedsStability();
-
-            List<ProtosObjectValue> contexts =
-                    new ArrayList<>();
-
-            List<ProtosActivation> visibleActivations =
-                    new ArrayList<>();
-
-            int externalPublications = 0;
-
-            for (int round = 0;
-                    round <= PAST_CACHE_LIMITS;
-                    round++) {
-
-                long supplied = 37L + round;
-
-                Object[] header =
-                        ProtosFrameArguments
-                                .compactDirectClosureCallOne(
-                                        callee,
-                                        module,
-                                        null,
-                                        supplied);
-
-                assertUnpublished(header);
-
-                ProtosObjectValue observed =
-                        assertInstanceOf(
-                                ProtosObjectValue.class,
-                                target.call(header));
-
-                assertNotSame(module.context(), observed);
-
-                assertInteger(
-                        supplied,
-                        observed.readLocalSlot("value")
-                                .orElseThrow());
-
-                for (ProtosObjectValue previous : contexts) {
-                    assertNotSame(previous, observed);
-                }
-
-                contexts.add(observed);
-
-                // Argument profiling may copy the outgoing array.
-                // The returned Context observes the actual invocation.
-                if (ProtosFrameArguments
-                        .hasPublishedActivation(header)) {
-
-                    externalPublications++;
-
-                    ProtosActivation published =
-                            ProtosFrameArguments
-                                    .publishedActivation(header);
-
-                    assertSame(observed, published.context());
-
-                    assertSame(
-                            callee,
-                            published.invokedClosureOrNullForRuntime());
-
-                    assertSameProvenance(module, published);
-
-                    for (ProtosActivation previous :
-                            visibleActivations) {
-                        assertNotSame(previous, published);
-                    }
-
-                    visibleActivations.add(published);
-                }
-
-                assertFalse(root.hasCallerNeed(need));
-                assertSame(before, root.callerNeedsStability());
-                assertTrue(before.isValid());
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                Object[] next = ProtosFrameArguments.compactDirectClosureCallOne(
+                        callee, module, null, SUPPLIED);
+                target.call(next);
+                assertInstanceOf(ProtosActivation.class, next[0]);
             }
-
-            assertEquals(
-                    PAST_CACHE_LIMITS + 1,
-                    contexts.size());
-
-            for (int round = 0;
-                    round < contexts.size();
-                    round++) {
-
-                assertInteger(
-                        37L + round,
-                        contexts.get(round)
-                                .readLocalSlot("value")
-                                .orElseThrow());
-            }
-
-            System.out.println(
-                    "OWN_PUBLICATION_CONTEXTS="
-                    + contexts.size());
-
-            System.out.println(
-                    "OWN_PUBLICATION_EXTERNAL_PUBLICATIONS="
-                    + externalPublications);
-
-            System.out.println(
-                    "OWN_PUBLICATION_CALLER_NEEDS_STABLE=PASS");
+            assertSame(registered, root.callerNeedsStability(), "no repeated invalidation");
+            assertTrue(registered.isValid());
         });
     }
 
@@ -1632,7 +1154,7 @@ final class ProtosI115BDeferredCallerTest {
             assertFalse(preludeStable.isValid());
             assertInteger(11, evaluate("caller(11)\n", "i115-exact-need.protos", module));
             assertInteger(13, evaluate("observe(13)\n", "i115-exact-observe.protos", module));
-            assertFalse(functionRoot("observer", module).hasCallerNeed(exactNeed));
+            assertTrue(functionRoot("observer", module).hasCallerNeed(exactNeed));
             var stable = callee.callerNeedsStability();
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 assertInteger(11, evaluate("caller(11)\n", "i115-needs-repeat.protos", module));
@@ -1833,43 +1355,6 @@ final class ProtosI115BDeferredCallerTest {
         });
     }
 
-    /**
-     * The effective Prelude is read from the invocation's own Prelude
-     * position: an empty position answers null without recovering anything
-     * from a caller frame and without registering a caller need, and a
-     * prepared position answers its Prelude.
-     */
-    @Test
-    void effectivePreludeIsReadFromItsOwnPositionWithoutCallerNeeds() throws Exception {
-        withCore(module -> {
-            evaluate("""
-                    first: (value) => { value }
-                    caller: (value) => { first(value) }
-                    """, "i115-first-prelude.protos", module);
-            ProtosBytecodeRootNode root = functionRoot("first", module);
-            ProtosClosureValue template = closure("first\n", module);
-            var before = root.callerNeedsStability();
-            // This is the observed root's own header, never a callee's slot 3.
-            Object[] currentFrameArguments = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
-                    preludeFree(template), (Object) null, SUPPLIED);
-            assertSame(null, ProtosFunctionCallDispatchers.admittedCallerPrelude(root, currentFrameArguments));
-            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
-                assertInteger(19, evaluate("caller(19)\n", "i115-prelude-entry.protos", module));
-                assertSame(null,
-                        ProtosFunctionCallDispatchers.admittedCallerPrelude(root, currentFrameArguments));
-            }
-            Object[] transported =
-                    transportingPrelude(preludeFree(template), module.prelude().orElseThrow());
-            assertSame(module.prelude().orElseThrow(),
-                    ProtosFunctionCallDispatchers.admittedCallerPrelude(root, transported));
-            assertSame(before, root.callerNeedsStability(),
-                    "reading the effective Prelude registers no caller need");
-            assertFalse(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
-            assertUnpublished(currentFrameArguments);
-            assertUnpublished(transported);
-        });
-    }
-
     @Test
     void transportedPreludeAnswersWithoutWalkingAndKeepsPrecedence() throws Exception {
         withCore(module -> {
@@ -1889,29 +1374,6 @@ final class ProtosI115BDeferredCallerTest {
                     assertUnpublished(header);
                 }
             }
-        });
-    }
-
-    /**
-     * PLAT084 2C: a failing canonical control condition signals the fresh
-     * standard Error from the invocation's own effective Prelude and
-     * dynamic-control state. The enclosing handler is selected, and the
-     * failing root never demands the exact caller activation.
-     */
-    @Test
-    void signaledConditionErrorDemandsNoExactCaller() throws Exception {
-        withCore(module -> {
-            evaluate("""
-                    choose: (flag) => { flag.ifTrue(() => { 1 }) }
-                    guarded: (flag) => { Error.handle(() => { choose(flag) }, (caught) => { 0 }) }
-                    """, "plat084-2c-error-define.protos", module);
-            enterCachedTier("choose", module);
-            ProtosBytecodeRootNode root = functionRoot("choose", module);
-            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
-                assertInteger(0, evaluate("guarded(7)\n", "plat084-2c-error.protos", module));
-            }
-            assertFalse(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION),
-                    "a signaled Error must not demand the exact caller activation");
         });
     }
 
@@ -2000,1562 +1462,6 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     @Test
-    void activationPublicationPreservesIndependentExecutionAuthorities()
-            throws Exception {
-        withCore(module -> {
-            ProtosPrelude prelude = module.prelude().orElseThrow();
-
-            var ownerKey =
-                    com.guillermomolina.protos.runtime.modules.ProtosModuleKey
-                            .source("execution-owner.protos");
-
-            var middleKey =
-                    com.guillermomolina.protos.runtime.modules.ProtosModuleKey
-                            .source("execution-middle.protos");
-
-            ProtosActivation owner = prelude.newModuleActivation(
-                    module.actorModuleState(),
-                    ownerKey,
-                    prelude.newExecutionContext(),
-                    module.executionDomain());
-
-            ProtosActivation middleModule = prelude.newModuleActivation(
-                    module.actorModuleState(),
-                    middleKey,
-                    prelude.newExecutionContext(),
-                    module.executionDomain());
-
-            var expectedTask =
-                    new java.util.concurrent.atomic.AtomicReference<ProtosTask>();
-
-            var expectedState =
-                    new java.util.concurrent.atomic.AtomicReference<
-                            ProtosDynamicControlState>();
-
-            var observations =
-                    new java.util.concurrent.atomic.AtomicInteger();
-
-            module.context().createLocalSlot(
-                    "observeExecutionAuthorities",
-                    ProtosClosureValue.externalClosure(
-                            (activation, supplied) -> {
-                                assertSame(
-                                        prelude,
-                                        activation.preludeOrNullForRuntime());
-
-                                assertSame(
-                                        middleKey,
-                                        activation.currentModuleKey()
-                                                .orElseThrow());
-
-                                assertSame(
-                                        owner.actorModuleState(),
-                                        activation.actorModuleState());
-
-                                assertSame(
-                                        owner.executionDomain(),
-                                        activation.executionDomain());
-
-                                assertSame(
-                                        expectedTask.get(),
-                                        activation.taskForRuntime());
-
-                                assertSame(
-                                        expectedState.get(),
-                                        activation.dynamicControlState());
-
-                                observations.incrementAndGet();
-
-                                return ProtosNullValue.INSTANCE;
-                            }));
-
-            evaluate("""
-                    leaf: (value) => {
-                        context.hasSlot("value")
-                        observeExecutionAuthorities()
-                        value
-                    }
-                    """, "execution-authority-leaf.protos", module);
-
-            ProtosClosureValue leaf = assertInstanceOf(
-                    ProtosClosureValue.class,
-                    module.context().readLocalSlot("leaf").orElseThrow());
-
-            assertNull(leaf.definingModuleKeyOrNullForRuntime());
-
-            middleModule.context().createLocalSlot("leaf", leaf);
-
-            evaluate("""
-                    middle: (value) => {
-                        leaf(value)
-                        value
-                    }
-                    """, "execution-authority-middle.protos", middleModule);
-
-            ProtosClosureValue middle = assertInstanceOf(
-                    ProtosClosureValue.class,
-                    middleModule.context()
-                            .readLocalSlot("middle").orElseThrow());
-
-            assertSame(
-                    middleKey,
-                    middle.definingModuleKeyOrNullForRuntime());
-
-            module.context().createLocalSlot("middle", middle);
-
-            evaluate("""
-                    entry: (value) => {
-                        middle(value)
-                        value
-                    }
-                    """, "execution-authority-entry.protos", module);
-
-            ProtosClosureValue entry = assertInstanceOf(
-                    ProtosClosureValue.class,
-                    module.context().readLocalSlot("entry").orElseThrow());
-
-            assertNull(entry.definingModuleKeyOrNullForRuntime());
-
-            for (ProtosClosureValue function :
-                    List.of(entry, middle, leaf)) {
-                ProtosBytecodeRootNode root = assertInstanceOf(
-                        ProtosBytecodeRootNode.class,
-                        directTarget(function).getRootNode());
-
-                root.getBytecodeNode().setUncachedThreshold(0);
-            }
-
-            // Direct execution owns its dynamic state independently of
-            // the lexical module from which the functions originate.
-
-            expectedTask.set(null);
-            expectedState.set(owner.dynamicControlState());
-
-            for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
-                Object[] header =
-                        ProtosFrameArguments.compactDirectClosureCallOne(
-                                entry, owner, null, 37L);
-
-                assertInteger(37, directTarget(entry).call(header));
-            }
-
-            assertEquals(PAST_CACHE_LIMITS, observations.get());
-
-            assertNull(owner.taskForRuntime());
-
-            System.out.println(
-                    "EXECUTION_AUTHORITY_DIRECT=PASS"
-                    + " observations=" + observations.get());
-
-            // The same executable must now use the Task's own state,
-            // not the direct execution state retained by its caller.
-
-            ProtosDynamicControlState directState =
-                    expectedState.get();
-
-            observations.set(0);
-
-            for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
-                ProtosTask task =
-                        owner.executionDomain().createTask(null, current -> {
-                            expectedTask.set(current);
-                            expectedState.set(current.dynamicControlState());
-
-                            assertNotSame(
-                                    directState,
-                                    expectedState.get());
-
-                            ProtosBytecodeTaskExecution.executeRequest(
-                                    current,
-                                    ProtosCallRequest.taskEntry(
-                                            entry,
-                                            current,
-                                            new Object[] {37L},
-                                            owner));
-                        });
-
-                assertTrue(owner.executionDomain().dispatchOne());
-
-                assertEquals(
-                        ProtosTask.State.COMPLETED,
-                        task.state());
-
-                assertInteger(37, task.result().orElseThrow());
-            }
-
-            assertEquals(PAST_CACHE_LIMITS, observations.get());
-
-            assertSame(directState, owner.dynamicControlState());
-            assertNull(owner.taskForRuntime());
-
-            System.out.println(
-                    "EXECUTION_AUTHORITY_TASK=PASS"
-                    + " observations=" + observations.get());
-
-            System.out.println(
-                    "EXECUTION_AUTHORITY_ISOLATION=PASS");
-        });
-    }
-
-    @Test
-    void operationOwnedPublicationPreservesExecutionAuthorities()
-            throws Exception {
-        withCore(module -> {
-            ProtosPrelude prelude = module.prelude().orElseThrow();
-
-            ProtosObjectValue receiver =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-            ProtosIoLifecycle lifecycle =
-                    new ProtosIoLifecycle(
-                            receiver,
-                            prelude.futurePrototype(),
-                            module.executionDomain(),
-                            completion -> completion.succeeded());
-
-            ProtosIoOperation operation =
-                    lifecycle.beginOperation(module);
-
-            try {
-                ProtosActivation owner =
-                        operation.deferredCPrimeActivationForRuntime();
-
-                assertNull(owner.taskForRuntime());
-
-                assertSame(
-                        operation,
-                        owner.deferredCPrimeOperationForRuntime()
-                                .orElseThrow());
-
-                assertTrue(
-                        owner.deferredCPrimeReleaseForRuntime().isEmpty());
-
-                assertCPrimeExecutionAuthorities(
-                        module, owner, "OPERATION");
-
-                assertFalse(operation.terminal());
-
-                assertEquals(
-                        ProtosFutureValue.State.PENDING,
-                        operation.future().state());
-            } finally {
-                assertTrue(operation.requestCancellation());
-            }
-
-            assertTrue(operation.terminal());
-
-            assertEquals(
-                    ProtosFutureValue.State.CANCELLED,
-                    operation.future().state());
-        });
-    }
-
-    @Test
-    void releaseOwnedPublicationPreservesExecutionAuthorities()
-            throws Exception {
-        withCore(module -> {
-            ProtosPrelude prelude = module.prelude().orElseThrow();
-
-            ProtosObjectValue receiver =
-                    new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-            var lifecycleRef =
-                    new java.util.concurrent.atomic.AtomicReference<
-                            ProtosIoLifecycle>();
-
-            var releaseRef =
-                    new java.util.concurrent.atomic.AtomicReference<
-                            ProtosIoReleaseExecution>();
-
-            ProtosIoLifecycle lifecycle =
-                    new ProtosIoLifecycle(
-                            receiver,
-                            prelude.futurePrototype(),
-                            module.executionDomain(),
-                            completion -> releaseRef.set(
-                                    lifecycleRef.get()
-                                            .beginReleaseExecutionForRuntime(
-                                                    module,
-                                                    completion)));
-
-            lifecycleRef.set(lifecycle);
-
-            ProtosFutureValue close =
-                    lifecycle.closeWithGuestReleaseForRuntime(module);
-
-            assertEquals(
-                    ProtosFutureValue.State.PENDING,
-                    close.state());
-
-            ProtosIoReleaseExecution release = releaseRef.get();
-
-            assertNotNull(release);
-
-            try {
-                ProtosActivation owner =
-                        release.deferredCPrimeActivationForRuntime();
-
-                assertNull(owner.taskForRuntime());
-
-                assertSame(
-                        release,
-                        owner.deferredCPrimeReleaseForRuntime()
-                                .orElseThrow());
-
-                assertTrue(
-                        owner.deferredCPrimeOperationForRuntime().isEmpty());
-
-                assertCPrimeExecutionAuthorities(
-                        module, owner, "RELEASE");
-
-                assertFalse(release.terminal());
-
-                assertEquals(
-                        ProtosFutureValue.State.PENDING,
-                        close.state());
-            } finally {
-                assertTrue(release.succeed());
-            }
-
-            assertTrue(release.terminal());
-
-            assertEquals(
-                    ProtosFutureValue.State.RESOLVED,
-                    close.state());
-
-            assertSame(receiver, close.resolvedValue().orElseThrow());
-        });
-    }
-
-    private static void assertCPrimeExecutionAuthorities(
-            ProtosActivation module,
-            ProtosActivation owner,
-            String mode) throws Exception {
-        ProtosPrelude prelude = module.prelude().orElseThrow();
-
-        var middleKey =
-                com.guillermomolina.protos.runtime.modules.ProtosModuleKey
-                        .source("cprime-authority-middle.protos");
-
-        ProtosActivation middleModule =
-                prelude.newModuleActivation(
-                        module.actorModuleState(),
-                        middleKey,
-                        prelude.newExecutionContext(),
-                        module.executionDomain());
-
-        ProtosDynamicControlState directState =
-                module.dynamicControlState();
-
-        ProtosDynamicControlState expectedState =
-                owner.dynamicControlState();
-
-        assertNotSame(directState, expectedState);
-
-        assertNull(module.taskForRuntime());
-        assertNull(owner.taskForRuntime());
-
-        var observations =
-                new java.util.concurrent.atomic.AtomicInteger();
-
-        module.context().createLocalSlot(
-                "observeCPrimeAuthorities",
-                ProtosClosureValue.externalClosure(
-                        (activation, supplied) -> {
-                            assertSame(
-                                    prelude,
-                                    activation.preludeOrNullForRuntime());
-
-                            assertSame(
-                                    middleKey,
-                                    activation.currentModuleKey()
-                                            .orElseThrow());
-
-                            assertSame(
-                                    owner.actorModuleState(),
-                                    activation.actorModuleState());
-
-                            assertSame(
-                                    owner.executionDomain(),
-                                    activation.executionDomain());
-
-                            assertNull(activation.taskForRuntime());
-
-                            assertSame(
-                                    owner.deferredCPrimeOperationForRuntime()
-                                            .orElse(null),
-                                    activation
-                                            .deferredCPrimeOperationForRuntime()
-                                            .orElse(null));
-
-                            assertSame(
-                                    owner.deferredCPrimeReleaseForRuntime()
-                                            .orElse(null),
-                                    activation
-                                            .deferredCPrimeReleaseForRuntime()
-                                            .orElse(null));
-
-                            assertSame(
-                                    expectedState,
-                                    activation.dynamicControlState());
-
-                            assertNotSame(
-                                    directState,
-                                    activation.dynamicControlState());
-
-                            observations.incrementAndGet();
-
-                            return ProtosNullValue.INSTANCE;
-                        }));
-
-        evaluate("""
-                cPrimeLeaf: (value) => {
-                    context.hasSlot("value")
-                    observeCPrimeAuthorities()
-                    value
-                }
-                """, "cprime-authority-leaf.protos", module);
-
-        ProtosClosureValue leaf = assertInstanceOf(
-                ProtosClosureValue.class,
-                module.context()
-                        .readLocalSlot("cPrimeLeaf").orElseThrow());
-
-        assertNull(leaf.definingModuleKeyOrNullForRuntime());
-
-        middleModule.context().createLocalSlot("cPrimeLeaf", leaf);
-
-        evaluate("""
-                cPrimeMiddle: (value) => {
-                    cPrimeLeaf(value)
-                    value
-                }
-                """, "cprime-authority-middle.protos", middleModule);
-
-        ProtosClosureValue middle = assertInstanceOf(
-                ProtosClosureValue.class,
-                middleModule.context()
-                        .readLocalSlot("cPrimeMiddle").orElseThrow());
-
-        assertSame(
-                middleKey,
-                middle.definingModuleKeyOrNullForRuntime());
-
-        module.context().createLocalSlot("cPrimeMiddle", middle);
-
-        evaluate("""
-                cPrimeEntry: (value) => {
-                    cPrimeMiddle(value)
-                    value
-                }
-                """, "cprime-authority-entry.protos", module);
-
-        ProtosClosureValue entry = assertInstanceOf(
-                ProtosClosureValue.class,
-                module.context()
-                        .readLocalSlot("cPrimeEntry").orElseThrow());
-
-        assertNull(entry.definingModuleKeyOrNullForRuntime());
-
-        List<ProtosBytecodeRootNode> roots = new ArrayList<>();
-
-        for (ProtosClosureValue function :
-                List.of(entry, middle, leaf)) {
-            ProtosBytecodeRootNode root = assertInstanceOf(
-                    ProtosBytecodeRootNode.class,
-                    directTarget(function).getRootNode());
-
-            root.getBytecodeNode().setUncachedThreshold(0);
-            roots.add(root);
-        }
-
-        int entryPublications = 0;
-
-        for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
-            Object[] header =
-                    ProtosFrameArguments.compactDirectClosureCallOne(
-                            entry, owner, null, 37L);
-
-            assertUnpublished(header);
-
-            assertNull(header[5]);
-            assertSame(owner, header[3]);
-
-            assertInteger(
-                    37,
-                    directTarget(entry).call(header));
-
-            assertNull(
-                    ProtosFrameArguments.admittedCompactTask(header));
-
-            if (ProtosFrameArguments.hasPublishedActivation(header)) {
-                entryPublications++;
-
-                ProtosActivation published =
-                        ProtosFrameArguments.publishedActivation(header);
-
-                assertSame(
-                        entry,
-                        published.invokedClosureOrNullForRuntime());
-
-                assertSame(
-                        expectedState,
-                        published.dynamicControlState());
-
-                assertSame(
-                        owner.deferredCPrimeOperationForRuntime()
-                                .orElse(null),
-                        published.deferredCPrimeOperationForRuntime()
-                                .orElse(null));
-
-                assertSame(
-                        owner.deferredCPrimeReleaseForRuntime()
-                                .orElse(null),
-                        published.deferredCPrimeReleaseForRuntime()
-                                .orElse(null));
-            }
-
-            assertSame(owner, header[3]);
-            assertSame(directState, module.dynamicControlState());
-            assertSame(expectedState, owner.dynamicControlState());
-
-            assertNull(module.taskForRuntime());
-            assertNull(owner.taskForRuntime());
-        }
-
-        assertEquals(PAST_CACHE_LIMITS, observations.get());
-
-        long exactCallerRoots = roots.stream()
-                .filter(root -> root.hasCallerNeed(
-                        ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION))
-                .count();
-
-        System.out.println(
-                "EXECUTION_AUTHORITY_CPRIME_" + mode
-                        + "=PASS observations=" + observations.get());
-
-        System.out.println(
-                "CPRIME_" + mode
-                        + "_ENTRY_PUBLICATIONS=" + entryPublications);
-
-        System.out.println(
-                "CPRIME_" + mode
-                        + "_EXACT_CALLER_ROOTS=" + exactCallerRoots);
-
-        assertEquals(0, entryPublications,
-                "C-prime authority recovery must not publish the entry");
-
-        assertEquals(0L, exactCallerRoots,
-                "own Context observation must not demand caller identity");
-    }
-
-
-    @Test
-    void suspendedSourceFramesRetainTheirActualCallerProvenance()
-            throws Exception {
-        verifySuspendedSourceFrames(true);
-    }
-
-    @Test
-    void compactSuspendedSourceFramesRetainCallerProvenance()
-            throws Exception {
-        verifySuspendedSourceFrames(false);
-    }
-
-    private void verifySuspendedSourceFrames(
-            boolean observeContext) throws Exception {
-        withCore(module -> {
-            ProtosPrelude prelude = module.prelude().orElseThrow();
-
-            evaluate(observeContext ? """
-                    retainedLeaf: (wait) => {
-                        r: wait.value()
-                        context.hasSlot("r")
-                        r
-                    }
-                    retainedMiddle: (wait) => {
-                        r: retainedLeaf(wait)
-                        context.hasSlot("r")
-                        r
-                    }
-                    retainedOuter: (wait) => {
-                        r: retainedMiddle(wait)
-                        context.hasSlot("r")
-                        r
-                    }
-                    """ : """
-                    retainedLeaf: (wait) => {
-                        r: wait.value()
-                        r + 1
-                    }
-                    retainedMiddle: (wait) => {
-                        r: retainedLeaf(wait)
-                        r + 1
-                    }
-                    retainedOuter: (wait) => {
-                        r: retainedMiddle(wait)
-                        r + 1
-                    }
-                    """, "retained-source-frames.protos", module);
-
-            ProtosClosureValue outer = closure("retainedOuter", module);
-            ProtosClosureValue middle = closure("retainedMiddle", module);
-            ProtosClosureValue leaf = closure("retainedLeaf", module);
-
-            List<ProtosClosureValue> chain =
-                    List.of(outer, middle, leaf);
-
-            for (ProtosClosureValue function : chain) {
-                ProtosBytecodeRootNode root = assertInstanceOf(
-                        ProtosBytecodeRootNode.class,
-                        directTarget(function).getRootNode());
-
-                root.getBytecodeNode().setUncachedThreshold(0);
-            }
-
-            var waitRef =
-                    new java.util.concurrent.atomic.AtomicReference<
-                            ProtosFutureValue>();
-
-            var pendingRef =
-                    new java.util.concurrent.atomic.AtomicReference<Object>();
-
-            var outgoingRef =
-                    new java.util.concurrent.atomic.AtomicReference<Object[]>();
-
-            var driverRoot =
-                    new com.oracle.truffle.api.nodes.RootNode(
-                            ProtosLanguageContext.current()
-                                    .languageForRuntime()) {
-
-                        @Override
-                        public Object execute(
-                                com.oracle.truffle.api.frame.VirtualFrame frame) {
-                            return enter(
-                                    (ProtosActivation) frame.getArguments()[0]);
-                        }
-
-                        @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-                        private Object enter(ProtosActivation driver) {
-                            ProtosCallRequest request =
-                                    ProtosCallRequest.taskEntry(
-                                            outer,
-                                            driver.taskForRuntime(),
-                                            new Object[] {waitRef.get()},
-                                            driver);
-
-                            outgoingRef.set(request.arguments());
-
-                            Object outcome = request.callUncached();
-
-                            pendingRef.set(outcome);
-
-                            return outcome;
-                        }
-
-                        @Override
-                        public String getName() {
-                            return "retainedSourceFrameProbe";
-                        }
-                    };
-
-            RootCallTarget driverTarget = driverRoot.getCallTarget();
-
-            int savedFrames = 0;
-            int compactFrames = 0;
-            int publishedFrames = 0;
-            int compactInnerFrames = 0;
-            int copiedEntryHeaders = 0;
-            int copiedCompactEntryHeaders = 0;
-            int resumed = 0;
-
-            List<String> violations = new ArrayList<>();
-
-            for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
-                ProtosFutureValue wait =
-                        new ProtosFutureValue(
-                                prelude.futurePrototype(),
-                                module.executionDomain());
-
-                Object token = observeContext
-                        ? new ProtosObjectValue(
-                                ProtosObjectValue.rootObject())
-                        : 41L;
-
-                waitRef.set(wait);
-                pendingRef.set(null);
-                outgoingRef.set(null);
-
-                ProtosActivation driver =
-                        prelude.newModuleActivation(
-                                module.actorModuleState(),
-                                module.currentModuleKey().orElse(null),
-                                prelude.newExecutionContext(),
-                                module.executionDomain());
-
-                ProtosTask task =
-                        module.executionDomain().createTask(
-                                null,
-                                current ->
-                                        ProtosBytecodeTaskExecution.execute(
-                                                current,
-                                                driverTarget,
-                                                driver));
-
-                assertTrue(module.executionDomain().dispatchOne());
-
-                assertEquals(
-                        ProtosTask.State.SUSPENDED,
-                        task.state(),
-                        () -> "failure=" + task.failure());
-
-                Object pending = pendingRef.get();
-
-                assertNotNull(pending);
-                assertTrue(ProtosTailCallContinuation.isPending(pending));
-
-                var retained =
-                        new java.util.IdentityHashMap<
-                                ProtosClosureValue, Object[]>();
-
-                Object cursor = pending;
-
-                while (true) {
-                    if (cursor instanceof
-                            com.oracle.truffle.api.bytecode
-                                    .ContinuationResult continuation) {
-
-                        Object[] arguments =
-                                continuation.getFrame().getArguments();
-
-                        if (arguments.length >=
-                                ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET) {
-
-                            Object invocation = arguments[0];
-
-                            ProtosClosureValue function =
-                                    invocation instanceof ProtosActivation activation
-                                            ? activation.invokedClosureOrNullForRuntime()
-                                            : invocation instanceof ProtosClosureValue closure
-                                                    ? closure
-                                                    : null;
-
-                            if (function != null && chain.contains(function)) {
-                                assertNull(
-                                        retained.put(function, arguments),
-                                        "duplicate saved invocation");
-                            }
-                        }
-
-                        cursor = continuation.getResult();
-
-                    } else if (cursor instanceof
-                            ProtosTailCallContinuation transport) {
-
-                        cursor = transport.pendingResult();
-
-                    } else {
-                        break;
-                    }
-                }
-
-                assertEquals(
-                        chain.size(),
-                        retained.size(),
-                        "all three semantic source frames must be retained");
-
-                Object[] outgoing = outgoingRef.get();
-
-                assertNotNull(outgoing);
-
-                boolean copiedEntry =
-                        retained.get(outer) != outgoing;
-
-                if (copiedEntry) {
-                    copiedEntryHeaders++;
-
-                    if (!ProtosFrameArguments.hasPublishedActivation(
-                            retained.get(outer))) {
-                        copiedCompactEntryHeaders++;
-                    }
-                }
-
-                System.out.println(
-                        "SUSPENSION_ENTRY_HEADER"
-                        + " round=" + round
-                        + " copied=" + copiedEntry
-                        + " outgoingPublished="
-                        + ProtosFrameArguments.hasPublishedActivation(outgoing)
-                        + " savedPublished="
-                        + ProtosFrameArguments.hasPublishedActivation(
-                                retained.get(outer)));
-
-                for (int index = 0; index < chain.size(); index++) {
-                    ProtosClosureValue function = chain.get(index);
-
-                    Object[] arguments = retained.get(function);
-
-                    savedFrames++;
-
-                    boolean published =
-                            ProtosFrameArguments.hasPublishedActivation(
-                                    arguments);
-
-                    ProtosTask observedTask = null;
-
-                    if (published) {
-                        publishedFrames++;
-
-                        ProtosActivation activation =
-                                ProtosFrameArguments.publishedActivation(
-                                        arguments);
-
-                        assertSame(
-                                function,
-                                activation.invokedClosureOrNullForRuntime());
-
-                        assertSame(
-                                module.executionDomain(),
-                                activation.executionDomain());
-
-                        assertSame(
-                                module.actorModuleState(),
-                                activation.actorModuleState());
-
-                        assertSame(
-                                prelude,
-                                activation.preludeOrNullForRuntime());
-
-                        observedTask = activation.taskForRuntime();
-
-                    } else {
-                        compactFrames++;
-
-                        if (index > 0) {
-                            compactInnerFrames++;
-                        }
-
-                        Object caller = arguments[3];
-
-                        ProtosActivation expectedCaller = null;
-
-                        if (index == 0) {
-                            expectedCaller = driver;
-                        } else {
-                            Object[] parent =
-                                    retained.get(chain.get(index - 1));
-
-                            if (ProtosFrameArguments.hasPublishedActivation(parent)) {
-                                expectedCaller =
-                                        ProtosFrameArguments.publishedActivation(
-                                                parent);
-                            }
-                        }
-
-                        if (!(caller instanceof ProtosActivation)
-                                || caller != expectedCaller) {
-
-                            violations.add(
-                                    "round=" + round
-                                    + " index=" + index
-                                    + " actualCaller=" + caller
-                                    + " expectedCaller=" + expectedCaller);
-                        }
-
-                        observedTask =
-                                ProtosFrameArguments.compactTask(arguments);
-                    }
-
-                    if (observedTask != task) {
-                        violations.add(
-                                "round=" + round
-                                + " index=" + index
-                                + " incorrect Task authority");
-                    }
-
-                    System.out.println(
-                            "SUSPENDED_SOURCE_FRAME"
-                            + " round=" + round
-                            + " index=" + index
-                            + " published=" + published
-                            + " exactCaller="
-                            + (arguments[3] instanceof ProtosActivation)
-                            + " exactTask=" + (observedTask == task));
-                }
-
-                assertTrue(wait.resolve(token, module));
-
-                assertTrue(module.executionDomain().dispatchOne());
-
-                assertEquals(
-                        ProtosTask.State.COMPLETED,
-                        task.state(),
-                        () -> "failure=" + task.failure());
-
-                if (observeContext) {
-                    assertSame(token, task.result().orElseThrow());
-                } else {
-                    assertInteger(44L, task.result().orElseThrow());
-                }
-
-                resumed++;
-            }
-
-            System.out.println("SUSPENSION_SAVED_FRAMES=" + savedFrames);
-            System.out.println("SUSPENSION_COMPACT_FRAMES=" + compactFrames);
-            System.out.println("SUSPENSION_PUBLISHED_FRAMES=" + publishedFrames);
-            System.out.println("SUSPENSION_COMPACT_INNER_FRAMES=" + compactInnerFrames);
-            System.out.println("SUSPENSION_COPIED_ENTRY_HEADERS=" + copiedEntryHeaders);
-            System.out.println(
-                    "SUSPENSION_COPIED_COMPACT_ENTRY_HEADERS="
-                    + copiedCompactEntryHeaders);
-            System.out.println("SUSPENSION_RESUMED=" + resumed);
-            System.out.println("SUSPENSION_PROVENANCE_VIOLATIONS=" + violations.size());
-
-            assertEquals(
-                    PAST_CACHE_LIMITS * chain.size(),
-                    savedFrames);
-
-            assertEquals(PAST_CACHE_LIMITS, resumed);
-
-            assertTrue(
-                    violations.isEmpty(),
-                    () -> String.join("\n", violations));
-
-            if (!observeContext) {
-                assertTrue(
-                        compactFrames > 0,
-                        "The compact continuation path must be exercised");
-            }
-        });
-    }
-
-    @Test
-    void truffleArgumentProfilingPreservesValuesButMayCopyArray()
-            throws Exception {
-        withCore(module -> {
-            var root = new com.oracle.truffle.api.nodes.RootNode(
-                    ProtosLanguageContext.current().languageForRuntime()) {
-
-                @Override
-                public Object execute(
-                        com.oracle.truffle.api.frame.VirtualFrame frame) {
-                    Object[] arguments = frame.getArguments();
-
-                    long[] observation = (long[]) arguments[1];
-
-                    observation[0] =
-                            com.oracle.truffle.api.CompilerDirectives
-                                    .inCompiledCode() ? 1L : 0L;
-
-                    arguments[0] = 42L;
-
-                    observation[1] = (long) arguments[0];
-
-                    return arguments[0];
-                }
-
-                @Override
-                public String getName() {
-                    return "argumentArrayIdentityProbe";
-                }
-            };
-
-            RootCallTarget target = root.getCallTarget();
-
-            int interpreted = 0;
-            int compiled = 0;
-            int interpretedCopies = 0;
-            int compiledCopies = 0;
-
-            for (int round = 0;
-                    round <= PAST_CACHE_LIMITS;
-                    round++) {
-
-                long[] observation = new long[2];
-
-                Object[] arguments = {37L, observation};
-
-                assertInteger(42L, target.call(arguments));
-
-                assertEquals(42L, observation[1]);
-
-                boolean inCompiledCode = observation[0] == 1L;
-
-                boolean copied = Long.valueOf(37L)
-                        .equals(arguments[0]);
-
-                if (inCompiledCode) {
-                    compiled++;
-                    if (copied) {
-                        compiledCopies++;
-                    }
-                } else {
-                    interpreted++;
-                    if (copied) {
-                        interpretedCopies++;
-                    }
-                }
-
-                assertTrue(
-                        copied || Long.valueOf(42L).equals(arguments[0]));
-
-                assertSame(observation, arguments[1]);
-
-                System.out.println(
-                        "ARGUMENT_ARRAY_OBSERVATION"
-                        + " round=" + round
-                        + " compiled=" + inCompiledCode
-                        + " copied=" + copied
-                        + " originalSlot=" + arguments[0]
-                        + " actualSlot=" + observation[1]);
-            }
-
-            System.out.println(
-                    "ARGUMENT_ARRAY_INTERPRETED=" + interpreted);
-
-            System.out.println(
-                    "ARGUMENT_ARRAY_COMPILED=" + compiled);
-
-            System.out.println(
-                    "ARGUMENT_ARRAY_INTERPRETED_COPIES="
-                    + interpretedCopies);
-
-            System.out.println(
-                    "ARGUMENT_ARRAY_COMPILED_COPIES="
-                    + compiledCopies);
-
-            assertEquals(
-                    PAST_CACHE_LIMITS + 1,
-                    interpreted + compiled);
-
-            assertEquals(0, interpretedCopies);
-        });
-    }
-
-    @Test
-    void ownContextIdentityWithinExecutingInvocation()
-            throws Exception {
-        withCore(module -> {
-            List<ProtosObjectValue> observedContexts =
-                    new ArrayList<>();
-
-            module.context().createLocalSlot(
-                    "verifyOwnContext",
-                    ProtosClosureValue.externalClosure(
-                            (activation, supplied) -> {
-
-                                assertEquals(2, supplied.size());
-
-                                ProtosObjectValue first =
-                                        assertInstanceOf(
-                                                ProtosObjectValue.class,
-                                                supplied.get(0));
-
-                                ProtosObjectValue second =
-                                        assertInstanceOf(
-                                                ProtosObjectValue.class,
-                                                supplied.get(1));
-
-                                assertSame(first, second);
-
-                                for (ProtosObjectValue previous :
-                                        observedContexts) {
-                                    assertNotSame(previous, first);
-                                }
-
-                                observedContexts.add(first);
-
-                                return first;
-                            }));
-
-            evaluate("""
-                    ownContextTwice: (value) => {
-                        verifyOwnContext(context, context)
-                    }
-                    """, "own-context-identity.protos", module);
-
-            ProtosClosureValue entry = assertInstanceOf(
-                    ProtosClosureValue.class,
-                    module.context()
-                            .readLocalSlot("ownContextTwice")
-                            .orElseThrow());
-
-            RootCallTarget target = directTarget(entry);
-
-            ProtosBytecodeRootNode root = assertInstanceOf(
-                    ProtosBytecodeRootNode.class,
-                    target.getRootNode());
-
-            root.getBytecodeNode().setUncachedThreshold(0);
-
-            int externalPublications = 0;
-
-            for (int round = 0;
-                    round <= PAST_CACHE_LIMITS;
-                    round++) {
-
-                long value = 37L + round;
-
-                Object[] header =
-                        ProtosFrameArguments.compactDirectClosureCallOne(
-                                entry, module, null, value);
-
-                assertUnpublished(header);
-
-                ProtosObjectValue context = assertInstanceOf(
-                        ProtosObjectValue.class,
-                        target.call(header));
-
-                assertSame(
-                        observedContexts.get(round),
-                        context);
-
-                assertInteger(
-                        value,
-                        context.readLocalSlot("value").orElseThrow());
-
-                if (ProtosFrameArguments.hasPublishedActivation(header)) {
-                    externalPublications++;
-
-                    ProtosActivation published =
-                            ProtosFrameArguments.publishedActivation(header);
-
-                    assertSame(context, published.context());
-                    assertSameProvenance(module, published);
-                }
-
-                assertFalse(root.hasCallerNeed(
-                        ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
-
-                System.out.println(
-                        "INTERNAL_CONTEXT_OBSERVATION"
-                        + " round=" + round
-                        + " identity=PASS"
-                        + " value=" + value
-                        + " externalPublication="
-                        + ProtosFrameArguments.hasPublishedActivation(header));
-            }
-
-            assertEquals(
-                    PAST_CACHE_LIMITS + 1,
-                    observedContexts.size());
-
-            System.out.println(
-                    "INTERNAL_CONTEXT_IDENTITY=PASS observations="
-                    + observedContexts.size());
-
-            System.out.println(
-                    "INTERNAL_CONTEXT_EXTERNAL_PUBLICATIONS="
-                    + externalPublications);
-        });
-    }
-
-    @Test
-    void ownContextResultsAcrossInvocations()
-            throws Exception {
-        withCore(module -> {
-            evaluate("""
-                    ownContextDiscarded: (value) => {
-                        context.hasSlot("value")
-                        value
-                    }
-                    ownContextReturned: (value) => {
-                        context
-                    }
-                    """, "own-context-publication.protos", module);
-
-            List<String> violations = new ArrayList<>();
-
-            for (String name : List.of(
-                    "ownContextDiscarded",
-                    "ownContextReturned")) {
-
-                ProtosClosureValue entry = assertInstanceOf(
-                        ProtosClosureValue.class,
-                        module.context()
-                                .readLocalSlot(name)
-                                .orElseThrow());
-
-                RootCallTarget target = directTarget(entry);
-
-                ProtosBytecodeRootNode root = assertInstanceOf(
-                        ProtosBytecodeRootNode.class,
-                        target.getRootNode());
-
-                root.getBytecodeNode().setUncachedThreshold(0);
-
-                System.out.println(
-                        "OWN_CONTEXT_ROOT name=" + name
-                        + " target=" + target
-                        + " root=" + root);
-
-                List<ProtosObjectValue> observedContexts =
-                        new ArrayList<>();
-
-                for (int round = 0;
-                        round <= PAST_CACHE_LIMITS;
-                        round++) {
-
-                    long supplied = 37L + round;
-
-                    Object[] header =
-                            ProtosFrameArguments
-                                    .compactDirectClosureCallOne(
-                                            entry,
-                                            module,
-                                            null,
-                                            supplied);
-
-                    assertUnpublished(header);
-
-                    Object result = target.call(header);
-
-                    boolean published =
-                            ProtosFrameArguments
-                                    .hasPublishedActivation(header);
-
-                    boolean exactNeed = root.hasCallerNeed(
-                            ProtosBytecodeRootNode
-                                    .NEEDS_EXACT_ACTIVATION);
-
-                    System.out.println(
-                            "OWN_CONTEXT_OBSERVATION"
-                            + " name=" + name
-                            + " round=" + round
-                            + " published=" + published
-                            + " exactNeed=" + exactNeed);
-
-                    if (name.equals("ownContextReturned")) {
-                        ProtosObjectValue observed =
-                                assertInstanceOf(
-                                        ProtosObjectValue.class,
-                                        result);
-
-                        assertInteger(
-                                supplied,
-                                observed.readLocalSlot("value")
-                                        .orElseThrow());
-
-                        for (ProtosObjectValue previous :
-                                observedContexts) {
-                            assertNotSame(previous, observed);
-                        }
-
-                        observedContexts.add(observed);
-
-                        if (published) {
-                            assertSame(
-                                    observed,
-                                    ProtosFrameArguments
-                                            .publishedActivation(header)
-                                            .context());
-                        }
-                    } else {
-                        assertInteger(supplied, result);
-                    }
-
-                    if (published) {
-                        ProtosActivation activation =
-                                ProtosFrameArguments
-                                        .publishedActivation(header);
-
-                        assertSame(
-                                entry,
-                                activation.invokedClosureOrNullForRuntime());
-
-                        assertSameProvenance(module, activation);
-                    }
-
-                    // The runtime may profile arguments into a different
-                    // array. An external slot is not evidence that the
-                    // executing invocation failed to publish its Context.
-                    if (exactNeed) {
-                        violations.add(
-                                name + " round=" + round
-                                + " unnecessary exact caller demand");
-                    }
-                }
-            }
-
-            System.out.println(
-                    "OWN_CONTEXT_CONTRACT_VIOLATIONS="
-                    + violations.size());
-
-            assertTrue(
-                    violations.isEmpty(),
-                    () -> String.join("\n", violations));
-        });
-    }
-
-    @Test
-    void ancestorPublicationAndCallerDemandByChainDepth()
-            throws Exception {
-        verifyAncestorChain(true);
-    }
-
-    @Test
-    void ancestorChainCompilationAndCallerDemands()
-            throws Exception {
-        verifyAncestorChain(false);
-    }
-
-    private void verifyAncestorChain(
-            boolean verifyExternalPublication)
-            throws Exception {
-        withCore(module -> {
-            assertNull(module.taskForRuntime());
-
-            int exactNeed =
-                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
-
-            List<String> violations = new ArrayList<>();
-
-            for (int depth : new int[] {0, 1, 8, 32, 64}) {
-                for (boolean observe : new boolean[] {false, true}) {
-                    String prefix = (observe ? "observed" : "plain")
-                            + depth + "Hop";
-
-                    StringBuilder program = new StringBuilder();
-
-                    for (int index = 0; index < depth; index++) {
-                        program.append(prefix).append(index)
-                                .append(": (value) => { ")
-                                .append(prefix).append(index + 1)
-                                .append("(value)\n value }\n");
-                    }
-
-                    program.append(prefix).append(depth)
-                            .append(": (value) => { ");
-
-                    if (observe) {
-                        program.append("context.hasSlot(\"value\")\n");
-                    }
-
-                    program.append("value }\n");
-
-                    evaluate(program.toString(),
-                            prefix + ".protos", module);
-
-                    List<ProtosBytecodeRootNode> roots =
-                            new ArrayList<>();
-
-                    for (int index = 0; index <= depth; index++) {
-                        ProtosBytecodeRootNode root =
-                                functionRoot(prefix + index, module);
-
-                        root.getBytecodeNode().setUncachedThreshold(0);
-                        roots.add(root);
-                    }
-
-                    ProtosClosureValue entry = assertInstanceOf(
-                            ProtosClosureValue.class,
-                            module.context()
-                                    .readLocalSlot(prefix + "0")
-                                    .orElseThrow());
-
-                    int initiallyExact = 0;
-
-                    for (ProtosBytecodeRootNode root : roots) {
-                        if (root.hasCallerNeed(exactNeed)) {
-                            initiallyExact++;
-                        }
-                    }
-
-                    for (int round = 0; round <= PAST_CACHE_LIMITS;
-                            round++) {
-                        Object[] header =
-                                ProtosFrameArguments
-                                        .compactDirectClosureCallOne(
-                                                entry,
-                                                module,
-                                                null,
-                                                37L);
-
-                        assertUnpublished(header);
-
-                        assertInteger(
-                                37,
-                                directTarget(entry).call(header));
-
-                        boolean published =
-                                ProtosFrameArguments
-                                        .hasPublishedActivation(header);
-
-                        if (published) {
-                            ProtosActivation activation =
-                                    ProtosFrameArguments
-                                            .publishedActivation(header);
-
-                            assertSame(
-                                    entry,
-                                    activation
-                                            .invokedClosureOrNullForRuntime());
-
-                            assertSameProvenance(module, activation);
-                        } else {
-                            assertSame(entry, header[0]);
-                        }
-
-                        if (round == 0
-                                || round == PAST_CACHE_LIMITS) {
-                            int exactRoots = 0;
-
-                            List<Integer> exactIndices =
-                                    new ArrayList<>();
-
-                            for (int index = 0;
-                                    index < roots.size();
-                                    index++) {
-                                ProtosBytecodeRootNode root =
-                                        roots.get(index);
-
-                                if (root.hasCallerNeed(exactNeed)) {
-                                    exactRoots++;
-                                    exactIndices.add(index);
-                                }
-
-                            }
-
-                            boolean expectedEntryPublication =
-                                    observe && depth == 0;
-
-                            if (verifyExternalPublication
-                                    && published != expectedEntryPublication) {
-                                violations.add(
-                                        "entry publication"
-                                        + " depth=" + depth
-                                        + " observe=" + observe
-                                        + " round=" + round
-                                        + " expected="
-                                        + expectedEntryPublication
-                                        + " actual=" + published);
-                            }
-
-                            if (!exactIndices.isEmpty()) {
-                                violations.add(
-                                        "unnecessary exact caller demand"
-                                        + " depth=" + depth
-                                        + " observe=" + observe
-                                        + " round=" + round
-                                        + " roots=" + exactIndices);
-                            }
-
-                            System.out.println(
-                                    "ANCESTOR_CHAIN"
-                                    + " depth=" + depth
-                                    + " observe=" + observe
-                                    + " round=" + round
-                                    + " entryPublished=" + published
-                                    + " initiallyExact=" + initiallyExact
-                                    + " exactRoots=" + exactRoots
-                                    + " exactIndices=" + exactIndices);
-                        }
-                    }
-                }
-            }
-            System.out.println(
-                    "F02_ANCESTOR_CONTRACT_VIOLATIONS="
-                    + violations.size());
-
-            assertTrue(
-                    violations.isEmpty(),
-                    () -> String.join("\n", violations));
-        });
-    }
-
-
-    @Test
-    void observedLeafContextRetainsOwnBindingsAndIdentity()
-            throws Exception {
-        withCore(module -> {
-            evaluate("""
-                    leafContext: (value) => {
-                        context
-                    }
-                    middleContext: (value) => {
-                        result: leafContext(value)
-                        result
-                    }
-                    entryContext: (value) => {
-                        result: middleContext(value)
-                        result
-                    }
-                    """, "observed-leaf-context.protos", module);
-
-            for (String name : List.of(
-                    "leafContext",
-                    "middleContext",
-                    "entryContext")) {
-                functionRoot(name, module)
-                        .getBytecodeNode()
-                        .setUncachedThreshold(0);
-            }
-
-            ProtosClosureValue entry = assertInstanceOf(
-                    ProtosClosureValue.class,
-                    module.context()
-                            .readLocalSlot("entryContext")
-                            .orElseThrow());
-
-            RootCallTarget target = directTarget(entry);
-
-            List<ProtosObjectValue> contexts = new ArrayList<>();
-
-            for (int round = 0;
-                    round < PAST_CACHE_LIMITS;
-                    round++) {
-                long supplied = 37L + round;
-
-                Object[] header =
-                        ProtosFrameArguments
-                                .compactDirectClosureCallOne(
-                                        entry,
-                                        module,
-                                        null,
-                                        supplied);
-
-                assertUnpublished(header);
-
-                ProtosObjectValue observed = assertInstanceOf(
-                        ProtosObjectValue.class,
-                        target.call(header));
-
-                assertNotSame(module.context(), observed);
-
-                assertInteger(
-                        supplied,
-                        observed.readLocalSlot("value")
-                                .orElseThrow());
-
-                for (ProtosObjectValue previous : contexts) {
-                    assertNotSame(previous, observed);
-                }
-
-                contexts.add(observed);
-            }
-
-            for (int round = 0;
-                    round < contexts.size();
-                    round++) {
-                assertInteger(
-                        37L + round,
-                        contexts.get(round)
-                                .readLocalSlot("value")
-                                .orElseThrow());
-            }
-
-            assertEquals(
-                    PAST_CACHE_LIMITS,
-                    contexts.size());
-
-            System.out.println(
-                    "F02_LEAF_CONTEXT_IDENTITY=PASS"
-                    + " contexts=" + contexts.size());
-        });
-    }
-
-    @Test
     void deepRealGuestChainPreservesResultAndStableCallerNeeds() throws Exception {
         withCore(module -> {
             StringBuilder source = new StringBuilder();
@@ -3597,37 +1503,6 @@ final class ProtosI115BDeferredCallerTest {
                     () -> ProtosFrameArguments.resolveExactCaller(module.prelude().orElseThrow()));
             assertUnpublished(valid);
             assertSame(module, valid[3]);
-        });
-    }
-
-    @Test
-    void terminalSendKeepsEffectivePreludeWithoutCallerDemand() throws Exception {
-        withCore(module -> {
-            evaluate("""
-                    receiver: { identity: (value) => { value } }
-                    make: () => { (target) => { target.identity(7) } }
-                    inner: make()
-                    callInner: (target) => { inner(target) }
-                    """, "i115-terminal-send.protos", module);
-            ProtosClosureValue inner = closure("inner\n", module);
-            // Owner decision: the non-capturing Closure retains its creator's Prelude.
-            assertSame(module.prelude().orElseThrow(), inner.preludeOrNullForRuntime());
-            ProtosBytecodeRootNode root = functionRoot("inner", module);
-            root.getBytecodeNode().setUncachedThreshold(0);
-            var before = root.callerNeedsStability();
-            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
-                assertInteger(7, evaluate("callInner(receiver)\n", "i115-terminal-warm.protos", module));
-            }
-            assertSame(before, root.callerNeedsStability());
-            assertTrue(before.isValid());
-            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
-                assertInteger(7, evaluate("callInner(receiver)\n", "i115-terminal-repeat.protos", module));
-            }
-            Object[] header = transportingPrelude(inner, module.prelude().orElseThrow());
-            assertNull(header[3], "the caller slot carries no Prelude");
-            assertSame(module.prelude().orElseThrow(), ProtosFrameArguments.admittedPreludeOrNull(header));
-            assertSame(before, root.callerNeedsStability());
-            assertTrue(before.isValid());
         });
     }
 
@@ -4163,7 +2038,7 @@ final class ProtosI115BDeferredCallerTest {
                 ProtosBytecodeRootNode root = (ProtosBytecodeRootNode) target.getRootNode();
                 assertFalse(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
                 Object[] callerArguments = callerHeaderWithoutCaller(callerClosure, module);
-                assertSame(other, callerArguments[6], "the caller's own Prelude prevails");
+                assertSame(other, callerArguments[5], "the caller's own Prelude prevails");
                 var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                         callerArguments,
                         com.oracle.truffle.api.frame.FrameDescriptor.newBuilder().build());
@@ -4179,7 +2054,7 @@ final class ProtosI115BDeferredCallerTest {
                                         root, callee, arguments, null);
                 assertEquals(Boolean.TRUE, ProtosNumericValueSupport.guestValue(outcome),
                         "indirect=" + indirect);
-                assertSame(other, arguments[6],
+                assertSame(other, arguments[5],
                         "the caller's actual Prelude is transported (indirect=" + indirect + ")");
                 assertNull(arguments[3], "no caller is transported");
                 assertUnpublished(callerArguments);
@@ -4234,7 +2109,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosBytecodeRootNode innerRoot =
                     (ProtosBytecodeRootNode) directTarget(inner).getRootNode();
             Object[] callerArguments = callerHeaderWithoutCaller(callerClosure, module);
-            assertSame(other, callerArguments[6], "the caller's own Prelude prevails");
+            assertSame(other, callerArguments[5], "the caller's own Prelude prevails");
             var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                     callerArguments,
                     com.oracle.truffle.api.frame.FrameDescriptor.newBuilder().build());
@@ -4246,7 +2121,7 @@ final class ProtosI115BDeferredCallerTest {
                             com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                             outerRoot, outer, arguments, null);
             assertEquals(Boolean.TRUE, ProtosNumericValueSupport.guestValue(outcome));
-            assertSame(other, arguments[6], "the inherited effective Prelude");
+            assertSame(other, arguments[5], "the inherited effective Prelude");
             assertNull(arguments[3], "no caller is transported");
             assertFalse(outerRoot.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
             assertFalse(innerRoot.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
@@ -4468,63 +2343,74 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     /**
-     * I115 suspension seal at the yielding source frame: only an unpublished
-     * invocation whose caller slot is empty needs a seal. An exact caller and
-     * a published activation are never replaced, so repeated suspension is
-     * idempotent, and the seal never touches another slot. Off the active
-     * stack the original caller cannot be established: the seal fails closed,
-     * synthesizes nothing and registers no caller demand.
+     * I115 suspension seal: a pending invocation's B5 header gains its exact
+     * caller only at the suspension boundary, from the live caller frame or
+     * an explicit host caller. Partial payloads are replaced; exact payloads,
+     * published activations and every other slot are preserved; nothing is
+     * synthesized; no caller demand is registered.
      */
     @Test
     void suspensionSealReplacesOnlyPartialCallerProvenance() throws Exception {
         withCore(module -> {
             ProtosPrelude prelude = module.prelude().orElseThrow();
             ProtosClosureValue callerClosure = closure("() => 0", module);
+            ProtosActivation caller = ProtosActivation.forClosureInvocation(
+                    callerClosure, List.of(), prelude);
             ProtosActivation other = ProtosActivation.forClosureInvocation(
                     callerClosure, List.of(), prelude);
+            Object[] liveCallerHeader = ProtosFrameArguments.publishedInvocation(
+                    caller, directTarget(callerClosure));
             ProtosClosureValue callee = closure("(x) => x", module);
             ProtosBytecodeRootNode calleeRoot =
                     (ProtosBytecodeRootNode) directTarget(callee).getRootNode();
             boolean exactNeedBefore =
                     calleeRoot.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
 
-            // An exact caller is already sealed: nothing changes.
-            Object[] exact = ProtosDispatchTestSupport.direct(callee, module, SUPPLIED)
-                    .targetArguments();
-            Object[] before = exact.clone();
-            assertFalse(ProtosFrameArguments.needsSuspendedCallerSeal(exact));
-            ProtosFrameArguments.sealSuspendedCaller(exact);
-            for (int index = 0; index < exact.length; index++) {
-                assertSame(before[index], exact[index], "slot " + index + " is unchanged");
+            for (Object partial : new Object[] {null}) {
+                Object[] arguments = ProtosDispatchTestSupport
+                        .direct(callee, partial, SUPPLIED).targetArguments();
+                Object[] before = arguments.clone();
+
+                ProtosFrameArguments.sealSuspendedCaller(arguments, liveCallerHeader, null);
+                assertSame(caller, arguments[3], "partial B5[3] is sealed with the live caller");
+                for (int index = 0; index < arguments.length; index++) {
+                    if (index != 3) {
+                        assertSame(before[index], arguments[index], "slot " + index + " is unchanged");
+                    }
+                }
+
+                // Repeated suspension is idempotent: an exact caller is never replaced.
+                ProtosFrameArguments.sealSuspendedCaller(
+                        arguments, ProtosFrameArguments.publishedInvocation(
+                                other, directTarget(callerClosure)), other);
+                assertSame(caller, arguments[3]);
+                assertSame(caller, ProtosFrameArguments.compactCaller(arguments),
+                        "the sealed caller answers without stack recovery");
             }
-            assertSame(module, ProtosFrameArguments.compactCaller(exact),
-                    "the sealed caller answers without stack recovery");
+
+            // Host/native entry: the explicit exact caller seals; nothing is synthesized.
+            Object[] hosted = ProtosDispatchTestSupport.direct(callee, null, SUPPLIED).targetArguments();
+            ProtosFrameArguments.sealSuspendedCaller(hosted, null, null);
+            assertSame(null, hosted[3], "no caller is synthesized without a live source");
+            ProtosFrameArguments.sealSuspendedCaller(hosted, null, module);
+            assertSame(module, hosted[3]);
 
             // A published invocation already carries its own provenance.
             Object[] published = ProtosFrameArguments.publishedInvocation(
                     other, directTarget(callerClosure));
             Object publishedCaller = published[3];
-            assertFalse(ProtosFrameArguments.needsSuspendedCallerSeal(published));
-            ProtosFrameArguments.sealSuspendedCaller(published);
+            ProtosFrameArguments.sealSuspendedCaller(published, liveCallerHeader, caller);
             assertSame(publishedCaller, published[3]);
             assertSame(other, published[0]);
 
-            // An untransported caller needs the seal, which requires the live caller.
+            // A Task-owned call keeps its explicit B5[2] Task.
             ProtosTask task = module.executionDomain().createTask(null, current -> {});
             Object[] owned = ProtosFrameArguments.taskFunctionCallArguments(task, new Object[] {SUPPLIED});
             ProtosFrameArguments.completeDispatchedHeader(
                     owned, callee, null, ProtosReturnHome.unobservable());
-            ProtosFrameArguments.establishExecutionAuthorities(owned, callee, module);
-            Object[] ownedBefore = owned.clone();
-            assertTrue(ProtosFrameArguments.needsSuspendedCallerSeal(owned));
-            assertThrows(IllegalStateException.class,
-                    () -> ProtosFrameArguments.sealSuspendedCaller(owned),
-                    "no caller is synthesized without a live source frame");
-            for (int index = 0; index < owned.length; index++) {
-                assertSame(ownedBefore[index], owned[index], "slot " + index + " is unchanged");
-            }
-            assertSame(task, owned[5], "the explicit Task is preserved");
-            assertSame(SUPPLIED, owned[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
+            ProtosFrameArguments.sealSuspendedCaller(owned, liveCallerHeader, null);
+            assertSame(task, owned[2], "the explicit Task is preserved");
+            assertSame(caller, owned[3]);
             assertSame(task, ProtosFrameArguments.compactTask(owned));
 
             assertEquals(exactNeedBefore,
@@ -4534,34 +2420,53 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     /**
-     * A frame-less (host) entry transports its explicit exact caller, so its
-     * yielding source frame needs no seal: the caller, Closure, Task,
-     * ReturnHome and authority positions keep their identities however often
-     * the invocation suspends.
+     * A suspension seal without a guest caller frame (a host entry) uses only the explicit
+     * caller: an exact Activation is sealed as is, an unpublished compact caller header is
+     * materialized once into its own exact Activation, repeated seals never replace it, and the
+     * Closure, Task and ReturnHome slots keep their identities.
      */
     @Test
     void frameLessSuspensionSealKeepsExplicitCallerTaskAndHome() throws Exception {
         withCore(module -> {
             ProtosClosureValue callee = closure("(x) => x", module);
+            ProtosClosureValue callerClosure = closure("(x) => x", module);
+
+            Object[] exact = ProtosDispatchTestSupport.direct(callee, null, SUPPLIED).targetArguments();
+            Object[] before = exact.clone();
+            ProtosFrameArguments.sealSuspendedCaller(exact, null, module);
+            assertSame(module, exact[3], "the explicit exact caller is sealed unchanged");
+            for (int index = 0; index < exact.length; index++) {
+                if (index != 3) {
+                    assertSame(before[index], exact[index], "slot " + index + " is unchanged");
+                }
+            }
+
+            Object[] callerHeader = ProtosDispatchTestSupport
+                    .direct(callerClosure, module, SUPPLIED).targetArguments();
+            assertInstanceOf(ProtosClosureValue.class, callerHeader[0], "caller not yet published");
+            Object[] hosted = ProtosDispatchTestSupport.direct(callee, null, SUPPLIED).targetArguments();
+            Object[] hostedBefore = hosted.clone();
+            ProtosFrameArguments.sealSuspendedCaller(hosted, null, callerHeader);
+            ProtosActivation sealed = assertInstanceOf(ProtosActivation.class, hosted[3]);
+            assertSame(callerHeader[0], sealed, "the caller is materialized in its own header");
+            assertSame(sealed, ProtosFrameArguments.compactCaller(hosted));
+            ProtosFrameArguments.sealSuspendedCaller(hosted, null, callerHeader);
+            ProtosFrameArguments.sealSuspendedCaller(hosted, null, module);
+            assertSame(sealed, hosted[3], "a sealed exact caller is never replaced");
+            for (int index = 0; index < hosted.length; index++) {
+                if (index != 3) {
+                    assertSame(hostedBefore[index], hosted[index], "slot " + index + " is unchanged");
+                }
+            }
 
             ProtosTask task = module.executionDomain().createTask(null, current -> {});
             Object[] owned = ProtosFrameArguments.taskFunctionCallArguments(task, new Object[] {SUPPLIED});
             ProtosReturnHome home = ProtosReturnHome.unobservable();
-            ProtosFrameArguments.completeDispatchedHeader(owned, callee, module, home);
-            ProtosFrameArguments.prepareExecutionAuthorities(owned, callee, null, module);
-            ProtosFrameArguments.inheritInvocationTask(owned, module.taskForRuntime());
-            Object[] before = owned.clone();
-            assertFalse(ProtosFrameArguments.needsSuspendedCallerSeal(owned));
-            ProtosFrameArguments.sealSuspendedCaller(owned);
-            ProtosFrameArguments.sealSuspendedCaller(owned);
-            for (int index = 0; index < owned.length; index++) {
-                assertSame(before[index], owned[index], "slot " + index + " is unchanged");
-            }
-            assertSame(module, owned[3], "the explicit exact caller");
-            assertSame(task, owned[5], "the explicit Task is preserved");
+            ProtosFrameArguments.completeDispatchedHeader(owned, callee, null, home);
+            ProtosFrameArguments.sealSuspendedCaller(owned, null, module);
+            assertSame(task, owned[2], "the explicit Task is preserved");
+            assertSame(module, owned[3]);
             assertSame(home, owned[4], "the ReturnHome identity is preserved");
-            assertSame(module.actorModuleState(), owned[8]);
-            assertSame(module.executionDomain(), owned[9]);
             assertSame(task, ProtosFrameArguments.compactTask(owned));
         });
     }
@@ -4713,6 +2618,7 @@ final class ProtosI115BDeferredCallerTest {
             Object identityOutcome = ProtosFunctionCallDispatchers.invokeUnobservableHome(
                     frame, null,
                     ProtosFunctionCallDispatchersFactory.PrepareInvocationTaskNodeGen.getUncached(),
+                    com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
                     com.oracle.truffle.api.nodes.DirectCallNode.create(identityTarget),
                     identityRoot, identity, unobservable, null);
             assertSame(SUPPLIED, identityOutcome, "exact result");
@@ -4738,6 +2644,7 @@ final class ProtosI115BDeferredCallerTest {
                         Object outcome = ProtosFunctionCallDispatchers.invokeCapturedHome(
                                 null, null,
                                 ProtosFunctionCallDispatchersFactory.PrepareInvocationTaskNodeGen.getUncached(),
+                                com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
                                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                                 root, callee, arguments, activation);
                         assertFalse(ProtosTailCallContinuation.isSuspended(outcome));
@@ -4751,6 +2658,7 @@ final class ProtosI115BDeferredCallerTest {
                         Object framedOutcome = ProtosFunctionCallDispatchers.invokeCapturedHome(
                                 frame, null,
                                 ProtosFunctionCallDispatchersFactory.PrepareInvocationTaskNodeGen.getUncached(),
+                                com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
                                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                                 root, callee, framedArguments, activation);
                         assertFalse(ProtosTailCallContinuation.isSuspended(framedOutcome));
@@ -5253,7 +3161,7 @@ final class ProtosI115BDeferredCallerTest {
 
     /**
      * A callee whose effective root proves it never observes its Task
-     * receives no prepared Task: B6[5] keeps exactly what the call site
+     * receives no prepared Task: B5[2] keeps exactly what the call site
      * supplied, the caller frame stays unpublished, and the result is the
      * exact argument. A callee without the proof, or one that registered an
      * exact caller need, keeps the ordinary inherited Task transport.
@@ -5279,9 +3187,9 @@ final class ProtosI115BDeferredCallerTest {
             ProtosBytecodeRootNode demandingRoot =
                     (ProtosBytecodeRootNode) demandingTarget.getRootNode();
             assertTrue(freeRoot.taskObservationProvenAbsent());
-            assertTrue(freeRoot.admitsSimpleTaskTransport());
+            assertTrue(freeRoot.admitsTaskTransportOmission());
             assertFalse(demandingRoot.taskObservationProvenAbsent());
-            assertFalse(demandingRoot.admitsSimpleTaskTransport());
+            assertFalse(demandingRoot.admitsTaskTransportOmission());
 
             Object[] published = ProtosFrameArguments.compactDirectClosureCallOne(
                     callerClosure, owner, null, SUPPLIED);
@@ -5308,33 +3216,21 @@ final class ProtosI115BDeferredCallerTest {
                     Object token = new ProtosObjectValue(ProtosObjectValue.rootObject());
                     Object[] freeHeader =
                             ProtosFrameArguments.functionCallArguments(new Object[] {token});
-                    freeHeader[5] = suppliedTask;
+                    freeHeader[2] = suppliedTask;
                     assertSame(token, unobservable(frame, freeRoot, freeTarget, free, freeHeader));
                     assertSame(free, freeHeader[0], "the callee is never published");
                     assertSame(ProtosFrameArguments.functionCallMarker(), freeHeader[1]);
-                    ProtosTask expectedTask =
-                            suppliedTask != null ? suppliedTask : callerTasks[index];
-                    assertSame(
-                            suppliedTask != null ? suppliedTask : callerTasks[index],
-                            freeHeader[5]);
+                    assertSame(suppliedTask, freeHeader[2], "no Task is prepared or replaced");
                     assertSame(null, freeHeader[3], "no caller is transported");
                     assertSame(ProtosReturnHome.unobservable(), freeHeader[4]);
-                    ProtosActivation freeActivation = ProtosFrameArguments.activation(freeHeader);
-                    assertSame(freeActivation, freeHeader[0]);
-                    assertSame(expectedTask, freeActivation.taskForRuntime(),
-                            "materialization keeps the exact transported Task");
-                    assertSame(null, freeHeader[3], "materialization publishes no caller");
-                    if (callerHeader != published) {
-                        assertUnpublished(callerHeader);
-                    }
 
                     Object[] demandingHeader =
                             ProtosFrameArguments.functionCallArguments(new Object[] {token});
-                    demandingHeader[5] = suppliedTask;
+                    demandingHeader[2] = suppliedTask;
                     assertSame(token, unobservable(
                             frame, demandingRoot, demandingTarget, demanding, demandingHeader));
                     assertSame(suppliedTask != null ? suppliedTask : callerTasks[index],
-                            demandingHeader[5], "a demanding callee keeps the inherited Task");
+                            demandingHeader[2], "a demanding callee keeps the inherited Task");
                 }
                 if (callerHeader != published) {
                     assertUnpublished(callerHeader);
@@ -5344,11 +3240,11 @@ final class ProtosI115BDeferredCallerTest {
             // An exact-activation need withdraws the omission for later calls.
             com.oracle.truffle.api.Assumption stability = freeRoot.callerNeedsStability();
             assertTrue(stability.isValid());
-            assertTrue(freeRoot.admitsSimpleTaskTransport());
+            assertTrue(freeRoot.admitsTaskTransportOmission());
             freeRoot.requestCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
             assertFalse(stability.isValid(), "the previous stability Assumption is invalidated");
             assertTrue(freeRoot.taskObservationProvenAbsent(), "the static proof is kept");
-            assertFalse(freeRoot.admitsSimpleTaskTransport());
+            assertFalse(freeRoot.admitsTaskTransportOmission());
             Object[] callerHeader = ProtosFrameArguments.compactDirectClosureCallOne(
                     callerClosure, owner, null, SUPPLIED);
             var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
@@ -5357,7 +3253,7 @@ final class ProtosI115BDeferredCallerTest {
             Object[] header = ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
             assertSame(SUPPLIED, unobservable(frame, freeRoot, freeTarget, free, header),
                     "the guest result is unchanged");
-            assertSame(inherited, header[5], "the exact Task is transported");
+            assertSame(inherited, header[2], "the exact Task is transported");
             assertInstanceOf(ProtosActivation.class, header[3], "the required caller is transported");
             assertSame(inherited, ((ProtosActivation) header[3]).task().orElseThrow());
 
@@ -5365,15 +3261,16 @@ final class ProtosI115BDeferredCallerTest {
             ProtosClosureValue other = closure("(item) => { item }\n", module);
             RootCallTarget otherTarget = directTarget(other);
             ProtosBytecodeRootNode otherRoot = (ProtosBytecodeRootNode) otherTarget.getRootNode();
-            if (otherRoot.admitsSimpleTaskTransport()) {
+            if (otherRoot.admitsTaskTransportOmission()) {
                 Object[] structured =
                         ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
                 ProtosFunctionCallDispatchers.invokeUnobservableHome(
                         frame, null,
                         ProtosFunctionCallDispatchersFactory.PrepareInvocationTaskNodeGen.getUncached(),
+                        com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
                         com.oracle.truffle.api.nodes.DirectCallNode.create(otherTarget),
                         otherRoot, other, structured, publishedCaller);
-                assertSame(inherited, structured[5]);
+                assertSame(inherited, structured[2]);
                 assertSame(publishedCaller, structured[3]);
             }
         });
@@ -5528,185 +3425,6 @@ final class ProtosI115BDeferredCallerTest {
      * Entries with and without a caller Task are covered.
      */
     @Test
-    void methodTaskTransportDoesNotPublishCaller()
-            throws Exception {
-        withCore(module -> {
-            ProtosActorExecutionDomain domain =
-                    new ProtosActorExecutionDomain();
-
-            ProtosTask inherited =
-                    domain.createTask(null, current -> {});
-
-            ProtosActivation owner =
-                    domainModule(module, domain);
-
-            owner.attachTask(inherited);
-
-            ProtosClosureValue callerClosure =
-                    closure("() => 0", module);
-
-            ProtosClosureValue callee =
-                    closure(
-                            "(value) => { x: 1\n value }\n",
-                            module);
-
-            ProtosBytecodeRootNode root =
-                    assertInstanceOf(
-                            ProtosBytecodeRootNode.class,
-                            directTarget(callee).getRootNode());
-
-            root.getBytecodeNode().setUncachedThreshold(0);
-
-            int exactNeed =
-                    ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION;
-
-            assertFalse(root.taskObservationProvenAbsent());
-            assertFalse(root.admitsSimpleTaskTransport());
-            assertFalse(root.hasCallerNeed(exactNeed));
-
-            ProtosObjectValue receiver =
-                    new ProtosObjectValue(
-                            ProtosObjectValue.rootObject());
-
-            ProtosObjectValue methodHome =
-                    new ProtosObjectValue(
-                            ProtosObjectValue.rootObject());
-
-            List<String> violations = new ArrayList<>();
-            int observations = 0;
-
-            for (ProtosActivation entry :
-                    List.of(module, owner)) {
-
-                ProtosTask expectedTask =
-                        entry == owner ? inherited : null;
-
-                for (int round = 0;
-                        round < PAST_CACHE_LIMITS;
-                        round++) {
-
-                    Object[] callerHeader =
-                            ProtosFrameArguments
-                                    .compactDirectClosureCallOne(
-                                            callerClosure,
-                                            entry,
-                                            null,
-                                            SUPPLIED);
-
-                    assertUnpublished(callerHeader);
-
-                    var frame =
-                            com.oracle.truffle.api.Truffle
-                                    .getRuntime()
-                                    .createVirtualFrame(
-                                            callerHeader,
-                                            com.oracle.truffle.api.frame
-                                                    .FrameDescriptor
-                                                    .newBuilder()
-                                                    .build());
-
-                    assertSame(
-                            expectedTask,
-                            ProtosFrameArguments
-                                    .admittedCompactTask(
-                                            callerHeader));
-
-                    Object[] method =
-                            ProtosFrameArguments
-                                    .methodCallArguments(
-                                            receiver,
-                                            methodHome,
-                                            new Object[] {SUPPLIED});
-
-                    assertSame(
-                            SUPPLIED,
-                            unobservableFrom(
-                                    frame,
-                                    root,
-                                    callee,
-                                    method,
-                                    null));
-
-                    assertSame(
-                            receiver,
-                            method[1]);
-
-                    assertSame(
-                            methodHome,
-                            method[2]);
-
-                    assertSame(
-                            expectedTask,
-                            ProtosFrameArguments
-                                    .admittedCompactTask(method));
-
-                    assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, method.length);
-                    assertSame(expectedTask, method[5]);
-                    assertSame(SUPPLIED, method[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
-
-                    boolean callerPublished =
-                            ProtosFrameArguments
-                                    .hasPublishedActivation(
-                                            callerHeader);
-
-                    boolean exactCallerTransported =
-                            method[3] instanceof ProtosActivation;
-
-                    boolean exactCallerDemand =
-                            root.hasCallerNeed(exactNeed);
-
-                    if (callerPublished
-                            || exactCallerTransported
-                            || exactCallerDemand) {
-                        violations.add(
-                                "task=" + (expectedTask != null)
-                                + " round=" + round
-                                + " callerPublished="
-                                + callerPublished
-                                + " exactCallerTransported="
-                                + exactCallerTransported
-                                + " exactCallerDemand="
-                                + exactCallerDemand);
-                    }
-
-                    if (round == 0
-                            || round == PAST_CACHE_LIMITS - 1) {
-                        System.out.println(
-                                "F02_METHOD_TASK"
-                                + " task="
-                                + (expectedTask != null)
-                                + " round=" + round
-                                + " callerPublished="
-                                + callerPublished
-                                + " exactCallerTransported="
-                                + exactCallerTransported
-                                + " exactCallerDemand="
-                                + exactCallerDemand);
-                    }
-
-                    observations++;
-                }
-            }
-
-            assertEquals(
-                    2 * PAST_CACHE_LIMITS,
-                    observations);
-
-            System.out.println(
-                    "F02_METHOD_TASK_OBSERVATIONS="
-                    + observations);
-
-            System.out.println(
-                    "F02_METHOD_TASK_VIOLATIONS="
-                    + violations.size());
-
-            assertTrue(
-                    violations.isEmpty(),
-                    () -> String.join("\n", violations));
-        });
-    }
-
-    @Test
     void callPreparationKeepsExplicitTaskInheritedTaskAndMethodHome() throws Exception {
         withCore(module -> {
             ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
@@ -5719,7 +3437,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosBytecodeRootNode root =
                     (ProtosBytecodeRootNode) directTarget(callee).getRootNode();
             root.requestCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
-            assertFalse(root.admitsSimpleTaskTransport(), "transport is required");
+            assertFalse(root.admitsTaskTransportOmission(), "transport is required");
             ProtosClosureValue freeCallee = closure("(item) => { item }\n", module);
             ProtosBytecodeRootNode freeRoot =
                     (ProtosBytecodeRootNode) directTarget(freeCallee).getRootNode();
@@ -5736,13 +3454,13 @@ final class ProtosI115BDeferredCallerTest {
                 Object[] withExplicit =
                         ProtosFrameArguments.taskFunctionCallArguments(explicit, new Object[] {SUPPLIED});
                 assertSame(explicit, prepare(frame, root, callee, withExplicit, null), "the explicit Task wins");
-                assertSame(explicit, withExplicit[5]);
+                assertSame(explicit, withExplicit[2]);
                 assertSame(callee, withExplicit[0]);
                 assertSame(ProtosReturnHome.unobservable(), withExplicit[4]);
 
                 Object[] plain = ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
                 assertSame(callerTask, prepare(frame, root, callee, plain, null), "the caller's Task is inherited");
-                assertSame(callerTask, plain[5]);
+                assertSame(callerTask, plain[2]);
 
                 ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
                 ProtosObjectValue methodHome = new ProtosObjectValue(ProtosObjectValue.rootObject());
@@ -5751,20 +3469,18 @@ final class ProtosI115BDeferredCallerTest {
                 assertSame(callerTask, prepare(frame, root, callee, method, null));
                 assertSame(methodHome, method[2], "methodHome is never overwritten");
                 assertSame(receiver, method[1]);
-                assertSame(callerTask, method[5]);
-                assertSame(SUPPLIED, method[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
                 if (callerTask != null) {
                     ProtosActivation exact = assertInstanceOf(ProtosActivation.class, method[3],
-                            "the registered exact caller need is preserved");
+                            "a Task-owned method keeps an exact caller");
                     assertSame(callerTask, exact.taskForRuntime());
                 }
 
                 Object[] untransported =
                         ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
-                untransported[5] = explicit;
-                if (freeRoot.admitsSimpleTaskTransport()) {
+                untransported[2] = explicit;
+                if (freeRoot.admitsTaskTransportOmission()) {
                     unobservableFrom(frame, freeRoot, freeCallee, untransported, null);
-                    assertSame(explicit, untransported[5], "B6[5] keeps what the site supplied");
+                    assertSame(explicit, untransported[2], "B5[2] keeps what the site supplied");
                     assertSame(freeCallee, untransported[0]);
                     assertSame(ProtosReturnHome.unobservable(), untransported[4]);
                 }
@@ -5941,7 +3657,7 @@ final class ProtosI115BDeferredCallerTest {
                 Object[] host = ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
                 assertSame(task, prepare(null, root, callee, host, requested));
                 assertSame(requested, host[3], "the host entry transports its explicit caller");
-                assertSame(task, host[5]);
+                assertSame(task, host[2]);
 
                 Object[] structured =
                         ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
@@ -5953,7 +3669,7 @@ final class ProtosI115BDeferredCallerTest {
             // A Task-less frame Activation yields to the explicit caller's Task.
             Object[] taskless = ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
             assertSame(task, prepare(frame, root, callee, taskless, requested));
-            assertSame(task, taskless[5], "the explicit caller's Task is inherited");
+            assertSame(task, taskless[2], "the explicit caller's Task is inherited");
 
             ProtosTask frameTask = domain.createTask(null, current -> {});
             ProtosActivation frameOwner = domainModule(module, domain);
@@ -5968,23 +3684,23 @@ final class ProtosI115BDeferredCallerTest {
             // Frame Task A, explicit caller Task B: exactly B is inherited.
             Object[] overridden = ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
             assertSame(task, prepare(taskedFrame, root, callee, overridden, requested));
-            assertSame(task, overridden[5]);
+            assertSame(task, overridden[2]);
             assertSame(requested, overridden[3]);
 
             // Frame Task A, explicit caller without a Task: A is not inherited.
             ProtosActivation unowned = domainModule(module, domain);
             Object[] notInherited = ProtosFrameArguments.functionCallArguments(new Object[] {SUPPLIED});
             assertNull(prepare(taskedFrame, root, callee, notInherited, unowned));
-            assertNotSame(frameTask, notInherited[5], "the frame's Task must not leak");
-            assertNull(notInherited[5]);
+            assertNotSame(frameTask, notInherited[2], "the frame's Task must not leak");
+            assertNull(notInherited[2]);
 
-            // An explicit B6[5] Task C survives a differently owned explicit caller.
+            // An explicit B5[2] Task C survives a differently owned explicit caller.
             ProtosTask explicitTask = domain.createTask(null, current -> {});
             Object[] explicitEntry =
                     ProtosFrameArguments.taskFunctionCallArguments(explicitTask, new Object[] {SUPPLIED});
             assertSame(explicitTask, prepare(taskedFrame, root, callee, explicitEntry,
                     requested));
-            assertSame(explicitTask, explicitEntry[5]);
+            assertSame(explicitTask, explicitEntry[2]);
 
             // A Task-owned method keeps methodHome and transports the explicit caller.
             ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
@@ -5993,8 +3709,7 @@ final class ProtosI115BDeferredCallerTest {
                     receiver, methodHome, new Object[] {SUPPLIED});
             assertSame(task, prepare(taskedFrame, root, callee, method, requested));
             assertSame(methodHome, method[2], "methodHome is preserved");
-            assertSame(task, method[5]);
-            assertSame(requested, method[3], "the explicit caller is preserved");
+            assertSame(requested, method[3], "the explicit Task owner is transported");
             assertUnpublished(taskedHeader);
             assertTrue(module.task().isEmpty(), "no synthetic Activation adopted a Task");
         });
@@ -6016,13 +3731,13 @@ final class ProtosI115BDeferredCallerTest {
                     """, "i115-prepare-needs.protos", module);
             enterCachedTier("callOne", module);
             ProtosBytecodeRootNode freeRoot = functionRoot("leafFree", module);
-            assertTrue(freeRoot.admitsSimpleTaskTransport());
+            assertTrue(freeRoot.admitsTaskTransportOmission());
             for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
                 assertSame(token, evaluate("callOne(leafFree, token)",
                         "i115-prepare-needs-before.protos", module));
             }
             freeRoot.requestCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
-            assertFalse(freeRoot.admitsSimpleTaskTransport());
+            assertFalse(freeRoot.admitsTaskTransportOmission());
             for (int round = 0; round < PAST_CACHE_LIMITS; round++) {
                 assertSame(token, evaluate("callOne(leafFree, token)",
                         "i115-prepare-needs-after.protos", module));
@@ -6045,7 +3760,8 @@ final class ProtosI115BDeferredCallerTest {
 
     /**
      * Prepares one header through the real UNOBSERVABLE invocation route and
-     * returns the independently transported Task in physical slot 5.
+     * returns the Task it transported: B5[2] of a function header, or the
+     * Task of the exact caller a Task-owned method retains in B5[3].
      */
     private static ProtosTask prepare(
             com.oracle.truffle.api.frame.VirtualFrame frame,
@@ -6054,7 +3770,13 @@ final class ProtosI115BDeferredCallerTest {
             Object[] arguments,
             Object explicitCaller) {
         unobservableFrom(frame, root, callee, arguments, explicitCaller);
-        return (ProtosTask) arguments[5];
+        if (arguments[2] instanceof ProtosTask task) {
+            return task;
+        }
+        if (arguments[2] == null) {
+            return null;
+        }
+        return arguments[3] instanceof ProtosActivation caller ? caller.taskForRuntime() : null;
     }
 
     private static Object unobservableFrom(
@@ -6066,6 +3788,7 @@ final class ProtosI115BDeferredCallerTest {
         return ProtosFunctionCallDispatchers.invokeUnobservableHome(
                 frame, null,
                 ProtosFunctionCallDispatchersFactory.PrepareInvocationTaskNodeGen.getUncached(),
+                com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
                 com.oracle.truffle.api.nodes.DirectCallNode.create(directTarget(callee)),
                 root, callee, arguments, explicitCaller);
     }
@@ -6079,8 +3802,101 @@ final class ProtosI115BDeferredCallerTest {
         return ProtosFunctionCallDispatchers.invokeUnobservableHome(
                 frame, null,
                 ProtosFunctionCallDispatchersFactory.PrepareInvocationTaskNodeGen.getUncached(),
+                com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                 root, callee, arguments, null);
+    }
+
+    /**
+     * The effective Prelude is read from the invocation's own Prelude
+     * position: an empty position answers null without recovering anything
+     * from a caller frame and without registering a caller need, and a
+     * prepared position answers its Prelude.
+     */
+    @Test
+    void effectivePreludeIsReadFromItsOwnPositionWithoutCallerNeeds() throws Exception {
+        withCore(module -> {
+            evaluate("""
+                    first: (value) => { value }
+                    caller: (value) => { first(value) }
+                    """, "i115-first-prelude.protos", module);
+            ProtosBytecodeRootNode root = functionRoot("first", module);
+            ProtosClosureValue template = closure("first\n", module);
+            var before = root.callerNeedsStability();
+            // This is the observed root's own header, never a callee's slot 3.
+            Object[] currentFrameArguments = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                    preludeFree(template), (Object) null, SUPPLIED);
+            assertSame(null, ProtosFunctionCallDispatchers.admittedCallerPrelude(root, currentFrameArguments));
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                assertInteger(19, evaluate("caller(19)\n", "i115-prelude-entry.protos", module));
+                assertSame(null,
+                        ProtosFunctionCallDispatchers.admittedCallerPrelude(root, currentFrameArguments));
+            }
+            Object[] transported =
+                    transportingPrelude(preludeFree(template), module.prelude().orElseThrow());
+            assertSame(module.prelude().orElseThrow(),
+                    ProtosFunctionCallDispatchers.admittedCallerPrelude(root, transported));
+            assertSame(before, root.callerNeedsStability(),
+                    "reading the effective Prelude registers no caller need");
+            assertFalse(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
+            assertUnpublished(currentFrameArguments);
+            assertUnpublished(transported);
+        });
+    }
+
+    @Test
+    void terminalSendKeepsEffectivePreludeWithoutCallerDemand() throws Exception {
+        withCore(module -> {
+            evaluate("""
+                    receiver: { identity: (value) => { value } }
+                    make: () => { (target) => { target.identity(7) } }
+                    inner: make()
+                    callInner: (target) => { inner(target) }
+                    """, "i115-terminal-send.protos", module);
+            ProtosClosureValue inner = closure("inner\n", module);
+            // Owner decision: the non-capturing Closure retains its creator's Prelude.
+            assertSame(module.prelude().orElseThrow(), inner.preludeOrNullForRuntime());
+            ProtosBytecodeRootNode root = functionRoot("inner", module);
+            root.getBytecodeNode().setUncachedThreshold(0);
+            var before = root.callerNeedsStability();
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                assertInteger(7, evaluate("callInner(receiver)\n", "i115-terminal-warm.protos", module));
+            }
+            assertSame(before, root.callerNeedsStability());
+            assertTrue(before.isValid());
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                assertInteger(7, evaluate("callInner(receiver)\n", "i115-terminal-repeat.protos", module));
+            }
+            Object[] header = transportingPrelude(inner, module.prelude().orElseThrow());
+            assertNull(header[3], "the caller slot carries no Prelude");
+            assertSame(module.prelude().orElseThrow(), ProtosFrameArguments.admittedPreludeOrNull(header));
+            assertSame(before, root.callerNeedsStability());
+            assertTrue(before.isValid());
+        });
+    }
+
+    /**
+     * PLAT084 2C: a failing canonical Boolean result check signals the fresh
+     * standard Error from the invocation's own effective Prelude and
+     * dynamic-control state. The enclosing handler is selected, and the
+     * failing root never demands the exact caller activation. The failing
+     * root creates no Closure, so nothing else publishes its activation.
+     */
+    @Test
+    void signaledConditionErrorDemandsNoExactCaller() throws Exception {
+        withCore(module -> {
+            evaluate("""
+                    choose: (flag) => { true && flag }
+                    guarded: (flag) => { Error.handle(() => { choose(flag) }, (caught) => { 0 }) }
+                    """, "plat084-2c-error-define.protos", module);
+            enterCachedTier("choose", module);
+            ProtosBytecodeRootNode root = functionRoot("choose", module);
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                assertInteger(0, evaluate("guarded(7)\n", "plat084-2c-error.protos", module));
+            }
+            assertFalse(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION),
+                    "a signaled Error must not demand the exact caller activation");
+        });
     }
 
     /*
@@ -6108,7 +3924,7 @@ final class ProtosI115BDeferredCallerTest {
         Object[] header = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
                 callee, (Object) null, SUPPLIED);
         ProtosPrelude own = callee.preludeOrNullForRuntime();
-        header[6] = own != null ? own : inherited;
+        header[5] = own != null ? own : inherited;
         return header;
     }
 
@@ -6205,7 +4021,6 @@ final class ProtosI115BDeferredCallerTest {
 
     private static void assertLegalCallerPayload(Object payload) {
         assertTrue(payload == null
-                        || payload instanceof ProtosPrelude
                         || payload instanceof ProtosActivation,
                 () -> "illegal B5[3] payload: " + payload);
     }
