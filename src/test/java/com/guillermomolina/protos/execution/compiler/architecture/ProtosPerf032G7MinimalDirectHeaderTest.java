@@ -56,7 +56,7 @@ import org.junit.jupiter.api.Test;
  * shortened (A: no Task, unobservable home; B: no Task, physical home; C:
  * explicit Task, unobservable home; D: explicit Task, physical home), the
  * zero-argument immediate method call, and the rich entry that already owns
- * its activation all use the single five-slot header
+ * its activation all use the single seven-slot header
  * {@code [closure|activation, receiver|direct, methodHome|task, caller,
  * returnHome, supplied...]}. Publication replaces argument 0 only.
  */
@@ -370,7 +370,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             DirectEntry prepared =
                     fastDirect(identity, module, seven);
             Object[] direct = prepared.targetArguments();
-            assertEquals(6, direct.length);
+            assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, direct.length);
             assertSame(module, direct[3]);
             assertEquals(1, ProtosFrameArguments.compactSuppliedArgumentCount(direct));
             assertSame(seven, ProtosFrameArguments.compactSuppliedArgument(direct, 0));
@@ -436,10 +436,10 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
 
             // D203/I105: excess arguments enter the ordinary body root.
             assertSame(target, one.target());
-            assertEquals(6, one.targetArguments().length);
+            assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, one.targetArguments().length);
             assertSame(literal, one.targetArguments()[0]);
             assertSame(module, one.targetArguments()[3]);
-            assertSame(value, one.targetArguments()[5]);
+            assertSame(value, one.targetArguments()[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
             assertEquals(
                     1,
                     ProtosFrameArguments.compactSuppliedArgumentCount(
@@ -475,7 +475,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             RootCallTarget normal = fastDirect(literal, module).target();
             DirectEntry excess =
                     fastDirect(literal, module, integer(1));
-            assertEquals(6, excess.targetArguments().length);
+            assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, excess.targetArguments().length);
             // D203/I105: no arity-rejection root exists; the B5 header is unchanged.
             assertSame(normal, excess.target());
         });

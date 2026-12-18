@@ -326,7 +326,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     /*
      * TEST009-E: the Error-path work of interceptGuestException, behind a host
      * boundary (it receives the frame-argument array, never the frame). Inlined,
-     * the activation probing/materialization and handler selection were expanded
+     * the activation probing and handler selection were expanded
      * into the exception path of every compiled handler site.
      */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
@@ -343,14 +343,17 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         if (frameArguments != null && ProtosFrameArguments.hasActivation(frameArguments)) {
-            ProtosActivation activation = ProtosFrameArguments.activation(frameArguments);
             /*
              * Selection is semantic authority and must happen before the
              * Bytecode EH table starts crossed TryFinally cleanup. Repeated
              * root crossings are idempotent because the exact transfer
-             * remembers the one selected handler token.
+             * remembers the one selected handler token. The crossed
+             * invocation's own dynamic-control state is read without
+             * materializing its activation.
              */
-            ProtosCoreErrors.selectHandlerIfNeeded(activation, transfer);
+            ProtosCoreErrors.selectHandlerIfNeeded(
+                    ProtosFrameArguments.dynamicControlStateOrNull(frameArguments),
+                    transfer);
         }
     }
 
@@ -541,12 +544,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @CompilationFinal private transient boolean guestExceptionCrossed;
 
     /* demand-driven caller transport. An effective callee root
-     * requests an optional direct caller payload (null, Prelude or
-     * Activation), and its Assumption invalidates incoming PICs whenever
-     * the monotonic needs change. No ancestral B5 array is retained.
+     * requests an optional exact caller Activation, and its Assumption
+     * invalidates incoming PICs whenever the monotonic needs change. No
+     * ancestral B5 array is retained.
      */
     static final int NEEDS_EXACT_ACTIVATION = 1;
-    static final int NEEDS_CALLER_PRELUDE = 2;
 
     private final CallerNeeds callerNeeds = new CallerNeeds();
 
@@ -991,14 +993,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             if (callerReference) {
                 /*
                  * every caller-reference consumer is a send or call
-                 * selection that reads this root's prelude; an inherited one
-                 * its caller did not transport is this root's caller need.
+                 * selection that reads this root's effective Prelude from
+                 * its own arguments.
                  */
-                Object[] arguments = frame.getArguments();
-                if (ProtosFrameArguments.inheritsUntransportedCallerPrelude(arguments)) {
-                    root.requestCallerNeed(NEEDS_CALLER_PRELUDE);
-                }
-                return arguments;
+                return frame.getArguments();
             }
             // publishing this root's own activation is a caller need.
             root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
@@ -10499,12 +10497,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         public static boolean doOther(
                 boolean polarity,
                 Object value,
-                @Bind VirtualFrame frame,
-                @Bind ProtosBytecodeRootNode root) {
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
-            ProtosActivation activation = ProtosFrameArguments.activation(frame);
-            throw ProtosCoreErrors.signal(
-                    activation, ProtosCoreErrors.newError(activation));
+                @Bind VirtualFrame frame) {
+            throw ProtosFrameArguments.signalNewError(frame.getArguments());
         }
     }
 
@@ -10566,12 +10560,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @StoreBytecodeIndex
         public static Object doOther(
                 Object value,
-                @Bind VirtualFrame frame,
-                @Bind ProtosBytecodeRootNode root) {
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
-            ProtosActivation activation = ProtosFrameArguments.activation(frame);
-            throw ProtosCoreErrors.signal(
-                    activation, ProtosCoreErrors.newError(activation));
+                @Bind VirtualFrame frame) {
+            throw ProtosFrameArguments.signalNewError(frame.getArguments());
         }
     }
 
@@ -10595,12 +10585,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @StoreBytecodeIndex
         public static Object doOther(
                 Object value,
-                @Bind VirtualFrame frame,
-                @Bind ProtosBytecodeRootNode root) {
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
-            ProtosActivation activation = ProtosFrameArguments.activation(frame);
-            throw ProtosCoreErrors.signal(
-                    activation, ProtosCoreErrors.newError(activation));
+                @Bind VirtualFrame frame) {
+            throw ProtosFrameArguments.signalNewError(frame.getArguments());
         }
     }
 
@@ -10625,10 +10611,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 LocalAccessor outcome,
                 @Bind VirtualFrame frame,
                 @Bind BytecodeNode bytecode,
-                @Bind ProtosBytecodeRootNode root,
                 @Bind("outcome.getObject(bytecode, frame)") Object value) {
             outcome.clear(bytecode, frame);
-            return RequireCanonicalBooleanResult.doOther(value, frame, root);
+            return RequireCanonicalBooleanResult.doOther(value, frame);
         }
 
         static boolean isBoolean(Object value) {

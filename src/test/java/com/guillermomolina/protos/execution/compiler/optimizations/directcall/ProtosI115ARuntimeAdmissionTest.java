@@ -733,7 +733,10 @@ final class ProtosI115ARuntimeAdmissionTest {
             // This fixture is not a semantic source root, so host entries
             // supply their caller explicitly rather than asking for stack recovery.
             return dispatch.execute(hostCaller == null ? frame : null,
-                    false, caller[5], (Object[]) caller[6], hostCaller, null);
+                    false,
+                    caller[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET],
+                    (Object[]) caller[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET + 1],
+                    hostCaller, null);
         }
     }
 

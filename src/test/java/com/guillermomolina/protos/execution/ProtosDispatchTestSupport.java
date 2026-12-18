@@ -55,6 +55,8 @@ public final class ProtosDispatchTestSupport {
         RootCallTarget target = target(closure);
         Object[] arguments = ProtosFrameArguments.functionCallArguments(supplied);
         ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, homeFor(closure, target, caller));
+        ProtosFrameArguments.prepareExecutionAuthorities(
+                arguments, closure, caller instanceof Object[] header ? header : null, caller);
         return new DirectEntry(target, arguments);
     }
 
@@ -68,6 +70,8 @@ public final class ProtosDispatchTestSupport {
         RootCallTarget target = target(closure);
         Object[] arguments = ProtosFrameArguments.methodCallArguments(receiver, methodHome, supplied);
         ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, homeFor(closure, target, caller));
+        ProtosFrameArguments.prepareExecutionAuthorities(
+                arguments, closure, caller instanceof Object[] header ? header : null, caller);
         return new DirectEntry(target, arguments);
     }
 

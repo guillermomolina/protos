@@ -23,7 +23,6 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.frame.VirtualFrame;
-import com.oracle.truffle.api.bytecode.BytecodeNode;
 
 /**
  * Exact numeric construction for the Core of the executing invocation.
@@ -34,20 +33,11 @@ final class ProtosNumberFactory {
     private ProtosNumberFactory() {}
 
     static ProtosPrelude prelude(Node node, VirtualFrame frame) {
-        if (ProtosFrameArguments.inheritsUntransportedCallerPrelude(frame.getArguments())) {
-            rootOf(node).requestCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE);
-        }
         ProtosPrelude prelude = ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments());
         if (prelude == null) {
             throw new IllegalStateException("numeric construction requires the executing Core");
         }
         return prelude;
-    }
-
-    /* The root lookup is cold; the caller-need request stays outside the boundary. */
-    @TruffleBoundary
-    private static ProtosBytecodeRootNode rootOf(Node node) {
-        return (ProtosBytecodeRootNode) BytecodeNode.get(node).getBytecodeRootNode();
     }
 
     @TruffleBoundary

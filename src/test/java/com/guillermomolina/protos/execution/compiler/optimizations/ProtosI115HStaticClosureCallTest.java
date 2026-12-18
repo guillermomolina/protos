@@ -150,7 +150,7 @@ final class ProtosI115HStaticClosureCallTest {
     }
 
     /**
-     * The admitted unary call uses the existing B5+ contract: the five-slot
+     * The admitted unary call uses the existing B5+ contract: the seven-slot
      * header with the Closure in slot 0, the exact module caller in slot 3, the
      * primitive-accepting ReturnHome marker and the supplied argument at
      * {@link ProtosFrameArguments#SUPPLIED_ARGUMENT_OFFSET}.
@@ -167,10 +167,12 @@ final class ProtosI115HStaticClosureCallTest {
                     ProtosFrameArguments.compactAdmittedTerminalClosureCallOneNoHome(
                             closure, module, supplied);
 
-            assertEquals(5, ProtosFrameArguments.HEADER_LENGTH);
-            assertEquals(5, ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
+            assertEquals(7, ProtosFrameArguments.HEADER_LENGTH);
+            assertEquals(7, ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
             assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, arguments.length);
-            assertSame(supplied, arguments[5]);
+            assertSame(module.prelude().orElseThrow(), arguments[5]);
+            assertSame(module.dynamicControlOwnerForRuntime(), arguments[6]);
+            assertSame(supplied, arguments[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
             assertSame(supplied, ProtosFrameArguments.compactSuppliedArgumentOrNull(arguments, 0));
             assertSame(ProtosNullValue.INSTANCE,
                     ProtosFrameArguments.compactSuppliedArgumentOrNull(arguments, 1));
@@ -536,7 +538,6 @@ final class ProtosI115HStaticClosureCallTest {
                 assertEquals(6765L,
                         session.prepareTopLevel("run").executable().execute().asLong());
             }
-            assertFalse(fibonacci.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
             assertTrue(stability.isValid(), "no need was registered");
             assertSame(stability, fibonacci.callerNeedsStability());
             List<String> names = unquickened(names(fibonacci));
@@ -559,7 +560,6 @@ final class ProtosI115HStaticClosureCallTest {
     void overflowUsesTheClosurePreludeWithoutCallerNeed() throws Exception {
         try (ProtosStandaloneHostedSession session = openHosted("i115-need", FIBONACCI)) {
             ProtosBytecodeRootNode grow = hostedRoot(session, "grow");
-            assertFalse(grow.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
             Assumption before = grow.callerNeedsStability();
             ProtosClosureValue growClosure = session.prepareTopLevel("grow").closureForTesting();
             assertSame(growClosure,
@@ -573,8 +573,6 @@ final class ProtosI115HStaticClosureCallTest {
                     "the overflow uses the invoked Closure's Prelude");
             List<String> namesAfterFirst = unquickened(names(grow));
 
-            assertFalse(grow.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE),
-                    "no caller Prelude is needed");
             assertSame(before, grow.callerNeedsStability(), "no Assumption was replaced");
             assertTrue(before.isValid());
             Assumption after = before;
@@ -582,7 +580,6 @@ final class ProtosI115HStaticClosureCallTest {
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 assertGrow(session);
             }
-            assertFalse(grow.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
             assertSame(after, grow.callerNeedsStability(), "no need was registered");
             assertTrue(after.isValid());
             assertSame(grow, hostedRoot(session, "grow"), "the same root and call sites");
@@ -617,11 +614,9 @@ final class ProtosI115HStaticClosureCallTest {
             Assumption secondStable = secondGrow.callerNeedsStability();
 
             Object firstLarge = rawRunGrow(first);
-            assertFalse(firstGrow.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
             assertSame(secondStable, secondGrow.callerNeedsStability(),
                     "one Context's execution does not touch the other");
             Object secondLarge = rawRunGrow(second);
-            assertFalse(secondGrow.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
             assertSame(firstStable, firstGrow.callerNeedsStability());
             assertSame(secondStable, secondGrow.callerNeedsStability());
 

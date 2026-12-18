@@ -876,16 +876,43 @@ public final class ProtosActivation {
     }
 
     public synchronized Optional<ProtosDynamicControlState> dynamicControlStateIfPresent() {
+        return dynamicControlStateIfPresentForRuntime(dynamicControlOwnerForRuntime());
+    }
+
+    /**
+     * The single owner of this execution's dynamic-control state: its Task,
+     * otherwise its deferred I/O operation, deferred release or direct state,
+     * or {@code null}. At most one Task-free owner is ever attached.
+     */
+    public synchronized Object dynamicControlOwnerForRuntime() {
         if (task != null) {
-            return task.dynamicControlStateIfPresent();
+            return task;
         }
         if (deferredCPrimeOperation != null) {
-            return deferredCPrimeOperation.deferredCPrimeDynamicControlStateIfPresentForRuntime();
+            return deferredCPrimeOperation;
         }
         if (deferredCPrimeRelease != null) {
-            return deferredCPrimeRelease.deferredCPrimeDynamicControlStateIfPresentForRuntime();
+            return deferredCPrimeRelease;
         }
-        return Optional.ofNullable(directDynamicControlState);
+        return directDynamicControlState;
+    }
+
+    /**
+     * The dynamic-control state of an owner returned by
+     * {@link #dynamicControlOwnerForRuntime}, read when it is needed.
+     */
+    public static Optional<ProtosDynamicControlState> dynamicControlStateIfPresentForRuntime(
+            Object owner) {
+        if (owner instanceof ProtosTask ownerTask) {
+            return ownerTask.dynamicControlStateIfPresent();
+        }
+        if (owner instanceof ProtosIoOperation operation) {
+            return operation.deferredCPrimeDynamicControlStateIfPresentForRuntime();
+        }
+        if (owner instanceof ProtosIoReleaseExecution release) {
+            return release.deferredCPrimeDynamicControlStateIfPresentForRuntime();
+        }
+        return Optional.ofNullable((ProtosDynamicControlState) owner);
     }
 
     /*

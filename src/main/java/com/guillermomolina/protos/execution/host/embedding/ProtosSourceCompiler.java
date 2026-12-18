@@ -54,10 +54,7 @@ public final class ProtosSourceCompiler {
      *
      * <p>I190-A: the production parser above and the experimental recognizers (generated seed
      * factories and the projected Protos parser tree) all reach this same tail; none of them is a
-     * second canonicalizer or lowering. Upstream counterpart: GraalPy
-     * {@code BuiltinFunctions.CompileNode.generic()}, whose AST branch converts the guest tree
-     * ({@code AstModuleBuiltins.obj2sst()}) and then calls {@code language.compileModule()}
-     * without parsing serialized source.
+     * second canonicalizer or lowering.
      */
     @TruffleBoundary
     RootCallTarget compileSurface(Source source, ProtosLanguage language, SurfaceSequence surface) {

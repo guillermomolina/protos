@@ -50,7 +50,7 @@ import org.junit.jupiter.api.io.TempDir;
  * PLAT067-B / D208-A: there is no guest execution mode. Every Context lowers its executables
  * through the one proof-optimized path, and a debugger, attached at any time, observes that same
  * lowering: it never selects another one. I102 (PLAT060-B5): every host entry uses the same
- * five-slot header, and a debugger attached after a call was prepared or first executed observes
+ * seven-slot header, and a debugger attached after a call was prepared or first executed observes
  * the exact scope of every surviving executable location.
  *
  * <p>Historically PERF032 selected an immutable NORMAL/DEBUG mode here; the class keeps its name

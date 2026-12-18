@@ -1096,24 +1096,17 @@ final class ProtosFunctionCallDispatchers {
     }
 
     /**
-     * select only the caller state requested by the effective
-     * callee root. The ordinary source-call case transports null.
-     *
-     * NEEDS_CALLER_PRELUDE transports a Prelude; NEEDS_EXACT_ACTIVATION
-     * transports the exact Activation. Callee slot 3 never contains arrays.
-     * Frame-null host entry retains its explicit caller, as does entry
-     * without a source Bytecode callee root.
-     *
-     * A selected source Closure without its own Prelude inherits the
-     * observing caller's admitted Prelude. It is transported even before
-     * the effective root has registered NEEDS_CALLER_PRELUDE, so the first
-     * invocation never depends on an older physical caller frame (a resumed
-     * caller has none). Nothing is published to obtain it.
+     * select only the caller identity requested by the effective
+     * callee root. The ordinary source-call case transports null;
+     * NEEDS_EXACT_ACTIVATION transports the exact Activation. Callee slot 3
+     * never contains arrays. Frame-null host entry retains its explicit
+     * caller, as does entry without a source Bytecode callee root. The
+     * effective Prelude and the dynamic-control owner are prepared
+     * separately ({@link #prepareAuthorities}).
      */
     private static Object prepareCallerForCallee(
             VirtualFrame frame,
             ProtosBytecodeRootNode callee,
-            ProtosClosureValue closure,
             Object explicitCaller) {
 
         if (frame == null || callee == null) {
@@ -1134,14 +1127,25 @@ final class ProtosFunctionCallDispatchers {
             return ProtosFrameArguments.activation(frame);
         }
 
-        if (callee.hasCallerNeed(
-                ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE)
-                || inheritsCallerPrelude(closure)) {
-            return ProtosFrameArguments.admittedPreludeOrNull(
-                    frame.getArguments());
-        }
-
         return null;
+    }
+
+    /**
+     * Writes the invocation's effective Prelude and dynamic-control owner
+     * before the effective call target is entered, from the explicit caller
+     * Activation, otherwise from the current caller frame's arguments (or a
+     * frame-less entry's live caller header). Nothing is published.
+     */
+    private static void prepareAuthorities(
+            VirtualFrame frame,
+            ProtosClosureValue closure,
+            Object[] arguments,
+            Object explicitCaller) {
+        Object[] callerFrameArguments = frame != null
+                ? frame.getArguments()
+                : explicitCaller instanceof Object[] liveCallerHeader ? liveCallerHeader : null;
+        ProtosFrameArguments.prepareExecutionAuthorities(
+                arguments, closure, callerFrameArguments, explicitCaller);
     }
 
     private static boolean defersBuiltinCaller(
@@ -1170,33 +1174,14 @@ final class ProtosFunctionCallDispatchers {
             return explicitCaller;
         }
 
-        if (deferredCaller) {
-            if (!inheritsCallerPrelude(closure)) {
-                return null;
-            }
-            ProtosBytecodeRootNode callerRoot =
-                    (ProtosBytecodeRootNode) inliningTarget.getRootNode();
-            ProtosPrelude prelude =
-                    admittedCallerPrelude(callerRoot, frame.getArguments());
-            if (prelude != null) {
-                return prelude;
-            }
-
-            // Missing admitted provenance requires the exact caller.
-            return ProtosFrameArguments.activation(frame);
-        }
-
-        if (methodInvocation
-                && ProtosStandardIntegerProtocol.isCanonicalArithmetic(closure)) {
-            return ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments());
+        // These bodies read only the effective Prelude position.
+        if (deferredCaller
+                || (methodInvocation
+                        && ProtosStandardIntegerProtocol.isCanonicalArithmetic(closure))) {
+            return null;
         }
 
         return ProtosFrameArguments.activation(frame);
-    }
-
-    /** The selected Closure owns no Prelude, so it inherits its caller's. */
-    private static boolean inheritsCallerPrelude(ProtosClosureValue closure) {
-        return closure != null && closure.preludeOrNullForRuntime() == null;
     }
 
     /**
@@ -1372,9 +1357,10 @@ final class ProtosFunctionCallDispatchers {
             ProtosClosureValue closure,
             Object[] arguments,
             Object explicitCaller) {
-        Object caller = prepareCallerForCallee(frame, callee, closure, explicitCaller);
+        Object caller = prepareCallerForCallee(frame, callee, explicitCaller);
         ProtosFrameArguments.completeDispatchedHeader(
                 arguments, closure, caller, ProtosReturnHome.unobservable());
+        prepareAuthorities(frame, closure, arguments, explicitCaller);
         if (!omitsTaskTransport(frame, callee, explicitCaller)) {
             prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         }
@@ -1404,10 +1390,11 @@ final class ProtosFunctionCallDispatchers {
             ProtosClosureValue closure,
             Object[] arguments,
             Object explicitCaller) {
-        Object caller = prepareCallerForCallee(frame, callee, closure, explicitCaller);
+        Object caller = prepareCallerForCallee(frame, callee, explicitCaller);
         ProtosFrameArguments.completeDispatchedHeader(
                 arguments, closure, caller,
                 closure.capturedReturnHomeOrNullForRuntime());
+        prepareAuthorities(frame, closure, arguments, explicitCaller);
         prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         Object outcome = callNode.call(arguments);
         if (callee != null && callee.provablyNonSuspendingBody()) {
@@ -1651,12 +1638,13 @@ final class ProtosFunctionCallDispatchers {
             boolean deferredCaller =
                     defersBuiltinCaller(frame, inliningTarget, builtin, explicitCaller);
             Object caller = builtin == null
-                    ? prepareCallerForCallee(frame, callee, closure, explicitCaller)
+                    ? prepareCallerForCallee(frame, callee, explicitCaller)
                     : prepareCallerForBuiltin(
                             frame, inliningTarget, closure, explicitCaller,
                             methodInvocation, deferredCaller);
             ProtosReturnHome home = invocationHome(closure, callee, methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
+            prepareAuthorities(frame, closure, arguments, explicitCaller);
             ProtosTask task = prepareInvocationTask(
                     frame, arguments, explicitCaller, !deferredCaller,
                     inliningTarget, taskPresence, explicitTaskPresence,
@@ -1721,12 +1709,13 @@ final class ProtosFunctionCallDispatchers {
             boolean deferredCaller =
                     defersBuiltinCaller(frame, inliningTarget, builtin, explicitCaller);
             Object caller = builtin == null
-                    ? prepareCallerForCallee(frame, callee, closure, explicitCaller)
+                    ? prepareCallerForCallee(frame, callee, explicitCaller)
                     : prepareCallerForBuiltin(
                             frame, inliningTarget, closure, explicitCaller,
                             methodInvocation, deferredCaller);
             ProtosReturnHome home = invocationHome(closure, calleeRootOrNull(target), methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
+            prepareAuthorities(frame, closure, arguments, explicitCaller);
             ProtosTask task = prepareInvocationTask(
                     frame, arguments, explicitCaller, !deferredCaller,
                     inliningTarget, taskPresence, explicitTaskPresence,
@@ -1763,8 +1752,9 @@ final class ProtosFunctionCallDispatchers {
     /*
      * Callable method lookup for the generic path: the ordinary `call` slot of
      * the receiver; a missing or non-Closure behavior is an Error. Selection
-     * reads only the caller's admitted Prelude; the exact caller activation is
-     * demanded only to construct a signaled Error.
+     * reads the caller's admitted Prelude, which also constructs a signaled
+     * Error; the exact caller activation is demanded only when no admitted
+     * Prelude is available.
      */
     @TruffleBoundary
     static ProtosSlotLookupResult selectCall(
@@ -1783,18 +1773,18 @@ final class ProtosFunctionCallDispatchers {
         try {
             found = ProtosValueLookup.lookup(receiver, "call", prelude);
         } catch (UnsupportedOperationException unsupportedRepresentation) {
-            throw callSelectionError(root, callerReference);
+            throw callSelectionError(prelude);
         }
         if (found.isEmpty() || !(found.get().value() instanceof ProtosClosureValue)) {
-            throw callSelectionError(root, callerReference);
+            throw callSelectionError(prelude);
         }
         return found.get();
     }
 
-    private static ProtosSignalException callSelectionError(
-            ProtosBytecodeRootNode root, Object callerReference) {
-        return new ProtosSignalException(
-                ProtosCoreErrors.newError(exactCaller(root, callerReference)));
+    private static ProtosSignalException callSelectionError(ProtosPrelude prelude) {
+        return new ProtosSignalException(ProtosCoreErrors.newOccurrence(
+                ProtosCoreErrors.requireBootstrappedPrelude(prelude),
+                ProtosCoreErrors.StandardError.ERROR));
     }
 
     /**
@@ -1952,26 +1942,16 @@ final class ProtosFunctionCallDispatchers {
 
 
     /**
-     * Reads a transported Prelude or exact Activation, or the running
+     * The effective Prelude of an exact caller Activation or of the running
      * caller root's own admitted header. That array is current-frame input
-     * to this helper, never a callee's B5[3] payload. An untransported
-     * inherited Prelude registers NEEDS_CALLER_PRELUDE once so subsequent
-     * calls transport it; this read itself publishes no activation.
+     * to this helper, never a callee's B5[3] payload. Nothing is published
+     * and no caller need is registered.
      */
     static ProtosPrelude admittedCallerPrelude(ProtosBytecodeRootNode root, Object caller) {
-        if (caller instanceof ProtosPrelude prelude) {
-            return prelude;
-        }
         if (caller instanceof ProtosActivation activation) {
             return activation.preludeOrNullForRuntime();
         }
         if (caller instanceof Object[] currentFrameArguments) {
-            if (root != null
-                    && ProtosFrameArguments.inheritsUntransportedCallerPrelude(
-                            currentFrameArguments)) {
-                root.requestCallerNeed(
-                        ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE);
-            }
             return ProtosFrameArguments.admittedPreludeOrNull(currentFrameArguments);
         }
         return null;
@@ -1980,9 +1960,6 @@ final class ProtosFunctionCallDispatchers {
 
     /** The prelude a caller reference denotes, without publishing anything. */
     static ProtosPrelude callerPrelude(Object caller) {
-        if (caller instanceof ProtosPrelude prelude) {
-            return prelude;
-        }
         if (caller instanceof ProtosActivation activation) {
             return activation.preludeOrNullForRuntime();
         }

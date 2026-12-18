@@ -1381,19 +1381,11 @@ final class ProtosI115H7MethodCallConvergenceTest {
     }
 
     /**
-     * A: nested B5 Prelude selection and transport. inner
-     * ({@code target.identity(7)}) and outer ({@code target.nextCall()})
-     * are Closures that inherit their prelude, and each performs an ordinary
-     * method selection (GetMethod, then a call). I115: GetMethod selects with
-     * the caller's effective Prelude
-     * ({@code ProtosFunctionCallDispatchers.admittedCallerPrelude}); when a
-     * root's B5 header inherits an untransported Prelude, that selection
-     * registers NEEDS_CALLER_PRELUDE on the root, so both inner and outer
-     * register it and their callers then transport the Prelude. The selected
-     * Closure still executes with its own Prelude. run's need may reflect
-     * that nested transport and is only required to be stable. After the
-     * initial warm-up the result stays 7, no root's needs are invalidated
-     * again, and every need state is unchanged.
+     * A: nested Prelude selection. inner ({@code target.identity(7)}) and
+     * outer ({@code target.nextCall()}) each perform an ordinary method
+     * selection (GetMethod, then a call) with the effective Prelude read from
+     * their own invocation header. After the initial warm-up the result stays
+     * 7 and no root's caller needs are invalidated again.
      */
     @Test
     void inheritedPreludeSendRegistersAndConverges() throws Exception {
@@ -1423,26 +1415,10 @@ final class ProtosI115H7MethodCallConvergenceTest {
                     "inner uses the ordinary unary send: " + innerNames);
             assertSelectionPrecedesEachCall(innerNames);
             assertReplacedAbsent("inner", innerNames);
-            int need = ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE;
-
             Value run = session.prepareTopLevel("run").executable();
             for (int call = 0; call < WARM; call++) {
                 assertEquals(7L, run.execute().asLong());
             }
-            boolean innerNeed = innerRoot.hasCallerNeed(need);
-            boolean outerNeed = outerRoot.hasCallerNeed(need);
-            boolean runNeed = runRoot.hasCallerNeed(need);
-            System.out.println("I115 inherited-prelude NEEDS_CALLER_PRELUDE: inner=" + innerNeed
-                    + " outer=" + outerNeed + " run=" + runNeed);
-            // Owner decision: a non-capturing Closure retains its creator's
-            // Prelude, so inner's GetMethod needs no caller transport.
-            assertFalse(innerNeed,
-                    "inner retains its Prelude and requests no caller prelude");
-            assertFalse(outerNeed,
-                    "outer retains its Prelude and requests no caller prelude");
-            // run's need may reflect nested inherited-Prelude transport; it is
-            // recorded here and only required to stay unchanged below.
-
             List<ProtosBytecodeRootNode> roots = List.of(innerRoot, outerRoot, runRoot);
             List<Assumption> settled = new ArrayList<>();
             for (ProtosBytecodeRootNode root : roots) {
@@ -1456,9 +1432,6 @@ final class ProtosI115H7MethodCallConvergenceTest {
                         "root " + index + ": no repeated invalidation");
                 assertTrue(settled.get(index).isValid());
             }
-            assertFalse(innerRoot.hasCallerNeed(need), "inner still needs no caller prelude");
-            assertFalse(outerRoot.hasCallerNeed(need), "outer still needs no caller prelude");
-            assertEquals(runNeed, runRoot.hasCallerNeed(need), "run's need state is unchanged");
         }
     }
 
@@ -1699,7 +1672,6 @@ final class ProtosI115H7MethodCallConvergenceTest {
                 }
                 // Only growCaptured reads the module global.
                 assertEquals(captured ? 1 : 0, count(calleeNames, "c.ReadGlobal"), selector);
-                assertFalse(template.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
 
                 /*
                  * I115: the reduced H11 entries are retired; every callee is
@@ -1717,8 +1689,6 @@ final class ProtosI115H7MethodCallConvergenceTest {
                     assertSame(((ProtosPrelude) ownPrelude).bigIntegerPrototype(),
                             large.parent().orElseThrow(), selector);
                 }
-                assertFalse(callee.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE),
-                        selector);
 
                 Assumption stable = callee.callerNeedsStability();
                 for (int call = 0; call < WARM; call++) {
@@ -1759,7 +1729,6 @@ final class ProtosI115H7MethodCallConvergenceTest {
                 assertEquals(42L, assertInstanceOf(Long.class, rawResult(session, "runKeep")));
             }
             for (ProtosBytecodeRootNode root : List.of(callee, caller)) {
-                assertFalse(root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
             }
             assertSame(calleeStable, callee.callerNeedsStability());
             assertSame(callerStable, caller.callerNeedsStability());
@@ -1805,7 +1774,6 @@ final class ProtosI115H7MethodCallConvergenceTest {
                 assertEquals(42L,
                         assertInstanceOf(Long.class, rawResult(session, "runPlusOne")));
             }
-            assertFalse(callee.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
             assertSame(stable, callee.callerNeedsStability());
             assertTrue(stable.isValid());
             assertSame(callee, admittedCallee(session, closure));
@@ -1898,7 +1866,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
     }
 
     /**
-     * B5 invariant: the fixed five-slot header is followed by exactly the
+     * Ordinary invocation invariant: the fixed seven-slot header is followed by exactly the
      * supplied positional values in order, by identity; a position the call
      * did not supply reads canonical null (D203), never a header slot.
      */
@@ -2018,7 +1986,6 @@ final class ProtosI115H7MethodCallConvergenceTest {
                 assertEquals(499500L, executable.execute().asLong());
             }
             assertSame(target, admittedCallee(session, identityClosure), "stable target");
-            assertFalse(identity.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_CALLER_PRELUDE));
             assertFalse(identity.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
             assertFalse(run.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION),
                     "run never published its activation for the send");
