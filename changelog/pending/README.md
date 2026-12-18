@@ -31,4 +31,4 @@ python3 tools/merge_metadata/finalize.py apply --base <main SHA> --head <PR head
 
 This README is never consumed.
 
-See `AGENTS.work/IMPLEMENTATION.md` for the complete policy.
+See `AGENTS.work/VERSIONING.md` for the complete policy.

@@ -30,4 +30,5 @@ Thumbs.db
 tmp/
 
 # IA
-.claude/
+.claude/*
+!.claude/skills
