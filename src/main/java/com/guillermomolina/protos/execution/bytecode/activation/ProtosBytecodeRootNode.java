@@ -11587,22 +11587,30 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
-    /** Applies the lower wait the previous step returned, if any, and answers the next advance. */
+    /** Whether the previous step of a runtime I/O driver returned a wait this step resumes. */
     @Operation
-    public static final class ResumeTextReaderStep {
+    public static final class IsIoStepResumed {
         @Specialization
-        public static Object perform(ProtosTextReaderCPrimeExecution.CallState state) {
-            return state.resumeStep();
+        public static boolean perform(ProtosIoStepWait.State state) {
+            return state.stepWait().isRetained();
         }
     }
 
-    /** Keeps a pending lower wait in the step state; the root then returns it. */
+    /** Resumes the lower wait the previous driver step returned. */
     @Operation
-    public static final class RetainTextReaderStepWait {
+    public static final class ResumeIoStepWait {
         @Specialization
-        public static Object perform(
-                ProtosTextReaderCPrimeExecution.CallState state, Object wait) {
-            return state.retainStepWait(wait);
+        public static Object perform(ProtosIoStepWait.State state) {
+            return state.stepWait().resume();
+        }
+    }
+
+    /** Keeps a pending lower wait for the next driver step; the root then returns it. */
+    @Operation
+    public static final class RetainIoStepWait {
+        @Specialization
+        public static Object perform(ProtosIoStepWait.State state, Object wait) {
+            return state.stepWait().retain(wait);
         }
     }
 }

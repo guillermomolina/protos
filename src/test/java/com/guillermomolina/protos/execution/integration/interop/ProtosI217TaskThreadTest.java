@@ -128,6 +128,52 @@ final class ProtosI217TaskThreadTest {
         }
     }
 
+    /** I217-C2b: the TextWriter waits for a pending target write between steps without threads. */
+    @Test
+    void aTextWriterWaitsForItsTargetWithoutThreads() {
+        try (Context context = builder().build()) {
+            int writes =
+                    context.eval(
+                                    ProtosLanguage.ID,
+                                    """
+                                    state: { writes: 0 }
+                                    target: {
+                                        write: (bytes) => {
+                                            state.writes = state.writes + bytes.size()
+                                            (() => { target }).future()
+                                        }
+                                    }
+                                    writer: TextWriter(target, Encoding.UTF8)
+                                    writer.writeText("hi").value()
+                                    state.writes
+                                    """)
+                            .asInt();
+            assertEquals(2, writes);
+        }
+    }
+
+    /** I217-C2b: the BufferedReader waits for a pending source read between steps without threads. */
+    @Test
+    void aBufferedReaderWaitsForItsSourceWithoutThreads() {
+        try (Context context = builder().build()) {
+            int size =
+                    context.eval(
+                                    ProtosLanguage.ID,
+                                    """
+                                    BufferedReader: import("std:io/buffered_reader").BufferedReader
+                                    bytes: Encoding.UTF8.encode("hi")
+                                    source: {
+                                        read: (maximum) => { (() => { bytes }).future() }
+                                        close: () => { (() => { null }).future() }
+                                    }
+                                    reader: BufferedReader(source)
+                                    reader.read(16).value().size()
+                                    """)
+                            .asInt();
+            assertEquals(2, size);
+        }
+    }
+
     /** The inner Task is still pending when the outer one observes it, so the wait suspends. */
     private static final String SUSPENDING_WAIT =
             "outer: (() => { (() => { 41 }).future().value() + 1 }).future()\n";

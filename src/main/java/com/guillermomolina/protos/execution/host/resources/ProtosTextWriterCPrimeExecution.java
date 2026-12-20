@@ -106,7 +106,14 @@ public final class ProtosTextWriterCPrimeExecution {
         }
     }
 
-    static final class CallState {
+    static final class CallState implements ProtosIoStepWait.State {
+        private final ProtosIoStepWait stepWait;
+
+        @Override
+        public ProtosIoStepWait stepWait() {
+            return stepWait;
+        }
+
         private final ProtosIoOperation operation;
         private final Object target;
         private final String selector;
@@ -121,6 +128,7 @@ public final class ProtosTextWriterCPrimeExecution {
                 Object[] arguments,
                 Completion completion) {
             this.operation = Objects.requireNonNull(operation, "operation");
+            this.stepWait = new ProtosIoStepWait(operation);
             this.completion = Objects.requireNonNull(completion, "completion");
             this.target = Objects.requireNonNull(target, "target");
             this.selector = Objects.requireNonNull(selector, "selector");
@@ -204,6 +212,21 @@ public final class ProtosTextWriterCPrimeExecution {
                             BytecodeLocal transferAccounting =
                                     ProtosIoCPrimeTransferAccounting.begin(builder);
 
+                            // A step whose previous step returned a wait answers that wait's outcome.
+                            builder.beginIfThen();
+                            builder.beginIsIoStepResumed();
+                            builder.emitLoadArgument(1);
+                            builder.endIsIoStepResumed();
+                            builder.beginBlock();
+                            ProtosIoCPrimeTransferAccounting.markCompleted(builder, transferAccounting);
+                            builder.beginReturn();
+                            builder.beginResumeIoStepWait();
+                            builder.emitLoadArgument(1);
+                            builder.endResumeIoStepWait();
+                            builder.endReturn();
+                            builder.endBlock();
+                            builder.endIfThen();
+
                             BytecodeLocal prepared =
                                     builder.createLocal("textWriterTargetCall", null);
                             BytecodeLocal child =
@@ -216,8 +239,6 @@ public final class ProtosTextWriterCPrimeExecution {
                                     builder.createLocal("textWriterTargetInvocation", null);
                             BytecodeLocal lowerOutcome =
                                     builder.createLocal("textWriterLowerOutcome", null);
-                            BytecodeLocal yielded =
-                                    builder.createLocal("textWriterLowerYielded", null);
 
                             /*
                              * Map an ordinary guest Error/control transfer during target invocation
@@ -298,28 +319,21 @@ public final class ProtosTextWriterCPrimeExecution {
                              * It is not another guest send to Future.value() and therefore cannot
                              * be redirected by Future instance mutation/override.
                              */
-                            builder.beginWhile();
+                            builder.beginIfThen();
                             builder.beginIsContinuation();
                             builder.emitLoadLocal(lowerOutcome);
                             builder.endIsContinuation();
                             builder.beginBlock();
-                            builder.beginStoreLocal(yielded);
+                            // A pending lower Future ends this step without a continuation.
+                            ProtosIoCPrimeTransferAccounting.markCompleted(builder, transferAccounting);
+                            builder.beginReturn();
+                            builder.beginRetainIoStepWait();
+                            builder.emitLoadArgument(1);
                             builder.emitLoadLocal(lowerOutcome);
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(resume);
-                            builder.beginYield();
-                            builder.emitLoadLocal(yielded);
-                            builder.endYield();
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(lowerOutcome);
-                            builder.beginIoResumeOperationFutureWait("TextWriter");
-                            builder.emitLoadArgument(0);
-                            builder.emitLoadLocal(yielded);
-                            builder.emitLoadLocal(resume);
-                            builder.endIoResumeOperationFutureWait();
-                            builder.endStoreLocal();
+                            builder.endRetainIoStepWait();
+                            builder.endReturn();
                             builder.endBlock();
-                            builder.endWhile();
+                            builder.endIfThen();
 
                             ProtosIoCPrimeTransferAccounting.markCompleted(
                                     builder, transferAccounting);

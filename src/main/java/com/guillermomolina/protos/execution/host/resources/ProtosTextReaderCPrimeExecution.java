@@ -114,15 +114,15 @@ public final class ProtosTextReaderCPrimeExecution {
         }
     }
 
-    static final class CallState {
+    static final class CallState implements ProtosIoStepWait.State {
         private final ProtosIoOperation operation;
         private final ProtosTextReader reader;
         private final Object source;
-        /* The lower wait a step returned, applied by the next step. Confined to the domain owner. */
-        private ProtosIoOperationSuspension retainedWait;
+        private final ProtosIoStepWait stepWait;
 
         CallState(ProtosIoOperation operation, ProtosTextReader reader, Object source) {
             this.operation = Objects.requireNonNull(operation, "operation");
+            this.stepWait = new ProtosIoStepWait(operation);
             this.reader = Objects.requireNonNull(reader, "reader");
             this.source = Objects.requireNonNull(source, "source");
         }
@@ -180,37 +180,9 @@ public final class ProtosTextReaderCPrimeExecution {
             return wait;
         }
 
-        /**
-         * The first action of every step: applies the lower wait the previous step returned,
-         * whose wait relationship the execution already released, or asks for input on the first
-         * step.
-         */
-        Advance resumeStep() {
-            ProtosIoOperationSuspension wait = retainedWait;
-            if (wait == null) {
-                return Advance.needInput();
-            }
-            retainedWait = null;
-            Object resumed = wait.resume();
-            if (!(resumed instanceof LowerOutcome outcome)) {
-                throw new IllegalStateException(
-                        "TextReader lower wait resumed with an invalid carrier");
-            }
-            return applyLowerOutcome(outcome);
-        }
-
-        /** Keeps a pending lower wait for the next step; the step then returns it. */
-        Object retainStepWait(Object wait) {
-            if (!(wait instanceof ProtosIoOperationSuspension suspension)
-                    || suspension.operation() != operation) {
-                throw new IllegalStateException(
-                        "TextReader step returned an invalid lower wait");
-            }
-            if (retainedWait != null) {
-                throw new IllegalStateException("TextReader step already retains a lower wait");
-            }
-            retainedWait = suspension;
-            return suspension;
+        @Override
+        public ProtosIoStepWait stepWait() {
+            return stepWait;
         }
 
         Advance applyLowerOutcome(LowerOutcome outcome) {
@@ -265,9 +237,18 @@ public final class ProtosTextReaderCPrimeExecution {
 
                             // A step first applies the lower wait its previous step returned.
                             builder.beginStoreLocal(advance);
-                            builder.beginResumeTextReaderStep();
+                            builder.beginConditional();
+                            builder.beginIsIoStepResumed();
                             builder.emitLoadArgument(1);
-                            builder.endResumeTextReaderStep();
+                            builder.endIsIoStepResumed();
+                            builder.beginApplyTextReaderLowerOutcome();
+                            builder.emitLoadArgument(1);
+                            builder.beginResumeIoStepWait();
+                            builder.emitLoadArgument(1);
+                            builder.endResumeIoStepWait();
+                            builder.endApplyTextReaderLowerOutcome();
+                            builder.emitLoadConstant(Advance.needInput());
+                            builder.endConditional();
                             builder.endStoreLocal();
 
                             builder.beginWhile();
@@ -365,10 +346,10 @@ public final class ProtosTextReaderCPrimeExecution {
                             ProtosIoCPrimeTransferAccounting.markCompleted(
                                     builder, transferAccounting);
                             builder.beginReturn();
-                            builder.beginRetainTextReaderStepWait();
+                            builder.beginRetainIoStepWait();
                             builder.emitLoadArgument(1);
                             builder.emitLoadLocal(lowerOutcome);
-                            builder.endRetainTextReaderStepWait();
+                            builder.endRetainIoStepWait();
                             builder.endReturn();
                             builder.endBlock();
                             builder.endIfThen();
