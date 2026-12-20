@@ -21,6 +21,7 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorModuleState;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
+import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -166,6 +167,10 @@ public final class ProtosModuleRuntime {
                 return failure;
             }
             fail();
+            if (failure instanceof ProtosExecutionAbandoned) {
+                // An abandoned execution runs no further guest code: never a guest Error.
+                return failure;
+            }
             return new ProtosSignalException(ProtosCoreErrors.newError(caller));
         }
     }

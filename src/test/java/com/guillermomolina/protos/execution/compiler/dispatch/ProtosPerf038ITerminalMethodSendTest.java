@@ -344,7 +344,6 @@ final class ProtosPerf038ITerminalMethodSendTest {
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 Object result = evaluate("pick(" + i + ")\n", "perf038i-proven.protos", module);
                 assertFalse(result instanceof ProtosCallRequest, "no continuation request");
-                assertFalse(ProtosTailCallContinuation.isSuspended(result));
                 assertInteger(i, result);
             }
             assertTerminalSite("pick", module);
@@ -375,7 +374,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
     @Test
     void terminalMethodSendSuspendsAndResumesWithoutReplay() throws Exception {
         for (boolean cachedTier : List.of(false, true)) {
-            try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
                 context.initialize(ProtosLanguage.ID);
                 context.enter();
                 try {
@@ -1769,7 +1768,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
     }
 
     private static void withCore(CoreTest test, boolean certifyMatching) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

@@ -469,11 +469,7 @@ final class ProtosI115RFactorialCaptureTest {
             assertTrue(bind < compare && compare < condition
                             && condition < branch && branch < multiply,
                     "native control order: " + names);
-            boolean storedAfter = false;
-            for (int index = multiply + 1; index < names.size(); index++) {
-                storedAfter |= names.get(index).startsWith("store.local");
-            }
-            assertTrue(storedAfter, "the product is stored into result's local: " + names);
+            // I217: NumberMultiply writes the product into result's local itself.
             assertTrue(names.get(names.size() - 1).equals("return"), names.toString());
             for (String forbidden : List.of(
                     // GetMethod here is only a guarded message fallback.

@@ -2,11 +2,16 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.ProtosIoReleaseExecution;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
+import com.guillermomolina.protos.runtime.ProtosTaskThread;
+import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.oracle.truffle.api.CallTarget;
+import com.oracle.truffle.api.bytecode.ContinuationResult;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 
@@ -23,9 +28,13 @@ final class ProtosBytecodeIoReleaseExecution
     private final Object stateLock = new Object();
     private boolean started;
     private boolean finished;
-    /* The retained pending result: a ContinuationResult or an I112 terminal transport. */
-    private Object continuation;
+    /* The release root's own continuation, retained while it yields its lower Future's wait. */
+    private ContinuationResult continuation;
     private ProtosIoReleaseSuspension suspension;
+    /* The thread keeping this execution's stack, when it runs on one. */
+    private ProtosTaskThread unitThread;
+    /* Whether the execution waits in place for suspension's dependency, instead of retaining a continuation. */
+    private boolean parked;
 
     private ProtosBytecodeIoReleaseExecution(
             ProtosIoReleaseExecution release,
@@ -81,12 +90,19 @@ final class ProtosBytecodeIoReleaseExecution
             throw new IllegalArgumentException(
                     "release-owned C-prime driver dispatched for another lifecycle release");
         }
-        Object resumeContinuation = null;
+        ContinuationResult resumeContinuation = null;
         ProtosIoReleaseSuspension resumeSuspension = null;
         boolean initial = false;
+        boolean resumeParked = false;
         synchronized (stateLock) {
             if (finished) return;
-            if (continuation != null) {
+            if (parked) {
+                if (!suspension.dependency().isReady()) return;
+                resumeSuspension = suspension;
+                suspension = null;
+                parked = false;
+                resumeParked = true;
+            } else if (continuation != null) {
                 if (!suspension.dependency().isReady()) return;
                 resumeContinuation = continuation;
                 resumeSuspension = suspension;
@@ -101,6 +117,14 @@ final class ProtosBytecodeIoReleaseExecution
                 initial = true;
             }
         }
+        if (resumeParked) {
+            resumeSuspension.releaseWait();
+            unitThread.resumeAndWait();
+            return;
+        }
+        if (initial && startOnOwnThread()) {
+            return;
+        }
         try {
             Object outcome;
             if (initial) {
@@ -110,14 +134,95 @@ final class ProtosBytecodeIoReleaseExecution
             } else {
                 resumeSuspension.releaseWait();
                 outcome = Objects.requireNonNull(
-                        ProtosTailCallContinuation.resume(
-                                resumeContinuation, ProtosNullValue.INSTANCE),
+                        resumeRoot(resumeContinuation),
                         "release-owned C-prime continuation returned null");
             }
             driveOutcome(outcome);
         } catch (ProtosSignalException signalled) {
             finishFailure(signalled.error());
         }
+    }
+
+    /*
+     * Runs the whole release on its own stack-preserving thread when the execution host provides
+     * one; the calling domain owner waits until it waits in place or ends.
+     */
+    private boolean startOnOwnThread() {
+        ProtosTaskThreads threads = ProtosLanguageContext.taskThreadsForDomainOrNull(activation.executionDomain());
+        ProtosTaskThread thread = threads == null ? null : threads.create(null);
+        if (thread == null) {
+            return false;
+        }
+        unitThread = thread;
+        thread.startAndWait(this::runOnOwnThread);
+        return true;
+    }
+
+    private void runOnOwnThread() {
+        try {
+            Object outcome = Objects.requireNonNull(
+                    statefulEntry ? target.call(activation, entryState) : target.call(activation),
+                    "release-owned C-prime entry returned null");
+            driveOutcome(outcome);
+        } catch (ProtosSignalException signalled) {
+            finishFailure(signalled.error());
+        } catch (ProtosExecutionAbandoned abandoned) {
+            // The release became terminal while waiting; its terminal outcome is already owned.
+        }
+    }
+
+    /** Whether a wait of {@code release}'s execution can park its own thread at the calling point. */
+    static boolean waitsInPlace(ProtosIoReleaseExecution release) {
+        return release.deferredCPrimeExecutionForRuntime()
+                        instanceof ProtosBytecodeIoReleaseExecution execution
+                && execution.unitThread != null
+                && execution.unitThread.isCurrent();
+    }
+
+    /**
+     * Waits in place for {@code leaf}'s dependency on this release's own thread, with the same
+     * retained wait relationship and scheduling as a retained continuation, then finishes the
+     * native operation through the leaf.
+     */
+    static Object awaitInPlace(ProtosIoReleaseExecution release, ProtosIoReleaseSuspension leaf) {
+        ProtosBytecodeIoReleaseExecution execution =
+                (ProtosBytecodeIoReleaseExecution) release.deferredCPrimeExecutionForRuntime();
+        return execution.awaitInPlace(leaf);
+    }
+
+    private Object awaitInPlace(ProtosIoReleaseSuspension leaf) {
+        if (leaf.release() != release) {
+            leaf.releaseWait();
+            throw new IllegalStateException(
+                    "release-owned wait belongs to another lifecycle release");
+        }
+        if (!leaf.dependency().isReady()) {
+            boolean discard;
+            synchronized (stateLock) {
+                discard = finished;
+                if (!discard) {
+                    if (continuation != null || suspension != null) {
+                        throw new IllegalStateException(
+                                "release C-prime driver already retains a wait");
+                    }
+                    suspension = leaf;
+                    parked = true;
+                }
+            }
+            if (discard) {
+                leaf.releaseWait();
+                throw new ProtosExecutionAbandoned();
+            }
+            leaf.retainWait();
+            if (leaf.dependency().isReady()) {
+                release.requestDeferredCPrimeRunForRuntime();
+            }
+            // Resumed by runSegment after it released the wait; abandoned on terminality.
+            unitThread.parkInPlace();
+        } else {
+            leaf.releaseWait();
+        }
+        return leaf.resume();
     }
 
     @Override
@@ -127,23 +232,29 @@ final class ProtosBytecodeIoReleaseExecution
                     "release-owned C-prime terminal notification belongs to another release");
         }
         ProtosIoReleaseSuspension retained;
+        boolean wasParked;
         synchronized (stateLock) {
             finished = true;
             continuation = null;
             retained = suspension;
             suspension = null;
+            wasParked = parked;
+            parked = false;
         }
         if (retained != null) retained.releaseWait();
+        if (wasParked) {
+            // This notification may come from an unentered thread: the parked release unwinds itself.
+            unitThread.abandonWithoutWaiting();
+        }
     }
 
     private void driveOutcome(Object initialOutcome) {
         Object outcome = initialOutcome;
         while (true) {
-            if (!ProtosTailCallContinuation.isPending(outcome)) {
+            if (!(outcome instanceof ContinuationResult next)) {
                 finishCompletion(outcome);
                 return;
             }
-            Object next = outcome;
             ProtosIoReleaseSuspension leaf = releaseSuspensionLeaf(next);
             if (leaf.release() != release) {
                 leaf.releaseWait();
@@ -153,7 +264,7 @@ final class ProtosBytecodeIoReleaseExecution
             if (leaf.dependency().isReady()) {
                 leaf.releaseWait();
                 outcome = Objects.requireNonNull(
-                        ProtosTailCallContinuation.resume(next, ProtosNullValue.INSTANCE),
+                        resumeRoot(next),
                         "ready release-owned C-prime continuation returned null");
                 continue;
             }
@@ -203,8 +314,24 @@ final class ProtosBytecodeIoReleaseExecution
         }
     }
 
-    private static ProtosIoReleaseSuspension releaseSuspensionLeaf(Object top) {
-        Object current = ProtosTailCallContinuation.suspensionLeaf(top);
+    /*
+     * Resumes the release root's own continuation; a control transfer leaving it completes the
+     * home its frame owns, as a dispatched call's would.
+     */
+    private static Object resumeRoot(ContinuationResult continuation) {
+        try {
+            return continuation.continueWith(ProtosNullValue.INSTANCE);
+        } catch (ControlFlowException transfer) {
+            return ProtosFunctionCallDispatchers.completeOwnedTransfer(
+                    ProtosFrameArguments.ownedReturnHomeOrNull(
+                            continuation.getFrame().getArguments()),
+                    transfer);
+        }
+    }
+
+    /* The release root yields its lower Future's wait directly. */
+    private static ProtosIoReleaseSuspension releaseSuspensionLeaf(ContinuationResult top) {
+        Object current = top.getResult();
         if (!(current instanceof ProtosIoReleaseSuspension suspension)) {
             throw new UnsupportedOperationException(
                     "PLAT030 release-owned C-prime suspension requires a release-owned suspension leaf");

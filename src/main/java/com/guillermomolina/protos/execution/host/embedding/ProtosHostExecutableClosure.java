@@ -19,6 +19,7 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryExtent;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
@@ -205,6 +206,8 @@ final class ProtosHostExecutableClosure implements TruffleObject {
             } catch (ProtosSignalException failure) {
                 embedding.outermostEntryFailed(token, failure);
                 throw failure;
+            } catch (ProtosExecutionAbandoned abandoned) {
+                throw embedding.suspendedEntryTerminated();
             } finally {
                 embedding.endHostEntryExtent(previous);
                 embedding.exitRootActor(token);
@@ -288,6 +291,9 @@ final class ProtosHostExecutableClosure implements TruffleObject {
                     embedding.outermostEntryFailed(token, failure);
                 }
                 throw failure;
+            } catch (ProtosExecutionAbandoned abandoned) {
+                // Only an embedded entry installs an in-place wait that can abandon it.
+                throw embedding == null ? abandoned : embedding.suspendedEntryTerminated();
             } finally {
                 if (embedding != null) {
                     embedding.endHostEntryExtent(previous);
@@ -335,6 +341,9 @@ final class ProtosHostExecutableClosure implements TruffleObject {
                     embedding.outermostEntryFailed(token, failure);
                 }
                 throw failure;
+            } catch (ProtosExecutionAbandoned abandoned) {
+                // Only an embedded entry installs an in-place wait that can abandon it.
+                throw embedding == null ? abandoned : embedding.suspendedEntryTerminated();
             } finally {
                 if (embedding != null) {
                     embedding.endHostEntryExtent(previous);
@@ -344,22 +353,11 @@ final class ProtosHostExecutableClosure implements TruffleObject {
         }
 
         /*
-         * Host classification of a dispatched outcome, kept inside the
-         * boundary that already owns host-entry waiting: a non-pending
-         * outcome is returned unchanged, a pending one is abandoned for a
-         * session adapter or waited on and resumed for an embedding entry.
+         * A dispatched outcome is always complete: a wait inside the entry parks its thread in
+         * place.
          */
-        @TruffleBoundary
         private static Object drivePending(ProtosEmbeddedProcess embedding, Object outcome) {
-            if (!ProtosTailCallContinuation.isPending(outcome)) {
-                return outcome;
-            }
-            if (embedding == null) {
-                ProtosTailCallContinuation.abandon(outcome);
-                throw new IllegalStateException(
-                        "a session host executable cannot drive a suspended continuation");
-            }
-            return ProtosHostEntrySuspension.resumeAfterWaits(embedding, outcome);
+            return outcome;
         }
 
         /*

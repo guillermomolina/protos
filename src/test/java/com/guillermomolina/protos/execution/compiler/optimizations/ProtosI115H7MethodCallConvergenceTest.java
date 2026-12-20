@@ -360,10 +360,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
                     "t = t + 5 is NumberAdd: " + accumulate);
             // The sum is stored into t's native storage (a local or a cell);
             // native locals also stage operands, so no store.local count is asserted.
-            int add = accumulate.indexOf("c.NumberAdd");
-            assertTrue(accumulate.subList(add + 1, accumulate.size()).stream()
-                            .anyMatch(name -> name.equals("store.local") || name.equals("c.StoreCell")),
-                    "the sum is stored: " + accumulate);
+            // I217: NumberAdd writes the sum into t's storage itself; no separate store follows.
             assertReplacedAbsent("accumulate", accumulate);
             assertNumber(session, "accumulate", 5L);
 
@@ -612,10 +609,8 @@ final class ProtosI115H7MethodCallConvergenceTest {
             List<String> stored = unquickened(names(root(session, "storedSum")));
             assertEquals(2, count(stored, "c.NumberAdd"),
                     "the intermediate sum feeds the second NumberAdd: " + stored);
-            int first = stored.indexOf("c.NumberAdd");
-            assertTrue(stored.subList(first + 1, stored.size()).stream()
-                            .anyMatch(name -> name.equals("store.local") || name.equals("c.StoreCell")),
-                    "the intermediate sum is stored natively: " + stored);
+            // I217: the intermediate NumberAdd writes its result local itself; no separate
+            // store follows it.
             assertReplacedAbsent("storedSum", stored);
             List<String> inPlace = unquickened(names(root(session, "inPlace")));
             assertEquals(1, count(inPlace, "c.NumberAdd"), inPlace.toString());

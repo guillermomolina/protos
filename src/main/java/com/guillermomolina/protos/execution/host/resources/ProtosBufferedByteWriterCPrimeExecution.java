@@ -89,7 +89,14 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
         }
     }
 
-    static final class CallState {
+    static final class CallState implements ProtosIoStepWait.State {
+        private final ProtosIoStepWait stepWait;
+
+        @Override
+        public ProtosIoStepWait stepWait() {
+            return stepWait;
+        }
+
         private final ProtosIoOperation operation;
         private final ProtosBufferedByteIo writer;
         private final Object target;
@@ -107,6 +114,7 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                 int pendingLength,
                 Object[] firstArguments) {
             this.operation = Objects.requireNonNull(operation, "operation");
+            this.stepWait = new ProtosIoStepWait(operation);
             this.writer = Objects.requireNonNull(writer, "writer");
             this.target = Objects.requireNonNull(target, "target");
             this.writeFirst = writeFirst;
@@ -163,6 +171,11 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
             if (wait instanceof ProtosFutureValue terminal) {
                 return projectFlushLower(terminal);
             }
+            if (wait instanceof ProtosIoOperationSuspension leaf
+                    && ProtosBytecodeIoOperationExecution.waitsInPlace(operation)) {
+                // On the driver's own thread the wait parks that thread in place.
+                return ProtosBytecodeIoOperationExecution.awaitInPlace(operation, leaf);
+            }
             return wait;
         }
 
@@ -213,6 +226,17 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                     yield false;
                 }
             };
+        }
+
+        /**
+         * Applies the outcome of the wait the previous step returned to the phase that waited:
+         * the first write or flush until its outcome is applied, the follow-up flush after.
+         * Answers whether the follow-up flush must still run.
+         */
+        boolean applyResumedOutcome(LowerOutcome outcome) {
+            return firstOutcomeApplied
+                    ? applyFollowupFlushOutcome(outcome)
+                    : applyFirstOutcome(outcome);
         }
 
         boolean applyFollowupFlushOutcome(LowerOutcome outcome) {
@@ -270,13 +294,40 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                                     builder.createLocal("bufferedWriterTargetInvocation", null);
                             BytecodeLocal lowerOutcome =
                                     builder.createLocal("bufferedWriterLowerOutcome", null);
-                            BytecodeLocal yielded =
-                                    builder.createLocal("bufferedWriterLowerYielded", null);
+                            BytecodeLocal resumed =
+                                    builder.createLocal("bufferedWriterStepResumed", null);
+
+                            /*
+                             * A step whose previous step returned a wait does not begin the first effect again: it
+                             * applies that wait's outcome to the phase that waited and continues from there.
+                             */
+                            builder.beginStoreLocal(resumed);
+                            builder.beginIsIoStepResumed();
+                            builder.emitLoadArgument(1);
+                            builder.endIsIoStepResumed();
+                            builder.endStoreLocal();
 
                             builder.beginStoreLocal(runFirst);
+                            builder.beginConditional();
+                            builder.emitLoadLocal(resumed);
+                            builder.emitLoadConstant(false);
                             builder.beginBeginBufferedByteWriterFirstEffect();
                             builder.emitLoadArgument(1);
                             builder.endBeginBufferedByteWriterFirstEffect();
+                            builder.endConditional();
+                            builder.endStoreLocal();
+
+                            builder.beginStoreLocal(runFlush);
+                            builder.beginConditional();
+                            builder.emitLoadLocal(resumed);
+                            builder.beginApplyResumedBufferedByteWriterOutcome();
+                            builder.emitLoadArgument(1);
+                            builder.beginResumeIoStepWait();
+                            builder.emitLoadArgument(1);
+                            builder.endResumeIoStepWait();
+                            builder.endApplyResumedBufferedByteWriterOutcome();
+                            builder.emitLoadConstant(false);
+                            builder.endConditional();
                             builder.endStoreLocal();
 
                             builder.beginWhile();
@@ -306,24 +357,6 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                             builder.endCallRequest();
                             builder.endStoreLocal();
 
-                            builder.beginWhile();
-                            builder.beginIsContinuation();
-                            builder.emitLoadLocal(child);
-                            builder.endIsContinuation();
-                            builder.beginBlock();
-                            builder.beginStoreLocal(resume);
-                            builder.beginYield();
-                            builder.emitLoadLocal(child);
-                            builder.endYield();
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(child);
-                            builder.beginResumeDispatchedContinuation();
-                            builder.emitLoadLocal(child);
-                            builder.emitLoadLocal(resume);
-                            builder.endResumeDispatchedContinuation();
-                            builder.endStoreLocal();
-                            builder.endBlock();
-                            builder.endWhile();
 
                             builder.beginStoreLocal(targetResult);
                             builder.beginMaterializePrimitiveNumericCarrier(true);
@@ -358,28 +391,21 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                             builder.endIoInvocationSucceeded();
                             builder.endStoreLocal();
 
-                            builder.beginWhile();
+                            builder.beginIfThen();
                             builder.beginIsContinuation();
                             builder.emitLoadLocal(lowerOutcome);
                             builder.endIsContinuation();
                             builder.beginBlock();
-                            builder.beginStoreLocal(yielded);
+                            // A pending lower Future ends this step without a continuation.
+                            ProtosIoCPrimeTransferAccounting.markCompleted(builder, transferAccounting);
+                            builder.beginReturn();
+                            builder.beginRetainIoStepWait();
+                            builder.emitLoadArgument(1);
                             builder.emitLoadLocal(lowerOutcome);
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(resume);
-                            builder.beginYield();
-                            builder.emitLoadLocal(yielded);
-                            builder.endYield();
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(lowerOutcome);
-                            builder.beginIoResumeOperationFutureWait("BufferedWriter");
-                            builder.emitLoadArgument(0);
-                            builder.emitLoadLocal(yielded);
-                            builder.emitLoadLocal(resume);
-                            builder.endIoResumeOperationFutureWait();
-                            builder.endStoreLocal();
+                            builder.endRetainIoStepWait();
+                            builder.endReturn();
                             builder.endBlock();
-                            builder.endWhile();
+                            builder.endIfThen();
 
                             builder.beginStoreLocal(runFlush);
                             builder.beginApplyBufferedByteWriterOutcome(false);
@@ -388,6 +414,10 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                             builder.endApplyBufferedByteWriterOutcome();
                             builder.endStoreLocal();
 
+                            builder.endBlock();
+                            builder.endWhile();
+
+                            // The follow-up flush, entered directly when its own wait resumed.
                             builder.beginWhile();
                             builder.beginIsBufferedByteWriterStepRequired();
                             builder.emitLoadLocal(runFlush);
@@ -415,24 +445,6 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                             builder.endCallRequest();
                             builder.endStoreLocal();
 
-                            builder.beginWhile();
-                            builder.beginIsContinuation();
-                            builder.emitLoadLocal(child);
-                            builder.endIsContinuation();
-                            builder.beginBlock();
-                            builder.beginStoreLocal(resume);
-                            builder.beginYield();
-                            builder.emitLoadLocal(child);
-                            builder.endYield();
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(child);
-                            builder.beginResumeDispatchedContinuation();
-                            builder.emitLoadLocal(child);
-                            builder.emitLoadLocal(resume);
-                            builder.endResumeDispatchedContinuation();
-                            builder.endStoreLocal();
-                            builder.endBlock();
-                            builder.endWhile();
 
                             builder.beginStoreLocal(targetResult);
                             builder.beginMaterializePrimitiveNumericCarrier(true);
@@ -467,28 +479,21 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                             builder.endIoInvocationSucceeded();
                             builder.endStoreLocal();
 
-                            builder.beginWhile();
+                            builder.beginIfThen();
                             builder.beginIsContinuation();
                             builder.emitLoadLocal(lowerOutcome);
                             builder.endIsContinuation();
                             builder.beginBlock();
-                            builder.beginStoreLocal(yielded);
+                            // A pending lower Future ends this step without a continuation.
+                            ProtosIoCPrimeTransferAccounting.markCompleted(builder, transferAccounting);
+                            builder.beginReturn();
+                            builder.beginRetainIoStepWait();
+                            builder.emitLoadArgument(1);
                             builder.emitLoadLocal(lowerOutcome);
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(resume);
-                            builder.beginYield();
-                            builder.emitLoadLocal(yielded);
-                            builder.endYield();
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(lowerOutcome);
-                            builder.beginIoResumeOperationFutureWait("BufferedWriter");
-                            builder.emitLoadArgument(0);
-                            builder.emitLoadLocal(yielded);
-                            builder.emitLoadLocal(resume);
-                            builder.endIoResumeOperationFutureWait();
-                            builder.endStoreLocal();
+                            builder.endRetainIoStepWait();
+                            builder.endReturn();
                             builder.endBlock();
-                            builder.endWhile();
+                            builder.endIfThen();
 
                             builder.beginStoreLocal(runFlush);
                             builder.beginApplyBufferedByteWriterOutcome(true);
@@ -496,9 +501,6 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                             builder.emitLoadLocal(lowerOutcome);
                             builder.endApplyBufferedByteWriterOutcome();
                             builder.endStoreLocal();
-
-                            builder.endBlock();
-                            builder.endWhile();
 
                             builder.endBlock();
                             builder.endWhile();

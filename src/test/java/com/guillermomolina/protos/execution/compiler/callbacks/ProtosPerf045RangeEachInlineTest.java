@@ -1796,10 +1796,7 @@ final class ProtosPerf045RangeEachInlineTest {
 
     @Test
     void largeIntegerVisitsResumeAfterSuspensionWithoutRepetition() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
+        inContext(() -> {
                 ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
                 ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
                 ProtosActivation activation = prelude.newModuleActivation(
@@ -1848,10 +1845,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 assertTrue(run.getBytecodeNode().getInstructionsAsList().stream()
                                 .anyMatch(instruction -> instruction.getName().endsWith("IterationNext")),
                         "the suspended loop is the internal Range iteration");
-            } finally {
-                context.leave();
-            }
-        }
+        });
     }
 
     /*
@@ -2474,10 +2468,7 @@ final class ProtosPerf045RangeEachInlineTest {
     static void assertSuspendedRun(
             String program, List<Long> beforeResume, List<Long> all, String result)
             throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
+        inContext(() -> {
                 ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
                 ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
                 ProtosActivation activation = prelude.newModuleActivation(
@@ -2506,10 +2497,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 assertEquals(all, visits, "no callback effect is repeated");
                 assertEquals(result, ProtosNumericValueSupport.integerDecimalText(
                         task.result().orElseThrow()));
-            } finally {
-                context.leave();
-            }
-        }
+        });
     }
 
     private static ProtosBytecodeRootNode lower(String characters) {
@@ -3244,19 +3232,13 @@ final class ProtosPerf045RangeEachInlineTest {
 
     /*
      * The producer owns its result: it stores the result in its constant
-     * outcome LocalAccessor and its own Boolean answer guards the
-     * composition, with no separate StoreAndTestContinuation between the
-     * producer and the guard. The conditional branch skips the composition
-     * loop, so a completed result never executes IsContinuation, Yield or
-     * ResumeDispatchedContinuation. The loop stays physically emitted as the
-     * cold branch for results that are suspensions.
+     * outcome LocalAccessor, with no separate store after it. Its Boolean
+     * answer was the guard of a composition. I217: the result is always
+     * complete, so the answer is discarded and no continuation is composed
+     * (no IsContinuation, Yield or ResumeDispatchedContinuation).
      *
      * The logical view drops only trace.* and tag.* rows; every row is the
      * original Instruction, with its own bytecode index and source section.
-     * The guarded composition must be this producer's own: no other
-     * producer lies between the guard and its IsContinuation, which reads
-     * the producer's outcome local, and its ResumeDispatchedContinuation
-     * writes the same local back, all before the skip target.
      */
     private static void assertCompositionGuardedByCompletion(
             List<Instruction> listed, String operation) {
@@ -3292,42 +3274,16 @@ final class ProtosPerf045RangeEachInlineTest {
                 outcomes.size(),
                 () -> names.get(producer) + " constant LocalAccessors: " + outcomes);
         LocalAccessor outcome = outcomes.get(0);
-        int outcomeOffset = localOffset(outcome);
-        Instruction test = instructions.get(producer + 1);
-        assertTrue(test.getName().contains("branch.false"),
-                () -> operation + " answer is the guarding branch condition: " + names);
-        int skip = test.getArguments().stream()
-                .filter(argument -> argument.getKind() == Instruction.Argument.Kind.BYTECODE_INDEX)
-                .findFirst().orElseThrow().asBytecodeIndex();
-        assertTrue(instructions.get(producer).getBytecodeIndex() < test.getBytecodeIndex()
-                        && test.getBytecodeIndex() < skip,
-                () -> operation + " producer and branch precede the skip target: " + names);
-        int composition = indexAfter(names, "c.IsContinuation", producer);
-        assertTrue(composition > producer + 1, () -> "the cold composition remains emitted: " + names);
-        for (int index = producer + 2; index < composition; index++) {
-            String name = names.get(index);
-            assertFalse(isGuardedProducer(name),
-                    () -> operation + " guard reaches another producer's composition: " + names);
-        }
-        assertTrue(names.get(composition - 1).startsWith("load.local")
-                        && readsOffset(instructions.get(composition - 1), outcomeOffset),
-                () -> operation + " composition tests its own outcome local: " + names);
-        assertTrue(instructions.get(composition).getBytecodeIndex() < skip,
-                () -> operation + " skips its composition on completion: " + names);
-        int resume = indexAfter(names, "c.ResumeDispatchedContinuation", composition);
-        assertTrue(resume > composition && instructions.get(resume).getBytecodeIndex() < skip,
-                () -> operation + " keeps the whole loop on the suspended branch: " + names);
-        assertTrue(names.get(resume + 1).startsWith("store.local")
-                        && readsOffset(instructions.get(resume + 1), outcomeOffset),
-                () -> operation + " resumption writes back its own outcome local: " + names);
-        int completion = -1;
-        for (int index = composition + 1; index < instructions.size(); index++) {
-            if (instructions.get(index).getBytecodeIndex() >= skip) {
-                completion = index;
-                break;
-            }
-        }
-        assertTrue(completion > resume, () -> operation + " has a completed path: " + names);
+        // I217: the result is complete, so the producer's answer is discarded and no guarded
+        // branch follows; the completed path starts right after it.
+        assertTrue(names.get(producer + 1).startsWith("pop"),
+                () -> operation + " answer is discarded: " + names);
+        int completion = producer + 2;
+        assertFalse(names.subList(producer + 1, names.size()).stream().anyMatch(name ->
+                        name.startsWith("c.IsContinuation")
+                                || name.startsWith("c.ResumeDispatchedContinuation")
+                                || name.startsWith("yield")),
+                () -> operation + " composes a continuation: " + names);
         return new GuardedComposition(instructions, names, producer, outcome, completion);
     }
 
@@ -3398,12 +3354,6 @@ final class ProtosPerf045RangeEachInlineTest {
                 .filter(instruction -> !instruction.getName().startsWith("trace.")
                         && !instruction.getName().startsWith("tag."))
                 .toList();
-    }
-
-    private static boolean isGuardedProducer(String name) {
-        return name.startsWith("c.Number") || name.startsWith("c.BinarySubscript")
-                || name.startsWith("c.SetItem") || name.startsWith("c.GetLen")
-                || name.startsWith("c.Call");
     }
 
     private static List<LocalAccessor> localAccessors(Instruction instruction) {
@@ -3496,29 +3446,9 @@ final class ProtosPerf045RangeEachInlineTest {
         SourceSection numeric = instructions.get(producer).getSourceSection();
         assertTrue(numeric != null && numeric.getCharIndex() > assignment.getCharIndex(),
                 "the producer keeps the distinct RHS source section");
-        int deferred = -1;
-        int stores = 0;
-        for (int i = producer + 2; i < guarded.completion(); i++) {
-            if (isOperation(names.get(i), "StoreCellFromLocal")) {
-                stores++;
-                deferred = i;
-                List<LocalAccessor> destination = localAccessors(instructions.get(i));
-                assertTrue(sameLocal(cell, destination.get(0)), "deferred commit uses the same cell");
-                assertTrue(sameLocal(guarded.outcome(), destination.get(1)),
-                        "deferred commit releases the resumed result");
-                assertEquals(assignment, instructions.get(i).getSourceSection(),
-                        "resumed write keeps the assignment source section");
-            }
-        }
-        assertEquals(1, stores, "exactly one deferred commit inside the suspension guard");
-        assertTrue(deferred > indexAfter(names, "c.ResumeDispatchedContinuation", producer));
-        assertTrue(names.get(deferred - 1).startsWith("branch.backward"),
-                "deferred commit follows the existing continuation loop immediately");
+        // I217: the producer commits the cell itself; no separate cell store follows it.
         assertFalse(isOperation(names.get(guarded.completion()), "StoreCellFromLocal"),
                 "normal completion skips the independent cell store");
-        assertEquals(1, names.subList(producer + 2, guarded.completion()).stream()
-                .filter(name -> isOperation(name, "IsContinuation")).count(),
-                "one continuation composition owned by the producer");
         assertTrue(instructions.subList(0, producer).stream().anyMatch(instruction ->
                 isOperation(ProtosInstructionNames.of(instruction), "StoreCell")
                         && sameLocal(cell, localAccessors(instruction).get(0))),
@@ -3650,8 +3580,13 @@ final class ProtosPerf045RangeEachInlineTest {
         void run() throws Exception;
     }
 
+    /*
+     * Runs entered in its own thread-capable Context, so a Task runs on its
+     * own Task thread and a wait parks that thread in place.
+     */
     private static void inContext(Body body) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context =
+                Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

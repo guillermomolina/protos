@@ -444,12 +444,10 @@ public final class ProtosStandardObjectProtocol {
                         activation,
                         supplied.toArray());
 
-        Object outcome = initializer.callUncached();
-
-        // D239-C1: init's normal value is ignored, but its
-        // suspension, Error and control transfers are preserved.
-        return ProtosTailCallContinuation.afterSuccessfulChild(
-                outcome, instance);
+        // D239-C1: init's normal value is ignored, but its Error and control
+        // transfers are preserved.
+        initializer.callUncached();
+        return instance;
     }
 
     /*

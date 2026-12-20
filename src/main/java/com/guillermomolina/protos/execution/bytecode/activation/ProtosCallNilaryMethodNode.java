@@ -129,8 +129,7 @@ abstract class ProtosCallNilaryMethodNode extends Node {
         if (cachedCallee.provablyNonSuspendingBody()) {
             return outcome;
         }
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /*
@@ -170,8 +169,7 @@ abstract class ProtosCallNilaryMethodNode extends Node {
                 null, ProtosFrameArguments.functionCallMarker(), null, null, null),
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     @Specialization(guards = "isSourceFunction(method.callable())")
@@ -191,8 +189,7 @@ abstract class ProtosCallNilaryMethodNode extends Node {
                 frame, inliningTarget, terminal, method.callable(), arguments,
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /* Builtins, bound builtins and generic callables: the shared CallNode. */
@@ -220,8 +217,7 @@ abstract class ProtosCallNilaryMethodNode extends Node {
                 ProtosFrameArguments.dispatchedCall0(
                 null, ProtosFrameArguments.functionCallMarker(), null, null, null),
                 null, root);
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     // The cached Shape proves only local `call` slot presence; a present

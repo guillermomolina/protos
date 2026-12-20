@@ -124,6 +124,8 @@ public final class ProtosActorExecutionDomain {
         BOOTSTRAP
     }
 
+    private HostEntryWait hostEntryWait;
+
     public HostEntryExtent hostEntryExtentForRuntime() {
         return hostEntryExtent;
     }
@@ -132,6 +134,28 @@ public final class ProtosActorExecutionDomain {
     public HostEntryExtent swapHostEntryExtentForRuntime(HostEntryExtent next) {
         HostEntryExtent previous = hostEntryExtent;
         hostEntryExtent = Objects.requireNonNull(next, "next");
+        return previous;
+    }
+
+    /**
+     * How a suspension point directly inside a {@link HostEntryExtent#SUSPENDIBLE} entry of this
+     * domain waits in place for a registered dependency. It returns once the dependency is ready,
+     * or throws {@link ProtosExecutionAbandoned} when the entry can no longer resume.
+     */
+    @FunctionalInterface
+    public interface HostEntryWait {
+        void await(ProtosTask.WaitDependency dependency);
+    }
+
+    /** The in-place wait of the entry currently governing this domain, or {@code null}. */
+    public HostEntryWait hostEntryWaitForRuntime() {
+        return hostEntryWait;
+    }
+
+    /** Installs {@code next} (nullable) and returns the previous wait, which the caller restores. */
+    public HostEntryWait swapHostEntryWaitForRuntime(HostEntryWait next) {
+        HostEntryWait previous = hostEntryWait;
+        hostEntryWait = next;
         return previous;
     }
 
@@ -209,6 +233,7 @@ public final class ProtosActorExecutionDomain {
             ProtosTask.Continuation continuation, Consumer<ProtosTask> association) {
         Objects.requireNonNull(continuation, "continuation");
         ProtosTask task = new ProtosTask(this, null, null, continuation);
+        task.markHostDrivenForRuntime();
         if (association != null) {
             association.accept(task);
         }

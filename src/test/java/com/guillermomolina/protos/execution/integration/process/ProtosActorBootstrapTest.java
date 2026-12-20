@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
@@ -44,6 +45,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
+// I217: these classes share the static host-entry suspension test hook.
+@ResourceLock("protos.ProtosHostEntrySuspension.suspendedForTesting")
 final class ProtosActorBootstrapTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
 
@@ -1397,6 +1400,11 @@ final class ProtosActorBootstrapTest {
         @Override
         public Optional<com.guillermomolina.protos.runtime.ProtosActorScheduler> actorSchedulerForRuntime() {
             return Optional.of(scheduler);
+        }
+
+        @Override
+        public Optional<com.guillermomolina.protos.runtime.ProtosTaskThreads> taskThreadsForRuntime() {
+            return ProtosTestExecutionSupport.enteredTaskThreads();
         }
 
         @Override

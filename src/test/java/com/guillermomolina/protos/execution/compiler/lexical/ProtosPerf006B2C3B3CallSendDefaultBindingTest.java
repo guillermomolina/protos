@@ -42,45 +42,6 @@ import org.junit.jupiter.api.Test;
 final class ProtosPerf006B2C3B3CallSendDefaultBindingTest {
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF = LanguageReference.create(ProtosLanguage.class);
 
-    @Test
-    void omittedCallDefaultComposesSuspensionWithoutReplay() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = LANGUAGE_REF.get(null);
-                ProtosActivation module = moduleActivation();
-                ProtosObjectValue finalValue = new ProtosObjectValue(ProtosObjectValue.rootObject());
-                String childChars = "() => { null }";
-                Source childSource = Source.newBuilder(ProtosLanguage.ID, childChars, "perf006-b2c3b3-child.protos").build();
-                CanonicalClosure childDef = closureDefinition(childChars);
-                ProtosBytecodeRootNode childRoot = yieldingLeafRoot(language, childSource, childDef.body().span(), finalValue);
-                ProtosClosureValue child = semanticClosure(childDef, ProtosClosureExecutionPlan.bytecode(childDef, language, childSource, childRoot), module);
-                module.context().createLocalSlot("child", child);
-
-                String chars = "(first: child(), second: first) => { context\n second }";
-                Source source = Source.newBuilder(ProtosLanguage.ID, chars, "perf006-b2c3b3-default-call.protos").build();
-                CanonicalClosure def = closureDefinition(chars);
-                ProtosClosureValue semantic = semanticClosure(def, ProtosClosureExecutionPlan.bytecode(def, language, source), module);
-                ProtosActivation invocation = ProtosActivation.forClosureInvocation(
-                        semantic, List.of(), module.prelude().orElseThrow(), module.actorModuleState(),
-                        module.currentModuleKey().orElse(null), module.executionDomain());
-
-                Object first = new ProtosBytecodeClosureExecutionPlan(def, language, source).executeActivation(invocation);
-                ContinuationResult parent = assertInstanceOf(ContinuationResult.class, first);
-                assertInstanceOf(ContinuationResult.class, parent.getResult());
-                assertTrue(invocation.readCurrentLocalSlotForRuntime("first").isEmpty());
-                Object completed = parent.continueWith(ProtosNullValue.INSTANCE);
-                assertSame(finalValue, completed);
-                assertSame(finalValue, ProtosLexicalSelectionNodeGen.getUncached().execute(invocation, "first", false));
-                assertSame(finalValue, ProtosLexicalSelectionNodeGen.getUncached().execute(invocation, "second", false));
-            } finally {
-                context.leave();
-            }
-        }
-        System.out.println("PERF006_B2C3B3_CALL_DEFAULT_SUSPENSION=PASS");
-        System.out.println("PERF006_B2C3B3_DEFAULT_NO_REPLAY=PASS");
-    }
 
     @Test
     void omittedSendDefaultPreservesImmediateMethodReceiverAndHome() throws Exception {
@@ -116,20 +77,6 @@ final class ProtosPerf006B2C3B3CallSendDefaultBindingTest {
         System.out.println("PERF006_B2C3B3_IMMEDIATE_METHOD_RECEIVER_HOME=PASS");
     }
 
-    private static ProtosBytecodeRootNode yieldingLeafRoot(ProtosLanguage language, Source source, SourceSpan span, Object finalValue) {
-        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
-        BytecodeRootNodes<ProtosBytecodeRootNode> roots = ProtosBytecodeRootNodeGen.create(language, BytecodeConfig.DEFAULT, builder -> {
-            builder.beginSource(source);
-            builder.beginSourceSection(span.startOffset(), span.length());
-            builder.beginRoot();
-            builder.beginYield(); builder.emitLoadArgument(0); builder.endYield();
-            builder.beginReturn(); builder.emitLoadConstant(finalValue); builder.endReturn();
-            builder.endRoot(); builder.endSourceSection(); builder.endSource();
-        });
-        ProtosBytecodeRootNode root = roots.getNode(0);
-        root.recordLoweredAfterStandardPublication(afterPublication);
-        return root;
-    }
 
     private static ProtosClosureValue semanticClosure(CanonicalClosure def, ProtosClosureExecutionPlan plan, ProtosActivation creator) {
         return new ProtosClosureValue(def, creator.lexicalContextsForClosureCapture(), creator.receiver(),

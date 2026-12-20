@@ -21,6 +21,7 @@ import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryExtent;
 import com.guillermomolina.protos.runtime.ProtosActorScheduler;
+import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosEncodingValue;
 import com.guillermomolina.protos.runtime.ProtosEnvironmentValue;
@@ -108,6 +109,7 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
      */
     private volatile boolean stopped;
     private ProtosEmbeddedCarrierPool actorCarrierPool;
+    private ProtosTaskThreads taskThreads;
     private ProtosActorScheduler actorScheduler;
     private final ProtosPasswordKdfCustody passwordKdfCustody;
 
@@ -126,6 +128,10 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         this.passwordKdfCustody = ProtosPasswordKdfCustody.owned(this.process);
         this.prelude = prelude;
         this.rootActor = process.rootActorForRuntime();
+        // A suspendible entry waits in place on its own host thread.
+        rootActor
+                .executionDomain()
+                .swapHostEntryWaitForRuntime(ProtosHostEntrySuspension.embeddedEntryWait(this));
         this.pendingInitialActivation = bootstrap.activation();
     }
 
@@ -624,6 +630,24 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
     }
 
     @Override
+    public boolean permitsGuestThreadsForRuntime() {
+        return owner.env().isCreateThreadAllowed();
+    }
+
+    /** Lazily creates the Task threads when the owning Context allows thread creation. */
+    @Override
+    public synchronized Optional<ProtosTaskThreads> taskThreadsForRuntime() {
+        if (taskThreads == null) {
+            TruffleLanguage.Env env = owner.env();
+            if (!env.isCreateThreadAllowed()) {
+                return Optional.empty();
+            }
+            taskThreads = new ProtosTaskThreads(env);
+        }
+        return Optional.of(taskThreads);
+    }
+
+    @Override
     public PasswordKdfAdmission submitPasswordKdfForRuntime(
             ProtosActor owner,
             byte[] normalizedPassword,
@@ -763,8 +787,14 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
      */
     private void joinCarriers() {
         ProtosEmbeddedCarrierPool pool;
+        ProtosTaskThreads tasks;
         synchronized (this) {
             pool = actorCarrierPool;
+            tasks = taskThreads;
+        }
+        if (tasks != null) {
+            // Parked Tasks hold no carrier; shut them down before the carriers leave.
+            tasks.closeAndJoin();
         }
         if (pool != null) {
             pool.closeAndJoin();
@@ -789,6 +819,10 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
 
     synchronized boolean actorCarrierSubstrateInitializedForTesting() {
         return actorScheduler != null;
+    }
+
+    synchronized ProtosTaskThreads taskThreadsForTesting() {
+        return taskThreads;
     }
 
     synchronized ProtosEmbeddedCarrierPool actorCarrierPoolForTesting() {

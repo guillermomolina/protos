@@ -142,6 +142,10 @@ public final class ProtosTask {
      * frames are live on the stack and an actual suspension is rejected before it commits.
      */
     private int synchronousForeignCallbackDepth;
+    /* The stack-preserving thread this Task runs on, while it has one. */
+    private volatile ProtosTaskThread stackThread;
+    /* Whether a host caller drives this Task to its terminal state, as a host-initiated entry. */
+    private volatile boolean hostDriven;
 
     /**
      * Signals that {@link #beginSuspensionCapture} rejected a suspension because a synchronous
@@ -625,6 +629,36 @@ public final class ProtosTask {
         return false;
     }
 
+    /** The stack-preserving thread this Task currently runs on, or {@code null}. */
+    public ProtosTaskThread stackThreadForRuntime() {
+        return stackThread;
+    }
+
+    /** Marks this Task as driven to its terminal state by its host caller. */
+    public void markHostDrivenForRuntime() {
+        hostDriven = true;
+    }
+
+    /** Whether a host caller drives this Task, so it waits on the host's own thread. */
+    public boolean hostDrivenForRuntime() {
+        return hostDriven;
+    }
+
+    void attachStackThreadForRuntime(ProtosTaskThread thread) {
+        stackThread = Objects.requireNonNull(thread, "thread");
+    }
+
+    void detachStackThreadForRuntime(ProtosTaskThread thread) {
+        if (stackThread == thread) {
+            stackThread = null;
+        }
+    }
+
+    /** Whether a D189 synchronous foreign callback is active in this Task. */
+    public synchronized boolean inSynchronousForeignCallbackForRuntime() {
+        return synchronousForeignCallbackDepth > 0;
+    }
+
     /** Enters one D189 synchronous foreign callback executing guest code in this running Task. */
     public synchronized void enterSynchronousForeignCallbackForRuntime() {
         requireState(State.RUNNING, "enter synchronous foreign callback");
@@ -788,6 +822,9 @@ public final class ProtosTask {
         }
         if (enqueue) {
             owner.enqueue(this);
+        } else if (hostDriven) {
+            // A host-driven Task may be waiting in place on its host thread: wake it to observe.
+            owner.wakeHostEntryWaiterForRuntime();
         }
         return true;
     }

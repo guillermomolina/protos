@@ -127,8 +127,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
         if (cachedCallee.provablyNonSuspendingBody()) {
             return outcome;
         }
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     static ProtosFunctionCallDispatchers.ReturnHomeMode classifyReturnHome(
@@ -205,8 +204,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
         if (cachedCallee.provablyNonSuspendingBody()) {
             return outcome;
         }
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     @ForceQuickening("callSelection")
@@ -249,8 +247,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                         null, null, null, a0, a1),
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     @Specialization(
@@ -279,8 +276,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                 frame, inliningTarget, terminal, method.callable(), arguments,
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /*
@@ -308,8 +304,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                         null, ProtosFrameArguments.functionCallMarker(),
                         null, null, null, a0, a1),
                 null, root);
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /*
@@ -346,8 +341,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                 frame, inliningTarget, terminal, callable, arguments,
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /*
@@ -387,8 +381,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                 frame, inliningTarget, terminal, method.callable(), arguments,
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     @ForceQuickening
@@ -459,8 +452,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
         Object outcome = call.execute(
                 frame, terminal, callable, arguments,
                 null, root);
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /*

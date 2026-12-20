@@ -140,19 +140,6 @@ final class ProtosBuiltinCallRootNode extends RootNode {
             closeOwnedHome(arguments);
             throw failure;
         }
-        if (ProtosTailCallContinuation.isSuspended(result)) {
-            ProtosReturnHome ownedHome = ownedHome(arguments);
-
-            if (ownedHome != null && ownedHome.isMaterialized()) {
-                return ProtosTailCallContinuation.deferOwned(
-                        result, ownedHome);
-            }
-
-            return ProtosTailCallContinuation.isPending(result)
-                    ? result
-                    : ProtosTailCallContinuation.defer(result);
-        }
-
         closeOwnedHome(arguments);
         return result;
     }

@@ -1070,7 +1070,7 @@ final class ProtosPerf044MatchingInlineTest {
                 }
                 """;
         assertEquals(1, count(names(program), "AdmitsDirectLongCaseOf"));
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1247,9 +1247,9 @@ final class ProtosPerf044MatchingInlineTest {
     @Test
     void oneNumericSelectionNodeAdmitsBothContextsAndRejectsChangedBehavior() throws Exception {
         try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create();
-                org.graalvm.polyglot.Context first = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID)
+                org.graalvm.polyglot.Context first = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true)
                         .engine(engine).build();
-                org.graalvm.polyglot.Context second = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID)
+                org.graalvm.polyglot.Context second = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true)
                         .engine(engine).build()) {
             Map<String, NumericAdmissionRoot> sites = new java.util.HashMap<>();
             for (var context : List.of(first, second, first, second)) {

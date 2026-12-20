@@ -520,48 +520,22 @@ final class ProtosI115MCompactLoweringTest {
                         .filter(com.oracle.truffle.api.bytecode.LocalAccessor.class::isInstance)
                         .count(),
                 "the producer stores its value through its own outcome local");
-        Instruction pending = instructions.stream()
-                .filter(instruction -> instruction.getBytecodeIndex() > producer.getBytecodeIndex())
-                .findFirst().orElseThrow();
-        assertTrue(pending.getName().contains("branch.false"),
-                () -> "the producer's pending answer must feed its conditional: "
-                        + producer + " -> " + pending);
-        int completed = branchDestination(pending);
-        Instruction continuationTest = instructions.stream()
-                .filter(instruction -> instruction.getBytecodeIndex() > pending.getBytecodeIndex()
-                        && instruction.getBytecodeIndex() < completed
-                        && ProtosInstructionNames.of(instruction).equals("c.IsContinuation"))
-                .findFirst().orElseThrow();
-        Instruction resume = instructions.stream()
-                .filter(instruction -> ProtosInstructionNames.of(instruction)
-                                .contains("ResumeDispatchedContinuation")
-                        && instruction.getBytecodeIndex() > continuationTest.getBytecodeIndex()
-                        && instruction.getBytecodeIndex() < completed)
-                .findFirst().orElseThrow();
-        Instruction repeat = instructions.stream()
-                .filter(instruction -> instruction.getName().equals("branch.backward")
-                        && instruction.getBytecodeIndex() > resume.getBytecodeIndex()
-                        && instruction.getBytecodeIndex() < completed)
-                .findFirst().orElseThrow();
-        int loopStart = branchDestination(repeat);
-        assertTrue(loopStart > producer.getBytecodeIndex()
-                        && loopStart <= continuationTest.getBytecodeIndex(),
-                "resumption repeats the continuation test without repeating the construction");
-        Instruction skip = instructions.stream()
-                .filter(instruction -> instruction.getName().equals("branch")
-                        && instruction.getBytecodeIndex() > repeat.getBytecodeIndex()
-                        && instruction.getBytecodeIndex() < completed)
-                .findFirst().orElseThrow();
-        int merge = branchDestination(skip);
-        List<Instruction> region = instructions.stream()
-                .filter(instruction -> instruction.getBytecodeIndex() >= producer.getBytecodeIndex()
-                        && instruction.getBytecodeIndex() < merge)
-                .toList();
+        // I217: the construction's value is complete, so its answer is discarded and only the
+        // staging clears follow it; no continuation is composed.
+        int at = instructions.indexOf(producer);
+        assertTrue(names.get(at + 1).startsWith("pop"),
+                () -> "the producer's answer is discarded: " + names);
+        int end = at + 2;
+        while (end < instructions.size() && instructions.get(end).getName().equals("clear.local")) {
+            end++;
+        }
+        List<Instruction> region = instructions.subList(at, end);
         assertNoConstructorCall(region.stream().map(ProtosInstructionNames::of).toList());
-        assertTrue(region.stream()
-                        .filter(instruction -> instruction.getBytecodeIndex() >= completed)
-                        .allMatch(instruction -> instruction.getName().equals("clear.local")),
-                () -> "the completed path only clears staging: " + region);
+        assertTrue(names.subList(at, names.size()).stream()
+                        .noneMatch(name -> name.equals("c.IsContinuation")
+                                || name.contains("ResumeDispatchedContinuation")
+                                || name.equals("yield")),
+                () -> "no continuation composition after the construction: " + names);
 
         var locals = bytecode.getLocals();
         assertTrue(instructions.stream()
@@ -1195,8 +1169,8 @@ final class ProtosI115MCompactLoweringTest {
             int operation = operations.get(0);
             assertTrue(names.get(operation).startsWith("c.BinarySubscriptCellLocal"),
                     "the captured receiver and local index are read by the operation: " + names);
-            assertTrue(names.get(operation + 1).startsWith("branch.false"),
-                    "the operation's answer guards its own composition: " + names);
+            assertTrue(names.get(operation + 1).startsWith("pop"),
+                    "the operation's answer is discarded: " + names);
             assertFalse(names.get(operation - 2).startsWith("c.LoadCell")
                             && names.get(operation - 1).startsWith("load.local"),
                     "no separate receiver/index operand pair: " + names);
@@ -1577,25 +1551,31 @@ final class ProtosI115MCompactLoweringTest {
                     .map(argument -> argument.asConstant().toString())
                     .findFirst().orElseThrow();
             int offset = Integer.parseInt(outcome.replaceAll(".*localOffset=(-?\\d+).*", "$1"));
-            String next = names.get(i + 1);
-            if (next.startsWith("pop")) {
-                // Terminal: the status is discarded and the stored result returned.
-                assertTrue(names.get(i + 2).startsWith("load.local")
-                                && readsOffset(instructions.get(i + 2), offset),
-                        label + ": " + name + " returns its stored result: " + names);
+            // I217: every producer's answer is discarded; its result is complete.
+            assertTrue(names.get(i + 1).startsWith("pop"),
+                    label + ": " + name + " answer is discarded: " + names);
+            if (names.get(i + 2).startsWith("load.local")
+                    && readsOffset(instructions.get(i + 2), offset)) {
+                // Terminal: the stored result is returned.
                 continue;
             }
-            assertTrue(next.startsWith("branch.false"),
-                    label + ": " + name + " answer is neither guard nor discarded: " + names);
+            List<String> destinations = instructions.get(i).getArguments().stream()
+                    .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT
+                            && argument.asConstant()
+                                    instanceof com.oracle.truffle.api.bytecode.LocalAccessor)
+                    .map(argument -> argument.asConstant().toString())
+                    .toList();
+            boolean ownDestination = destinations.size() == 2
+                    && !destinations.get(0).equals(destinations.get(1));
             int composition = i + 2;
-            while (composition < names.size()
-                    && !names.get(composition).startsWith("c.IsContinuation")) {
-                composition++;
+            for (int j = composition; j < names.size()
+                    && !names.get(j).startsWith("c.Number")
+                    && !names.get(j).startsWith("c.RichCompare"); j++) {
+                String candidate = names.get(j);
+                assertFalse(candidate.startsWith("c.IsContinuation")
+                                || candidate.startsWith("c.ResumeDispatchedContinuation"),
+                        label + ": " + name + " composes a continuation: " + names);
             }
-            assertTrue(composition < names.size()
-                            && names.get(composition - 1).startsWith("load.local")
-                            && readsOffset(instructions.get(composition - 1), offset),
-                    label + ": " + name + " composition tests its own outcome: " + names);
             long releases = 0;
             // Up to the next numeric operation, which may reuse the same frame slot.
             for (int j = composition; j < names.size()
@@ -1611,14 +1591,20 @@ final class ProtosI115MCompactLoweringTest {
                     releases++;
                 }
             }
-            assertEquals(1L, releases,
-                    label + ": " + name + " completed result consumed once: " + names);
+            // A producer committing to a cell leaves nothing to release.
+            if (ownDestination) {
+                assertEquals(0L, releases,
+                        label + ": " + name + " completed result consumed as owned: " + names);
+            } else {
+                // The result local is either the final destination or released once.
+                assertTrue(releases <= 1L,
+                        label + ": " + name + " completed result consumed at most once: " + names);
+            }
         }
         assertTrue(operations > 0, label + " has a numeric operation: " + names);
         if (label.startsWith("captured")) {
             /*
-             * Arithmetic commits in the producer on normal completion and
-             * in its cold branch after resumption. Ordering results still
+             * Arithmetic commits in the producer itself. Ordering results still
              * require canonical Boolean validation before a stack-valued
              * StoreCell. Both paths preserve last-use release.
              * The site's only send is its own read() call; the producer adds
@@ -1636,15 +1622,11 @@ final class ProtosI115MCompactLoweringTest {
                 producer++;
             }
             int storeCell = -1;
-            int backward = -1;
             int release = -1;
             for (int j = producer + 1; j < names.size() && storeCell < 0; j++) {
                 String name = names.get(j);
-                if (backward < 0 && name.startsWith("branch.backward")) {
-                    backward = j;
-                } else if (backward >= 0
-                        && (name.startsWith("c.LoadAndClearTempLocal")
-                                || name.startsWith("c.RequireCanonicalBooleanResultFromLocal"))) {
+                if (name.startsWith("c.LoadAndClearTempLocal")
+                        || name.startsWith("c.RequireCanonicalBooleanResultFromLocal")) {
                     release = j;
                 } else if (name.startsWith("c.StoreCellFromLocal")) {
                     assertFalse(ordering, label + " validates an ordering result first: " + names);
@@ -1658,12 +1640,15 @@ final class ProtosI115MCompactLoweringTest {
                     storeCell = j;
                 }
             }
-            int published = storeCell;
-            int composed = backward;
-            int released = release;
-            // The direct cell write is its own release; a StoreCell follows its release.
-            assertTrue(composed > producer && released > composed && published >= released,
-                    label + " publishes the cell only after completion: " + names);
+            if (ordering) {
+                // An ordering result is validated, then published with a stack-valued StoreCell.
+                assertTrue(release > producer && storeCell > release,
+                        label + " publishes the cell only after validation: " + names);
+            } else {
+                // I217: arithmetic commits the cell inside its producer; no later write follows.
+                assertTrue(storeCell < 0,
+                        label + " writes the cell again after its producer: " + names);
+            }
             assertTrue(names.stream().filter(name -> name.startsWith("c.Call")).count() <= 1L,
                     label + " adds a call beyond read(): " + names);
         }

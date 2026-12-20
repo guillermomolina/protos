@@ -86,6 +86,12 @@ public final class ProtosParallelRuntime {
 
     private ProtosParallelRuntime(){}
 
+    /** The execution host a P domain was placed under, or null when it is not a placed P domain. */
+    static ProtosProcessExecutionHost placementHostOrNull(ProtosActorExecutionDomain domain){
+        PPlacement placement=PlacementRegistry.DOMAINS.get(domain);
+        return placement==null?null:placement.host();
+    }
+
     public static int configuredCarrierLimit(){
         return CarrierConfiguration.LIMIT;
     }

@@ -94,7 +94,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
 
     private static Context.Builder builder(Engine engine) {
         Context.Builder builder =
-                Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", CORE);
+                Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).option("protos.CoreRoot", CORE);
         return engine == null ? builder : builder.engine(engine);
     }
 

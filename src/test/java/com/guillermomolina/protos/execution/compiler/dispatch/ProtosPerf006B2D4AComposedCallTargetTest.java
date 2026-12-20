@@ -191,142 +191,7 @@ final class ProtosPerf006B2D4AComposedCallTargetTest {
         System.out.println("PERF006_B2D4A_TARGET_ARGUMENTS_EXACTLY_ONCE=PASS");
     }
 
-    @Test
-    void laterArgumentSuspensionDoesNotReplayCompletedTarget()
-            throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = LANGUAGE_REF.get(null);
-                ProtosActivation module = moduleActivation();
-                ProtosObjectValue marker =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-                AtomicInteger makerCount = new AtomicInteger();
-                AtomicInteger targetCount = new AtomicInteger();
 
-                ProtosClosureValue target =
-                        ProtosClosureValue.externalClosure(
-                                (activation, supplied) -> {
-                                    targetCount.incrementAndGet();
-                                    return supplied.get(0);
-                                });
-                module.context().createLocalSlot(
-                        "maker",
-                        ProtosClosureValue.externalClosure(
-                                (activation, supplied) -> {
-                                    makerCount.incrementAndGet();
-                                    return target;
-                                }));
-                module.context().createLocalSlot(
-                        "argument",
-                        yieldingClosure(
-                                language,
-                                module,
-                                marker,
-                                "perf006-b2d4a-suspending-argument.protos"));
-
-                Object first =
-                        execute(
-                                language,
-                                module,
-                                "maker()(argument())",
-                                "perf006-b2d4a-no-replay.protos");
-
-                ContinuationResult continuation =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                first);
-                assertEquals(1, makerCount.get());
-                assertEquals(0, targetCount.get());
-
-                Object completed =
-                        continuation.continueWith(
-                                ProtosNullValue.INSTANCE);
-
-                assertSame(marker, completed);
-                assertEquals(1, makerCount.get());
-                assertEquals(1, targetCount.get());
-            } finally {
-                context.leave();
-            }
-        }
-
-        System.out.println("PERF006_B2D4A_TARGET_NO_REPLAY_ACROSS_ARGUMENT_SUSPENSION=PASS");
-    }
-
-    @Test
-    void repeatedTargetSuspensionKeepsTheSameTargetInvocationActivation()
-            throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = LANGUAGE_REF.get(null);
-                ProtosActivation module = moduleActivation();
-                ProtosObjectValue marker =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-                ProtosClosureValue target =
-                        sourceClosure(
-                                language,
-                                module,
-                                "() => { marker }",
-                                "perf006-b2d4a-after-target-suspension.protos");
-                module.context().createLocalSlot("marker", marker);
-                module.context().createLocalSlot(
-                        "maker",
-                        twiceYieldingClosure(
-                                language,
-                                module,
-                                target,
-                                "perf006-b2d4a-yielding-maker.protos"));
-
-                Object first =
-                        execute(
-                                language,
-                                module,
-                                "maker()()",
-                                "perf006-b2d4a-repeated-target-suspension.protos");
-                ContinuationResult outer1 =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                first);
-                ContinuationResult maker1 =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                outer1.getResult());
-                ProtosActivation makerActivation =
-                        activationOf(maker1);
-
-                Object second =
-                        outer1.continueWith(
-                                ProtosNullValue.INSTANCE);
-                ContinuationResult outer2 =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                second);
-                ContinuationResult maker2 =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                outer2.getResult());
-
-                assertSame(
-                        makerActivation,
-                        activationOf(maker2));
-
-                Object completed =
-                        outer2.continueWith(
-                                ProtosNullValue.INSTANCE);
-
-                assertSame(marker, completed);
-            } finally {
-                context.leave();
-            }
-        }
-
-        System.out.println("PERF006_B2D4A_TARGET_SUSPENSION_COMPOSED=PASS");
-        System.out.println("PERF006_B2D4A_TARGET_ACTIVATION_IDENTITY_NO_REPLAY=PASS");
-    }
 
     @Test
     void defaultCanUseAComposedCallTarget()
@@ -551,19 +416,6 @@ final class ProtosPerf006B2D4AComposedCallTargetTest {
                 1);
     }
 
-    private static ProtosClosureValue twiceYieldingClosure(
-            ProtosLanguage language,
-            ProtosActivation creator,
-            Object finalValue,
-            String sourceName)
-            throws Exception {
-        return yieldingClosure(
-                language,
-                creator,
-                finalValue,
-                sourceName,
-                2);
-    }
 
     private static ProtosClosureValue yieldingClosure(
             ProtosLanguage language,
@@ -632,18 +484,6 @@ final class ProtosPerf006B2D4AComposedCallTargetTest {
         return root;
     }
 
-    private static ProtosActivation activationOf(
-            ContinuationResult continuation) {
-        /*
-         * Frame argument 0 holds the invocation's Closure header until its
-         * activation is demanded; the runtime accessor publishes it once into
-         * that same frame, so repeated reads after each suspension observe the
-         * exact invocation identity without a fresh activation.
-         */
-        Object[] arguments = continuation.getFrame().getArguments();
-        assertTrue(arguments.length > 0, "ContinuationResult frame has no invocation header");
-        return ProtosFrameArguments.activation(arguments);
-    }
 
     private static ProtosClosureValue semanticClosure(
             CanonicalClosure definition,

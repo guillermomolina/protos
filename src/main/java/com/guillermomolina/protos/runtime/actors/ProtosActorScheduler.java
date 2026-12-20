@@ -23,6 +23,7 @@ import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -96,6 +97,8 @@ public final class ProtosActorScheduler {
          * State is never queued, so a carrier cannot reacquire the Actor ahead of that waiter.
          */
         private boolean foregroundWaiting;
+        /* The host thread holding {@code running} for a persistent segment, or null. */
+        private Thread persistentHolder;
 
         private State(ProtosActor actor) {
             this.actor = actor;
@@ -439,6 +442,28 @@ public final class ProtosActorScheduler {
                 throw new IllegalStateException(
                         "Actor initialization custody excludes a persistent segment");
             }
+        }
+        admitPersistent(actor, state, cleanupOnly);
+        try {
+            return segment.get();
+        } finally {
+            synchronized (lock) {
+                // A segment that released its admission and failed to regain it holds none.
+                if (state.persistentHolder == Thread.currentThread()) {
+                    state.persistentHolder = null;
+                    state.running = false;
+                }
+            }
+            signal(actor, false);
+        }
+    }
+
+    /**
+     * Waits, Truffle-interruptibly, for the {@code running} exclusivity of {@code actor} on behalf
+     * of a persistent segment; see {@link #runPersistentSegment}.
+     */
+    private void admitPersistent(ProtosActor actor, State state, boolean cleanupOnly) {
+        synchronized (lock) {
             if (state.foregroundWaiting) {
                 throw new IllegalStateException("a persistent segment is already awaiting admission");
             }
@@ -463,6 +488,7 @@ public final class ProtosActorScheduler {
                     }
                     if (!state.running && !state.observed) {
                         state.running = true;
+                        state.persistentHolder = Thread.currentThread();
                         state.foregroundWaiting = false;
                         admitted = true;
                         continue;
@@ -479,14 +505,41 @@ public final class ProtosActorScheduler {
                 signal(actor, false);
             }
         }
-        try {
-            return segment.get();
-        } finally {
-            synchronized (lock) {
-                state.running = false;
+    }
+
+    /**
+     * Inside a persistent segment admitted on this thread: releases its admission so the Actor's
+     * eligible work runs, calls {@code awaitOutside} outside it, and then reacquires it.
+     *
+     * @return {@code true} when {@code awaitOutside} answered {@code true} and the ordinary
+     *     admission was reacquired; {@code false} otherwise, in which case a cleanup-only
+     *     admission is held instead, so the segment can abandon its execution without running
+     *     guest code
+     */
+    @TruffleBoundary
+    public boolean releasePersistentSegmentWhile(ProtosActor actor, BooleanSupplier awaitOutside) {
+        Objects.requireNonNull(awaitOutside, "awaitOutside");
+        State state;
+        synchronized (lock) {
+            state = requireState(actor);
+            if (state.persistentHolder != Thread.currentThread()) {
+                throw new IllegalStateException("no persistent segment is admitted on this thread");
             }
-            signal(actor, false);
+            state.persistentHolder = null;
+            state.running = false;
         }
+        signal(actor, false);
+        boolean resumable = awaitOutside.getAsBoolean();
+        if (resumable) {
+            try {
+                admitPersistent(actor, state, false);
+                return true;
+            } catch (IllegalStateException refused) {
+                // Termination won the admission race.
+            }
+        }
+        admitPersistent(actor, state, true);
+        return false;
     }
 
     private void awaitForegroundTurn(State state) throws InterruptedException {

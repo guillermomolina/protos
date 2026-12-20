@@ -308,8 +308,6 @@ final class ProtosPerf039WhileOnceCensusTest {
             }
             assertTrue(numericOffsets.containsKey("numericResult"),
                     () -> caseName + " must own numericResult temporaries: " + numericOffsets);
-            assertTrue(numericOffsets.containsKey("numericResume"),
-                    () -> caseName + " must own numericResume temporaries: " + numericOffsets);
             for (var entry : numericOffsets.entrySet()) {
                 for (int offset : entry.getValue()) {
                     assertTrue(clearedOffsets.contains(offset),

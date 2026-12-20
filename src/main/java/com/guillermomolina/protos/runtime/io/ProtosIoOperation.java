@@ -145,6 +145,13 @@ public final class ProtosIoOperation {
     public boolean committed() { synchronized(lifecycle) { return phase == Phase.COMMITTED; } }
     public boolean terminal() { synchronized(lifecycle) { return phase == Phase.TERMINAL; } }
 
+    /** The installed deferred driver, or {@code null}. */
+    public DeferredCPrimeExecutionForRuntime deferredCPrimeExecutionForRuntime() {
+        synchronized (deferredCPrimeLock) {
+            return deferredCPrimeExecution;
+        }
+    }
+
     /** Installs exactly one PLAT029 operation-owned deferred C-prime driver. */
     public void installDeferredCPrimeExecutionForRuntime(
             DeferredCPrimeExecutionForRuntime execution) {

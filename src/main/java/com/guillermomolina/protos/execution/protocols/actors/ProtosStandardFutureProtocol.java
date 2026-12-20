@@ -59,12 +59,66 @@ public final class ProtosStandardFutureProtocol {
         if (ProtosActorBootstrapSuspension.suspendible(activation)) {
             return ProtosActorBootstrapSuspension.awaitFuture(activation, observed);
         }
+        ProtosTask task = activation.task().orElse(null);
+        if (task != null && ProtosBytecodeTaskExecution.parksInPlace(task)) {
+            return observed.observeValueForContinuationForRuntime(
+                    activation,
+                    (dependency, resumer) ->
+                            ProtosBytecodeTaskExecution.awaitInPlace(task, dependency, resumer));
+        }
+        if (task != null
+                && task.hostDrivenForRuntime()
+                && !task.inSynchronousForeignCallbackForRuntime()) {
+            return ProtosHostEntrySuspension.awaitHostDrivenTask(activation, task, observed);
+        }
+        if (task != null && task.inSynchronousForeignCallbackForRuntime()) {
+            return observed.observeValueForContinuationForRuntime(
+                    activation,
+                    (dependency, resumer) ->
+                            ProtosBytecodeTaskExecution.awaitInForeignCallback(
+                                    task, activation, dependency, resumer));
+        }
+        if (task != null && ProtosBytecodeTaskExecution.rejectsSuspension(task)) {
+            return observed.observeValueForContinuationForRuntime(
+                    activation,
+                    (dependency, resumer) ->
+                            ProtosBytecodeTaskExecution.rejectSuspension(
+                                    task, activation, dependency, resumer));
+        }
         return observed.observeValueForContinuationForRuntime(
                 activation,
-                (dependency, resumer) -> ProtosNativeSuspension.pending(dependency, resumer));
+                (dependency, resumer) -> {
+                    throw new IllegalStateException(
+                            "a Task without a stack-preserving thread cannot suspend");
+                });
     }
 
-    /** Preserve the selected observation's continuation and map only successful completion. */
+    /*
+     * Whether guest code of this activation runs in a Process whose host does not permit guest
+     * thread creation, so an actual suspension signals an Error instead of waiting.
+     */
+    private static boolean rejectsSuspension(ProtosActivation activation) {
+        return activation.executionDomain()
+                .currentActorForRuntime()
+                .flatMap(ProtosActor::processForRuntime)
+                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
+                .map(host -> !host.permitsGuestThreadsForRuntime())
+                .orElse(false);
+    }
+
+    /*
+     * The released wait of guest code that may not suspend: a Future that became terminal
+     * meanwhile is observed normally; otherwise a fresh Error is signaled.
+     */
+    private static Object rejectedSuspension(
+            ProtosActivation activation, boolean ready, ProtosFutureValue observed) {
+        if (ready) {
+            return observed.observeValue(activation);
+        }
+        throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+    }
+
+    /** Observe the Future, then answer {@code normalResult} on successful completion. */
     public static Object awaitFutureThenForContinuationForRuntime(
             ProtosActivation activation,
             ProtosFutureValue observed,
@@ -72,8 +126,8 @@ public final class ProtosStandardFutureProtocol {
         Objects.requireNonNull(activation, "activation");
         Objects.requireNonNull(observed, "observed");
         Objects.requireNonNull(normalResult, "normalResult");
-        Object observedOutcome = observeValueForContinuation(activation, observed);
-        return ProtosTailCallContinuation.afterSuccessfulChild(observedOutcome, normalResult);
+        observeValueForContinuation(activation, observed);
+        return normalResult;
     }
 
     static void installObjectFuture() {
@@ -164,6 +218,20 @@ public final class ProtosStandardFutureProtocol {
                     terminal.observeValue(activation),
                     "release-owned Future terminal projection returned null");
         }
+        if (wait instanceof ProtosIoReleaseSuspension leaf
+                && ProtosBytecodeIoReleaseExecution.waitsInPlace(release)) {
+            return ProtosBytecodeIoReleaseExecution.awaitInPlace(release, leaf);
+        }
+        if (wait instanceof ProtosIoReleaseSuspension leaf && rejectsSuspension(activation)) {
+            boolean ready = leaf.dependency().isReady();
+            leaf.releaseWait();
+            return rejectedSuspension(activation, ready, observed);
+        }
+        if (wait instanceof ProtosIoReleaseSuspension leaf) {
+            leaf.releaseWait();
+            throw new IllegalStateException(
+                    "an I/O release execution without its own thread cannot suspend in guest code");
+        }
         return wait;
     }
 
@@ -214,6 +282,20 @@ public final class ProtosStandardFutureProtocol {
             return Objects.requireNonNull(
                     terminal.observeValue(activation),
                     "operation-owned Future terminal projection returned null");
+        }
+        if (wait instanceof ProtosIoOperationSuspension leaf
+                && ProtosBytecodeIoOperationExecution.waitsInPlace(operation)) {
+            return ProtosBytecodeIoOperationExecution.awaitInPlace(operation, leaf);
+        }
+        if (wait instanceof ProtosIoOperationSuspension leaf && rejectsSuspension(activation)) {
+            boolean ready = leaf.dependency().isReady();
+            leaf.releaseWait();
+            return rejectedSuspension(activation, ready, observed);
+        }
+        if (wait instanceof ProtosIoOperationSuspension leaf) {
+            leaf.releaseWait();
+            throw new IllegalStateException(
+                    "an I/O operation execution without its own thread cannot suspend");
         }
         return wait;
     }

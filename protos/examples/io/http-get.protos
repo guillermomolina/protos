@@ -16,8 +16,9 @@
 // Perform an HTTP GET over a TCP connection the application opens itself.
 //
 // Requires the bootstrap-local `network` capability, which the standalone CLI
-// does not grant: a Java Polyglot embedding with socket access runs this
-// program, and it answers true on success. To stay self-contained it also
+// does not grant: a Java Polyglot embedding with socket access and thread
+// creation runs this program, and it answers true on success. Its origin waits
+// for the connection, and a Task that suspends needs guest threads. To stay self-contained it also
 // plays the origin server on loopback with std:http/server.
 
 Server: import("std:http/server").Server

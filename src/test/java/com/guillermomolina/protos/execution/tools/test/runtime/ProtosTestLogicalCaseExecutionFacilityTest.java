@@ -60,12 +60,11 @@ final class ProtosTestLogicalCaseExecutionFacilityTest {
 
                 tests: Array(
                     TestValue("recursive", () => {
-                        recurse: (remaining) => {
-                            if(remaining > 0) {
-                                recurse(remaining - 1)
-                            }
+                        recurse: (depth) => {
+                            recurse(depth + 1)
+                            depth
                         }
-                        recurse(10000)
+                        recurse(0)
                     })
                 )
                 """;

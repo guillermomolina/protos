@@ -3973,8 +3973,7 @@ final class CanonicalToBytecodeLowerer {
      * {@link StandardTags.CallTag} of its own: it is located by the source
      * section of its send, and a selected invocation is located through the
      * operation's stored bytecode index. The operation itself stores its
-     * result in {@code outcome} and answers whether that result must be
-     * composed, which is the condition of the continuation branch; no
+     * complete result in {@code outcome}; its answer is discarded and no
      * separate store follows it. {@code result} receives the
      * selected result (for an explicit {@code atPut}, the selected method's
      * result); a null {@code result} discards it.
@@ -4028,10 +4027,9 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /**
-     * The composition and result consumption shared by every indexed
-     * operation form: {@code operation} emits one indexed operation that
-     * stores its result in {@code outcome} and answers whether that result
-     * must be composed as a continuation.
+     * The result consumption shared by every indexed operation form:
+     * {@code operation} emits one indexed operation that stores its complete
+     * result in {@code outcome}.
      */
     private void emitComposedIndexedOperation(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -4042,13 +4040,13 @@ final class CanonicalToBytecodeLowerer {
             boolean primitiveCarrierResult,
             boolean stackResult) {
 
-        // The operation stores its result in outcome and answers whether to compose it.
-        builder.beginIfThen();
+        // The operation stores its complete result in outcome; its answer is discarded.
+        currentRootEmittedContinuationPath = true;
+        builder.beginBlock();
         operation.run();
         builder.beginBlock();
-        emitDispatchedContinuationComposition(builder, outcome, resumeValue);
         builder.endBlock();
-        builder.endIfThen();
+        builder.endBlock();
 
         if (stackResult) {
             // The completed outcome is read and cleared once, as the consumer's operand.
@@ -8920,13 +8918,14 @@ final class CanonicalToBytecodeLowerer {
             boolean primitiveCarrierResult) {
         BytecodeLocal operand = null;
         BytecodeLocal negationResult = builder.createLocal("numericResult", null);
-        BytecodeLocal negationResume = builder.createLocal("numericResume", null);
         builder.beginBlock();
         if (requiresComposedInvocation(receiver)) {
             operand = builder.createLocal("negationOperand", null);
             stager.stage(builder, receiver, operand, scratch, childResult, resumeValue);
         }
-        builder.beginIfThen();
+        // The negation stores its complete result; its answer is discarded.
+        currentRootEmittedContinuationPath = true;
+        builder.beginBlock();
         builder.beginNumberNegative(negationResult);
         if (operand != null) {
             builder.emitLoadAndClearTempLocal(operand);
@@ -8934,8 +8933,9 @@ final class CanonicalToBytecodeLowerer {
             emitExpression(builder, receiver);
         }
         builder.endNumberNegative();
-        emitDispatchedContinuationComposition(builder, negationResult, negationResume);
-        builder.endIfThen();
+        builder.beginBlock();
+        builder.endBlock();
+        builder.endBlock();
         builder.beginStoreLocal(result);
         if (primitiveCarrierResult) {
             builder.emitLoadAndClearTempLocal(negationResult);
@@ -9272,10 +9272,9 @@ final class CanonicalToBytecodeLowerer {
     /*
      * The single construction producer of a composed site, as
      * emitCompletedNumericResult: the producer stores the completed value in
-     * outcome and answers whether it is a suspended invocation, which only
-     * then is composed. The staging locals are cleared after their last use,
-     * the producer, before any composition; the completed value is then
-     * delivered to result exactly as a dispatched call's.
+     * outcome. The staging locals are cleared after their last use, the
+     * producer; the completed value is then delivered to result exactly as a
+     * dispatched call's.
      */
     private void emitCompletedConstruction(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -9285,20 +9284,16 @@ final class CanonicalToBytecodeLowerer {
             java.util.List<BytecodeLocal> staging,
             BytecodeLocal result,
             boolean primitiveCarrierResult) {
-        builder.beginIfThenElse();
+        // The producer stores its complete value in outcome; its answer is discarded.
+        currentRootEmittedContinuationPath = true;
+        builder.beginBlock();
         producer.run();
         builder.beginBlock();
         for (BytecodeLocal local : staging) {
             builder.emitClearLocal(local);
         }
-        emitDispatchedContinuationComposition(builder, outcome, resumeValue);
         builder.endBlock();
-        builder.beginBlock();
-        for (BytecodeLocal local : staging) {
-            builder.emitClearLocal(local);
-        }
         builder.endBlock();
-        builder.endIfThenElse();
 
         // The outcome is read and cleared at its only use.
         if (result != null) {
@@ -9438,9 +9433,7 @@ final class CanonicalToBytecodeLowerer {
     /*
      * The single Array construction producer over the evaluated factory and
      * arguments: it stores the completed value, the native Array or the
-     * selected factory's own result, into outcome and answers whether that
-     * value is a suspended invocation. A terminal producer leaves such a
-     * suspension in its terminal transport instead.
+     * selected factory's own result, into outcome.
      */
     private static void emitStandardArrayValue(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -9593,40 +9586,18 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /**
-     * Composes a pending result from a direct source-function dispatch.
-     * The callee frames own their ReturnHomes.
+     * Records that this root emitted a generic dispatched invocation. Its result is always
+     * complete: a wait inside the callee parks the callee's thread in place, so nothing is
+     * composed here.
      */
     private void emitDispatchedContinuationComposition(
             ProtosBytecodeRootNodeGen.Builder builder,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-
         currentRootEmittedContinuationPath = true;
-
-        builder.beginWhile();
-
-        builder.beginIsContinuation();
-        builder.emitLoadLocal(childResult);
-        builder.endIsContinuation();
-
+        // An empty child: some callers emit the composition as a branch body.
         builder.beginBlock();
-
-        builder.beginStoreLocal(resumeValue);
-        builder.beginYield();
-        builder.emitLoadLocal(childResult);
-        builder.endYield();
-        builder.endStoreLocal();
-
-        // The resumption value is consumed here and is cleared at this last use.
-        builder.beginStoreLocal(childResult);
-        builder.beginResumeDispatchedContinuation();
-        builder.emitLoadLocal(childResult);
-        builder.emitLoadAndClearTempLocal(resumeValue);
-        builder.endResumeDispatchedContinuation();
-        builder.endStoreLocal();
-
         builder.endBlock();
-        builder.endWhile();
     }
 
     static void requireDefaultScratch(
@@ -10436,11 +10407,8 @@ final class CanonicalToBytecodeLowerer {
      * the stack and consumed by the numeric operation, which verifies the
      * selected behavior itself: a standard selection executes internally, any
      * other selection invokes the selected implementation. The operation
-     * stores its result in the site's result local and answers whether that
-     * result is a suspended invocation; only then is it composed with the
-     * shared continuation loop before the enclosing expression consumes it; a resumption
-     * continues the selected invocation and never re-evaluates the operands
-     * or the operation. An ordering result must then be a canonical Boolean.
+     * stores its complete result in the site's result local before the
+     * enclosing expression consumes it. An ordering result must then be a canonical Boolean.
      *
      * <p>Every site owns its result and resumption locals. They are never
      * shared with the caller's continuation locals, so results of different
@@ -10473,9 +10441,8 @@ final class CanonicalToBytecodeLowerer {
 
     /**
      * The production half of a direct numeric operation, shared by every
-     * consumer: the operation stores its result in a site-owned result local
-     * and answers whether that result is a suspended invocation, which only
-     * then is composed with the shared continuation loop. Answers the result
+     * consumer: the operation stores, and commits, its complete result in a
+     * site-owned result local. Answers the result
      * local, which holds the completed result after the emitted code and
      * whose last use, at its single consumer, must read and clear it.
      */
@@ -10512,12 +10479,14 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal commitCell,
             BytecodeLocal commitLocal,
             SourceSection assignmentSection) {
-        BytecodeLocal numericResult = builder.createLocal("numericResult", null);
-        BytecodeLocal numericResume = builder.createLocal("numericResume", null);
-        builder.beginIfThen();
-        BytecodeLocal destination = commitCell != null
-                ? commitCell
-                : commitLocal != null ? commitLocal : numericResult;
+        // A direct local destination is the operation's own result local; no temporary is left.
+        BytecodeLocal numericResult = commitCell == null && commitLocal != null
+                ? commitLocal
+                : builder.createLocal("numericResult", null);
+        // The operation stores, and commits, its complete result; its answer is discarded.
+        currentRootEmittedContinuationPath = true;
+        builder.beginBlock();
+        BytecodeLocal destination = commitCell != null ? commitCell : numericResult;
         beginNumericOperation(builder, send.message(), false, numericResult,
                 destination, commitCell != null, assignmentSection);
         emitPrimitiveNumericOperandValue(
@@ -10526,20 +10495,8 @@ final class CanonicalToBytecodeLowerer {
                 builder, send.arguments().get(0), preparedCall, childResult, resumeValue);
         endNumericOperation(builder, send.message());
         builder.beginBlock();
-        emitDispatchedContinuationComposition(builder, numericResult, numericResume);
-        if (commitCell != null) {
-            // The resumed write has its own source position; the producer still describes the RHS.
-            builder.beginSourceSection(assignmentSection.getCharIndex(), assignmentSection.getCharLength());
-            builder.emitStoreCellFromLocal(commitCell, numericResult);
-            builder.endSourceSection();
-        } else if (commitLocal != null) {
-            // Only a genuinely suspended selection reaches this write.
-            builder.beginStoreLocal(commitLocal);
-            builder.emitLoadAndClearTempLocal(numericResult);
-            builder.endStoreLocal();
-        }
         builder.endBlock();
-        builder.endIfThen();
+        builder.endBlock();
         return numericResult;
     }
 

@@ -71,6 +71,8 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
      */
     private boolean closeRefused;
     private Throwable closeFailure;
+    /** The language state of this Context, bound once when it opens. */
+    private volatile ProtosLanguageContext languageContext;
 
     private ProtosPolyglotExecutionContext(
             Context context,
@@ -117,7 +119,8 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
     /**
      * As above; {@code processCreationAuthorized} additionally permits native process creation
      * in this Context only, for a Process that holds an explicitly selected execution grant. It
-     * does not widen the source-readability IO access, all access or any other permission.
+     * does not widen the source-readability IO access, all access or any other permission. Every
+     * Context opened here permits thread creation, for the stack-preserving Task threads.
      */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     static ProtosPolyglotExecutionContext open(
@@ -140,7 +143,10 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                         .in(in)
                         .out(out)
                         .err(err)
-                        .allowIO(sourceReadability.ioAccess());
+                        .allowIO(sourceReadability.ioAccess())
+                        // The standalone host is its own embedder: its Tasks wait in place on
+                        // their own threads. Thread creation confers no guest authority.
+                        .allowCreateThread(true);
         if (engine != null) {
             builder.engine(engine);
         }
@@ -170,7 +176,9 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
              */
             context.enter();
             try {
-                ProtosLanguageContext.current().bindHostExecutionContextForRuntime(host);
+                ProtosLanguageContext bound = ProtosLanguageContext.current();
+                bound.bindHostExecutionContextForRuntime(host);
+                host.languageContext = bound;
             } finally {
                 context.leave();
             }
@@ -400,13 +408,33 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
      *
      * <p>If invoked from an entered carrier, actual Context.close is deferred until that carrier
      * leaves. New entries fail immediately after the request. Calls from other threads may wait for
-     * already-entered carriers through the existing exclusive close side.
+     * already-entered carriers through the existing exclusive close side. A thread entered in
+     * this Context by other means, such as a Task thread, never closes the Context itself: a
+     * carrier that leaves, or the host thread awaiting the close disposition, closes it.
      */
     void requestClose() {
         closeRequested = true;
-        if (lifecycle.getReadHoldCount() == 0) {
-            finishRequestedClose();
+        if (lifecycle.getReadHoldCount() != 0 || enteredInThisContext()) {
+            return;
         }
+        finishRequestedClose();
+    }
+
+    /**
+     * Shuts down and joins the Process's Task threads before the Context closes. An abandoned
+     * execution unwinds on its own thread, entered in this Context, and the Context cannot close
+     * while any thread is still entered. The Process is already terminated, so no guest code runs.
+     */
+    private void closeTaskThreadsBeforeClose() {
+        ProtosLanguageContext bound = languageContext;
+        if (bound != null) {
+            bound.closeHostedTaskThreads();
+        }
+    }
+
+    private boolean enteredInThisContext() {
+        ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
+        return entered != null && entered.hostExecutionContextOrNullForRuntime() == this;
     }
 
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
@@ -421,6 +449,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
             }
             Throwable failure = null;
             try {
+                closeTaskThreadsBeforeClose();
                 context.close();
                 closed = true;
                 closedCallback.run();
@@ -490,6 +519,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                 refusal = closeFailure;
             }
             try {
+                closeTaskThreadsBeforeClose();
                 context.close();
             } catch (RuntimeException | Error failure) {
                 if (refusal != null && refusal != failure) {
@@ -514,6 +544,14 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
     }
 
     Throwable awaitCloseDispositionForRuntime() {
+        // A close requested on a thread that could not close the Context is finished here.
+        if (closeRequested && lifecycle.getReadHoldCount() == 0 && !enteredInThisContext()) {
+            try {
+                finishRequestedClose();
+            } catch (RuntimeException | Error recorded) {
+                // Recorded as the close disposition, which is returned below.
+            }
+        }
         boolean interrupted = false;
         Throwable failure;
         synchronized (this) {

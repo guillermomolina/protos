@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -579,23 +580,18 @@ final class ProtosI108BCallNDispatchTest {
                 description + ": missing invocation "
                         + expectedInvocation + " in " + instructions);
 
-        // I115 terminal calls return their result or pending
-        // transport directly. Composed calls own Yield/Resume.
-        boolean composed = !terminal;
-
-        assertEquals(
-                composed,
+        // I217: terminal and composed calls alike return a complete result,
+        // so no call is followed by a continuation composition.
+        assertFalse(
                 containsOperation(instructions, "IsContinuation"),
                 description + ": continuation classification");
 
-        assertEquals(
-                composed,
+        assertFalse(
                 containsOperation(
                         instructions, "ResumeDispatchedContinuation"),
                 description + ": continuation resumption");
 
-        assertEquals(
-                composed,
+        assertFalse(
                 containsOperation(instructions, "yield"),
                 description + ": Bytecode continuation yield");
 
@@ -797,15 +793,11 @@ final class ProtosI108BCallNDispatchTest {
                 "one composed " + expectedOperation + " in "
                         + function + ": " + instructions);
 
-        assertTrue(
-                containsOperation(instructions, "IsContinuation"),
-                "composed call must discriminate continuations: "
-                        + instructions);
-
-        assertTrue(
-                containsOperation(
-                        instructions, "ResumeDispatchedContinuation"),
-                "composed call must resume its selected callee: "
+        assertFalse(
+                containsOperation(instructions, "IsContinuation")
+                        || containsOperation(
+                                instructions, "ResumeDispatchedContinuation"),
+                "a composed call's result is complete: "
                         + instructions);
 
         assertTrue(

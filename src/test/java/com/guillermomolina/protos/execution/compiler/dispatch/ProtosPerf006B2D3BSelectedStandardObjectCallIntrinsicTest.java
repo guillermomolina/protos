@@ -328,78 +328,6 @@ final class ProtosPerf006B2D3BSelectedStandardObjectCallIntrinsicTest {
         System.out.println("PERF006_B2D3B_NON_CLOSURE_SHADOWING=PASS");
     }
 
-    @Test
-    void standardIntrinsicSuspensionRetainsTargetReturnHomeUntilCompletion()
-            throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = LANGUAGE_REF.get(null);
-                ProtosActivation module = moduleActivation();
-                ProtosObjectValue marker =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-                ProtosClosureValue target =
-                        yieldingClosure(
-                                language,
-                                module,
-                                marker,
-                                "perf006-b2d3b-yielding-target.protos");
-                module.context().createLocalSlot("target", target);
-
-                Object first =
-                        execute(
-                                language,
-                                module,
-                                // I112: a final call is terminal; a caller with remaining
-                                // work keeps the composed C-prime chain under test.
-                                "result: target()\nresult",
-                                "perf006-b2d3b-yielding-invoke.protos");
-
-                ContinuationResult parent =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                first);
-                ContinuationResult child =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                parent.getResult());
-                ProtosActivation targetActivation =
-                        activationOf(child);
-
-                assertSame(
-                        target.capturedReceiver(),
-                        targetActivation.receiver());
-                assertTrue(targetActivation.methodHome().isEmpty());
-                // PERF025: the hand-built yielding target runs under a proven
-                // return-home-unobservable `() => { null }` plan, so its owned
-                // home is never materialized and has no lifecycle.
-                assertTrue(targetActivation.ownsReturnHome());
-                assertFalse(
-                        targetActivation
-                                .returnHome()
-                                .orElseThrow()
-                                .isMaterialized());
-
-                Object completed =
-                        parent.continueWith(
-                                ProtosNullValue.INSTANCE);
-
-                assertSame(marker, completed);
-                assertFalse(
-                        targetActivation
-                                .returnHome()
-                                .orElseThrow()
-                                .isMaterialized());
-            } finally {
-                context.leave();
-            }
-        }
-
-        System.out.println("PERF006_B2D3B_SUSPENSION_COMPOSED=PASS");
-        System.out.println("PERF006_B2D3B_RETURN_HOME_NOT_COMPLETED_ON_YIELD=PASS");
-        System.out.println("PERF006_B2D3B_DEBUG_ACTIVATION_AUTHORITY_PRESERVED=PASS");
-    }
 
     @Test
     void defaultCallUsesSameStructuralOverrideRule()
@@ -582,70 +510,7 @@ final class ProtosPerf006B2D3BSelectedStandardObjectCallIntrinsicTest {
                 creator);
     }
 
-    private static ProtosClosureValue yieldingClosure(
-            ProtosLanguage language,
-            ProtosActivation creator,
-            Object finalValue,
-            String sourceName)
-            throws Exception {
-        String characters = "() => { null }";
-        Source source =
-                Source.newBuilder(
-                                ProtosLanguage.ID,
-                                characters,
-                                sourceName)
-                        .build();
-        CanonicalClosure definition =
-                closureDefinition(characters);
-        ProtosBytecodeRootNode root =
-                yieldingRoot(
-                        language,
-                        source,
-                        definition.body().span(),
-                        finalValue);
-        return semanticClosure(
-                definition,
-                ProtosClosureExecutionPlan.bytecode(
-                        definition,
-                        language,
-                        source,
-                        root),
-                creator);
-    }
 
-    private static ProtosBytecodeRootNode yieldingRoot(
-            ProtosLanguage language,
-            Source source,
-            SourceSpan span,
-            Object finalValue) {
-        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
-        BytecodeRootNodes<ProtosBytecodeRootNode> roots =
-                ProtosBytecodeRootNodeGen.create(
-                        language,
-                        BytecodeConfig.DEFAULT,
-                        builder -> {
-                            builder.beginSource(source);
-                            builder.beginSourceSection(
-                                    span.startOffset(),
-                                    span.length());
-                            builder.beginRoot();
-                            builder.beginYield();
-                            builder.emitLoadArgument(0);
-                            builder.endYield();
-                            builder.beginReturn();
-                            builder.emitLoadConstant(finalValue);
-                            builder.endReturn();
-                            builder.endRoot();
-                            builder.endSourceSection();
-                            builder.endSource();
-                        });
-        ProtosBytecodeRootNode root = roots.getNode(0);
-        root.recordLoweredAfterStandardPublication(afterPublication);
-        // The no-home proof lives on the physical root and is recorded by the
-        // lowering; this hand-built `() => { null }` root has no `^`.
-        root.recordReturnHomeProvenUnobservable(true);
-        return root;
-    }
 
     private static ProtosClosureValue semanticClosure(
             CanonicalClosure definition,
@@ -704,16 +569,5 @@ final class ProtosPerf006B2D3BSelectedStandardObjectCallIntrinsicTest {
                 .newModuleActivation();
     }
 
-    private static ProtosActivation activationOf(ContinuationResult continuation) {
-        /*
-         * Frame argument 0 holds the invocation's Closure header until its
-         * activation is demanded; the runtime accessor publishes it once into
-         * that same frame, so repeated reads after each suspension observe the
-         * exact invocation identity without a fresh activation.
-         */
-        Object[] arguments = continuation.getFrame().getArguments();
-        assertTrue(arguments.length > 0, "ContinuationResult frame has no invocation header");
-        return ProtosFrameArguments.activation(arguments);
-    }
 
 }

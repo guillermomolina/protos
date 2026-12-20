@@ -53,9 +53,9 @@ final class ProtosI115IndexedOperationTest {
     @Test
     void sharedSelectionAdmitsEachContextsArrayAndBytesAfterAnOverride() {
         try (Engine engine = Engine.create();
-                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                Context first = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine)
                         .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build();
-                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                Context second = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine)
                         .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build()) {
             java.util.Map<String, IndexedAdmissionRoot> sites = new java.util.HashMap<>();
             for (Context context : List.of(first, second, first, second)) {
@@ -117,7 +117,7 @@ final class ProtosI115IndexedOperationTest {
                     .logHandler(trace);
         }
         try (Engine engine = builder.build();
-                Context context = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine)
                         .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build()) {
             context.eval(ProtosLanguage.ID, """
                     read: (source, key) => {
@@ -1589,7 +1589,7 @@ final class ProtosI115IndexedOperationTest {
         /*
          * The indexed producer writes its own result through its outcome
          * LocalAccessor, with no separate StoreAndTestContinuation; its
-         * answer is the following branch.false, the result is released exactly once
+         * answer is discarded by the following pop, the result is released exactly once
          * outside its composition before any new write of its local, and the
          * instruction after that release is not a further store.local copy:
          * the release is itself the consumer's operand. Neither read nor
@@ -1598,8 +1598,9 @@ final class ProtosI115IndexedOperationTest {
         void assertDirectlyConsumed(int producer, int consumer, String label) {
             assertTrue(ownsResult(producer),
                     label + " does not store its own result: " + names);
-            assertTrue(names.get(producer + 1).startsWith("branch.false"),
-                    label + " does not guard its composition: " + names);
+            // I217: the result is complete; the producer's answer is discarded.
+            assertTrue(names.get(producer + 1).startsWith("pop"),
+                    label + " does not discard its answer: " + names);
             LocalRef local = resultLocalRef(producer);
             assertTrue(local != null, label + " has no result destination: " + names);
             boolean[] inside = compositionMask();
@@ -1758,6 +1759,11 @@ final class ProtosI115IndexedOperationTest {
                     }
                 }
                 for (LocalRef local : releasedOperands) {
+                    if (ownsResult(operation) && matching(operation, local) != null) {
+                        // The operation itself writes its result into the released operand's
+                        // slot; that is a new write, not a use after release.
+                        continue;
+                    }
                     assertNotUsedInLinearRunAfter(operation, local, label);
                 }
 
@@ -2141,8 +2147,8 @@ final class ProtosI115IndexedOperationTest {
                 for (int operation : operations) {
                     assertTrue(census.ownsResult(operation),
                             function + " operation lacks its outcome local: " + census.names);
-                    assertTrue(census.names.get(operation + 1).startsWith("branch.false"),
-                            function + " operation answer is not its guard: " + census.names);
+                    assertTrue(census.names.get(operation + 1).startsWith("pop"),
+                            function + " operation answer is not discarded: " + census.names);
                     assertTrue(census.ownedCompositions(operation).size() <= 1,
                             function + " composes one operation twice: " + census.names);
                     if (operations.size() == 1) {
@@ -3041,8 +3047,8 @@ final class ProtosI115IndexedOperationTest {
             int indexed = onlyOperation(census, "c.BinarySubscript");
             int numeric = onlyOperation(census, "c.NumberAdd");
             census.assertDirectlyConsumed(indexed, numeric, "captured indexed sum");
-            assertEquals(1, census.ownedCompositions(numeric).size(),
-                    "the numeric producer retains exactly one continuation composition");
+            assertEquals(0, census.ownedCompositions(numeric).size(),
+                    "the numeric producer composes no continuation");
         }
     }
 
@@ -3558,7 +3564,7 @@ final class ProtosI115IndexedOperationTest {
 
     private static Context context() {
         String core = CORE.toAbsolutePath().toString();
-        return Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", core).build();
+        return Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).option("protos.CoreRoot", core).build();
     }
 
     /* ---- Positional construction: one profiled node per site over IndexedGeneration. ---- */
@@ -3872,104 +3878,6 @@ final class ProtosI115IndexedOperationTest {
                 assertTrue(slot.apply("c1").hasLongStorageForRuntime());
                 assertEquals(9L, slot.apply("c1").indexedAt(0));
                 assertEquals(1L, slot.apply("c2").indexedAt(0), "each literal execution owns storage");
-            } finally {
-                context.leave();
-            }
-        }
-    }
-
-    /*
-     * A redefined factory selected by the construction operation is invoked as an ordinary
-     * call: under a Task it suspends to its native leaf and resumes once without replay; without
-     * a Task it answers through its ordinary entry.
-     */
-    @Test
-    void redefinedArrayFactorySuspendsAndResumesWithoutReplay() throws Exception {
-        assertRedefinedArrayFactorySuspendsAndResumes(
-                "result: Array(firstValue, secondValue)\nresult", "MakeArray", true);
-    }
-
-    @Test
-    void redefinedConstantLongArrayFactorySuspendsAndResumesWithoutReplay() throws Exception {
-        assertRedefinedArrayFactorySuspendsAndResumes(
-                "result: Array(1, 2)\nresult", "MakeConstantLongArray", false);
-    }
-
-    private static void assertRedefinedArrayFactorySuspendsAndResumes(
-            String program, String operation, boolean dynamic) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = ProtosLanguageContext.current().languageForRuntime();
-                ProtosObjectValue ordinary = new ProtosObjectValue(ProtosObjectValue.rootObject());
-                ProtosObjectValue completed = new ProtosObjectValue(ProtosObjectValue.rootObject());
-                var dependency = new ProtosPerf006B3CSuspensionCapableNativeLeafTest.Dependency();
-                java.util.concurrent.atomic.AtomicInteger capability =
-                        new java.util.concurrent.atomic.AtomicInteger();
-                java.util.concurrent.atomic.AtomicInteger resumes =
-                        new java.util.concurrent.atomic.AtomicInteger();
-                List<List<?>> supplied = new java.util.ArrayList<>();
-                ProtosClosureValue factory = ProtosClosureValue.suspensionCapableExternalClosure(
-                        (activation, arguments) -> {
-                            supplied.add(List.copyOf(arguments));
-                            return ordinary;
-                        },
-                        (activation, arguments) -> {
-                            capability.incrementAndGet();
-                            supplied.add(List.copyOf(arguments));
-                            return ProtosNativeSuspension.pending(
-                                    dependency,
-                                    () -> {
-                                        resumes.incrementAndGet();
-                                        return completed;
-                                    });
-                        });
-                ProtosBytecodeRootNode construction =
-                        ProtosPerf006B3CSuspensionCapableNativeLeafTest.lowerRoot(
-                                language,
-                                // A final call is terminal; keep the composed chain.
-                                program,
-                                "i115-redefined-array-factory-" + operation + ".protos");
-                assertTrue(names(construction).stream().anyMatch(name -> name.startsWith("c." + operation)),
-                        names(construction)::toString);
-
-                var plain = ProtosPerf006B3CSuspensionCapableNativeLeafTest.moduleActivation();
-                plain.context().createLocalSlot("Array", factory);
-                if (dynamic) {
-                    plain.context().createLocalSlot("firstValue", 1L);
-                    plain.context().createLocalSlot("secondValue", 2L);
-                }
-                assertSame(ordinary, construction.getCallTarget().call(plain));
-                assertEquals(0, capability.get());
-
-                var tasked = ProtosPerf006B3CSuspensionCapableNativeLeafTest.moduleActivation();
-                ProtosPerf006B3CSuspensionCapableNativeLeafTest.attachTaskIdentity(tasked);
-                tasked.context().createLocalSlot("Array", factory);
-                if (dynamic) {
-                    tasked.context().createLocalSlot("firstValue", 1L);
-                    tasked.context().createLocalSlot("secondValue", 2L);
-                }
-                com.oracle.truffle.api.bytecode.ContinuationResult continuation = assertInstanceOf(
-                        com.oracle.truffle.api.bytecode.ContinuationResult.class,
-                        construction.getCallTarget().call(tasked));
-                ProtosNativeSuspension yielded = assertInstanceOf(
-                        ProtosNativeSuspension.class,
-                        ProtosPerf006B3CSuspensionCapableNativeLeafTest
-                                .terminalContinuationResult(continuation));
-                assertSame(dependency, yielded.dependency());
-                assertEquals(1, capability.get(), "the factory must have suspended once");
-                assertEquals(0, resumes.get(), "resumption has not started yet");
-                assertSame(completed, continuation.continueWith(
-                        com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE));
-                assertEquals(1, capability.get(), "resume must not replay the factory");
-                assertEquals(1, resumes.get());
-                assertEquals(2, supplied.size());
-                for (List<?> arguments : supplied) {
-                    assertEquals(2, arguments.size());
-                    assertEquals(1L, ((Number) arguments.get(0)).longValue());
-                    assertEquals(2L, ((Number) arguments.get(1)).longValue());
-                }
             } finally {
                 context.leave();
             }

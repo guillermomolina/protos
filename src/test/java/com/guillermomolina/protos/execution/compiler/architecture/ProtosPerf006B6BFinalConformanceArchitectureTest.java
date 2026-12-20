@@ -144,16 +144,17 @@ final class ProtosPerf006B6BFinalConformanceArchitectureTest {
                         "public static Object awaitFutureThenForContinuationForRuntime("));
         String observation = futureProtocol.substring(
                 futureProtocol.indexOf("private static Object observeValueForContinuation("),
-                futureProtocol.indexOf("/** Preserve the selected observation"));
+                futureProtocol.indexOf("/** Observe the Future, then answer"));
         assertTrue(futureProtocol.contains("return observeValueForContinuation(a, future(a));"));
         assertTrue(futureProtocol.contains(
-                "Object observedOutcome = observeValueForContinuation(activation, observed);"));
+                "observeValueForContinuation(activation, observed);\n        return normalResult;"));
         assertTrue(observation.contains("observeValueForIoOperationContinuation("));
         assertTrue(observation.contains("observeValueForIoReleaseContinuation("));
         assertTrue(observation.contains("ProtosHostEntrySuspension.awaitFuture(activation, observed)"));
         assertTrue(observation.contains("ProtosActorBootstrapSuspension.awaitFuture(activation, observed)"));
         assertTrue(observation.contains("observed.observeValueForContinuationForRuntime("));
-        assertTrue(observation.contains("ProtosNativeSuspension.pending(dependency, resumer)"));
+        assertTrue(observation.contains("ProtosBytecodeTaskExecution.awaitInForeignCallback("));
+        assertTrue(observation.contains("a Task without a stack-preserving thread cannot suspend"));
         int previous = -1;
         for (String selection : List.of(
                 "activation.deferredCPrimeOperationForRuntime()",
@@ -165,8 +166,8 @@ final class ProtosPerf006B6BFinalConformanceArchitectureTest {
             assertTrue(position > previous, () -> "missing or reordered Future observation: " + selection);
             previous = position;
         }
-        assertTrue(futureProtocol.contains(
-                "ProtosTailCallContinuation.afterSuccessfulChild(observedOutcome, normalResult)"));
+        // I217: the observation completes in place; no completion mapping remains.
+        assertFalse(futureProtocol.contains("afterSuccessfulChild"));
     }
 
     @Test

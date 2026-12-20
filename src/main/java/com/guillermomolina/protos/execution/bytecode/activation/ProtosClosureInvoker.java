@@ -240,11 +240,6 @@ public final class ProtosClosureInvoker {
             ProtosCoreErrors.selectHandlerIfNeeded(site, transfer);
             throw transfer;
         }
-        if (ProtosTailCallContinuation.isSuspended(outcome)) {
-            ProtosTailCallContinuation.abandon(outcome);
-            throw new IllegalStateException(
-                    "synchronous Closure invocation cannot drive a suspended continuation");
-        }
         return ProtosNumericValueSupport.guestValue(outcome);
     }
 }

@@ -615,7 +615,7 @@ final class ProtosI115BDeferredCallerTest {
 
     @Test
     void unknownTerminalEntryThatSuspendsResumesWithItsOwnState() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1509,7 +1509,7 @@ final class ProtosI115BDeferredCallerTest {
     /** Registered caller demand preserves the real task suspension and resumed result. */
     @Test
     void transportedCallerSurvivesSuspensionAndResumption() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1622,7 +1622,7 @@ final class ProtosI115BDeferredCallerTest {
      */
     @Test
     void capturedRouteSuspensionKeepsTheOwnerHomeForTheResumedReturn() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1736,7 +1736,7 @@ final class ProtosI115BDeferredCallerTest {
      */
     @Test
     void sharedTargetSuspensionKeepsEachOwnerHome() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1785,7 +1785,7 @@ final class ProtosI115BDeferredCallerTest {
 
     @Test
     void perf049IndirectSuspensionKeepsEachCapturedReturnHome() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -2277,7 +2277,7 @@ final class ProtosI115BDeferredCallerTest {
         private ProtosPrelude prelude;
 
         Harness(boolean debugger, Engine engine) {
-            Context.Builder builder = Context.newBuilder(ProtosLanguage.ID);
+            Context.Builder builder = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true);
             if (engine != null) {
                 builder.engine(engine);
             }
@@ -2315,7 +2315,7 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     private static void withCore(CoreTest test) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -2479,7 +2479,7 @@ final class ProtosI115BDeferredCallerTest {
      */
     @Test
     void frameLessTaskEntriesResumeWithExactCallerHomeAndTask() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -2562,7 +2562,6 @@ final class ProtosI115BDeferredCallerTest {
                     .execute(frame, null,
                             com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                             root, callee, arguments, null);
-            assertFalse(ProtosTailCallContinuation.isSuspended(outcome));
             // The proven effective root returns its exact outcome with no
             // suspension seal, so B5[3] keeps whatever transport supplied.
             assertTrue(root.provablyNonSuspendingBody());
@@ -2647,7 +2646,6 @@ final class ProtosI115BDeferredCallerTest {
                                 com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
                                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                                 root, callee, arguments, activation);
-                        assertFalse(ProtosTailCallContinuation.isSuspended(outcome));
                         assertInteger(2, outcome);
                         assertSame(home, arguments[4], "the exact captured home");
                         assertTrue(home.isActive(), "the callee never closes the owner's home");
@@ -2661,7 +2659,6 @@ final class ProtosI115BDeferredCallerTest {
                                 com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
                                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                                 root, callee, framedArguments, activation);
-                        assertFalse(ProtosTailCallContinuation.isSuspended(framedOutcome));
                         assertInteger(2, framedOutcome);
                         assertSame(home, framedArguments[4], "the exact captured home");
                         assertSame(activation, framedArguments[3], "exact explicit caller");
@@ -3117,7 +3114,6 @@ final class ProtosI115BDeferredCallerTest {
                         .execute(frame, null,
                                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                                 root, callee, arguments, requested);
-                assertFalse(ProtosTailCallContinuation.isSuspended(outcome));
                 assertSame(requested, arguments[3],
                         "the explicit structured caller is transported (need=" + exactNeed + ")");
             }

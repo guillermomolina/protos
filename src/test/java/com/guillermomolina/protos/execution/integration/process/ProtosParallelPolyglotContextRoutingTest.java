@@ -186,7 +186,11 @@ final class ProtosParallelPolyglotContextRoutingTest {
             caller.executionDomain().dispatchUntilIdle();
             Thread.onSpinWait();
         }
-        assertEquals(ProtosFutureValue.State.RESOLVED, future.state());
+        assertEquals(ProtosFutureValue.State.RESOLVED, future.state(),
+                () -> "P outcome: " + future.failedError()
+                        .map(error -> error.parent().map(Object::toString).orElse("?")
+                                + " " + error)
+                        .orElse("none"));
     }
 
     private static void await(CountDownLatch latch) {

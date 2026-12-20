@@ -96,75 +96,6 @@ final class ProtosPerf006B2D3AOrdinaryObjectCallProtocolTest {
         System.out.println("PERF006_B2D3A_CALL_RECEIVER_HOME=PASS");
     }
 
-    @Test
-    void inheritedSourceBackedCallSlotSuspendsWithoutLosingReceiverOrHome()
-            throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = LANGUAGE_REF.get(null);
-                ProtosActivation module = moduleActivation();
-                ProtosObjectValue owner =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-                ProtosObjectValue callable =
-                        new ProtosObjectValue(owner);
-                ProtosObjectValue marker =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-                owner.createLocalSlot(
-                        "call",
-                        yieldingMethod(
-                                language,
-                                module,
-                                marker,
-                                "perf006-b2d3a-inherited-call.protos"));
-                module.context().createLocalSlot("callable", callable);
-
-                Object first =
-                        execute(
-                                language,
-                                module,
-                                // I112: a final call is terminal; a caller with remaining
-                                // work keeps the composed C-prime chain under test.
-                                "result: callable()\nresult",
-                                "perf006-b2d3a-inherited-invoke.protos");
-
-                ContinuationResult parent =
-                        assertInstanceOf(ContinuationResult.class, first);
-                ContinuationResult child =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                parent.getResult());
-                ProtosActivation callActivation =
-                        activationOf(child);
-
-                assertSame(callable, callActivation.receiver());
-                assertSame(
-                        owner,
-                        callActivation.methodHome().orElseThrow());
-                // PERF025: the `() => { null }` plan is proven return-home
-                // unobservable, so the owned home is never materialized and has
-                // no lifecycle across suspension or completion.
-                assertTrue(callActivation.ownsReturnHome());
-                assertFalse(
-                        callActivation.returnHome().orElseThrow().isMaterialized());
-
-                Object completed =
-                        parent.continueWith(ProtosNullValue.INSTANCE);
-
-                assertSame(marker, completed);
-                assertFalse(
-                        callActivation.returnHome().orElseThrow().isMaterialized());
-            } finally {
-                context.leave();
-            }
-        }
-
-        System.out.println("PERF006_B2D3A_INHERITED_CALL_SLOT=PASS");
-        System.out.println("PERF006_B2D3A_CALL_SUSPENSION_NO_REPLAY=PASS");
-        System.out.println("PERF006_B2D3A_INHERITED_CALL_HOME=PASS");
-    }
 
     @Test
     void nearerNonClosureCallShadowsInheritedCallableSlot()
@@ -273,70 +204,7 @@ final class ProtosPerf006B2D3AOrdinaryObjectCallProtocolTest {
         System.out.println("PERF006_B2D3A_DEFAULT_OBJECT_CALL_PROTOCOL=PASS");
     }
 
-    private static ProtosClosureValue yieldingMethod(
-            ProtosLanguage language,
-            ProtosActivation creator,
-            Object finalValue,
-            String sourceName)
-            throws Exception {
-        String characters = "() => { null }";
-        Source source =
-                Source.newBuilder(
-                                ProtosLanguage.ID,
-                                characters,
-                                sourceName)
-                        .build();
-        CanonicalClosure definition =
-                closureDefinition(characters);
-        ProtosBytecodeRootNode root =
-                yieldingRoot(
-                        language,
-                        source,
-                        definition.body().span(),
-                        finalValue);
-        return semanticClosure(
-                definition,
-                ProtosClosureExecutionPlan.bytecode(
-                        definition,
-                        language,
-                        source,
-                        root),
-                creator);
-    }
 
-    private static ProtosBytecodeRootNode yieldingRoot(
-            ProtosLanguage language,
-            Source source,
-            SourceSpan span,
-            Object finalValue) {
-        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
-        BytecodeRootNodes<ProtosBytecodeRootNode> roots =
-                ProtosBytecodeRootNodeGen.create(
-                        language,
-                        BytecodeConfig.DEFAULT,
-                        builder -> {
-                            builder.beginSource(source);
-                            builder.beginSourceSection(
-                                    span.startOffset(),
-                                    span.length());
-                            builder.beginRoot();
-                            builder.beginYield();
-                            builder.emitLoadArgument(0);
-                            builder.endYield();
-                            builder.beginReturn();
-                            builder.emitLoadConstant(finalValue);
-                            builder.endReturn();
-                            builder.endRoot();
-                            builder.endSourceSection();
-                            builder.endSource();
-                        });
-        ProtosBytecodeRootNode root = roots.getNode(0);
-        root.recordLoweredAfterStandardPublication(afterPublication);
-        // The no-home proof lives on the physical root and is recorded by the
-        // lowering; this hand-built `() => { null }` root has no `^`.
-        root.recordReturnHomeProvenUnobservable(true);
-        return root;
-    }
 
     private static Object execute(
             ProtosLanguage language,
@@ -407,16 +275,5 @@ final class ProtosPerf006B2D3AOrdinaryObjectCallProtocolTest {
                 .newModuleActivation();
     }
 
-    private static ProtosActivation activationOf(ContinuationResult continuation) {
-        /*
-         * Frame argument 0 holds the invocation's Closure header until its
-         * activation is demanded; the runtime accessor publishes it once into
-         * that same frame, so repeated reads after each suspension observe the
-         * exact invocation identity without a fresh activation.
-         */
-        Object[] arguments = continuation.getFrame().getArguments();
-        assertTrue(arguments.length > 0, "ContinuationResult frame has no invocation header");
-        return ProtosFrameArguments.activation(arguments);
-    }
 
 }

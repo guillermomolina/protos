@@ -59,7 +59,8 @@ final class ProtosHttpLearningMaterialIntegrationTest {
 
     @Test
     void getExampleUsesAnApplicationEstablishedConnection() throws IOException {
-        assertRuns(EXAMPLES.resolve("http-get.protos"), Map.of(), false);
+        // The origin Future waits for the connection: it suspends, so guest threads are required.
+        assertRuns(EXAMPLES.resolve("http-get.protos"), Map.of(), true);
     }
 
     @Test

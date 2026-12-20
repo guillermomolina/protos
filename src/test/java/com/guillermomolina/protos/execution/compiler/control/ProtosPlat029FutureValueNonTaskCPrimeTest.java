@@ -471,7 +471,7 @@ final class ProtosPlat029FutureValueNonTaskCPrimeTest {
     }
 
     private static LanguageScope languageScope() {
-        Context c=Context.newBuilder(ProtosLanguage.ID).build();c.initialize(ProtosLanguage.ID);c.enter();
+        Context c=Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();c.initialize(ProtosLanguage.ID);c.enter();
         return new LanguageScope(c,LANGUAGE_REF.get(null));
     }
     private record Fixture(ProtosPrelude prelude,ProtosActorExecutionDomain domain,ProtosActivation module,ProtosIoLifecycle lifecycle) {}

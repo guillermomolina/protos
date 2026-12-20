@@ -841,7 +841,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
     }
 
     private static void inContext(Check check) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

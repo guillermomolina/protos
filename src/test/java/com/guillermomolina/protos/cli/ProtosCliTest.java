@@ -215,7 +215,7 @@ final class ProtosCliTest {
     void cliPrintRunsProtosSourceThroughProcessStdoutWithoutDoubleEcho() {
         R result = run("protos/tests/cli/print-output.protos");
 
-        assertEquals(0, result.c);
+        assertEquals(0, result.c, result.e);
         assertEquals("hello\n42\ntrue\nfalse\nnull\n", result.o);
         assertTrue(result.e.isBlank(), result.e);
     }

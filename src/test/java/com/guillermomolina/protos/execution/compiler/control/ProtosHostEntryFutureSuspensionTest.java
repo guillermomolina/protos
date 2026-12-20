@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -45,6 +46,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * pending non-Task Future the test terminalizes from Java at chosen points, so every race is
  * ordered by explicit conditions (with bounded safety timeouts), never by sleeps.
  */
+// I217: these classes share the static host-entry suspension test hook.
+@ResourceLock("protos.ProtosHostEntrySuspension.suspendedForTesting")
 final class ProtosHostEntryFutureSuspensionTest {
     private static final String CORE = Path.of("protos", "lib", "core").toAbsolutePath().toString();
     private static final long SAFETY_SECONDS = 5;
@@ -62,6 +65,17 @@ final class ProtosHostEntryFutureSuspensionTest {
 
     private static Context newContext() {
         return Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", CORE).build();
+    }
+
+    /*
+     * I217 / D306-A: a producer Task that must actually suspend needs guest threads; without them
+     * it signals an Error at its suspension point.
+     */
+    private static Context newThreadContext() {
+        return Context.newBuilder(ProtosLanguage.ID)
+                .option("protos.CoreRoot", CORE)
+                .allowCreateThread(true)
+                .build();
     }
 
     private static ProtosEmbeddedProcess embedded(Context context) {
@@ -185,7 +199,7 @@ final class ProtosHostEntryFutureSuspensionTest {
     /** Diagnostic only: dispatch of a same-Actor producer is not a host-entry guarantee. */
     @Test
     void sameRootActorProducerDuringSuspendedHostEntryCharacterization() throws Exception {
-        try (Context context = newContext()) {
+        try (Context context = newThreadContext()) {
             Fixture f = new Fixture(context, """
                     produced: 0
                     run: () => {

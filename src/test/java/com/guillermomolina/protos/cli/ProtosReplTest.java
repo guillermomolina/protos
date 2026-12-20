@@ -889,7 +889,8 @@ final class ProtosReplTest {
             synchronized (changed) {
                 while (!condition.getAsBoolean()) {
                     long remaining = deadline - System.nanoTime();
-                    if (remaining <= 0 || exit.isDone()) return false;
+                    // The session may end between the check above and this one: recheck.
+                    if (remaining <= 0 || exit.isDone()) return condition.getAsBoolean();
                     TimeUnit.NANOSECONDS.timedWait(changed, remaining);
                 }
                 return true;

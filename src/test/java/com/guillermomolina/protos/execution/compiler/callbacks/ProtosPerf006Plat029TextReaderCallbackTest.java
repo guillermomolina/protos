@@ -44,8 +44,8 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
     @Test
     void compatibleReadersSharePlanWithIndependentCancellationAndLateReadAhead() throws Exception {
         try (var engine = org.graalvm.polyglot.Engine.create();
-                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
-                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+                Context first = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine).build()) {
             Fixture[] fixtures = new Fixture[2];
             ProtosObjectValue[] readers = new ProtosObjectValue[2];
             ProtosFutureValue[] lower = new ProtosFutureValue[2];
@@ -724,7 +724,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
     }
 
     private static LanguageScope languageScope() {
-        Context context = Context.newBuilder(ProtosLanguage.ID).build();
+        Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();
         context.initialize(ProtosLanguage.ID);
         context.enter();
         return new LanguageScope(context, LANGUAGE_REF.get(null));
