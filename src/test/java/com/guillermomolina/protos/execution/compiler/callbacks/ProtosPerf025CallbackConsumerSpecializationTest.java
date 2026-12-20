@@ -508,7 +508,8 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
             second.assertLazy();
 
             first.assertInstruction("LoadCell");
-            first.assertInstruction("StoreCell");
+            // I217: the arithmetic commits the captured cell itself.
+            first.assertAnyInstruction("StoreCell", "NumberAdd");
             first.assertNoRetired();
             second.assertNoRetired();
         }

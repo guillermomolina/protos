@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -45,6 +46,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * pending non-Task Future the test terminalizes from Java at chosen points, so every race is
  * ordered by explicit conditions (with bounded safety timeouts), never by sleeps.
  */
+// I217: these classes share the static host-entry suspension test hook.
+@ResourceLock("protos.ProtosHostEntrySuspension.suspendedForTesting")
 final class ProtosHostEntryFutureSuspensionTest {
     private static final String CORE = Path.of("protos", "lib", "core").toAbsolutePath().toString();
     private static final long SAFETY_SECONDS = 5;

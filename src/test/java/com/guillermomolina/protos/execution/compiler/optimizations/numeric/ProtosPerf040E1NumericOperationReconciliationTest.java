@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -64,6 +65,8 @@ import org.junit.jupiter.api.Test;
  * its standard primitive branch remains specialized. Exact promotion uses the
  * executing invocation's Core, including when one Context hosts several Cores.
  */
+// I217: these classes share the static host-entry suspension test hook.
+@ResourceLock("protos.ProtosHostEntrySuspension.suspendedForTesting")
 final class ProtosPerf040E1NumericOperationReconciliationTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
     private static final Path EXECUTION_SOURCES =
