@@ -83,14 +83,9 @@ final class ProtosBytecodeTaskExecution {
     }
 
     private static Optional<ProtosTaskThreads> taskThreads(ProtosTask task) {
-        if (task.hostDrivenForRuntime()
-                && task.owner()
-                        .currentActorForRuntime()
-                        .flatMap(ProtosActor::processForRuntime)
-                        .flatMap(ProtosProcessRuntime::executionHostForRuntime)
-                        .isEmpty()) {
-            // A host-driven root Task of a Process without an execution host runs and waits on
-            // its host thread, which may be entered more than once.
+        if (task.hostDrivenForRuntime()) {
+            // A host-driven root Task runs and waits on its calling host thread, which keeps
+            // dispatching the domain (dispatchUntilTerminal) and may be entered more than once.
             return Optional.empty();
         }
         return Optional.ofNullable(ProtosLanguageContext.taskThreadsForDomainOrNull(task.owner()));

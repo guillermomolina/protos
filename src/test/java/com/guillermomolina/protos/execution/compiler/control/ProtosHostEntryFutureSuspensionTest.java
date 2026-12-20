@@ -64,6 +64,17 @@ final class ProtosHostEntryFutureSuspensionTest {
         return Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", CORE).build();
     }
 
+    /*
+     * I217 / D306-A: a producer Task that must actually suspend needs guest threads; without them
+     * it signals an Error at its suspension point.
+     */
+    private static Context newThreadContext() {
+        return Context.newBuilder(ProtosLanguage.ID)
+                .option("protos.CoreRoot", CORE)
+                .allowCreateThread(true)
+                .build();
+    }
+
     private static ProtosEmbeddedProcess embedded(Context context) {
         context.enter();
         try {
@@ -185,7 +196,7 @@ final class ProtosHostEntryFutureSuspensionTest {
     /** Diagnostic only: dispatch of a same-Actor producer is not a host-entry guarantee. */
     @Test
     void sameRootActorProducerDuringSuspendedHostEntryCharacterization() throws Exception {
-        try (Context context = newContext()) {
+        try (Context context = newThreadContext()) {
             Fixture f = new Fixture(context, """
                     produced: 0
                     run: () => {
