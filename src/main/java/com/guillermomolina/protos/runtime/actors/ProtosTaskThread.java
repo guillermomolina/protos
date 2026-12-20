@@ -132,6 +132,7 @@ public final class ProtosTaskThread {
      * unwinds from its park with {@link ProtosExecutionAbandoned} on its own, running no guest
      * code. A running execution observes its own termination instead.
      */
+    @TruffleBoundary
     public void abandonWithoutWaiting() {
         post(new Abandon(new ArrayBlockingQueue<>(1)));
     }
