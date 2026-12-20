@@ -25,7 +25,6 @@ import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
-import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
@@ -97,7 +96,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             long receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
+            @Bind("prelude(frame)") ProtosPrelude prelude) {
         return true;
     }
 
@@ -106,7 +105,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             double receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
+            @Bind("prelude(frame)") ProtosPrelude prelude) {
         return true;
     }
 
@@ -130,7 +129,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             long receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude,
+            @Bind("prelude(frame)") ProtosPrelude prelude,
             @Cached("selector") String cachedSelector,
             @Cached("prelude") ProtosPrelude cachedPrelude,
             @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, SMALL_INTEGER_BINDING)), cachedSelector)")
@@ -162,7 +161,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             long receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude,
+            @Bind("prelude(frame)") ProtosPrelude prelude,
             @Cached("selector") String cachedSelector,
             @Cached("prelude") ProtosPrelude cachedPrelude,
             @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, SMALL_INTEGER_BINDING)), cachedSelector)")
@@ -192,7 +191,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             double receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude,
+            @Bind("prelude(frame)") ProtosPrelude prelude,
             @Cached("selector") String cachedSelector,
             @Cached("prelude") ProtosPrelude cachedPrelude,
             @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, FLOAT_BINDING)), cachedSelector)")
@@ -224,7 +223,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             double receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude,
+            @Bind("prelude(frame)") ProtosPrelude prelude,
             @Cached("selector") String cachedSelector,
             @Cached("prelude") ProtosPrelude cachedPrelude,
             @Cached("selectNumeric(frozenBoundPrototype(selectBinding(cachedPrelude, FLOAT_BINDING)), cachedSelector)")
@@ -250,7 +249,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             Object receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude,
+            @Bind("prelude(frame)") ProtosPrelude prelude,
             @Bind("prototype(receiver, prelude)") ProtosObjectValue prototype,
             @Cached("selector") String cachedSelector,
             @Cached("prelude") ProtosPrelude cachedPrelude,
@@ -292,7 +291,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             long receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude,
+            @Bind("prelude(frame)") ProtosPrelude prelude,
             @Cached("selector") String cachedSelector,
             @Cached("withoutOwners(selectBinding(prelude, SMALL_INTEGER_BINDING))")
                     ProtosValueLookup.StructuralSelection binding,
@@ -319,7 +318,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             double receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude,
+            @Bind("prelude(frame)") ProtosPrelude prelude,
             @Cached("selector") String cachedSelector,
             @Cached("withoutOwners(selectBinding(prelude, FLOAT_BINDING))")
                     ProtosValueLookup.StructuralSelection binding,
@@ -354,7 +353,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             Object receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude,
+            @Bind("prelude(frame)") ProtosPrelude prelude,
             @Bind("prototype(receiver, prelude)") ProtosObjectValue prototype,
             @Cached("selector") String cachedSelector,
             @Cached("family(receiver)") int cachedFamily,
@@ -651,7 +650,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             Object receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
+            @Bind("prelude(frame)") ProtosPrelude prelude) {
         return false;
     }
 
@@ -665,7 +664,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             VirtualFrame frame,
             String selector,
             Object receiver,
-            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
+            @Bind("prelude(frame)") ProtosPrelude prelude) {
         if (prototype(receiver, prelude) == null) {
             return false;
         }
@@ -794,32 +793,14 @@ public abstract class ProtosNumericSelectionNode extends Node {
 
     /*
      * The caller's Prelude may differ between executions of one site. The
-     * read goes through the dispatcher's admitted caller authority, so an
-     * untransported inherited Prelude registers the executing root's caller
-     * need exactly as ordinary method selection does.
+     * read goes through the dispatcher's admitted caller authority, which
+     * reads the current frame arguments only: it publishes nothing and
+     * registers no caller need, so no executing root is resolved here.
      */
     @NonIdempotent
-    static ProtosPrelude prelude(VirtualFrame frame, Node node) {
+    static ProtosPrelude prelude(VirtualFrame frame) {
         return ProtosFunctionCallDispatchers.admittedCallerPrelude(
-                executingRootOrNull(node), frame.getArguments());
-    }
-
-    /*
-     * The semantic root owning this adopted selection, resolved through its
-     * Bytecode DSL operation; a continuation shares its root's bytecode, so
-     * this is never the physical continuation root. An uncached or
-     * unadopted node has no owner and registers nothing: producers still
-     * transport the inherited Prelude explicitly.
-     */
-    static ProtosBytecodeRootNode executingRootOrNull(Node node) {
-        if (node == null || !node.isAdoptable() || node.getParent() == null) {
-            return null;
-        }
-        BytecodeNode bytecode = BytecodeNode.get(node);
-        return bytecode != null
-                        && bytecode.getBytecodeRootNode() instanceof ProtosBytecodeRootNode root
-                ? root
-                : null;
+                null, frame.getArguments());
     }
 
     /*
