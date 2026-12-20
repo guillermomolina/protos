@@ -160,17 +160,25 @@ final class ProtosEmbeddingLifecycleTest {
             AtomicReference<Thread> performedOn = new AtomicReference<>();
             context.enter();
             try {
-                ProtosLanguageContext.current()
-                        .env()
-                        .submitThreadLocal(
-                                new Thread[] {carrier},
-                                new ThreadLocalAction(false, false) {
-                                    @Override
-                                    protected void perform(Access access) {
-                                        performedOn.set(Thread.currentThread());
-                                    }
-                                })
-                        .get(5, TimeUnit.SECONDS);
+                // Truffle performs a thread-local action only on a thread active in the Context
+                // when it is submitted; an idle carrier between turns may not be, so resubmit.
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (performedOn.get() == null && System.nanoTime() < deadline) {
+                    ProtosLanguageContext.current()
+                            .env()
+                            .submitThreadLocal(
+                                    new Thread[] {carrier},
+                                    new ThreadLocalAction(false, false) {
+                                        @Override
+                                        protected void perform(Access access) {
+                                            performedOn.compareAndSet(null, Thread.currentThread());
+                                        }
+                                    })
+                            .get(5, TimeUnit.SECONDS);
+                    if (performedOn.get() == null) {
+                        Thread.sleep(10);
+                    }
+                }
             } finally {
                 context.leave();
             }
