@@ -59,6 +59,13 @@ public final class ProtosStandardFutureProtocol {
         if (ProtosActorBootstrapSuspension.suspendible(activation)) {
             return ProtosActorBootstrapSuspension.awaitFuture(activation, observed);
         }
+        ProtosTask task = activation.task().orElse(null);
+        if (task != null && ProtosBytecodeTaskExecution.parksInPlace(task)) {
+            return observed.observeValueForContinuationForRuntime(
+                    activation,
+                    (dependency, resumer) ->
+                            ProtosBytecodeTaskExecution.awaitInPlace(task, dependency, resumer));
+        }
         return observed.observeValueForContinuationForRuntime(
                 activation,
                 (dependency, resumer) -> ProtosNativeSuspension.pending(dependency, resumer));

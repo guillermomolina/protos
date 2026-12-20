@@ -23,11 +23,17 @@ import com.guillermomolina.protos.runtime.control.ProtosNonLocalReturnException;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
+import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosTask;
+import com.guillermomolina.protos.runtime.ProtosTaskThread;
+import com.guillermomolina.protos.runtime.ProtosTaskThreads;
+import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
+import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.bytecode.ContinuationResult;
 import com.oracle.truffle.api.nodes.ControlFlowException;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * PERF006-B3 adapter between one complete Bytecode C-prime chain and Task-local suspension
@@ -57,7 +63,7 @@ final class ProtosBytecodeTaskExecution {
         Objects.requireNonNull(activation, "activation");
 
         activation.attachTask(task);
-        runSegment(
+        runTaskSegment(
                 task,
                 activation,
                 () -> target.call(activation));
@@ -72,7 +78,62 @@ final class ProtosBytecodeTaskExecution {
     static void executeRequest(ProtosTask task, ProtosCallRequest request) {
         Objects.requireNonNull(task, "task");
         Objects.requireNonNull(request, "request");
-        runSegment(task, request.caller(), request::callUncached);
+        runTaskSegment(task, request.caller(), request::callUncached);
+    }
+
+    /**
+     * Runs the first segment of {@code task} on its own stack-preserving thread when the execution
+     * host provides one, so a later wait parks that thread in place; otherwise on the caller.
+     */
+    private static void runTaskSegment(
+            ProtosTask task,
+            ProtosActivation activation,
+            java.util.function.Supplier<Object> segment) {
+        Optional<ProtosTaskThreads> threads = taskThreads(task);
+        if (threads.isEmpty() || task.stackThreadForRuntime() != null) {
+            runSegment(task, activation, segment);
+            return;
+        }
+        threads.get().run(task, () -> runSegment(task, activation, segment));
+    }
+
+    private static Optional<ProtosTaskThreads> taskThreads(ProtosTask task) {
+        return task.owner()
+                .currentActorForRuntime()
+                .flatMap(ProtosActor::processForRuntime)
+                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
+                .flatMap(ProtosProcessExecutionHost::taskThreadsForRuntime);
+    }
+
+    /** Whether a wait of {@code task} can park its own thread at the calling point. */
+    static boolean parksInPlace(ProtosTask task) {
+        ProtosTaskThread thread = task.stackThreadForRuntime();
+        return thread != null
+                && thread.isCurrent()
+                && !task.inSynchronousForeignCallbackForRuntime();
+    }
+
+    /**
+     * Waits for {@code dependency}, whose wait relationship is already registered, by parking the
+     * Task's own thread, then finishes the native operation through {@code resumer}. Readiness and
+     * the cancellation-first rule are decided exactly as for a published continuation.
+     */
+    static Object awaitInPlace(
+            ProtosTask task,
+            ProtosTask.WaitDependency dependency,
+            java.util.function.Supplier<Object> resumer) {
+        if (task.beginSuspensionCapture(dependency)) {
+            task.stackThreadForRuntime().park(dependency);
+            if (task.cancellationRequested()) {
+                throw beginCancellationTransfer(task, "parked Task resume");
+            }
+            if (!task.consumeResume(dependency)) {
+                throw new IllegalStateException("parked Task resumed without its dependency");
+            }
+        } else if (task.cancellationRequested()) {
+            throw beginCancellationTransfer(task, "pre-park suspension");
+        }
+        return resumer.get();
     }
 
     private static void resumePublished(
@@ -165,6 +226,33 @@ final class ProtosBytecodeTaskExecution {
                                 ProtosTailCallContinuation.resume(
                                         continuation, ProtosNullValue.INSTANCE),
                                 "ready C-prime continuation returned null");
+                continue;
+            }
+
+            ProtosTaskThread thread = task.stackThreadForRuntime();
+            if (thread != null && thread.isCurrent()) {
+                // The chain stays on this thread: park in place and resume it here.
+                thread.park(dependency);
+                if (task.cancellationRequested()) {
+                    outcome =
+                            Objects.requireNonNull(
+                                    ProtosTailCallContinuation.resume(
+                                            continuation,
+                                            beginCancellationTransfer(
+                                                    task,
+                                                    "parked C-prime resume")),
+                                    "cancelled C-prime continuation returned null");
+                    continue;
+                }
+                if (!task.consumeResume(dependency)) {
+                    throw new IllegalStateException(
+                            "parked C-prime continuation resumed without its dependency");
+                }
+                outcome =
+                        Objects.requireNonNull(
+                                ProtosTailCallContinuation.resume(
+                                        continuation, ProtosNullValue.INSTANCE),
+                                "resumed C-prime continuation returned null");
                 continue;
             }
 

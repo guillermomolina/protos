@@ -1,0 +1,140 @@
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+package com.guillermomolina.protos.runtime;
+
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleLanguage;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * The stack-preserving Task threads of one execution host.
+ *
+ * <p>Each started Task runs on its own lazily created virtual Truffle thread. On a runtime where
+ * virtual threads have no continuation support, each is backed by a platform thread for its
+ * lifetime. Execution admission stays with the resumer that hands control to a Task, so the
+ * number of threads executing guest code is still bounded by the carriers; parked Tasks hold no
+ * admission.
+ *
+ * <p>Closing posts a shutdown to every parked Task and joins every Task thread, as Truffle requires
+ * before disposal. Once closed, a new segment runs on its caller as before.
+ */
+public final class ProtosTaskThreads {
+    private final TruffleLanguage.Env env;
+    /* Guarded by this. */
+    private final Set<ProtosTaskThread> live = new LinkedHashSet<>();
+    private boolean closed;
+    private long sequence;
+
+    public ProtosTaskThreads(TruffleLanguage.Env env) {
+        this.env = Objects.requireNonNull(env, "env");
+    }
+
+    /**
+     * Runs the first segment of {@code task} on a new Task thread and waits until it parks or
+     * ends. The calling thread must be entered in the owning Context.
+     */
+    @TruffleBoundary
+    public void run(ProtosTask task, Runnable segment) {
+        Objects.requireNonNull(task, "task");
+        Objects.requireNonNull(segment, "segment");
+        ProtosTaskThread taskThread = new ProtosTaskThread(this, task, env.getContext());
+        long number;
+        synchronized (this) {
+            if (closed) {
+                taskThread = null;
+                number = 0;
+            } else {
+                live.add(taskThread);
+                number = ++sequence;
+            }
+        }
+        if (taskThread == null) {
+            segment.run();
+            return;
+        }
+        ProtosTaskThread created = taskThread;
+        Thread thread;
+        try {
+            thread =
+                    env.newTruffleThreadBuilder(created::main)
+                            .beforeEnter(created::beforeEnter)
+                            .afterLeave(created::afterLeave)
+                            .virtual(true)
+                            .build();
+        } catch (RuntimeException refused) {
+            retired(created);
+            throw refused;
+        }
+        thread.setName("protos-task-" + number);
+        thread.setDaemon(true);
+        created.bind(thread);
+        task.attachStackThreadForRuntime(created);
+        created.startAndWait(segment);
+    }
+
+    void retired(ProtosTaskThread taskThread) {
+        synchronized (this) {
+            live.remove(taskThread);
+            notifyAll();
+        }
+    }
+
+    /**
+     * Shuts down every parked Task and joins every Task thread. Must run on a thread that is not a
+     * Task thread of this host.
+     */
+    @TruffleBoundary
+    public void closeAndJoin() {
+        List<ProtosTaskThread> snapshot;
+        synchronized (this) {
+            closed = true;
+            snapshot = new ArrayList<>(live);
+        }
+        for (ProtosTaskThread taskThread : snapshot) {
+            if (taskThread.isCurrent()) {
+                throw new IllegalStateException("a Task thread cannot close its own host");
+            }
+            taskThread.requestShutdown();
+        }
+        boolean interrupted = false;
+        for (ProtosTaskThread taskThread : snapshot) {
+            Thread thread = taskThread.threadForRuntime();
+            while (thread != null && thread.isAlive()) {
+                try {
+                    thread.join();
+                } catch (InterruptedException interruption) {
+                    interrupted = true;
+                }
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    public synchronized int liveCountForTesting() {
+        return live.size();
+    }
+
+    public synchronized long startedCountForTesting() {
+        return sequence;
+    }
+}

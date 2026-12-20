@@ -18,6 +18,7 @@ package com.guillermomolina.protos.runtime.process;
 
 import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosActorScheduler;
+import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import java.util.Objects;
 import java.util.Arrays;
 import java.util.Optional;
@@ -203,6 +204,15 @@ public interface ProtosProcessExecutionHost {
      * deterministic test paths may retain their explicitly supplied scheduler.
      */
     default Optional<ProtosActorScheduler> actorSchedulerForRuntime() {
+        return Optional.empty();
+    }
+
+    /**
+     * Returns the stack-preserving Task threads when this host provides them.
+     *
+     * <p>Hosts that cannot create threads return empty; their Tasks run on the resumer.
+     */
+    default Optional<ProtosTaskThreads> taskThreadsForRuntime() {
         return Optional.empty();
     }
 

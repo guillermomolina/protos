@@ -142,6 +142,8 @@ public final class ProtosTask {
      * frames are live on the stack and an actual suspension is rejected before it commits.
      */
     private int synchronousForeignCallbackDepth;
+    /* The stack-preserving thread this Task runs on, while it has one. */
+    private volatile ProtosTaskThread stackThread;
 
     /**
      * Signals that {@link #beginSuspensionCapture} rejected a suspension because a synchronous
@@ -623,6 +625,26 @@ public final class ProtosTask {
             throw new SuspensionInForeignExtentRejected();
         }
         return false;
+    }
+
+    /** The stack-preserving thread this Task currently runs on, or {@code null}. */
+    public ProtosTaskThread stackThreadForRuntime() {
+        return stackThread;
+    }
+
+    void attachStackThreadForRuntime(ProtosTaskThread thread) {
+        stackThread = Objects.requireNonNull(thread, "thread");
+    }
+
+    void detachStackThreadForRuntime(ProtosTaskThread thread) {
+        if (stackThread == thread) {
+            stackThread = null;
+        }
+    }
+
+    /** Whether a D189 synchronous foreign callback is active in this Task. */
+    public synchronized boolean inSynchronousForeignCallbackForRuntime() {
+        return synchronousForeignCallbackDepth > 0;
     }
 
     /** Enters one D189 synchronous foreign callback executing guest code in this running Task. */
