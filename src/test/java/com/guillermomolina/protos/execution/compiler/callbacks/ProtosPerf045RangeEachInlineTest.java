@@ -1796,10 +1796,7 @@ final class ProtosPerf045RangeEachInlineTest {
 
     @Test
     void largeIntegerVisitsResumeAfterSuspensionWithoutRepetition() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
+        inContext(() -> {
                 ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
                 ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
                 ProtosActivation activation = prelude.newModuleActivation(
@@ -1848,10 +1845,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 assertTrue(run.getBytecodeNode().getInstructionsAsList().stream()
                                 .anyMatch(instruction -> instruction.getName().endsWith("IterationNext")),
                         "the suspended loop is the internal Range iteration");
-            } finally {
-                context.leave();
-            }
-        }
+        });
     }
 
     /*
@@ -2474,10 +2468,7 @@ final class ProtosPerf045RangeEachInlineTest {
     static void assertSuspendedRun(
             String program, List<Long> beforeResume, List<Long> all, String result)
             throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
+        inContext(() -> {
                 ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
                 ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
                 ProtosActivation activation = prelude.newModuleActivation(
@@ -2506,10 +2497,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 assertEquals(all, visits, "no callback effect is repeated");
                 assertEquals(result, ProtosNumericValueSupport.integerDecimalText(
                         task.result().orElseThrow()));
-            } finally {
-                context.leave();
-            }
-        }
+        });
     }
 
     private static ProtosBytecodeRootNode lower(String characters) {
@@ -3650,8 +3638,13 @@ final class ProtosPerf045RangeEachInlineTest {
         void run() throws Exception;
     }
 
+    /*
+     * Runs entered in its own thread-capable Context, so a Task runs on its
+     * own Task thread and a wait parks that thread in place.
+     */
     private static void inContext(Body body) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context =
+                Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

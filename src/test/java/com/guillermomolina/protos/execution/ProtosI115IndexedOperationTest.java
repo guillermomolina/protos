@@ -53,9 +53,9 @@ final class ProtosI115IndexedOperationTest {
     @Test
     void sharedSelectionAdmitsEachContextsArrayAndBytesAfterAnOverride() {
         try (Engine engine = Engine.create();
-                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                Context first = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine)
                         .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build();
-                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                Context second = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine)
                         .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build()) {
             java.util.Map<String, IndexedAdmissionRoot> sites = new java.util.HashMap<>();
             for (Context context : List.of(first, second, first, second)) {
@@ -117,7 +117,7 @@ final class ProtosI115IndexedOperationTest {
                     .logHandler(trace);
         }
         try (Engine engine = builder.build();
-                Context context = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine)
                         .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build()) {
             context.eval(ProtosLanguage.ID, """
                     read: (source, key) => {
@@ -3558,7 +3558,7 @@ final class ProtosI115IndexedOperationTest {
 
     private static Context context() {
         String core = CORE.toAbsolutePath().toString();
-        return Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", core).build();
+        return Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).option("protos.CoreRoot", core).build();
     }
 
     /* ---- Positional construction: one profiled node per site over IndexedGeneration. ---- */
@@ -3897,7 +3897,7 @@ final class ProtosI115IndexedOperationTest {
 
     private static void assertRedefinedArrayFactorySuspendsAndResumes(
             String program, String operation, boolean dynamic) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

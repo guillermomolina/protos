@@ -36,7 +36,6 @@ import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosTaskThread;
 import com.guillermomolina.protos.runtime.ProtosTaskThreads;
-import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import java.io.InputStream;
@@ -482,10 +481,7 @@ public final class ProtosActorBootstrap {
          */
         private boolean startOnOwnThread() {
             ProtosTaskThreads threads =
-                    actor.processForRuntime()
-                            .flatMap(ProtosProcessRuntime::executionHostForRuntime)
-                            .flatMap(ProtosProcessExecutionHost::taskThreadsForRuntime)
-                            .orElse(null);
+                    ProtosLanguageContext.taskThreadsForDomainOrNull(actor.executionDomain());
             ProtosTaskThread thread = threads == null ? null : threads.create(null);
             if (thread == null) {
                 return false;

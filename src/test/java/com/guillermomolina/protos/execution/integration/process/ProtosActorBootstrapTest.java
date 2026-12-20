@@ -1400,6 +1400,11 @@ final class ProtosActorBootstrapTest {
         }
 
         @Override
+        public Optional<com.guillermomolina.protos.runtime.ProtosTaskThreads> taskThreadsForRuntime() {
+            return ProtosTestExecutionSupport.enteredTaskThreads();
+        }
+
+        @Override
         public void actorTerminatedForRuntime(ProtosActor actor) {
             actorTerminations.incrementAndGet();
         }

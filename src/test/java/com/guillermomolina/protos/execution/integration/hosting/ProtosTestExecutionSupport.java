@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -230,6 +231,16 @@ public final class ProtosTestExecutionSupport {
                     action.run();
                     return null;
                 });
+    }
+
+    /**
+     * The Task threads of the Context the calling thread is entered in, as a production execution
+     * host provides them; empty when it is not entered or does not permit thread creation.
+     */
+    public static Optional<com.guillermomolina.protos.runtime.ProtosTaskThreads>
+            enteredTaskThreads() {
+        ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
+        return entered == null ? Optional.empty() : entered.hostedTaskThreadsForRuntime();
     }
 
     public static boolean dispatchOne(ProtosActorExecutionDomain domain) {

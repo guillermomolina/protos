@@ -45,8 +45,8 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
     @Test
     void compatibleWritersSharePlanButKeepSuspendedOutputAndCompletionLocal() throws Exception {
         try (var engine = org.graalvm.polyglot.Engine.create();
-                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
-                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+                Context first = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine).build()) {
             Fixture[] fixtures = new Fixture[2];
             ProtosObjectValue[] writers = new ProtosObjectValue[2];
             ProtosFutureValue[] gates = new ProtosFutureValue[2];
@@ -954,7 +954,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
     }
 
     private static LanguageScope languageScope() {
-        Context context = Context.newBuilder(ProtosLanguage.ID).build();
+        Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();
         context.initialize(ProtosLanguage.ID);
         context.enter();
         return new LanguageScope(context, LANGUAGE_REF.get(null));

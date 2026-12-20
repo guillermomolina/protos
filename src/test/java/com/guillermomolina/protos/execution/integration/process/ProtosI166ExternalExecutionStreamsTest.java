@@ -416,7 +416,7 @@ final class ProtosI166ExternalExecutionStreamsTest {
     @Test
     void manyChildrenCreateBoundedHostThreads(@TempDir Path directory) throws IOException {
         ProtosI166ExternalExecutionLaunchTest.assumeProgram("/bin/cat");
-        int before = Thread.activeCount();
+        int before = externalExecutionThreads();
         try (ProtosStandaloneHostedSession session = open(directory, ARRAYS + """
                 probe: () => {
                     children: []
@@ -428,11 +428,23 @@ final class ProtosI166ExternalExecutionStreamsTest {
                 done: () => { true }
                 """)) {
             ProtosI166ExternalExecutionLaunchTest.invoke(session, "probe");
-            int during = Thread.activeCount();
+            int during = externalExecutionThreads();
             // Three pumps per admitted child, one selector and at most MAX_WORKERS launch
             // workers: independent of how many reads or writes are outstanding.
             assertTrue(during - before <= 16 * 3 + 1 + 16 + 8, "threads: " + (during - before));
         }
+    }
+
+    /*
+     * Live external-execution host threads only: launch workers, pumps and
+     * the poller. A JVM-wide count also sees threads of concurrently running
+     * tests.
+     */
+    private static int externalExecutionThreads() {
+        return (int) Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.isAlive()
+                        && thread.getName().startsWith("protos-external-execution-"))
+                .count();
     }
 
     /** Counts closes of a native child stream stand-in; optionally reports them as failed. */

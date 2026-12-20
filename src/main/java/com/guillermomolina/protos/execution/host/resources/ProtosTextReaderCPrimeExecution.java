@@ -177,6 +177,11 @@ public final class ProtosTextReaderCPrimeExecution {
             if (wait instanceof ProtosFutureValue terminal) {
                 return LowerOutcome.fromFuture(terminal);
             }
+            if (wait instanceof ProtosIoOperationSuspension leaf
+                    && ProtosBytecodeIoOperationExecution.waitsInPlace(operation)) {
+                // On the driver's own thread the wait parks that thread in place.
+                return ProtosBytecodeIoOperationExecution.awaitInPlace(operation, leaf);
+            }
             return wait;
         }
 

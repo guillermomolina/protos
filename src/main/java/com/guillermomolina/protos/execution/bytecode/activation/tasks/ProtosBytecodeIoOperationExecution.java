@@ -211,7 +211,7 @@ final class ProtosBytecodeIoOperationExecution
      * provides one; the calling domain owner waits until it waits in place or ends.
      */
     private boolean startOnOwnThread() {
-        ProtosTaskThreads threads = ProtosTaskThreads.forDomainOrNull(activation.executionDomain());
+        ProtosTaskThreads threads = ProtosLanguageContext.taskThreadsForDomainOrNull(activation.executionDomain());
         ProtosTaskThread thread = threads == null ? null : threads.create(null);
         if (thread == null) {
             return false;

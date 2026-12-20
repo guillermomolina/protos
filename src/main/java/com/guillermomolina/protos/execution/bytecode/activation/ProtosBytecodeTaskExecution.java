@@ -27,7 +27,6 @@ import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosTaskThread;
 import com.guillermomolina.protos.runtime.ProtosTaskThreads;
-import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.bytecode.ContinuationResult;
@@ -98,11 +97,17 @@ final class ProtosBytecodeTaskExecution {
     }
 
     private static Optional<ProtosTaskThreads> taskThreads(ProtosTask task) {
-        return task.owner()
-                .currentActorForRuntime()
-                .flatMap(ProtosActor::processForRuntime)
-                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
-                .flatMap(ProtosProcessExecutionHost::taskThreadsForRuntime);
+        if (task.hostDrivenForRuntime()
+                && task.owner()
+                        .currentActorForRuntime()
+                        .flatMap(ProtosActor::processForRuntime)
+                        .flatMap(ProtosProcessRuntime::executionHostForRuntime)
+                        .isEmpty()) {
+            // A host-driven root Task of a Process without an execution host runs and waits on
+            // its host thread, which may be entered more than once.
+            return Optional.empty();
+        }
+        return Optional.ofNullable(ProtosLanguageContext.taskThreadsForDomainOrNull(task.owner()));
     }
 
     /**
@@ -360,7 +365,7 @@ final class ProtosBytecodeTaskExecution {
         return suspension;
     }
 
-    private static ProtosTaskCancellationException beginCancellationTransfer(
+    static ProtosTaskCancellationException beginCancellationTransfer(
             ProtosTask task,
             String boundary) {
         if (!task.beginContinuationCancellationUnwindForRuntime()) {

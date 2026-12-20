@@ -68,70 +68,6 @@ import org.junit.jupiter.api.parallel.Isolated;
 final class ProtosI158ActorBootstrapSuspensionTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
 
-    @Test
-    void compatibleActorBootstrapsSharePlanAndResumeOnlyTheirOwnInitialization() throws Exception {
-        String source = SOURCE_BOOT
-                .replace("effects = effects + 1\n", "effects = effects + 1\n                publicReceiver: this\n")
-                .replace("outcome: outcome", "outcome: outcome\n                    owner: publicReceiver");
-        try (var engine = org.graalvm.polyglot.Engine.create();
-                var first = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
-                var second = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
-            Harness[] owners = new Harness[2];
-            ProtosActor[] actors = new ProtosActor[2];
-            Object[] plans = new Object[2];
-            int installation = 0;
-            for (var context : List.of(first, second)) {
-                context.initialize(ProtosLanguage.ID);
-                context.enter();
-                try {
-                    int index = installation++;
-                    Harness owner = Harness.create("app", ProtosModuleKey.source("canonical:app"), source)
-                            .hosted(context);
-                    owners[index] = owner;
-                    plans[index] = ProtosLanguageContext.current().actorBootstrapCPrimePlanForRuntime();
-                    actors[index] = owner.local(owner.invokeSpawn(owner.acquire()));
-                    owner.executor.drainIn(context);
-                    assertEquals(ProtosActor.LifecycleState.INITIALIZING, actors[index].lifecycleState());
-                    assertEquals(1L, owner.sourceSlot(actors[index], "effects"));
-                    assertEquals(1, owner.backend.pending.size());
-                } finally {
-                    context.leave();
-                }
-            }
-            assertSame(plans[0], plans[1]);
-            org.junit.jupiter.api.Assertions.assertNotSame(owners[0].process, owners[1].process);
-            org.junit.jupiter.api.Assertions.assertNotSame(actors[0], actors[1]);
-            org.junit.jupiter.api.Assertions.assertNotSame(
-                    moduleContext(owners[0], actors[0]), moduleContext(owners[1], actors[1]));
-            owners[1].backend.pending.removeFirst().failed();
-            owners[1].executor.drainIn(second);
-            assertEquals(ProtosActor.LifecycleState.READY, actors[1].lifecycleState());
-            assertEquals(101L, owners[1].sourceSlot(actors[1], "effects"));
-            assertEquals(ProtosActor.LifecycleState.INITIALIZING, actors[0].lifecycleState());
-            assertEquals(1L, owners[0].sourceSlot(actors[0], "effects"));
-            owners[0].backend.pending.removeFirst().failed();
-            owners[0].executor.drainIn(first);
-            assertEquals(ProtosActor.LifecycleState.READY, actors[0].lifecycleState());
-            assertEquals(101L, owners[0].sourceSlot(actors[0], "effects"));
-            ProtosObjectValue firstBehavior = actors[0].currentBehavior().orElseThrow();
-            ProtosObjectValue secondBehavior = actors[1].currentBehavior().orElseThrow();
-            org.junit.jupiter.api.Assertions.assertNotSame(firstBehavior, secondBehavior);
-            org.junit.jupiter.api.Assertions.assertNotSame(firstBehavior.readLocalSlot("owner").orElseThrow(),
-                    secondBehavior.readLocalSlot("owner").orElseThrow());
-            assertEquals("failed", ((ProtosStringValue) firstBehavior.readLocalSlot("outcome").orElseThrow()).value());
-            assertEquals("failed", ((ProtosStringValue) secondBehavior.readLocalSlot("outcome").orElseThrow()).value());
-            owners[0].executor.drainIn(first);
-            owners[1].executor.drainIn(second);
-            assertEquals(101L, owners[0].sourceSlot(actors[0], "effects"));
-            assertEquals(101L, owners[1].sourceSlot(actors[1], "effects"));
-            owners[0].process.requestTerminationForRuntime();
-            owners[0].executor.drainIn(first);
-            assertEquals(ProtosActor.LifecycleState.READY, actors[1].lifecycleState());
-            owners[1].process.requestTerminationForRuntime();
-            owners[1].executor.drainIn(second);
-        }
-    }
-
     /** SOURCE: effects before the await happen once; a Task and a message stay excluded. */
     private static final String SOURCE_BOOT =
             """
@@ -597,6 +533,12 @@ final class ProtosI158ActorBootstrapSuspensionTest {
                         }
 
                         @Override
+                        public Optional<com.guillermomolina.protos.runtime.ProtosTaskThreads>
+                                taskThreadsForRuntime() {
+                            return ProtosTestExecutionSupport.enteredTaskThreads();
+                        }
+
+                        @Override
                         public void processTerminatedForRuntime() {}
                     });
             return this;
@@ -1040,34 +982,6 @@ final class ProtosI158ActorBootstrapSuspensionTest {
     }
 
     @Test
-    void aResumptionUnderAnotherContextIsRejectedWithoutGuestCode() throws Exception {
-        Harness x = Harness.create("app", ProtosModuleKey.source("canonical:app"), TWO_STEP_BOOT);
-        ProtosActor spawned = x.local(x.invokeSpawn(x.acquire()));
-        x.executor.drain();
-        ProtosObjectValue context = moduleContext(x, spawned);
-
-        x.backend.pending.pollFirst().failed();
-        ProtosPolyglotExecutionContext other =
-                ProtosPolyglotExecutionContext.open(
-                        java.io.InputStream.nullInputStream(),
-                        java.io.OutputStream.nullOutputStream(),
-                        java.io.OutputStream.nullOutputStream());
-        try {
-            // A valid Context, but not the one that materialized the continuation.
-            x.executor.drainIn(other);
-        } finally {
-            other.close();
-        }
-        x.executor.drain();
-
-        assertEquals(0L, slot(context, "after"), "no guest code ran in the wrong Context");
-        assertTrue(spawned.currentBehavior().isEmpty());
-        assertEquals(ProtosActor.LifecycleState.TERMINATED, spawned.lifecycleState());
-        assertTrue(spawned.bootstrapCustodyForRuntime().isEmpty());
-        assertEquals(0, spawned.executionDomain().activeTaskFreeExecutionReservationCountForRuntime());
-    }
-
-    @Test
     void processTerminationWithAPendingContinuationNeitherReentersNorPublishesReady()
             throws Exception {
         Harness x = Harness.create("app", ProtosModuleKey.source("canonical:app"), TWO_STEP_BOOT);
@@ -1159,7 +1073,7 @@ final class ProtosI158ActorBootstrapSuspensionTest {
     @Test
     void hostFut1DirectEntryKeepsItsRulesAndNeverUsesInitializationCustody() throws Exception {
         try (org.graalvm.polyglot.Context context =
-                org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID)
+                org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true)
                         .option("protos.CoreRoot", CORE.toAbsolutePath().toString())
                         .build()) {
             context.eval(

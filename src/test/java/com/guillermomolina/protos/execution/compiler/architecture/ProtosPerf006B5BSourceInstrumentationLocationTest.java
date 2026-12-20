@@ -334,7 +334,7 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
                 r: (() => { compute() }).future().value()
                 trace.value * 10000 + r
                 """;
-        try (Context context = Context.newBuilder(ProtosLanguage.ID)
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true)
                         .option("protos.CoreRoot",
                                 Path.of("protos", "lib", "core").toAbsolutePath().toString())
                         .build();
@@ -500,7 +500,7 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
                 s: step(8, a).size()
                 trace.value * 1000 + r + s
                 """;
-        try (Context context = Context.newBuilder(ProtosLanguage.ID)
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true)
                         .option("protos.CoreRoot",
                                 Path.of("protos", "lib", "core").toAbsolutePath().toString())
                         .build();
@@ -664,7 +664,7 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
                 r: (() => { read() }).future().value()
                 trace.value * 100 + r
                 """;
-        try (Context context = Context.newBuilder(ProtosLanguage.ID)
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true)
                         .option("protos.CoreRoot",
                                 Path.of("protos", "lib", "core").toAbsolutePath().toString())
                         .build();
@@ -1127,7 +1127,7 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
     }
 
     private static LanguageScope languageScope() {
-        Context context = Context.newBuilder(ProtosLanguage.ID).build();
+        Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();
         context.initialize(ProtosLanguage.ID);
         context.enter();
         return new LanguageScope(context, LANGUAGE_REF.get(null));

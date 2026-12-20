@@ -1050,7 +1050,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
     }
 
     private static void withCore(CoreTest test) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

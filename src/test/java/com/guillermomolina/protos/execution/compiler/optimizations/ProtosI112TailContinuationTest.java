@@ -1519,7 +1519,7 @@ final class ProtosI112TailContinuationTest {
     }
 
     private static LanguageScope languageScope() {
-        Context context = Context.newBuilder(ProtosLanguage.ID).build();
+        Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();
         context.initialize(ProtosLanguage.ID);
         context.enter();
         return new LanguageScope(context, LANGUAGE_REF.get(null));
@@ -1601,7 +1601,7 @@ final class ProtosI112TailContinuationTest {
 
         /** With {@code debugger}, a Truffle debugger session is attached to the Engine first. */
         Harness(boolean debugger) {
-            this.context = Context.newBuilder(ProtosLanguage.ID).build();
+            this.context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();
             this.debugger =
                     debugger
                             ? Debugger.find(context.getEngine()).startSession(event -> {})

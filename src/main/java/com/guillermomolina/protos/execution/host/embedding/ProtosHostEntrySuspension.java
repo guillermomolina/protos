@@ -106,6 +106,45 @@ final class ProtosHostEntrySuspension {
     }
 
     /**
+     * The wait of a Task its host caller drives, such as the root Task of a host evaluation, when
+     * the Task has no stack-preserving thread: it waits on the host thread itself, which keeps the
+     * stack, dispatching the domain's other work meanwhile, exactly like a host entry. A pending
+     * cancellation of the Task is honored first. Another Task of a Process without guest threads
+     * cannot suspend (D306-A), so no other wait is ever nested below this one.
+     */
+    @TruffleBoundary
+    static Object awaitHostDrivenTask(
+            ProtosActivation activation, ProtosTask task, ProtosFutureValue observed) {
+        FutureDependency dependency = new FutureDependency(observed);
+        // Registration and the pending check share the Future monitor: no terminalization is lost.
+        observed.observe(dependency);
+        ProtosActorExecutionDomain domain = activation.executionDomain();
+        try {
+            while (true) {
+                if (task.cancellationRequested()) {
+                    throw ProtosBytecodeTaskExecution.beginCancellationTransfer(
+                            task, "host-driven wait");
+                }
+                if (dependency.isReady()) {
+                    break;
+                }
+                if (domain.dispatchOne()) {
+                    continue;
+                }
+                TruffleSafepoint.setBlockedThreadInterruptible(
+                        null,
+                        waiting ->
+                                waiting.awaitHostEntryWakeupForRuntime(
+                                        () -> dependency.isReady() || task.cancellationRequested()),
+                        domain);
+            }
+        } finally {
+            dependency.release();
+        }
+        return observed.observeValue(activation);
+    }
+
+    /**
      * The in-place wait of an embedded RootActor entry: dispatches the RootActor's own runnable
      * work, which may be what terminalizes the dependency, and otherwise blocks Truffle-interruptibly.
      * Process termination or Context finalization ends it by abandoning the entry.

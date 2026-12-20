@@ -189,7 +189,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
 
     @Test
     void nonContiguousInlineBindingsRetainExactLexicalIdentity() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -551,7 +551,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
      */
     @Test
     void firstObserverMaterializesOncePerFreshInvocation() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -613,7 +613,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
      */
     @Test
     void firstMaterializationMakesBindingsDurableBeforeTheObserverRuns() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -671,7 +671,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
     @Test
     void observedContextReceivesDurableBindingsWithoutAliasingBlockLocals()
             throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -876,7 +876,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
 
     private static List<Instruction> assertRegionInstructionsWithoutActivation(String characters)
             throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

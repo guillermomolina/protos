@@ -294,7 +294,7 @@ final class ProtosPerf006B6A3ASuperSendCanonicalCoverageTest {
     }
 
     private static LanguageScope languageScope() {
-        Context context = Context.newBuilder(ProtosLanguage.ID).build();
+        Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();
         context.initialize(ProtosLanguage.ID);
         context.enter();
         return new LanguageScope(context, LANGUAGE_REF.get(null));

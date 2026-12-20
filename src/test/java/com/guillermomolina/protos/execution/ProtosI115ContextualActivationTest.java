@@ -528,7 +528,7 @@ final class ProtosI115ContextualActivationTest {
                 Path.of("protos", "lib", "core")
                         .toAbsolutePath()
                         .toString();
-        return Context.newBuilder(ProtosLanguage.ID)
+        return Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true)
                 .option("protos.CoreRoot", core)
                 .build();
     }

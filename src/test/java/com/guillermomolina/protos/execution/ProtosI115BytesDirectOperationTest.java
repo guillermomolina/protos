@@ -728,6 +728,6 @@ final class ProtosI115BytesDirectOperationTest {
 
     private static Context context() {
         String core = Path.of("protos", "lib", "core").toAbsolutePath().toString();
-        return Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", core).build();
+        return Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).option("protos.CoreRoot", core).build();
     }
 }

@@ -1050,7 +1050,7 @@ final class ProtosI109ADynamicLocalEachTest {
 
     private static LanguageScope languageScope() {
         Context context =
-                Context.newBuilder(ProtosLanguage.ID).build();
+                Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();
 
         context.initialize(ProtosLanguage.ID);
         context.enter();

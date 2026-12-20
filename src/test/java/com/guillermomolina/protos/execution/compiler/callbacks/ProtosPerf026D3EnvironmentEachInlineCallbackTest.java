@@ -115,8 +115,8 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
                 run()
                 """, "shared-environment-each.protos").build();
         try (Engine engine = Engine.create();
-                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
-                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+                Context first = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine).build()) {
             ProtosBytecodeRootNode shared = null;
             ProtosBytecodeRootNode sharedRun = null;
             ProtosActivation previousModule = null;
@@ -185,8 +185,8 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
                 run()
                 """, "shared-environment-suspension.protos").build();
         try (Engine engine = Engine.create();
-                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
-                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+                Context first = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).engine(engine).build()) {
             ProtosActivation[] modules = new ProtosActivation[2];
             ProtosEnvironmentValue[] environments = new ProtosEnvironmentValue[2];
             ProtosFutureValue[] gates = new ProtosFutureValue[2];
@@ -250,7 +250,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
 
     @Test
     void eligibleEnvironmentEachRunsAsLocalLoopInCanonicalOrder() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -302,7 +302,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
      */
     @Test
     void inlineEnvironmentEachPrevalidatesWholePortableSnapshot() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -397,7 +397,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
 
     @Test
     void inlineEachNonLocalReturnAndErrorStopLaterVisits() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -457,7 +457,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
      */
     @Test
     void callbackSuspensionResumesInsideTheLocalLoopWithoutReplay() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -568,7 +568,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
      */
     @Test
     void mismatchedArityLiteralsBindFlexiblyAtInvocation() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -621,7 +621,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
         for (String loop : List.of(
                 "result: environment.each((name) => { probe(name) })",
                 "result: for(name in environment) { probe(name) }")) {
-            try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
                 context.initialize(ProtosLanguage.ID);
                 context.enter();
                 try {
@@ -658,7 +658,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
 
     @Test
     void ownedReturnHomeLiteralRetainsStructuredEach() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -730,7 +730,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
     /** D1's indexed and D2's association each keep their local loops beside D3. */
     @Test
     void indexedAndAssociationEachKeepTheirLocalLoops() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -872,7 +872,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
             String characters,
             List<ProtosEnvironmentValue.NativeEntry> entries,
             int expectedCalls) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -902,7 +902,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
      * structured-dispatch helper root.
      */
     private static void assertStructuredEachPreserved(String characters) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -944,7 +944,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
      */
     private static void assertPhysicalCallback(String characters, boolean copiedHome)
             throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

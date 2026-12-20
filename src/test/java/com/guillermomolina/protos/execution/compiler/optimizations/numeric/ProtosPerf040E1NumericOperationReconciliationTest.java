@@ -3179,7 +3179,7 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
      */
     private static Context context(boolean debug) {
         Context context =
-                Context.newBuilder(ProtosLanguage.ID)
+                Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true)
                         .option("protos.CoreRoot", CORE.toAbsolutePath().toString())
                         .build();
         if (debug) {

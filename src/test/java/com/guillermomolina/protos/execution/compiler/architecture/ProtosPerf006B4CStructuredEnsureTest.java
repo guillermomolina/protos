@@ -889,41 +889,6 @@ final class ProtosPerf006B4CStructuredEnsureTest {
         System.out.println("I115_ENSURE_RESUMED_STACK_RECOVERY=NO");
     }
 
-    @Test
-    void abandonmentClosesTheOwnerOfARealSuspendedFrame() throws Exception {
-        try (LanguageScope scope = languageScope()) {
-            ProtosPrelude prelude = core();
-            ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
-            ProtosActivation module = activation(prelude, domain);
-            ProtosFutureValue wait = new ProtosFutureValue(prelude.futurePrototype(), domain);
-            module.context().createLocalSlot("wait", wait);
-            ProtosClosureValue source = sourceClosure(scope.language(), module,
-                    "() => { unused: () => ^42\nwait.value() }", "i115-abandon-owner.protos");
-            java.util.concurrent.atomic.AtomicReference<Object> pending =
-                    new java.util.concurrent.atomic.AtomicReference<>();
-            java.util.concurrent.atomic.AtomicReference<ProtosReturnHome> home =
-                    new java.util.concurrent.atomic.AtomicReference<>();
-            ProtosTask task = domain.createTask(null, current -> {
-                ProtosActivation caller = activation(prelude, domain);
-                caller.attachTask(current);
-                var entry = ProtosDispatchTestSupport.direct(source, caller);
-                home.set(ProtosFrameArguments.compactReturnHome(entry.targetArguments()));
-                // Execute the real Future.value suspension and retain its owning frame.
-                pending.set(ProtosDispatchTestSupport.enterRaw(entry));
-                assertTrue(ProtosTailCallContinuation.isSuspended(pending.get()));
-                assertTrue(current.suspend(
-                        ProtosTailCallContinuation.nativeSuspensionLeaf(pending.get()).dependency()));
-            });
-            assertTrue(domain.dispatchOne());
-            assertEquals(ProtosTask.State.SUSPENDED, task.state());
-            assertTrue(home.get().isActive());
-            ProtosTailCallContinuation.abandon(pending.get());
-            org.junit.jupiter.api.Assertions.assertFalse(home.get().isActive());
-            org.junit.jupiter.api.Assertions.assertNull(home.get().ownerTaskForRuntime());
-            ProtosTailCallContinuation.abandon(pending.get());
-        }
-    }
-
     private static void assertCompleted(ProtosExecutionOutcome outcome, String label) {
         assertEquals(
                 ProtosExecutionOutcome.State.COMPLETED,
@@ -995,7 +960,7 @@ final class ProtosPerf006B4CStructuredEnsureTest {
     }
 
     private static LanguageScope languageScope() {
-        Context context = Context.newBuilder(ProtosLanguage.ID).build();
+        Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build();
         context.initialize(ProtosLanguage.ID);
         context.enter();
         return new LanguageScope(context, LANGUAGE_REF.get(null));

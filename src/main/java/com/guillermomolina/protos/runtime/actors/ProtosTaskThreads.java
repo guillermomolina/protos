@@ -17,7 +17,6 @@
 package com.guillermomolina.protos.runtime;
 
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution;
-import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLanguage;
 import java.util.ArrayList;
@@ -50,15 +49,6 @@ public final class ProtosTaskThreads {
     private final Set<Thread> threads = new LinkedHashSet<>();
     private boolean closed;
     private long sequence;
-
-    /** The Task threads of the execution host of {@code domain}'s Process, or {@code null}. */
-    public static ProtosTaskThreads forDomainOrNull(ProtosActorExecutionDomain domain) {
-        return domain.currentActorForRuntime()
-                .flatMap(ProtosActor::processForRuntime)
-                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
-                .flatMap(ProtosProcessExecutionHost::taskThreadsForRuntime)
-                .orElse(null);
-    }
 
     public ProtosTaskThreads(TruffleLanguage.Env env) {
         this.env = Objects.requireNonNull(env, "env");

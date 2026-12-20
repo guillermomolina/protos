@@ -20,6 +20,10 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
+import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
+import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
+import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.oracle.truffle.api.CallTarget;
@@ -257,6 +261,23 @@ final class ProtosLanguageContext {
             hostedTaskThreads = new ProtosTaskThreads(env);
         }
         return Optional.of(hostedTaskThreads);
+    }
+
+    /**
+     * The Task threads that executions of {@code domain} run on: those of its Process's execution
+     * host, or, for a Process without one, those of the Context the calling thread is entered in.
+     * {@code null} when neither provides them.
+     */
+    static ProtosTaskThreads taskThreadsForDomainOrNull(ProtosActorExecutionDomain domain) {
+        Optional<ProtosProcessExecutionHost> host =
+                domain.currentActorForRuntime()
+                        .flatMap(ProtosActor::processForRuntime)
+                        .flatMap(ProtosProcessRuntime::executionHostForRuntime);
+        if (host.isPresent()) {
+            return host.get().taskThreadsForRuntime().orElse(null);
+        }
+        ProtosLanguageContext entered = currentIfEnteredForRuntime();
+        return entered == null ? null : entered.hostedTaskThreadsForRuntime().orElse(null);
     }
 
     /** Shuts down and joins the hosted Task threads, as Truffle requires before disposal. */

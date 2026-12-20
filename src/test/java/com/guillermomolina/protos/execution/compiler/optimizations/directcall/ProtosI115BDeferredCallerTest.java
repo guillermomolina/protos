@@ -615,7 +615,7 @@ final class ProtosI115BDeferredCallerTest {
 
     @Test
     void unknownTerminalEntryThatSuspendsResumesWithItsOwnState() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1509,7 +1509,7 @@ final class ProtosI115BDeferredCallerTest {
     /** Registered caller demand preserves the real task suspension and resumed result. */
     @Test
     void transportedCallerSurvivesSuspensionAndResumption() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1622,7 +1622,7 @@ final class ProtosI115BDeferredCallerTest {
      */
     @Test
     void capturedRouteSuspensionKeepsTheOwnerHomeForTheResumedReturn() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1736,7 +1736,7 @@ final class ProtosI115BDeferredCallerTest {
      */
     @Test
     void sharedTargetSuspensionKeepsEachOwnerHome() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -1785,7 +1785,7 @@ final class ProtosI115BDeferredCallerTest {
 
     @Test
     void perf049IndirectSuspensionKeepsEachCapturedReturnHome() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -2277,7 +2277,7 @@ final class ProtosI115BDeferredCallerTest {
         private ProtosPrelude prelude;
 
         Harness(boolean debugger, Engine engine) {
-            Context.Builder builder = Context.newBuilder(ProtosLanguage.ID);
+            Context.Builder builder = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true);
             if (engine != null) {
                 builder.engine(engine);
             }
@@ -2315,7 +2315,7 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     private static void withCore(CoreTest test) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -2479,7 +2479,7 @@ final class ProtosI115BDeferredCallerTest {
      */
     @Test
     void frameLessTaskEntriesResumeWithExactCallerHomeAndTask() throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

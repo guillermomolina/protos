@@ -1716,7 +1716,7 @@ final class ProtosI115UnaryPICConvergenceTest {
 
         /** A Context of {@code engine}, or of its own Engine when {@code engine} is null. */
         Harness(Engine engine) {
-            Context.Builder builder = Context.newBuilder(ProtosLanguage.ID);
+            Context.Builder builder = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true);
             if (engine != null) {
                 builder.engine(engine);
             }
@@ -1759,7 +1759,7 @@ final class ProtosI115UnaryPICConvergenceTest {
     }
 
     private static void withCore(CoreTest test) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

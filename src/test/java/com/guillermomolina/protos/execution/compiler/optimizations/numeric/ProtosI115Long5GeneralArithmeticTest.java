@@ -676,6 +676,7 @@ final class ProtosI115Long5GeneralArithmeticTest {
                 """;
         try (org.graalvm.polyglot.Context context = org.graalvm.polyglot.Context
                 .newBuilder(ProtosLanguage.ID)
+                .allowCreateThread(true)
                 .option("protos.CoreRoot", CORE.toAbsolutePath().toString())
                 .build()) {
             assertTrue(context.eval(ProtosLanguage.ID, program).asBoolean());

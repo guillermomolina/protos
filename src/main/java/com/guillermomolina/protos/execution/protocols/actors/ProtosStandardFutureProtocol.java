@@ -66,6 +66,11 @@ public final class ProtosStandardFutureProtocol {
                     (dependency, resumer) ->
                             ProtosBytecodeTaskExecution.awaitInPlace(task, dependency, resumer));
         }
+        if (task != null
+                && task.hostDrivenForRuntime()
+                && !task.inSynchronousForeignCallbackForRuntime()) {
+            return ProtosHostEntrySuspension.awaitHostDrivenTask(activation, task, observed);
+        }
         if (task != null && ProtosBytecodeTaskExecution.rejectsSuspension(task)) {
             return observed.observeValueForContinuationForRuntime(
                     activation,

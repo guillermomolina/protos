@@ -375,7 +375,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
     @Test
     void terminalMethodSendSuspendsAndResumesWithoutReplay() throws Exception {
         for (boolean cachedTier : List.of(false, true)) {
-            try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
                 context.initialize(ProtosLanguage.ID);
                 context.enter();
                 try {
@@ -1769,7 +1769,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
     }
 
     private static void withCore(CoreTest test, boolean certifyMatching) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {

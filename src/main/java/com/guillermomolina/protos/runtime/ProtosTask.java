@@ -822,6 +822,9 @@ public final class ProtosTask {
         }
         if (enqueue) {
             owner.enqueue(this);
+        } else if (hostDriven) {
+            // A host-driven Task may be waiting in place on its host thread: wake it to observe.
+            owner.wakeHostEntryWaiterForRuntime();
         }
         return true;
     }
