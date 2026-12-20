@@ -31,6 +31,12 @@ import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryExtent;
+import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryWait;
+import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
+import com.guillermomolina.protos.runtime.ProtosTask;
+import com.guillermomolina.protos.runtime.ProtosTaskThread;
+import com.guillermomolina.protos.runtime.ProtosTaskThreads;
+import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import java.io.InputStream;
@@ -175,6 +181,8 @@ public final class ProtosActorBootstrap {
         private ProtosActivation invocation;
         private ProtosModuleRuntime.PreparedModuleInitialization initialModule;
         private ProtosActorBootstrapSuspension suspension;
+        /* The thread keeping this initialization's stack, while a scheduled one runs on it. */
+        private ProtosTaskThread unitThread;
         private boolean preparedModule;
         private boolean preparedBinding;
         private ProtosPolyglotExecutionContext ownedContext;
@@ -381,10 +389,17 @@ public final class ProtosActorBootstrap {
                 Boolean terminal =
                         reserved(
                                 () -> {
-                                    Object result =
-                                            resumable == null
-                                                    ? callRoot(true)
-                                                    : resumeInMode(resumable);
+                                    Object result;
+                                    try {
+                                        result =
+                                                resumable == null
+                                                        ? callRoot(true)
+                                                        : resumeInMode(resumable);
+                                    } catch (ProtosExecutionAbandoned abandoned) {
+                                        // Termination abandoned the in-place wait.
+                                        suspension.finishInPlaceAbandon();
+                                        return Boolean.FALSE;
+                                    }
                                     if (!ProtosTailCallContinuation.isPending(result)) {
                                         boolean ready = completeWith(result);
                                         finishCustody();
@@ -448,9 +463,36 @@ public final class ProtosActorBootstrap {
         private void step(Object pending) {
             reserved(
                     () -> {
+                        if (pending instanceof ProtosActorBootstrapSuspension.InPlace handle) {
+                            // Its own thread continues the same segment where it waited.
+                            handle.resume();
+                            return null;
+                        }
+                        if (pending == null && startOnOwnThread()) {
+                            return null;
+                        }
                         stepReserved(pending);
                         return null;
                     });
+        }
+
+        /*
+         * Runs the whole scheduled initialization on its own stack-preserving thread when the
+         * execution host provides one; this carrier waits until it waits in place or ends.
+         */
+        private boolean startOnOwnThread() {
+            ProtosTaskThreads threads =
+                    actor.processForRuntime()
+                            .flatMap(ProtosProcessRuntime::executionHostForRuntime)
+                            .flatMap(ProtosProcessExecutionHost::taskThreadsForRuntime)
+                            .orElse(null);
+            ProtosTaskThread thread = threads == null ? null : threads.create(null);
+            if (thread == null) {
+                return false;
+            }
+            unitThread = thread;
+            thread.startAndWait(() -> stepReserved(null));
+            return true;
         }
 
         private void stepReserved(Object pending) {
@@ -477,6 +519,12 @@ public final class ProtosActorBootstrap {
             } catch (ProtosSignalException failure) {
                 finishCustody();
                 actor.failForRuntime(failure.error());
+                report(false);
+            } catch (ProtosExecutionAbandoned abandoned) {
+                // Termination abandoned the in-place wait; no guest code ran while unwinding.
+                if (suspension != null) {
+                    suspension.finishInPlaceAbandon();
+                }
                 report(false);
             } catch (RuntimeException | Error hostFailure) {
                 if (pending != null && hostFailure instanceof SegmentContextMismatch) {
@@ -516,6 +564,8 @@ public final class ProtosActorBootstrap {
                     bootstrapMode
                             ? domain.swapHostEntryExtentForRuntime(HostEntryExtent.BOOTSTRAP)
                             : null;
+            HostEntryWait previousWait =
+                    bootstrapMode ? domain.swapHostEntryWaitForRuntime(inPlaceWait()) : null;
             try {
                 return Objects.requireNonNull(
                         ProtosActorBootstrapCPrimeExecution.planForEnteredContext()
@@ -524,8 +574,109 @@ public final class ProtosActorBootstrap {
                         "Actor bootstrap C-prime root returned null");
             } finally {
                 if (bootstrapMode) {
+                    domain.swapHostEntryWaitForRuntime(previousWait);
                     domain.swapHostEntryExtentForRuntime(previous);
                 }
+            }
+        }
+
+        /*
+         * Whether this initialization's thread keeps its stack while it waits: a host caller of
+         * the synchronous initialize, or the own thread of a scheduled one. Otherwise null, and a
+         * suspension yields its continuation.
+         */
+        private HostEntryWait inPlaceWait() {
+            if (scheduler == null || (unitThread != null && unitThread.isCurrent())) {
+                return this::awaitInPlace;
+            }
+            return null;
+        }
+
+        /*
+         * Waits in place for the Future observed by Future.value(): custody retains this wait as
+         * the suspended initialization, with the same exclusivity, wakeups and termination as a
+         * retained continuation. A scheduled initialization parks its own thread and returns its
+         * carrier; a synchronous one waits on the host caller as before. The bootstrap extent is
+         * removed while waiting and restored on resumption.
+         */
+        private void awaitInPlace(ProtosTask.WaitDependency dependency) {
+            if (!(dependency instanceof ProtosActorBootstrapSuspension.FutureDependency waiting)) {
+                throw new IllegalStateException(
+                        "Actor initialization may suspend only on a pending Future.value()");
+            }
+            if (suspension == null) {
+                suspension = new ProtosActorBootstrapSuspension(this, actor, scheduler);
+            }
+            ProtosActorExecutionDomain domain = actor.executionDomain();
+            HostEntryExtent extent = domain.swapHostEntryExtentForRuntime(HostEntryExtent.NONE);
+            HostEntryWait wait = domain.swapHostEntryWaitForRuntime(null);
+            try {
+                ProtosTaskThread thread = unitThread;
+                if (thread != null && thread.isCurrent()) {
+                    if (!suspension.retainInPlace(waiting, new ThreadWait(thread))) {
+                        throw new ProtosExecutionAbandoned();
+                    }
+                    thread.parkInPlace();
+                    return;
+                }
+                if (!suspension.retainInPlace(waiting, SynchronousWait.INSTANCE)) {
+                    throw new ProtosExecutionAbandoned();
+                }
+                awaitSynchronously(domain);
+            } finally {
+                domain.swapHostEntryWaitForRuntime(wait);
+                domain.swapHostEntryExtentForRuntime(extent);
+            }
+        }
+
+        /* The host caller's wait: dispatches only targeted completions, without Task handoff. */
+        private void awaitSynchronously(ProtosActorExecutionDomain domain) {
+            while (true) {
+                if (suspension.takeInPlaceAbandon()) {
+                    throw new ProtosExecutionAbandoned();
+                }
+                if (suspension.takeForResume() != null) {
+                    return;
+                }
+                if (domain.dispatchTargetedRuntimeCompletionWithoutHandoffForRuntime()) {
+                    continue;
+                }
+                try {
+                    domain.awaitBootstrapWakeupForRuntime(
+                            () -> suspension.resumeReady() || suspension.cleanupPending());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    actor.requestTerminationForRuntime();
+                }
+            }
+        }
+
+        /* A scheduled initialization parked on its own thread. */
+        private record ThreadWait(ProtosTaskThread thread)
+                implements ProtosActorBootstrapSuspension.InPlace {
+            @Override
+            public void resume() {
+                thread.resumeAndWait();
+            }
+
+            @Override
+            public void abandon() {
+                thread.abandonAndWait();
+            }
+        }
+
+        /* A synchronous initialization waiting on its host caller, which resumes and abandons it. */
+        private enum SynchronousWait implements ProtosActorBootstrapSuspension.InPlace {
+            INSTANCE;
+
+            @Override
+            public void resume() {
+                throw new IllegalStateException("a synchronous initialization resumes itself");
+            }
+
+            @Override
+            public void abandon() {
+                throw new IllegalStateException("a synchronous initialization abandons itself");
             }
         }
 

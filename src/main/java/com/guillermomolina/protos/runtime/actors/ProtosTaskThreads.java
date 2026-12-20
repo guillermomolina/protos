@@ -49,28 +49,38 @@ public final class ProtosTaskThreads {
 
     /**
      * Runs the first segment of {@code task} on a new Task thread and waits until it parks or
-     * ends. The calling thread must be entered in the owning Context.
+     * ends. The calling thread must be entered in the owning Context. Once closed, the segment
+     * runs on the caller.
      */
     @TruffleBoundary
     public void run(ProtosTask task, Runnable segment) {
         Objects.requireNonNull(task, "task");
         Objects.requireNonNull(segment, "segment");
-        ProtosTaskThread taskThread = new ProtosTaskThread(this, task, env.getContext());
-        long number;
-        synchronized (this) {
-            if (closed) {
-                taskThread = null;
-                number = 0;
-            } else {
-                live.add(taskThread);
-                number = ++sequence;
-            }
-        }
-        if (taskThread == null) {
+        ProtosTaskThread created = create(task);
+        if (created == null) {
             segment.run();
             return;
         }
-        ProtosTaskThread created = taskThread;
+        task.attachStackThreadForRuntime(created);
+        created.startAndWait(segment);
+    }
+
+    /**
+     * Creates the unstarted thread of one execution, of {@code task} or Task-free when it is
+     * {@code null}; {@code null} once closed. The caller starts it with {@link
+     * ProtosTaskThread#startAndWait}.
+     */
+    @TruffleBoundary
+    public ProtosTaskThread create(ProtosTask task) {
+        ProtosTaskThread created = new ProtosTaskThread(this, task, env.getContext());
+        long number;
+        synchronized (this) {
+            if (closed) {
+                return null;
+            }
+            live.add(created);
+            number = ++sequence;
+        }
         Thread thread;
         try {
             thread =
@@ -86,8 +96,7 @@ public final class ProtosTaskThreads {
         thread.setName("protos-task-" + number);
         thread.setDaemon(true);
         created.bind(thread);
-        task.attachStackThreadForRuntime(created);
-        created.startAndWait(segment);
+        return created;
     }
 
     void retired(ProtosTaskThread taskThread) {

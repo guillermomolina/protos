@@ -26,35 +26,42 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
 /**
- * The stack-preserving thread of one resumable Task.
+ * The stack-preserving thread of one resumable execution: a Task, or a Task-free unit such as an
+ * Actor initialization.
  *
- * <p>The Task's segments run on this thread, which keeps their Java stack while the Task is
+ * <p>The execution's segments run on this thread, which keeps their Java stack while it is
  * suspended, so ordinary operations need no suspension protocol. Exactly one side runs at a time:
  * the resumer (a carrier or another entered thread) posts a message to this thread and blocks
- * until the Task parks or ends. The resumer therefore keeps its execution admission for the whole
- * segment, and a parked Task holds none.
+ * until the execution parks or ends. The resumer therefore keeps its execution admission for the
+ * whole segment, and a parked execution holds none.
  *
- * <p>Every message carries the reply queue of the thread that sent it, so a Task resumed by a
- * different carrier than the one that started it answers the right one. A message is posted while
- * still entered and only the wait runs unentered, so a wait that Truffle restarts after processing
- * a safepoint never repeats a message.
+ * <p>Every message carries the reply queue of the thread that sent it, so an execution resumed by
+ * a different carrier than the one that started it answers the right one. A message is posted
+ * while still entered and only the wait runs unentered, so a wait that Truffle restarts after
+ * processing a safepoint never repeats a message. A message posted after this thread ended is
+ * refused, and one still queued when it ends is answered, so no sender waits forever.
  */
 public final class ProtosTaskThread {
-    /** Reply: the Task parked; the resumer regains control. */
+    /** Reply: the execution parked; the resumer regains control. */
     private static final Object PARKED = new Object();
-    /** Reply: the segment and the Task's execution on this thread ended normally. */
+    /** Reply: the execution on this thread ended normally or was abandoned as requested. */
     private static final Object FINISHED = new Object();
 
     private record Start(Runnable segment, BlockingQueue<Object> reply) {}
 
     private record Resume(BlockingQueue<Object> reply) {}
 
+    private record Abandon(BlockingQueue<Object> reply) {}
+
     private enum Shutdown { INSTANCE }
 
     private final ProtosTaskThreads owner;
+    /* The Task this thread runs, or null for a Task-free unit. */
     private final ProtosTask task;
     private final TruffleContext context;
     private final BlockingQueue<Object> messages = new LinkedBlockingQueue<>();
+    /* Guarded by this: once true, no message is accepted. */
+    private boolean ended;
     private volatile Thread thread;
 
     /* Confined to this thread: the first message, the current resumer and the last reply. */
@@ -62,14 +69,15 @@ public final class ProtosTaskThread {
     private BlockingQueue<Object> resumer;
     private Object lastReply;
     private boolean shuttingDown;
+    private boolean abandoning;
 
     ProtosTaskThread(ProtosTaskThreads owner, ProtosTask task, TruffleContext context) {
         this.owner = Objects.requireNonNull(owner, "owner");
-        this.task = Objects.requireNonNull(task, "task");
+        this.task = task;
         this.context = Objects.requireNonNull(context, "context");
     }
 
-    /** Whether the calling thread is this Task's thread. */
+    /** Whether the calling thread is this execution's thread. */
     public boolean isCurrent() {
         return thread == Thread.currentThread();
     }
@@ -83,23 +91,48 @@ public final class ProtosTaskThread {
     }
 
     /**
-     * Starts the Task's first segment on this thread and waits, unentered, until it parks or
+     * Starts the execution's first segment on this thread and waits, unentered, until it parks or
      * ends. A failure that escaped the segment is rethrown on the calling thread.
      */
     @TruffleBoundary
-    void startAndWait(Runnable segment) {
+    public void startAndWait(Runnable segment) {
         BlockingQueue<Object> reply = new ArrayBlockingQueue<>(1);
-        messages.add(new Start(Objects.requireNonNull(segment, "segment"), reply));
+        if (!post(new Start(Objects.requireNonNull(segment, "segment"), reply))) {
+            throw new IllegalStateException("execution thread already ended");
+        }
         thread.start();
         awaitReply(reply);
     }
 
-    /** Resumes the parked Task and waits, unentered, until it parks again or ends. */
+    /** Resumes the parked execution and waits, unentered, until it parks again or ends. */
     @TruffleBoundary
-    void resumeAndWait() {
+    public void resumeAndWait() {
         BlockingQueue<Object> reply = new ArrayBlockingQueue<>(1);
-        messages.add(new Resume(reply));
+        if (!post(new Resume(reply))) {
+            throw new ProtosExecutionAbandoned();
+        }
         awaitReply(reply);
+    }
+
+    /**
+     * Abandons the parked execution: it unwinds from its park with {@link
+     * ProtosExecutionAbandoned}, running no guest code, and this call waits until it ended.
+     */
+    @TruffleBoundary
+    public void abandonAndWait() {
+        BlockingQueue<Object> reply = new ArrayBlockingQueue<>(1);
+        if (!post(new Abandon(reply))) {
+            return;
+        }
+        awaitReply(reply);
+    }
+
+    private synchronized boolean post(Object message) {
+        if (ended) {
+            return false;
+        }
+        messages.add(message);
+        return true;
     }
 
     private void awaitReply(BlockingQueue<Object> reply) {
@@ -116,28 +149,51 @@ public final class ProtosTaskThread {
      */
     @TruffleBoundary
     public void park(ProtosTask.WaitDependency dependency) {
-        if (!isCurrent()) {
-            throw new IllegalStateException("a Task parks only on its own thread");
+        if (task == null) {
+            throw new IllegalStateException("a Task-free execution parks through parkInPlace");
         }
-        // Read before publication: a resume may already arrive from another carrier.
-        BlockingQueue<Object> current = resumer;
+        requireCurrent();
         task.publishSuspensionContinuation(dependency, resumed -> resumeAndWait());
-        current.add(PARKED);
+        parkInPlace();
+    }
+
+    /**
+     * Parks the running execution, whose resumption its owner has already published, returns
+     * control to the resumer and waits for {@link #resumeAndWait} or {@link #abandonAndWait}.
+     *
+     * @throws ProtosExecutionAbandoned when the execution is abandoned or its host closes
+     */
+    @TruffleBoundary
+    public void parkInPlace() {
+        requireCurrent();
+        // Only this thread changes the resumer, so a resume may already be queued safely.
+        resumer.add(PARKED);
         Object message = context.leaveAndEnter(null, Interrupter.THREAD_INTERRUPT, BlockingQueue::take, messages);
         if (message instanceof Resume resume) {
             resumer = resume.reply();
             return;
         }
+        if (message instanceof Abandon abandon) {
+            resumer = abandon.reply();
+            abandoning = true;
+            throw new ProtosExecutionAbandoned();
+        }
         if (message == Shutdown.INSTANCE) {
             shuttingDown = true;
             throw new ProtosExecutionAbandoned();
         }
-        throw CompilerDirectives.shouldNotReachHere("unexpected Task thread message");
+        throw CompilerDirectives.shouldNotReachHere("unexpected execution thread message");
     }
 
-    /** Posts the shutdown of a parked Task; called by the owner while closing. */
+    private void requireCurrent() {
+        if (!isCurrent()) {
+            throw new IllegalStateException("an execution parks only on its own thread");
+        }
+    }
+
+    /** Posts the shutdown of a parked execution; called by the owner while closing. */
     void requestShutdown() {
-        messages.add(Shutdown.INSTANCE);
+        post(Shutdown.INSTANCE);
     }
 
     /** Runs unentered before the thread first enters: waits for the first segment. */
@@ -145,7 +201,7 @@ public final class ProtosTaskThread {
         try {
             firstMessage = (Start) messages.take();
         } catch (InterruptedException e) {
-            throw CompilerDirectives.shouldNotReachHere("unexpected interrupt before Task thread entry");
+            throw CompilerDirectives.shouldNotReachHere("unexpected interrupt before thread entry");
         }
     }
 
@@ -156,9 +212,9 @@ public final class ProtosTaskThread {
         resumer = start.reply();
         try {
             start.segment().run();
-            lastReply = FINISHED;
+            lastReply = shuttingDown ? null : FINISHED;
         } catch (ProtosExecutionAbandoned abandoned) {
-            lastReply = shuttingDown ? null : abandoned;
+            lastReply = shuttingDown ? null : abandoning ? FINISHED : abandoned;
         } catch (RuntimeException failure) {
             lastReply = shuttingDown ? null : failure;
         } catch (Error failure) {
@@ -168,13 +224,26 @@ public final class ProtosTaskThread {
         }
     }
 
-    /** Runs after the thread left the Context: answers the last resumer and retires. */
+    /** Runs after the thread left the Context: answers every waiting sender and retires. */
     void afterLeave() {
-        task.detachStackThreadForRuntime(this);
+        if (task != null) {
+            task.detachStackThreadForRuntime(this);
+        }
         owner.retired(this);
         if (lastReply != null) {
             resumer.add(lastReply);
             lastReply = null;
+        }
+        synchronized (this) {
+            ended = true;
+        }
+        Object queued;
+        while ((queued = messages.poll()) != null) {
+            if (queued instanceof Resume resume) {
+                resume.reply().add(new ProtosExecutionAbandoned());
+            } else if (queued instanceof Abandon abandon) {
+                abandon.reply().add(FINISHED);
+            }
         }
     }
 

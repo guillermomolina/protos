@@ -20,7 +20,9 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryExtent;
+import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryWait;
 import com.guillermomolina.protos.runtime.ProtosActorScheduler;
+import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -88,6 +90,29 @@ final class ProtosActorBootstrapSuspension
             installed.accept(point, future);
         }
     }
+    /**
+     * The resumption of an initialization that waits in place on the thread keeping its stack;
+     * retained instead of a continuation.
+     */
+    interface InPlace {
+        /** Resumes the wait and returns when the initialization suspends again or ends. */
+        void resume();
+
+        /** Abandons the wait: it unwinds without guest code; returns when it ended. */
+        void abandon();
+    }
+
+    /** What the unwind of an abandoned in-place wait must still finish. */
+    private enum InPlaceAbandon {
+        NONE,
+        /** Invalidated before retention: no termination cleanup was accounted. */
+        UNACCOUNTED,
+        /** Invalidated while retained: the termination cleanup was accounted. */
+        ACCOUNTED
+    }
+
+    private InPlaceAbandon inPlaceAbandon = InPlaceAbandon.NONE;
+    /** The retained continuation, or the {@link InPlace} handle of an in-place wait. */
     private Object continuation;
     private FutureDependency dependency;
     /** Invalidated transports awaiting their abandon under the domain's exclusive ownership. */
@@ -148,7 +173,17 @@ final class ProtosActorBootstrapSuspension
             return observed.observeValue(activation);
         }
         probe(ProbePoint.AFTER_REGISTRATION, observed);
-        return ProtosNativeSuspension.pending(waiting, () -> observed.observeValue(activation));
+        HostEntryWait wait = activation.executionDomain().hostEntryWaitForRuntime();
+        if (wait == null) {
+            return ProtosNativeSuspension.pending(waiting, () -> observed.observeValue(activation));
+        }
+        // The initialization's own thread keeps this stack: wait here and observe in place.
+        try {
+            wait.await(waiting);
+        } finally {
+            waiting.release();
+        }
+        return observed.observeValue(activation);
     }
 
     /**
@@ -165,6 +200,22 @@ final class ProtosActorBootstrapSuspension
             throw new IllegalStateException(
                     "Actor initialization may suspend only on a pending Future.value()");
         }
+        return retain(pending, waiting);
+    }
+
+    /**
+     * Takes custody of an initialization that waits in place for {@code waiting}, on the thread
+     * that keeps its stack; {@code handle} resumes or abandons that wait. Called on that thread.
+     *
+     * @return false when termination already invalidated this initialization; the caller then
+     *     unwinds with {@link ProtosExecutionAbandoned} and finishes through {@link
+     *     #finishInPlaceAbandon()}
+     */
+    boolean retainInPlace(FutureDependency waiting, InPlace handle) {
+        return retain(Objects.requireNonNull(handle, "handle"), Objects.requireNonNull(waiting, "waiting"));
+    }
+
+    private boolean retain(Object pending, FutureDependency waiting) {
         probe(ProbePoint.BEFORE_RETENTION, waiting.future);
         boolean register;
         boolean stored;
@@ -200,6 +251,15 @@ final class ProtosActorBootstrapSuspension
         }
         // This caller owns the domain (it just ran the segment): abandon here, exactly once.
         waiting.release();
+        if (pending instanceof InPlace) {
+            // The waiting thread unwinds itself; record what its unwind must finish.
+            if (!stored) {
+                inPlaceAbandon = InPlaceAbandon.UNACCOUNTED;
+            } else if (takePendingAbandon(pending)) {
+                inPlaceAbandon = InPlaceAbandon.ACCOUNTED;
+            }
+            return false;
+        }
         if (!stored) {
             // Termination won while this segment ran: its fresh continuation is never retained.
             try {
@@ -391,8 +451,16 @@ final class ProtosActorBootstrapSuspension
         synchronized (this) {
             retained = pendingAbandon;
             pendingAbandon = null;
+            if (retained instanceof InPlace) {
+                inPlaceAbandon = InPlaceAbandon.ACCOUNTED;
+            }
         }
         if (retained == null) {
+            return;
+        }
+        if (retained instanceof InPlace handle) {
+            // The waiting thread unwinds without guest code and finishes the abandon itself.
+            handle.abandon();
             return;
         }
         try {
@@ -402,6 +470,43 @@ final class ProtosActorBootstrapSuspension
         } finally {
             actor.clearBootstrapCustodyForRuntime(this);
             actor.executionDomain().finishBootstrapCleanupForRuntime();
+        }
+    }
+
+    /**
+     * Takes a pending abandon of an initialization that waits in place on the calling thread,
+     * which then unwinds with {@link ProtosExecutionAbandoned}.
+     */
+    synchronized boolean takeInPlaceAbandon() {
+        if (!(pendingAbandon instanceof InPlace)) {
+            return false;
+        }
+        pendingAbandon = null;
+        inPlaceAbandon = InPlaceAbandon.ACCOUNTED;
+        return true;
+    }
+
+    /**
+     * Finishes, on the thread that just unwound an abandoned in-place wait, exactly what abandoning
+     * a retained continuation finishes: fails the initial module record, reports the terminal
+     * outcome, releases custody and lets termination complete.
+     */
+    void finishInPlaceAbandon() {
+        InPlaceAbandon mode;
+        synchronized (this) {
+            mode = inPlaceAbandon;
+            inPlaceAbandon = InPlaceAbandon.NONE;
+        }
+        if (mode == InPlaceAbandon.NONE) {
+            return;
+        }
+        try {
+            sequence.terminatedWhileInitializing(true);
+        } finally {
+            actor.clearBootstrapCustodyForRuntime(this);
+            if (mode == InPlaceAbandon.ACCOUNTED) {
+                actor.executionDomain().finishBootstrapCleanupForRuntime();
+            }
         }
     }
 
