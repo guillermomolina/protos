@@ -629,6 +629,11 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         return Optional.of(actorScheduler);
     }
 
+    @Override
+    public boolean permitsGuestThreadsForRuntime() {
+        return owner.env().isCreateThreadAllowed();
+    }
+
     /** Lazily creates the Task threads when the owning Context allows thread creation. */
     @Override
     public synchronized Optional<ProtosTaskThreads> taskThreadsForRuntime() {

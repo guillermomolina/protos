@@ -217,6 +217,14 @@ public interface ProtosProcessExecutionHost {
     }
 
     /**
+     * Whether the host permits guest thread creation for this Process. Where it does not, an
+     * actual suspension outside a host-initiated entry signals an Error.
+     */
+    default boolean permitsGuestThreadsForRuntime() {
+        return true;
+    }
+
+    /**
      * Waits for this execution host's terminal disposition after semantic Process termination.
      *
      * <p>Hosts whose {@link #processTerminatedForRuntime()} callback is synchronously terminal may

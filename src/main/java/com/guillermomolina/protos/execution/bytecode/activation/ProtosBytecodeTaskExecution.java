@@ -105,6 +105,41 @@ final class ProtosBytecodeTaskExecution {
                 .flatMap(ProtosProcessExecutionHost::taskThreadsForRuntime);
     }
 
+    /**
+     * Whether the Process of {@code task} is hosted where guest thread creation is not permitted,
+     * so an actual suspension of the Task signals an Error instead of waiting. A Task its host
+     * caller drives is a host-initiated entry and keeps waiting.
+     */
+    static boolean rejectsSuspension(ProtosTask task) {
+        return !task.hostDrivenForRuntime()
+                && task.owner()
+                .currentActorForRuntime()
+                .flatMap(ProtosActor::processForRuntime)
+                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
+                .map(host -> !host.permitsGuestThreadsForRuntime())
+                .orElse(false);
+    }
+
+    /**
+     * The wait of a Task that may not suspend, whose wait relationship is already registered:
+     * a pending cancellation is honored first, a prerequisite that became ready meanwhile is
+     * observed normally, and otherwise a fresh Error is signaled before anything suspends. The
+     * caller removes the registered wait relationship when this throws.
+     */
+    static Object rejectSuspension(
+            ProtosTask task,
+            ProtosActivation activation,
+            ProtosTask.WaitDependency dependency,
+            java.util.function.Supplier<Object> resumer) {
+        if (task.cancellationRequested()) {
+            throw beginCancellationTransfer(task, "suspension without guest threads");
+        }
+        if (dependency.isReady()) {
+            return resumer.get();
+        }
+        throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+    }
+
     /** Whether a wait of {@code task} can park its own thread at the calling point. */
     static boolean parksInPlace(ProtosTask task) {
         ProtosTaskThread thread = task.stackThreadForRuntime();

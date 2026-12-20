@@ -144,6 +144,8 @@ public final class ProtosTask {
     private int synchronousForeignCallbackDepth;
     /* The stack-preserving thread this Task runs on, while it has one. */
     private volatile ProtosTaskThread stackThread;
+    /* Whether a host caller drives this Task to its terminal state, as a host-initiated entry. */
+    private volatile boolean hostDriven;
 
     /**
      * Signals that {@link #beginSuspensionCapture} rejected a suspension because a synchronous
@@ -630,6 +632,16 @@ public final class ProtosTask {
     /** The stack-preserving thread this Task currently runs on, or {@code null}. */
     public ProtosTaskThread stackThreadForRuntime() {
         return stackThread;
+    }
+
+    /** Marks this Task as driven to its terminal state by its host caller. */
+    public void markHostDrivenForRuntime() {
+        hostDriven = true;
+    }
+
+    /** Whether a host caller drives this Task, so it waits on the host's own thread. */
+    public boolean hostDrivenForRuntime() {
+        return hostDriven;
     }
 
     void attachStackThreadForRuntime(ProtosTaskThread thread) {

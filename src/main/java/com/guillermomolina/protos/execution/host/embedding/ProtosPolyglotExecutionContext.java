@@ -71,6 +71,8 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
      */
     private boolean closeRefused;
     private Throwable closeFailure;
+    /** The language state of this Context, bound once when it opens. */
+    private volatile ProtosLanguageContext languageContext;
 
     private ProtosPolyglotExecutionContext(
             Context context,
@@ -174,7 +176,9 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
              */
             context.enter();
             try {
-                ProtosLanguageContext.current().bindHostExecutionContextForRuntime(host);
+                ProtosLanguageContext bound = ProtosLanguageContext.current();
+                bound.bindHostExecutionContextForRuntime(host);
+                host.languageContext = bound;
             } finally {
                 context.leave();
             }
@@ -404,14 +408,27 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
      *
      * <p>If invoked from an entered carrier, actual Context.close is deferred until that carrier
      * leaves. New entries fail immediately after the request. Calls from other threads may wait for
-     * already-entered carriers through the existing exclusive close side. A thread that the
-     * runtime entered in this Context directly, such as a Task thread, also defers: the carrier
-     * that resumed it is still entered and closes the Context when it leaves.
+     * already-entered carriers through the existing exclusive close side. A thread entered in
+     * this Context by other means, such as a Task thread, never closes the Context itself: a
+     * carrier that leaves, or the host thread awaiting the close disposition, closes it.
      */
     void requestClose() {
         closeRequested = true;
-        if (lifecycle.getReadHoldCount() == 0 && !enteredInThisContext()) {
-            finishRequestedClose();
+        if (lifecycle.getReadHoldCount() != 0 || enteredInThisContext()) {
+            return;
+        }
+        finishRequestedClose();
+    }
+
+    /**
+     * Shuts down and joins the Process's Task threads before the Context closes. An abandoned
+     * execution unwinds on its own thread, entered in this Context, and the Context cannot close
+     * while any thread is still entered. The Process is already terminated, so no guest code runs.
+     */
+    private void closeTaskThreadsBeforeClose() {
+        ProtosLanguageContext bound = languageContext;
+        if (bound != null) {
+            bound.closeHostedTaskThreads();
         }
     }
 
@@ -432,6 +449,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
             }
             Throwable failure = null;
             try {
+                closeTaskThreadsBeforeClose();
                 context.close();
                 closed = true;
                 closedCallback.run();
@@ -501,6 +519,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                 refusal = closeFailure;
             }
             try {
+                closeTaskThreadsBeforeClose();
                 context.close();
             } catch (RuntimeException | Error failure) {
                 if (refusal != null && refusal != failure) {
@@ -525,6 +544,14 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
     }
 
     Throwable awaitCloseDispositionForRuntime() {
+        // A close requested on a thread that could not close the Context is finished here.
+        if (closeRequested && lifecycle.getReadHoldCount() == 0 && !enteredInThisContext()) {
+            try {
+                finishRequestedClose();
+            } catch (RuntimeException | Error recorded) {
+                // Recorded as the close disposition, which is returned below.
+            }
+        }
         boolean interrupted = false;
         Throwable failure;
         synchronized (this) {

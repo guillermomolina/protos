@@ -385,7 +385,12 @@ the current Task" below.
    cleanup rules of §24.
 5. Whether this subsection applies is fixed by the host's thread policy for the
    lifetime of the Process. It does not depend on scheduling, load, timing or
-   the identity of the Future's producer.
+   the identity of the Future's producer. Whether a particular observation
+   actually suspends does: it depends on whether the observed Future is already
+   terminal, and therefore on the execution order of independent work, which
+   remains unspecified (`ACTORS.md` §7). A program whose observations need not
+   suspend under every order may therefore complete under one conforming
+   execution order and signal this Error under another.
 
 Runtime-owned operations may still wait internally for their own lower
 operations; such waits are not explicit suspension points of guest code and

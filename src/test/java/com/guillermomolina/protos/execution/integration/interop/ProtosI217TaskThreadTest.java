@@ -76,6 +76,7 @@ final class ProtosI217TaskThreadTest {
         }
     }
 
+    /** D306-A: without threads, a Task observing an already terminal Future does not suspend. */
     @Test
     void aContextWithoutThreadsKeepsRunningTasksOnTheResumer() {
         try (Context context = builder().build()) {
@@ -83,11 +84,52 @@ final class ProtosI217TaskThreadTest {
                     context.eval(
                                     ProtosLanguage.ID,
                                     "a: (() => { 41 }).future()\n"
+                                            + "a.value()\n"
                                             + "b: (() => { a.value() + 1 }).future()\n"
                                             + "b.value()")
                             .asInt();
             assertEquals(42, result);
             assertEquals(null, embedded(context).taskThreadsForTesting());
+        }
+    }
+
+    /** The inner Task is still pending when the outer one observes it, so the wait suspends. */
+    private static final String SUSPENDING_WAIT =
+            "outer: (() => { (() => { 41 }).future().value() + 1 }).future()\n";
+
+    @Test
+    void aSuspendingWaitWithThreadsResumesWithTheValue() {
+        try (Context context = builder().allowCreateThread(true).build()) {
+            int result = context.eval(ProtosLanguage.ID, SUSPENDING_WAIT + "outer.value()").asInt();
+            assertEquals(42, result);
+        }
+    }
+
+    /** I217-C1 / D306-A: without guest threads, an actual suspension signals a fresh Error. */
+    @Test
+    void aSuspendingWaitWithoutThreadsSignalsAGenericError() {
+        try (Context context = builder().build()) {
+            boolean generic =
+                    context.eval(
+                                    ProtosLanguage.ID,
+                                    SUSPENDING_WAIT
+                                            + """
+                                            observed: null
+                                            Error.handle(
+                                                () => {
+                                                    outer.value()
+                                                    null
+                                                },
+                                                (error) => {
+                                                    observed = error
+                                                    null
+                                                }
+                                            )
+                                            (observed != null) && (observed.parent() === Error)
+                                            """)
+                            .asBoolean();
+            assertTrue(generic, "the outer Task failed with a generic Error");
+            assertTrue(embedded(context).isLive(), "the handled Error is not fatal");
         }
     }
 }

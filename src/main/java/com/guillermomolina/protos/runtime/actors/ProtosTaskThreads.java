@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.runtime;
 
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution;
 import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLanguage;
@@ -41,6 +42,12 @@ public final class ProtosTaskThreads {
     private final TruffleLanguage.Env env;
     /* Guarded by this. */
     private final Set<ProtosTaskThread> live = new LinkedHashSet<>();
+    /*
+     * Guarded by this: every thread created here that may not have terminated yet. An execution
+     * retires itself before its thread has fully ended, so closing joins these threads, not only
+     * the live executions; Truffle requires every one of them to be complete before disposal.
+     */
+    private final Set<Thread> threads = new LinkedHashSet<>();
     private boolean closed;
     private long sequence;
 
@@ -98,6 +105,8 @@ public final class ProtosTaskThreads {
                             .beforeEnter(created::beforeEnter)
                             .afterLeave(created::afterLeave)
                             .virtual(false)
+                            // The same guest call-stack budget as every other guest thread.
+                            .stackSize(ProtosStandaloneHostedExecution.GUEST_CALL_STACK_SIZE_BYTES)
                             .build();
         } catch (RuntimeException refused) {
             retired(created);
@@ -106,6 +115,10 @@ public final class ProtosTaskThreads {
         thread.setName("protos-task-" + number);
         thread.setDaemon(true);
         created.bind(thread);
+        synchronized (this) {
+            threads.removeIf(earlier -> earlier.getState() == Thread.State.TERMINATED);
+            threads.add(thread);
+        }
         return created;
     }
 
@@ -123,9 +136,11 @@ public final class ProtosTaskThreads {
     @TruffleBoundary
     public void closeAndJoin() {
         List<ProtosTaskThread> snapshot;
+        List<Thread> toJoin;
         synchronized (this) {
             closed = true;
             snapshot = new ArrayList<>(live);
+            toJoin = new ArrayList<>(threads);
         }
         for (ProtosTaskThread taskThread : snapshot) {
             if (taskThread.isCurrent()) {
@@ -134,9 +149,11 @@ public final class ProtosTaskThreads {
             taskThread.requestShutdown();
         }
         boolean interrupted = false;
-        for (ProtosTaskThread taskThread : snapshot) {
-            Thread thread = taskThread.threadForRuntime();
-            while (thread != null && thread.isAlive()) {
+        for (Thread thread : toJoin) {
+            if (thread == Thread.currentThread()) {
+                throw new IllegalStateException("a Task thread cannot close its own host");
+            }
+            while (thread.isAlive()) {
                 try {
                     thread.join();
                 } catch (InterruptedException interruption) {

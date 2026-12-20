@@ -233,6 +233,7 @@ public final class ProtosActorExecutionDomain {
             ProtosTask.Continuation continuation, Consumer<ProtosTask> association) {
         Objects.requireNonNull(continuation, "continuation");
         ProtosTask task = new ProtosTask(this, null, null, continuation);
+        task.markHostDrivenForRuntime();
         if (association != null) {
             association.accept(task);
         }

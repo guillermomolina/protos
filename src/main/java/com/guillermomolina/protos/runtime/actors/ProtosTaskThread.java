@@ -36,9 +36,10 @@ import java.util.concurrent.LinkedBlockingQueue;
  * whole segment, and a parked execution holds none.
  *
  * <p>Every message carries the reply queue of the thread that sent it, so an execution resumed by
- * a different carrier than the one that started it answers the right one. A message is posted
- * while still entered and only the wait runs unentered, so a wait that Truffle restarts after
- * processing a safepoint never repeats a message. A message posted after this thread ended is
+ * a different carrier than the one that started it answers the right one. A resumer posts its
+ * message while still entered and only its wait runs unentered. This thread posts its park only
+ * after leaving the Context, so a resumer never finds it still entered, and posts it once even
+ * when Truffle restarts the wait after a safepoint. A message posted after this thread ended is
  * refused, and one still queued when it ends is answered, so no sender waits forever.
  */
 public final class ProtosTaskThread {
@@ -176,9 +177,24 @@ public final class ProtosTaskThread {
     @TruffleBoundary
     public void parkInPlace() {
         requireCurrent();
-        // Only this thread changes the resumer, so a resume may already be queued safely.
-        resumer.add(PARKED);
-        Object message = context.leaveAndEnter(null, Interrupter.THREAD_INTERRUPT, BlockingQueue::take, messages);
+        // Only this thread changes the resumer, so a resume may already be queued safely. The
+        // resumer learns of the park only once this thread has left the Context, so a resumer that
+        // goes on to close the Context never finds this thread still entered. A wait that Truffle
+        // restarts after a safepoint does not post the park again.
+        BlockingQueue<Object> parkedReply = resumer;
+        boolean[] posted = {false};
+        Object message =
+                context.leaveAndEnter(
+                        null,
+                        Interrupter.THREAD_INTERRUPT,
+                        queue -> {
+                            if (!posted[0]) {
+                                posted[0] = true;
+                                parkedReply.add(PARKED);
+                            }
+                            return queue.take();
+                        },
+                        messages);
         if (message instanceof Resume resume) {
             resumer = resume.reply();
             return;

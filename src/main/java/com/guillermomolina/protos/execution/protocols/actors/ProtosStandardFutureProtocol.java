@@ -66,6 +66,13 @@ public final class ProtosStandardFutureProtocol {
                     (dependency, resumer) ->
                             ProtosBytecodeTaskExecution.awaitInPlace(task, dependency, resumer));
         }
+        if (task != null && ProtosBytecodeTaskExecution.rejectsSuspension(task)) {
+            return observed.observeValueForContinuationForRuntime(
+                    activation,
+                    (dependency, resumer) ->
+                            ProtosBytecodeTaskExecution.rejectSuspension(
+                                    task, activation, dependency, resumer));
+        }
         return observed.observeValueForContinuationForRuntime(
                 activation,
                 (dependency, resumer) -> ProtosNativeSuspension.pending(dependency, resumer));
