@@ -3232,11 +3232,10 @@ final class ProtosPerf045RangeEachInlineTest {
 
     /*
      * The producer owns its result: it stores the result in its constant
-     * outcome LocalAccessor and its own Boolean answer is the guarding branch
-     * condition, with no separate StoreAndTestContinuation between the
-     * producer and the guard. I217: the result is always complete, so the
-     * guarded branch composes no continuation (no IsContinuation, Yield or
-     * ResumeDispatchedContinuation) before the skip target.
+     * outcome LocalAccessor, with no separate store after it. Its Boolean
+     * answer was the guard of a composition. I217: the result is always
+     * complete, so the answer is discarded and no continuation is composed
+     * (no IsContinuation, Yield or ResumeDispatchedContinuation).
      *
      * The logical view drops only trace.* and tag.* rows; every row is the
      * original Instruction, with its own bytecode index and source section.
@@ -3275,29 +3274,16 @@ final class ProtosPerf045RangeEachInlineTest {
                 outcomes.size(),
                 () -> names.get(producer) + " constant LocalAccessors: " + outcomes);
         LocalAccessor outcome = outcomes.get(0);
-        Instruction test = instructions.get(producer + 1);
-        assertTrue(test.getName().contains("branch.false"),
-                () -> operation + " answer is the guarding branch condition: " + names);
-        int skip = test.getArguments().stream()
-                .filter(argument -> argument.getKind() == Instruction.Argument.Kind.BYTECODE_INDEX)
-                .findFirst().orElseThrow().asBytecodeIndex();
-        assertTrue(instructions.get(producer).getBytecodeIndex() < test.getBytecodeIndex()
-                        && test.getBytecodeIndex() < skip,
-                () -> operation + " producer and branch precede the skip target: " + names);
-        // I217: the producer's result is complete; nothing is composed on the guarded branch.
-        int completion = -1;
-        for (int index = producer + 2; index < instructions.size(); index++) {
-            if (instructions.get(index).getBytecodeIndex() >= skip) {
-                completion = index;
-                break;
-            }
-            String name = names.get(index);
-            assertFalse(name.startsWith("c.IsContinuation")
-                            || name.startsWith("c.ResumeDispatchedContinuation")
-                            || name.startsWith("yield"),
-                    () -> operation + " composes a continuation: " + names);
-        }
-        assertTrue(completion > producer + 1, () -> operation + " has a completed path: " + names);
+        // I217: the result is complete, so the producer's answer is discarded and no guarded
+        // branch follows; the completed path starts right after it.
+        assertTrue(names.get(producer + 1).startsWith("pop"),
+                () -> operation + " answer is discarded: " + names);
+        int completion = producer + 2;
+        assertFalse(names.subList(producer + 1, names.size()).stream().anyMatch(name ->
+                        name.startsWith("c.IsContinuation")
+                                || name.startsWith("c.ResumeDispatchedContinuation")
+                                || name.startsWith("yield")),
+                () -> operation + " composes a continuation: " + names);
         return new GuardedComposition(instructions, names, producer, outcome, completion);
     }
 
@@ -3460,26 +3446,9 @@ final class ProtosPerf045RangeEachInlineTest {
         SourceSection numeric = instructions.get(producer).getSourceSection();
         assertTrue(numeric != null && numeric.getCharIndex() > assignment.getCharIndex(),
                 "the producer keeps the distinct RHS source section");
-        int deferred = -1;
-        int stores = 0;
-        for (int i = producer + 2; i < guarded.completion(); i++) {
-            if (isOperation(names.get(i), "StoreCellFromLocal")) {
-                stores++;
-                deferred = i;
-                List<LocalAccessor> destination = localAccessors(instructions.get(i));
-                assertTrue(sameLocal(cell, destination.get(0)), "deferred commit uses the same cell");
-                assertTrue(sameLocal(guarded.outcome(), destination.get(1)),
-                        "deferred commit releases the resumed result");
-                assertEquals(assignment, instructions.get(i).getSourceSection(),
-                        "resumed write keeps the assignment source section");
-            }
-        }
-        assertEquals(1, stores, "exactly one deferred commit inside the suspension guard");
+        // I217: the producer commits the cell itself; no separate cell store follows it.
         assertFalse(isOperation(names.get(guarded.completion()), "StoreCellFromLocal"),
                 "normal completion skips the independent cell store");
-        assertEquals(0, names.subList(producer + 2, guarded.completion()).stream()
-                .filter(name -> isOperation(name, "IsContinuation")).count(),
-                "no continuation composition on the guarded branch");
         assertTrue(instructions.subList(0, producer).stream().anyMatch(instruction ->
                 isOperation(ProtosInstructionNames.of(instruction), "StoreCell")
                         && sameLocal(cell, localAccessors(instruction).get(0))),

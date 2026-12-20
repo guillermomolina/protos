@@ -1589,7 +1589,7 @@ final class ProtosI115IndexedOperationTest {
         /*
          * The indexed producer writes its own result through its outcome
          * LocalAccessor, with no separate StoreAndTestContinuation; its
-         * answer is the following branch.false, the result is released exactly once
+         * answer is discarded by the following pop, the result is released exactly once
          * outside its composition before any new write of its local, and the
          * instruction after that release is not a further store.local copy:
          * the release is itself the consumer's operand. Neither read nor
@@ -1598,8 +1598,9 @@ final class ProtosI115IndexedOperationTest {
         void assertDirectlyConsumed(int producer, int consumer, String label) {
             assertTrue(ownsResult(producer),
                     label + " does not store its own result: " + names);
-            assertTrue(names.get(producer + 1).startsWith("branch.false"),
-                    label + " does not guard its composition: " + names);
+            // I217: the result is complete; the producer's answer is discarded.
+            assertTrue(names.get(producer + 1).startsWith("pop"),
+                    label + " does not discard its answer: " + names);
             LocalRef local = resultLocalRef(producer);
             assertTrue(local != null, label + " has no result destination: " + names);
             boolean[] inside = compositionMask();
@@ -1758,6 +1759,11 @@ final class ProtosI115IndexedOperationTest {
                     }
                 }
                 for (LocalRef local : releasedOperands) {
+                    if (ownsResult(operation) && matching(operation, local) != null) {
+                        // The operation itself writes its result into the released operand's
+                        // slot; that is a new write, not a use after release.
+                        continue;
+                    }
                     assertNotUsedInLinearRunAfter(operation, local, label);
                 }
 
@@ -2141,8 +2147,8 @@ final class ProtosI115IndexedOperationTest {
                 for (int operation : operations) {
                     assertTrue(census.ownsResult(operation),
                             function + " operation lacks its outcome local: " + census.names);
-                    assertTrue(census.names.get(operation + 1).startsWith("branch.false"),
-                            function + " operation answer is not its guard: " + census.names);
+                    assertTrue(census.names.get(operation + 1).startsWith("pop"),
+                            function + " operation answer is not discarded: " + census.names);
                     assertTrue(census.ownedCompositions(operation).size() <= 1,
                             function + " composes one operation twice: " + census.names);
                     if (operations.size() == 1) {

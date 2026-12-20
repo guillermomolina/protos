@@ -161,7 +161,10 @@ final class ProtosI107ContinuationEmissionTest {
                 assertTrue(actual.stream().anyMatch(entry -> entry.contains("=Integer(7)")
                                 || entry.contains("=Long(7)")),
                         actual::toString);
-                assertTrue(folded.size() < actual.size(), folded + " vs " + actual);
+                // The folded form keeps no arithmetic of its own.
+                assertTrue(folded.stream()
+                                .noneMatch(entry -> entry.split(" ", 2)[0].equals("c.NumberAdd")),
+                        folded + " vs " + actual);
                 assertEquals(2, groupRoots(module).size());
                 assertSame(module, groupRoots(module).get(0));
                 assertSame(activationRoot(module), groupRoots(module).get(1));
