@@ -350,6 +350,48 @@ also call `value()`. It is not manufactured into a hidden task-backed Future
 merely to wait; it waits under its enclosing lifecycle and has no task
 cancellation flag to consult.
 
+### Suspension in a Process without guest thread creation
+
+This subsection is the normative owner of D306-A. It applies to a Process
+whose host does not permit guest thread creation (`../io/PROCESS_IO.md`,
+Embedding network grant and thread policy). Such a host gives the
+implementation no execution capacity that may preserve a suspended guest
+execution, and the implementation must not introduce a hidden thread that
+executes guest code to obtain one.
+
+It does not apply to a host-initiated entry ("Suspendible host-initiated
+RootActor entries" below), which waits on the host's own calling thread. It
+applies to every other execution of that Process that reaches an explicit
+suspension point, including a Task, a `then()` continuation and guest code
+invoked by a runtime-owned operation. A callback of a synchronous foreign
+operation remains governed exclusively by "Synchronous foreign callbacks and
+the current Task" below.
+
+1. An explicit suspension point whose prerequisite is already satisfied
+   completes normally. In particular, `value()` on a terminal Future does not
+   suspend.
+2. When the operation would actually suspend, the cancellation-first rule of
+   "Interaction with waiting-task cancellation" applies first: a pending
+   cancellation of the waiting task is honored instead.
+3. Otherwise the operation signals a fresh standard failure occurrence of
+   category `Error` (`../semantics/ERRORS.md`) at that point, before the
+   suspension commits. No waiter is installed, the observed Future and its
+   other waiters are unaffected, and no Task, thread or continuation is created
+   to avoid the failure.
+4. The signaled Error follows the ordinary rules: it may be handled within the
+   execution, it fails a task-backed Future when it escapes the task, and it is
+   fatal under `ACTORS.md` §24C when it escapes an Actor turn. Cleanup that
+   would suspend during a cancellation unwind fails in the same way, under the
+   cleanup rules of §24.
+5. Whether this subsection applies is fixed by the host's thread policy for the
+   lifetime of the Process. It does not depend on scheduling, load, timing or
+   the identity of the Future's producer.
+
+Runtime-owned operations may still wait internally for their own lower
+operations; such waits are not explicit suspension points of guest code and
+are not governed by this subsection. This subsection standardizes no thread,
+carrier or continuation mechanism.
+
 ### Suspendible host-initiated RootActor entries
 
 A host-initiated entry is a synchronous invocation of Protos code by the

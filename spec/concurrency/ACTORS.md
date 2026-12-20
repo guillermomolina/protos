@@ -2500,6 +2500,11 @@ execute other runnable work.
 When the suspended task becomes runnable again, its continuation
 executes in a later turn.
 
+In a Process whose host does not permit guest thread creation, a task
+that would actually suspend instead signals an `Error`, under
+`FUTURES_AND_TASKS.md` §29, "Suspension in a Process without guest thread
+creation".
+
 Consequently, Actor-local mutable state may have changed across an
 explicit suspension point.
 
