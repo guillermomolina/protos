@@ -35,6 +35,13 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.534] - 2026-12-20
+
+### D306-A — Suspension in a Process without guest thread creation
+
+- `concurrency/FUTURES_AND_TASKS.md` §29 adds "Suspension in a Process without guest thread creation": outside a host-initiated entry, an explicit suspension point that would actually suspend in a Process whose host does not permit guest thread creation honors pending cancellation first and otherwise signals a fresh standard `Error` before the suspension commits. No waiter, Task, thread or continuation is created, and the observed Future is unaffected. Already-terminal observations, host-initiated entries and runtime-internal waits are unaffected, and applicability is fixed by the host thread policy for the life of the Process. Whether a particular observation actually suspends still depends on the unspecified execution order of independent work, so such a program may complete under one conforming order and signal the Error under another.
+- `concurrency/ACTORS.md` §5 and `io/PROCESS_IO.md` §22 (Embedding network grant and thread policy) reference the new rule.
+
 ## [0.1.533] - 2026-12-17
 
 ### D304-A — Explicit default and cancel Buttons for desktop overlays
