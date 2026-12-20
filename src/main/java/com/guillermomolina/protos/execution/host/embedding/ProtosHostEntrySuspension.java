@@ -21,7 +21,9 @@ import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosActorScheduler;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryExtent;
+import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryWait;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
@@ -89,7 +91,66 @@ final class ProtosHostEntrySuspension {
         if (dependency.isReady()) {
             return observed.observeValue(activation);
         }
-        return ProtosNativeSuspension.pending(dependency, () -> observed.observeValue(activation));
+        HostEntryWait wait = activation.executionDomain().hostEntryWaitForRuntime();
+        if (wait == null) {
+            return ProtosNativeSuspension.pending(dependency, () -> observed.observeValue(activation));
+        }
+        // The entry's own thread keeps this stack: wait here and finish the observation in place.
+        try {
+            wait.await(dependency);
+        } catch (RuntimeException | Error abandoned) {
+            dependency.release();
+            throw abandoned;
+        }
+        return observed.observeValue(activation);
+    }
+
+    /**
+     * The in-place wait of an embedded RootActor entry: dispatches the RootActor's own runnable
+     * work, which may be what terminalizes the dependency, and otherwise blocks Truffle-interruptibly.
+     * Process termination or Context finalization ends it by abandoning the entry.
+     */
+    static HostEntryWait embeddedEntryWait(ProtosEmbeddedProcess embedding) {
+        Objects.requireNonNull(embedding, "embedding");
+        return dependency -> awaitEmbeddedEntry(embedding, dependency);
+    }
+
+    @TruffleBoundary
+    private static void awaitEmbeddedEntry(
+            ProtosEmbeddedProcess embedding, ProtosTask.WaitDependency dependency) {
+        ProtosActorExecutionDomain domain = embedding.rootExecutionDomain();
+        // Actor-local work dispatched while waiting is not inside this entry's Bytecode extent.
+        HostEntryExtent entryExtent = domain.swapHostEntryExtentForRuntime(HostEntryExtent.NONE);
+        HostEntryWait entryWait = domain.swapHostEntryWaitForRuntime(null);
+        try {
+            java.util.function.Consumer<ProtosFutureValue> observation = suspendedForTesting;
+            if (observation != null && dependency instanceof FutureDependency observer) {
+                observation.accept(observer.future);
+            }
+            while (true) {
+                // Liveness first: a terminated entry never resumes, even when ready (§29 rule 5).
+                if (!embedding.hostEntryMayResume()) {
+                    throw new ProtosExecutionAbandoned();
+                }
+                if (dependency.isReady()) {
+                    return;
+                }
+                if (domain.dispatchOne()) {
+                    continue;
+                }
+                TruffleSafepoint.setBlockedThreadInterruptible(
+                        null,
+                        waiting ->
+                                waiting.awaitHostEntryWakeupForRuntime(
+                                        () ->
+                                                dependency.isReady()
+                                                        || !embedding.hostEntryMayResume()),
+                        domain);
+            }
+        } finally {
+            domain.swapHostEntryWaitForRuntime(entryWait);
+            domain.swapHostEntryExtentForRuntime(entryExtent);
+        }
     }
 
     /**
@@ -216,9 +277,30 @@ final class ProtosHostEntrySuspension {
             Function<ProtosSignalException, R> projectError,
             BooleanSupplier live) {
         ProtosActorExecutionDomain domain = actor.executionDomain();
+        HostEntryWait unitWait =
+                dependency -> awaitPersistentInPlace(scheduler, actor, domain, dependency, live);
+        try {
+            return drivePersistentSegments(
+                    scheduler, actor, domain, unitWait, firstSegment, project, projectError, live);
+        } catch (ProtosExecutionAbandoned abandoned) {
+            throw persistentUnitTerminated();
+        }
+    }
+
+    private static <R> R drivePersistentSegments(
+            ProtosActorScheduler scheduler,
+            ProtosActor actor,
+            ProtosActorExecutionDomain domain,
+            HostEntryWait unitWait,
+            Supplier<Object> firstSegment,
+            Function<Object, R> project,
+            Function<ProtosSignalException, R> projectError,
+            BooleanSupplier live) {
         Object step =
                 scheduler.runPersistentSegment(
-                        actor, false, () -> persistentSegment(domain, firstSegment, project, projectError));
+                        actor,
+                        false,
+                        () -> persistentSegment(domain, unitWait, firstSegment, project, projectError));
         while (!(step instanceof Projected)) {
             Object continuation = step;
             ProtosTask.WaitDependency dependency = suspensionLeaf(continuation).dependency();
@@ -237,6 +319,7 @@ final class ProtosHostEntrySuspension {
                                         started[0] = true;
                                         return persistentSegment(
                                                 domain,
+                                                unitWait,
                                                 () ->
                                                         ProtosTailCallContinuation.resume(
                                                                 continuation,
@@ -269,11 +352,13 @@ final class ProtosHostEntrySuspension {
 
     private static <R> Object persistentSegment(
             ProtosActorExecutionDomain domain,
+            HostEntryWait unitWait,
             Supplier<Object> body,
             Function<Object, R> project,
             Function<ProtosSignalException, R> projectError) {
         Object outcome;
         HostEntryExtent previous = domain.swapHostEntryExtentForRuntime(HostEntryExtent.SUSPENDIBLE);
+        HostEntryWait previousWait = domain.swapHostEntryWaitForRuntime(unitWait);
         try {
             outcome = Objects.requireNonNull(body.get(), "persistent unit returned null");
         } catch (ProtosSignalException escaped) {
@@ -284,6 +369,7 @@ final class ProtosHostEntrySuspension {
                     ProtosDiagnosticTraceCapture.capture(escaped));
             return new Projected(projectError.apply(escaped));
         } finally {
+            domain.swapHostEntryWaitForRuntime(previousWait);
             if (previous != null) {
                 domain.swapHostEntryExtentForRuntime(previous);
             }
@@ -292,6 +378,36 @@ final class ProtosHostEntrySuspension {
             return outcome;
         }
         return new Projected(project.apply(ProtosNumericValueSupport.guestValue(outcome)));
+    }
+
+    /**
+     * The in-place wait of a persistent REPL unit: releases the unit's scheduler admission so the
+     * scheduler runs the Actor's eligible work, waits for {@code dependency} or the end of {@code
+     * live}, and reacquires the admission. A unit that can no longer resume is abandoned under a
+     * cleanup-only admission and runs no further guest code.
+     */
+    @TruffleBoundary
+    private static void awaitPersistentInPlace(
+            ProtosActorScheduler scheduler,
+            ProtosActor actor,
+            ProtosActorExecutionDomain domain,
+            ProtosTask.WaitDependency dependency,
+            BooleanSupplier live) {
+        HostEntryExtent entryExtent = domain.swapHostEntryExtentForRuntime(HostEntryExtent.NONE);
+        HostEntryWait entryWait = domain.swapHostEntryWaitForRuntime(null);
+        boolean resumable;
+        try {
+            resumable =
+                    scheduler.releasePersistentSegmentWhile(
+                            actor, () -> awaitPersistentDependency(domain, dependency, live));
+        } finally {
+            domain.swapHostEntryWaitForRuntime(entryWait);
+            domain.swapHostEntryExtentForRuntime(entryExtent);
+        }
+        // Rechecked under admission: a terminated unit never resumes.
+        if (!resumable || !live.getAsBoolean()) {
+            throw new ProtosExecutionAbandoned();
+        }
     }
 
     /** Waits without dispatching: the attached scheduler runs the Actor's eligible work. */

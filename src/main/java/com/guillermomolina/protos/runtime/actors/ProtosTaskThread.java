@@ -20,7 +20,6 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleContext;
 import com.oracle.truffle.api.TruffleSafepoint.Interrupter;
-import com.oracle.truffle.api.nodes.ControlFlowException;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -51,11 +50,6 @@ public final class ProtosTaskThread {
     private record Resume(BlockingQueue<Object> reply) {}
 
     private enum Shutdown { INSTANCE }
-
-    /** Unwinds a parked Task whose execution host is closing; never visible to guest code. */
-    static final class ShutdownUnwind extends ControlFlowException {
-        private static final long serialVersionUID = 1L;
-    }
 
     private final ProtosTaskThreads owner;
     private final ProtosTask task;
@@ -136,7 +130,7 @@ public final class ProtosTaskThread {
         }
         if (message == Shutdown.INSTANCE) {
             shuttingDown = true;
-            throw new ShutdownUnwind();
+            throw new ProtosExecutionAbandoned();
         }
         throw CompilerDirectives.shouldNotReachHere("unexpected Task thread message");
     }
@@ -163,8 +157,8 @@ public final class ProtosTaskThread {
         try {
             start.segment().run();
             lastReply = FINISHED;
-        } catch (ShutdownUnwind unwind) {
-            lastReply = null;
+        } catch (ProtosExecutionAbandoned abandoned) {
+            lastReply = shuttingDown ? null : abandoned;
         } catch (RuntimeException failure) {
             lastReply = shuttingDown ? null : failure;
         } catch (Error failure) {

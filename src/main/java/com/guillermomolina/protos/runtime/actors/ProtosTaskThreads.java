@@ -27,9 +27,9 @@ import java.util.Set;
 /**
  * The stack-preserving Task threads of one execution host.
  *
- * <p>Each started Task runs on its own lazily created virtual Truffle thread. On a runtime where
- * virtual threads have no continuation support, each is backed by a platform thread for its
- * lifetime. Execution admission stays with the resumer that hands control to a Task, so the
+ * <p>Each started Task runs on its own lazily created platform Truffle thread, which holds its stack
+ * while the Task is parked. Virtual threads are not used: the runtime does not support
+ * materializing caller frames on them, which the dispatcher needs. Execution admission stays with the resumer that hands control to a Task, so the
  * number of threads executing guest code is still bounded by the carriers; parked Tasks hold no
  * admission.
  *
@@ -77,7 +77,7 @@ public final class ProtosTaskThreads {
                     env.newTruffleThreadBuilder(created::main)
                             .beforeEnter(created::beforeEnter)
                             .afterLeave(created::afterLeave)
-                            .virtual(true)
+                            .virtual(false)
                             .build();
         } catch (RuntimeException refused) {
             retired(created);

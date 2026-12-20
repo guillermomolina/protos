@@ -128,6 +128,10 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         this.passwordKdfCustody = ProtosPasswordKdfCustody.owned(this.process);
         this.prelude = prelude;
         this.rootActor = process.rootActorForRuntime();
+        // A suspendible entry waits in place on its own host thread.
+        rootActor
+                .executionDomain()
+                .swapHostEntryWaitForRuntime(ProtosHostEntrySuspension.embeddedEntryWait(this));
         this.pendingInitialActivation = bootstrap.activation();
     }
 
