@@ -85,6 +85,13 @@ public final class ProtosIoReleaseExecution {
         }
     }
 
+    /** The installed deferred driver, or {@code null}. */
+    public DeferredCPrimeExecutionForRuntime deferredCPrimeExecutionForRuntime() {
+        synchronized (stateLock) {
+            return deferredCPrimeExecution;
+        }
+    }
+
     public void installDeferredCPrimeExecutionForRuntime(
             DeferredCPrimeExecutionForRuntime execution) {
         Objects.requireNonNull(execution, "execution");

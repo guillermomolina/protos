@@ -127,6 +127,15 @@ public final class ProtosTaskThread {
         awaitReply(reply);
     }
 
+    /**
+     * Abandons the parked execution without waiting, for a caller that may not be entered: it
+     * unwinds from its park with {@link ProtosExecutionAbandoned} on its own, running no guest
+     * code. A running execution observes its own termination instead.
+     */
+    public void abandonWithoutWaiting() {
+        post(new Abandon(new ArrayBlockingQueue<>(1)));
+    }
+
     private synchronized boolean post(Object message) {
         if (ended) {
             return false;

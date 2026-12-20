@@ -171,6 +171,10 @@ public final class ProtosStandardFutureProtocol {
                     terminal.observeValue(activation),
                     "release-owned Future terminal projection returned null");
         }
+        if (wait instanceof ProtosIoReleaseSuspension leaf
+                && ProtosBytecodeIoReleaseExecution.waitsInPlace(release)) {
+            return ProtosBytecodeIoReleaseExecution.awaitInPlace(release, leaf);
+        }
         return wait;
     }
 
@@ -221,6 +225,10 @@ public final class ProtosStandardFutureProtocol {
             return Objects.requireNonNull(
                     terminal.observeValue(activation),
                     "operation-owned Future terminal projection returned null");
+        }
+        if (wait instanceof ProtosIoOperationSuspension leaf
+                && ProtosBytecodeIoOperationExecution.waitsInPlace(operation)) {
+            return ProtosBytecodeIoOperationExecution.awaitInPlace(operation, leaf);
         }
         return wait;
     }
