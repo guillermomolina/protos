@@ -11587,6 +11587,21 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
+    /** Applies the resumed BufferedWriter wait to the phase that waited; answers the follow-up gate. */
+    @Operation
+    public static final class ApplyResumedBufferedByteWriterOutcome {
+        @Specialization
+        public static boolean perform(
+                ProtosBufferedByteWriterCPrimeExecution.CallState state, Object outcome) {
+            if (!(outcome
+                    instanceof ProtosBufferedByteWriterCPrimeExecution.LowerOutcome lowerOutcome)) {
+                throw new IllegalStateException(
+                        "BufferedWriter resumed lower wait produced an invalid carrier");
+            }
+            return state.applyResumedOutcome(lowerOutcome);
+        }
+    }
+
     /** Whether the previous step of a runtime I/O driver returned a wait this step resumes. */
     @Operation
     public static final class IsIoStepResumed {

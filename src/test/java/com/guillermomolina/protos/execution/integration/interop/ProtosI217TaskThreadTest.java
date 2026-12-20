@@ -174,6 +174,43 @@ final class ProtosI217TaskThreadTest {
         }
     }
 
+    /**
+     * I217-C2b: a BufferedWriter flush waits for its pending first write and then for its pending
+     * follow-up flush, each between steps, without threads.
+     */
+    @Test
+    void aBufferedWriterFlushWaitsForBothPhasesWithoutThreads() {
+        try (Context context = builder().build()) {
+            int observed =
+                    context.eval(
+                                    ProtosLanguage.ID,
+                                    """
+                                    BufferedWriter: import("std:io/buffered_writer").BufferedWriter
+                                    state: {
+                                        written: 0
+                                        flushes: 0
+                                    }
+                                    target: {
+                                        write: (bytes) => {
+                                            state.written = state.written + bytes.size()
+                                            (() => { target }).future()
+                                        }
+                                        flush: () => {
+                                            state.flushes = state.flushes + 1
+                                            (() => { target }).future()
+                                        }
+                                        close: () => { (() => { null }).future() }
+                                    }
+                                    writer: BufferedWriter(target)
+                                    writer.write(Encoding.UTF8.encode("hi")).value()
+                                    writer.flush().value()
+                                    state.written * 10 + state.flushes
+                                    """)
+                            .asInt();
+            assertEquals(21, observed, "two bytes written, one follow-up flush");
+        }
+    }
+
     /** The inner Task is still pending when the outer one observes it, so the wait suspends. */
     private static final String SUSPENDING_WAIT =
             "outer: (() => { (() => { 41 }).future().value() + 1 }).future()\n";
