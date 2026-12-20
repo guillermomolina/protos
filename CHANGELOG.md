@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.304
+
+- PERF084: Standard numeric operator sites (`<`, `+` and the other numeric operations) no longer resolve their executing root on every execution: the caller Prelude is read from the current frame arguments alone, as the caller-authority read already did since PLAT084. No observable change.
+
 ## 0.4.303
 
 - Split agent guidance by task and phase, added shared skills and a Claude

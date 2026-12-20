@@ -1,1 +1,0 @@
-- PERF084: Standard numeric operator sites (`<`, `+` and the other numeric operations) no longer resolve their executing root on every execution: the caller Prelude is read from the current frame arguments alone, as the caller-authority read already did since PLAT084. No observable change.
