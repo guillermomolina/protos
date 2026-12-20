@@ -1101,13 +1101,6 @@ final class ProtosStructuredDispatchLowerer {
     }
 
     /**
-     * I115: one call a structured protocol makes through the shared
-     * dispatcher ({@code CallRequest}), composing its pending result through
-     * this root's continuation: {@code IsContinuation -> Yield ->
-     * ResumeDispatchedContinuation}. The callee frames, never this root,
-     * own their ReturnHomes.
-     */
-    /**
      * One key comparison of a prepared Map protocol, of the builder-fixed
      * {@code HASH} or {@code EQUALITY} phase, under the protocol's comparison
      * scope. {@code StructuredTryStandardKeyOperation} first attempts the
@@ -1204,14 +1197,14 @@ final class ProtosStructuredDispatchLowerer {
         builder.emitLoadLocal(request);
         builder.endCallRequest();
         builder.endStoreLocal();
-        emitContinuationLoop(builder, result, childResult, resumeValue);
+        emitMaterializedResult(builder, result, childResult);
     }
 
     /**
-     * The module body of a structured standard import, composed the same way.
-     * Every segment, the resumed ones included, belongs to the initialization:
-     * leaving the composition without completing it, by a guest Error or a
-     * control transfer, fails the module record. A suspension is not an exit.
+     * The module body of a structured standard import, called the same way.
+     * Leaving the call without completing it, by a guest Error or a control
+     * transfer, fails the module record. A wait inside it parks its thread in
+     * place and is not an exit.
      */
     static void emitModuleInitialization(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -1236,7 +1229,7 @@ final class ProtosStructuredDispatchLowerer {
         builder.emitLoadLocal(module);
         builder.endRunModuleInitialization();
         builder.endStoreLocal();
-        emitContinuationLoop(builder, result, childResult, resumeValue);
+        emitMaterializedResult(builder, result, childResult);
         builder.beginStoreLocal(completed);
         builder.emitLoadConstant(true);
         builder.endStoreLocal();
@@ -1244,30 +1237,11 @@ final class ProtosStructuredDispatchLowerer {
         builder.endTryFinally();
     }
 
-    private static void emitContinuationLoop(
+    /** Stores the call's completed result, as a guest value, into {@code result}. */
+    private static void emitMaterializedResult(
             ProtosBytecodeRootNodeGen.Builder builder,
             BytecodeLocal result,
-            BytecodeLocal childResult,
-            BytecodeLocal resumeValue) {
-        builder.beginWhile();
-        builder.beginIsContinuation();
-        builder.emitLoadLocal(childResult);
-        builder.endIsContinuation();
-        builder.beginBlock();
-        builder.beginStoreLocal(resumeValue);
-        builder.beginYield();
-        builder.emitLoadLocal(childResult);
-        builder.endYield();
-        builder.endStoreLocal();
-        builder.beginStoreLocal(childResult);
-        builder.beginResumeDispatchedContinuation();
-        builder.emitLoadLocal(childResult);
-        builder.emitLoadLocal(resumeValue);
-        builder.endResumeDispatchedContinuation();
-        builder.endStoreLocal();
-        builder.endBlock();
-        builder.endWhile();
-
+            BytecodeLocal childResult) {
         builder.beginStoreLocal(result);
         builder.beginMaterializePrimitiveNumericCarrier(true);
         builder.emitLoadLocal(childResult);

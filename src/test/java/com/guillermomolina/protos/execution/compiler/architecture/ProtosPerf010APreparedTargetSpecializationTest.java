@@ -172,79 +172,6 @@ final class ProtosPerf010APreparedTargetSpecializationTest {
         System.out.println("PERF010A_FRESH_MATERIALIZATION_IDENTITY_CHURN_STABLE=PASS");
     }
 
-    @Test
-    void repeatedSuspendingSendGetsFreshActivationAndExactMethodHomeEachHit()
-            throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = LANGUAGE_REF.get(null);
-                ProtosActivation module = moduleActivation();
-                ProtosObjectValue receiver =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-                ProtosObjectValue marker =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-                String methodCharacters = "() => { null }";
-                Source methodSource =
-                        Source.newBuilder(
-                                        ProtosLanguage.ID,
-                                        methodCharacters,
-                                        "perf010a-suspending-method.protos")
-                                .build();
-                CanonicalClosure methodDefinition =
-                        closureDefinition(methodCharacters);
-                ProtosClosureExecutionPlan sourcePlan =
-                        ProtosClosureExecutionPlan.bytecode(
-                                methodDefinition, language, methodSource);
-                assertTrue(sourcePlan.bytecodeActivationRootForTesting()
-                        .returnHomeProvenUnobservable());
-
-                ProtosBytecodeRootNode methodRoot =
-                        yieldingMethodRoot(
-                                language,
-                                methodSource,
-                                methodDefinition.body().span(),
-                                marker);
-                // The replacement executable has no proof from source lowering.
-                // Dispatch must use its own metadata, not the definition's plan.
-                assertFalse(methodRoot.returnHomeProvenUnobservable());
-                ProtosClosureValue method =
-                        semanticClosure(
-                                methodDefinition,
-                                ProtosClosureExecutionPlan.bytecode(
-                                        methodDefinition,
-                                        language,
-                                        methodSource,
-                                        methodRoot),
-                                module);
-                receiver.createLocalSlot("pick", method);
-                module.context().createLocalSlot("receiver", receiver);
-
-                RootCallTarget callTarget =
-                        lower(
-                                language,
-                                "receiver.pick()",
-                                "perf010a-suspending-send.protos");
-
-                ProtosActivation firstActivation =
-                        firstYield(callTarget, module, receiver, marker);
-                ProtosActivation secondActivation =
-                        firstYield(callTarget, module, receiver, marker);
-
-                assertNotSame(firstActivation, secondActivation);
-                assertNotSame(
-                        firstActivation.returnHome().orElseThrow(),
-                        secondActivation.returnHome().orElseThrow());
-            } finally {
-                context.leave();
-            }
-        }
-
-        System.out.println("PERF010A_FRESH_ACTIVATION_PER_HIT=PASS");
-        System.out.println("PERF010A_METHOD_HOME_EXACT_PER_HIT=PASS");
-    }
 
     @Test
     void replacingSelectedClosureAfterCacheWarmupMissesTheStaleHit()
@@ -403,30 +330,6 @@ final class ProtosPerf010APreparedTargetSpecializationTest {
         System.out.println("PERF010A_NATIVE_SEND_UNAFFECTED=PASS");
     }
 
-    private static ProtosActivation firstYield(
-            RootCallTarget callTarget,
-            ProtosActivation module,
-            ProtosObjectValue receiver,
-            ProtosObjectValue marker) {
-        Object first = callTarget.call(module);
-        ContinuationResult parent =
-                assertInstanceOf(ContinuationResult.class, first);
-        ContinuationResult child =
-                assertInstanceOf(ContinuationResult.class, parent.getResult());
-        ProtosActivation activation = activationOf(child);
-        assertSame(receiver, activation.receiver());
-        assertSame(receiver, activation.methodHome().orElseThrow());
-        // A synthetic executable without a no-home proof owns a physical home.
-        // Suspension preserves it; completing this invocation closes it.
-        assertTrue(activation.ownsReturnHome());
-        var home = activation.returnHome().orElseThrow();
-        assertTrue(home.isMaterialized());
-        assertTrue(home.isActive());
-        Object completed = parent.continueWith(ProtosNullValue.INSTANCE);
-        assertSame(marker, completed);
-        assertFalse(home.isActive());
-        return activation;
-    }
 
     private static RootCallTarget lower(
             ProtosLanguage language,
@@ -457,42 +360,7 @@ final class ProtosPerf010APreparedTargetSpecializationTest {
                 creator);
     }
 
-    private static ProtosBytecodeRootNode yieldingMethodRoot(
-            ProtosLanguage language,
-            Source source,
-            SourceSpan span,
-            Object finalValue) {
-        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
-        BytecodeRootNodes<ProtosBytecodeRootNode> roots =
-                ProtosBytecodeRootNodeGen.create(
-                        language,
-                        BytecodeConfig.DEFAULT,
-                        builder -> {
-                            builder.beginSource(source);
-                            builder.beginSourceSection(
-                                    span.startOffset(),
-                                    span.length());
-                            builder.beginRoot();
-                            builder.beginYield();
-                            builder.emitCurrentActivation(false);
-                            builder.endYield();
-                            builder.beginReturn();
-                            builder.emitLoadConstant(finalValue);
-                            builder.endReturn();
-                            // This root substitutes the source method body, so
-                            // retain the lowerer's semantic activation classification.
-                            builder.endRoot().markSemanticActivationRoot();
-                            builder.endSourceSection();
-                            builder.endSource();
-                        });
-        ProtosBytecodeRootNode root = roots.getNode(0);
-        root.recordLoweredAfterStandardPublication(afterPublication);
-        return root;
-    }
 
-    private static ProtosActivation activationOf(ContinuationResult continuation) {
-        return assertInstanceOf(ProtosActivation.class, continuation.getResult());
-    }
 
     private static ProtosClosureValue semanticClosure(
             CanonicalClosure definition,

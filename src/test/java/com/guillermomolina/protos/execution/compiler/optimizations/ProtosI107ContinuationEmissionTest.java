@@ -154,7 +154,7 @@ final class ProtosI107ContinuationEmissionTest {
                 assertTrue(actual.stream()
                         .noneMatch(entry -> entry.startsWith("c.IsStandardNumericSelection ")),
                         actual::toString);
-                assertHasContinuation(actual);
+                assertNoCallContinuation(actual);
                 // Both operands of the arithmetic dispatch are staged before it.
                 assertTrue(add >= 2, actual::toString);
                 // I091: the scalar operand is a primitive carrier (Integer or Long).
@@ -312,7 +312,7 @@ final class ProtosI107ContinuationEmissionTest {
                 for (String source : sources) {
                     List<String> instructions =
                             completeSignature(activationRoot(compile(source, "fallback")));
-                    assertHasContinuation(instructions);
+                    assertNoCallContinuation(instructions);
                 }
 
                 // I115: a final ifTrue on a dynamic receiver is internal control, not a
@@ -334,7 +334,7 @@ final class ProtosI107ContinuationEmissionTest {
                                     entry -> entry.split(" ", 2)[0].equals(operation)),
                             () -> operation + " missing in " + terminalMethod);
                 }
-                assertHasContinuation(terminalMethod);
+                assertNoCallContinuation(terminalMethod);
                 ProtosClosureValue terminalClosure = closureOf(normal, terminalModule);
                 assertInteger(5, callClosureWith(normal, terminalClosure, "true, () => { 5 }"));
                 assertSame(ProtosNullValue.INSTANCE,
@@ -361,10 +361,8 @@ final class ProtosI107ContinuationEmissionTest {
     }
 
     /**
-     * I115: composed Call1 uses CallUnaryMethod(false). A pending result
-     * returned directly by a source CallTarget is composed through
-     * ResumeDispatchedContinuation; the physical prepared-call continuation
-     * remains for the operations that still return a PreparedClosureCall.
+     * I115: composed Call1 uses CallUnaryMethod(false). I217: its result is
+     * always complete, so no continuation composition follows it.
      */
     @Test
     void composedUnaryCallUsesPhysicalContinuation() throws Exception {
@@ -376,7 +374,7 @@ final class ProtosI107ContinuationEmissionTest {
                 List<String> instructions =
                         completeSignature(activationRoot(module));
 
-                assertHasContinuation(instructions);
+                assertNoCallContinuation(instructions);
 
                 assertTrue(
                         instructions.stream().anyMatch(
@@ -384,52 +382,11 @@ final class ProtosI107ContinuationEmissionTest {
                                         .equals("c.CallUnaryMethod")),
                         () -> "CallUnaryMethod missing in " + instructions);
 
-                assertTrue(
-                        instructions.stream().anyMatch(
-                                entry -> entry.split(" ", 2)[0]
-                                        .equals("c.ResumeDispatchedContinuation")),
-                        () -> "ResumeDispatchedContinuation missing in " + instructions);
-
                 assertFalse(
                         instructions.stream().anyMatch(
                                 entry -> entry.split(" ", 2)[0]
                                         .equals("c.InvokeClosureOne")),
                         () -> "legacy InvokeClosureOne in " + instructions);
-
-                /*
-                 * I115: the physical identity of the continuation predicate is
-                 * read from the raw generated instructions, not from the
-                 * ProtosInstructionNames phase mapping.
-                 */
-                List<Instruction> raw =
-                        activationRoot(module).getBytecodeNode().getInstructionsAsList();
-                List<String> rawNames = raw.stream()
-                        .map(instruction -> instruction.getName().split("\\$", 2)[0])
-                        .toList();
-                int isContinuation = rawNames.indexOf("c.IsContinuation");
-                assertTrue(isContinuation >= 0,
-                        () -> "physical IsContinuation missing in " + rawNames);
-                assertFalse(rawNames.contains("c.IsResultKind"),
-                        () -> "generic IsResultKind in " + rawNames);
-                for (Instruction instruction : raw) {
-                    if (instruction.getName().split("\\$", 2)[0].equals("c.IsContinuation")) {
-                        for (Instruction.Argument argument : instruction.getArguments()) {
-                            assertFalse(
-                                    argument.getKind() == Instruction.Argument.Kind.CONSTANT,
-                                    () -> "IsContinuation carries a constant operand: "
-                                            + argument);
-                        }
-                    }
-                }
-                int yield = rawNames.subList(isContinuation, rawNames.size())
-                        .indexOf("yield");
-                assertTrue(yield > 0,
-                        () -> "Yield does not follow IsContinuation in " + rawNames);
-                int resume = rawNames.subList(isContinuation + yield, rawNames.size())
-                        .indexOf("c.ResumeDispatchedContinuation");
-                assertTrue(resume > 0,
-                        () -> "ResumeDispatchedContinuation does not follow Yield in "
-                                + rawNames);
 
                 assertInteger(
                         9,
@@ -459,10 +416,7 @@ final class ProtosI107ContinuationEmissionTest {
                         .map(entry -> entry.split(" ", 2)[0].split("\\$", 2)[0])
                         .toList();
 
-                assertHasContinuation(instructions);
-                assertTrue(names.contains("yield"), () -> "Yield missing in " + names);
-                assertTrue(names.contains("c.ResumeDispatchedContinuation"),
-                        () -> "ResumeDispatchedContinuation missing in " + names);
+                assertNoCallContinuation(instructions);
                 assertFalse(names.contains("c.InvokeClosureOne"),
                         () -> "legacy InvokeClosureOne in " + names);
 
@@ -478,7 +432,8 @@ final class ProtosI107ContinuationEmissionTest {
                         .filter(name -> name.startsWith("clear.local")
                                 || name.equals("c.LoadAndClearTempLocal"))
                         .count();
-                assertTrue(clears >= 2,
+                // I217: only the childResult remains to clear; no resumeValue is read.
+                assertTrue(clears >= 1,
                         () -> "first Call1 scratch not cleared before the second in "
                                 + names);
 
@@ -510,14 +465,10 @@ final class ProtosI107ContinuationEmissionTest {
                         .map(entry -> entry.split(" ", 2)[0].split("\\$", 2)[0])
                         .toList();
 
-                assertHasContinuation(instructions);
+                assertNoCallContinuation(instructions);
                 assertEquals(2,
                         names.stream().filter(name -> name.equals("c.CallUnaryMethod")).count(),
                         () -> "CallUnaryMethod count in " + names);
-                assertTrue(
-                        names.stream().filter(name -> name.equals("c.ResumeDispatchedContinuation"))
-                                .count() >= 2,
-                        () -> "each Call1 must keep its continuation composition in " + names);
 
                 assertInteger(
                         5,
@@ -589,7 +540,7 @@ final class ProtosI107ContinuationEmissionTest {
                 ProtosBytecodeRootNode nonTerminal =
                         activationRoot(compile("(f) => { f()\n 1 }", "non-terminal"));
                 List<String> composed = completeSignature(nonTerminal);
-                assertHasContinuation(composed);
+                assertNoCallContinuation(composed);
                 assertFalse(composed.stream().anyMatch(entry -> entry.contains("Tail")),
                         composed::toString);
                 assertFalse(nonTerminal.provablyNonSuspendingBody());
@@ -636,7 +587,7 @@ final class ProtosI107ContinuationEmissionTest {
                 // statically selected; its guarded ordinary-send fallback keeps the
                 // physical continuation composition, and that physical evidence keeps
                 // the root unproven.
-                assertHasContinuation(actual);
+                assertNoCallContinuation(actual);
                 assertFalse(activation.provablyNonSuspendingBody());
 
                 // Compared before execution: running the root quickens its instructions.
@@ -760,12 +711,13 @@ final class ProtosI107ContinuationEmissionTest {
         }
     }
 
-    private static void assertHasContinuation(List<String> signature) {
+    /** I217: a call's result is complete, so no continuation composition follows it. */
+    private static void assertNoCallContinuation(List<String> signature) {
         for (String operation : CONTINUATION) {
-            assertTrue(
+            assertFalse(
                     signature.stream().anyMatch(
                             entry -> entry.split(" ", 2)[0].split("\\$", 2)[0].equals(operation)),
-                    () -> operation + " missing in " + signature);
+                    () -> operation + " in " + signature);
         }
     }
 

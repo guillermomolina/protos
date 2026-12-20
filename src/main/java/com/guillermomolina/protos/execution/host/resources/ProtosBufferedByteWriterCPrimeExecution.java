@@ -357,24 +357,6 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                             builder.endCallRequest();
                             builder.endStoreLocal();
 
-                            builder.beginWhile();
-                            builder.beginIsContinuation();
-                            builder.emitLoadLocal(child);
-                            builder.endIsContinuation();
-                            builder.beginBlock();
-                            builder.beginStoreLocal(resume);
-                            builder.beginYield();
-                            builder.emitLoadLocal(child);
-                            builder.endYield();
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(child);
-                            builder.beginResumeDispatchedContinuation();
-                            builder.emitLoadLocal(child);
-                            builder.emitLoadLocal(resume);
-                            builder.endResumeDispatchedContinuation();
-                            builder.endStoreLocal();
-                            builder.endBlock();
-                            builder.endWhile();
 
                             builder.beginStoreLocal(targetResult);
                             builder.beginMaterializePrimitiveNumericCarrier(true);
@@ -463,24 +445,6 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                             builder.endCallRequest();
                             builder.endStoreLocal();
 
-                            builder.beginWhile();
-                            builder.beginIsContinuation();
-                            builder.emitLoadLocal(child);
-                            builder.endIsContinuation();
-                            builder.beginBlock();
-                            builder.beginStoreLocal(resume);
-                            builder.beginYield();
-                            builder.emitLoadLocal(child);
-                            builder.endYield();
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(child);
-                            builder.beginResumeDispatchedContinuation();
-                            builder.emitLoadLocal(child);
-                            builder.emitLoadLocal(resume);
-                            builder.endResumeDispatchedContinuation();
-                            builder.endStoreLocal();
-                            builder.endBlock();
-                            builder.endWhile();
 
                             builder.beginStoreLocal(targetResult);
                             builder.beginMaterializePrimitiveNumericCarrier(true);

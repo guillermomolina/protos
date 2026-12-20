@@ -120,8 +120,9 @@ final class ProtosI096InlineClosureLiteralCallTest {
                 position(names, "CopySuppliedArguments") >= 0,
                 names::toString);
 
+        // I217: the call's result is complete; nothing is composed after it.
         assertTrue(
-                position(names, "IsContinuation") >= 0,
+                position(names, "IsContinuation") < 0,
                 names::toString);
 
         assertFalse(
@@ -181,7 +182,7 @@ final class ProtosI096InlineClosureLiteralCallTest {
                 oneNames::toString);
 
         assertTrue(
-                position(oneNames, "IsContinuation") >= 0,
+                position(oneNames, "IsContinuation") < 0,
                 oneNames::toString);
 
         assertTrue(
@@ -239,7 +240,7 @@ final class ProtosI096InlineClosureLiteralCallTest {
                 manyNames::toString);
 
         assertTrue(
-                position(manyNames, "IsContinuation") >= 0,
+                position(manyNames, "IsContinuation") < 0,
                 manyNames::toString);
 
         assertFalse(
@@ -524,12 +525,12 @@ final class ProtosI096InlineClosureLiteralCallTest {
                     label + ": one probe and the selected target");
 
             assertEquals(
-                    label.equals("Spread") ? 2 : 1,
+                    0,
                     count(instructions, "ResumeDispatchedContinuation"),
                     () -> label + ": " + instructions);
 
             assertEquals(
-                    label.equals("Spread") ? 2 : 1,
+                    0,
                     count(instructions, "IsContinuation"),
                     () -> label + ": " + instructions);
 

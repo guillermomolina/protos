@@ -46,95 +46,6 @@ final class ProtosPerf006B2D1OrdinarySendCompositionTest {
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF =
             LanguageReference.create(ProtosLanguage.class);
 
-    @Test
-    void sourceBackedMethodSendComposesSuspensionAndPreservesReceiverHome()
-            throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = LANGUAGE_REF.get(null);
-                ProtosActivation module = moduleActivation();
-                ProtosObjectValue receiver =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-                ProtosObjectValue marker =
-                        new ProtosObjectValue(ProtosObjectValue.rootObject());
-
-                String methodCharacters = "() => { null }";
-                Source methodSource =
-                        Source.newBuilder(
-                                        ProtosLanguage.ID,
-                                        methodCharacters,
-                                        "perf006-b2d1-suspending-method.protos")
-                                .build();
-                CanonicalClosure methodDefinition =
-                        closureDefinition(methodCharacters);
-                ProtosBytecodeRootNode methodRoot =
-                        yieldingMethodRoot(
-                                language,
-                                methodSource,
-                                methodDefinition.body().span(),
-                                marker);
-                ProtosClosureValue method =
-                        semanticClosure(
-                                methodDefinition,
-                                ProtosClosureExecutionPlan.bytecode(
-                                        methodDefinition,
-                                        language,
-                                        methodSource,
-                                        methodRoot),
-                                module);
-                receiver.createLocalSlot("pick", method);
-                module.context().createLocalSlot("receiver", receiver);
-
-                String characters = "receiver.pick()";
-                Source source =
-                        Source.newBuilder(
-                                        ProtosLanguage.ID,
-                                        characters,
-                                        "perf006-b2d1-source-send.protos")
-                                .build();
-                Object first =
-                        new CanonicalToBytecodeLowerer(language, source)
-                                .lowerRoot(canonicalize(characters))
-                                .getCallTarget()
-                                .call(module);
-
-                ContinuationResult parent =
-                        assertInstanceOf(ContinuationResult.class, first);
-                ContinuationResult child =
-                        assertInstanceOf(
-                                ContinuationResult.class,
-                                parent.getResult());
-                ProtosActivation methodActivation =
-                        activationOf(child);
-
-                assertSame(receiver, methodActivation.receiver());
-                assertSame(
-                        receiver,
-                        methodActivation.methodHome().orElseThrow());
-                // PERF025: the `() => { null }` plan is proven return-home
-                // unobservable, so the owned home is never materialized and has
-                // no lifecycle across suspension or completion.
-                assertTrue(methodActivation.ownsReturnHome());
-                assertFalse(
-                        methodActivation.returnHome().orElseThrow().isMaterialized());
-
-                Object completed =
-                        parent.continueWith(ProtosNullValue.INSTANCE);
-
-                assertSame(marker, completed);
-                assertFalse(
-                        methodActivation.returnHome().orElseThrow().isMaterialized());
-            } finally {
-                context.leave();
-            }
-        }
-
-        System.out.println("PERF006_B2D1_SOURCE_SEND_COMPOSITION=PASS");
-        System.out.println("PERF006_B2D1_SEND_SUSPENSION_NO_REPLAY=PASS");
-        System.out.println("PERF006_B2D1_IMMEDIATE_METHOD_RECEIVER_HOME=PASS");
-    }
 
     @Test
     void nativeMethodSendUsesSameImmediateMethodBindingAndSuppliedVector()
@@ -222,53 +133,7 @@ final class ProtosPerf006B2D1OrdinarySendCompositionTest {
                 "PERF006_B2D1_DEFAULT_SEND_SPREAD_LOWERING=PASS");
     }
 
-    private static ProtosBytecodeRootNode yieldingMethodRoot(
-            ProtosLanguage language,
-            Source source,
-            SourceSpan span,
-            Object finalValue) {
-        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
-        BytecodeRootNodes<ProtosBytecodeRootNode> roots =
-                ProtosBytecodeRootNodeGen.create(
-                        language,
-                        BytecodeConfig.DEFAULT,
-                        builder -> {
-                            builder.beginSource(source);
-                            builder.beginSourceSection(
-                                    span.startOffset(),
-                                    span.length());
-                            builder.beginRoot();
-                            builder.beginYield();
-                            builder.emitLoadArgument(0);
-                            builder.endYield();
-                            builder.beginReturn();
-                            builder.emitLoadConstant(finalValue);
-                            builder.endReturn();
-                            builder.endRoot();
-                            builder.endSourceSection();
-                            builder.endSource();
-                        });
-        ProtosBytecodeRootNode root = roots.getNode(0);
-        root.recordLoweredAfterStandardPublication(afterPublication);
-        // The no-home proof lives on the physical root and is recorded by the
-        // lowering; this hand-built `() => { null }` root has no `^`.
-        root.recordReturnHomeProvenUnobservable(true);
-        return root;
-    }
 
-    private static ProtosClosureValue semanticClosure(
-            CanonicalClosure definition,
-            ProtosClosureExecutionPlan plan,
-            ProtosActivation creator) {
-        return new ProtosClosureValue(
-                definition,
-                creator.lexicalContextsForClosureCapture(),
-                creator.receiver(),
-                creator.methodHome().orElse(null),
-                creator.returnHome().orElse(null),
-                creator.prelude().orElseThrow(),
-                plan);
-    }
 
     private static CanonicalClosure closureDefinition(String characters) {
         return assertInstanceOf(
@@ -303,16 +168,5 @@ final class ProtosPerf006B2D1OrdinarySendCompositionTest {
                 .newModuleActivation();
     }
 
-    private static ProtosActivation activationOf(ContinuationResult continuation) {
-        /*
-         * Frame argument 0 holds the invocation's Closure header until its
-         * activation is demanded; the runtime accessor publishes it once into
-         * that same frame, so repeated reads after each suspension observe the
-         * exact invocation identity without a fresh activation.
-         */
-        Object[] arguments = continuation.getFrame().getArguments();
-        assertTrue(arguments.length > 0, "ContinuationResult frame has no invocation header");
-        return ProtosFrameArguments.activation(arguments);
-    }
 
 }

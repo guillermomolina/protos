@@ -527,29 +527,18 @@ final class ProtosI115MCompactLoweringTest {
                 () -> "the producer's pending answer must feed its conditional: "
                         + producer + " -> " + pending);
         int completed = branchDestination(pending);
-        Instruction continuationTest = instructions.stream()
-                .filter(instruction -> instruction.getBytecodeIndex() > pending.getBytecodeIndex()
-                        && instruction.getBytecodeIndex() < completed
-                        && ProtosInstructionNames.of(instruction).equals("c.IsContinuation"))
-                .findFirst().orElseThrow();
-        Instruction resume = instructions.stream()
-                .filter(instruction -> ProtosInstructionNames.of(instruction)
-                                .contains("ResumeDispatchedContinuation")
-                        && instruction.getBytecodeIndex() > continuationTest.getBytecodeIndex()
-                        && instruction.getBytecodeIndex() < completed)
-                .findFirst().orElseThrow();
-        Instruction repeat = instructions.stream()
-                .filter(instruction -> instruction.getName().equals("branch.backward")
-                        && instruction.getBytecodeIndex() > resume.getBytecodeIndex()
-                        && instruction.getBytecodeIndex() < completed)
-                .findFirst().orElseThrow();
-        int loopStart = branchDestination(repeat);
-        assertTrue(loopStart > producer.getBytecodeIndex()
-                        && loopStart <= continuationTest.getBytecodeIndex(),
-                "resumption repeats the continuation test without repeating the construction");
+        // I217: the construction's result is complete; the pending branch composes nothing.
+        assertTrue(instructions.stream()
+                        .filter(instruction -> instruction.getBytecodeIndex() > pending.getBytecodeIndex()
+                                && instruction.getBytecodeIndex() < completed)
+                        .map(ProtosInstructionNames::of)
+                        .noneMatch(name -> name.equals("c.IsContinuation")
+                                || name.contains("ResumeDispatchedContinuation")
+                                || name.equals("yield")),
+                () -> "no continuation composition after the construction: " + names);
         Instruction skip = instructions.stream()
                 .filter(instruction -> instruction.getName().equals("branch")
-                        && instruction.getBytecodeIndex() > repeat.getBytecodeIndex()
+                        && instruction.getBytecodeIndex() > pending.getBytecodeIndex()
                         && instruction.getBytecodeIndex() < completed)
                 .findFirst().orElseThrow();
         int merge = branchDestination(skip);
@@ -1587,15 +1576,16 @@ final class ProtosI115MCompactLoweringTest {
             }
             assertTrue(next.startsWith("branch.false"),
                     label + ": " + name + " answer is neither guard nor discarded: " + names);
+            // I217: the result is complete; nothing is composed after the guard.
             int composition = i + 2;
-            while (composition < names.size()
-                    && !names.get(composition).startsWith("c.IsContinuation")) {
-                composition++;
+            for (int j = composition; j < names.size()
+                    && !names.get(j).startsWith("c.Number")
+                    && !names.get(j).startsWith("c.RichCompare"); j++) {
+                String candidate = names.get(j);
+                assertFalse(candidate.startsWith("c.IsContinuation")
+                                || candidate.startsWith("c.ResumeDispatchedContinuation"),
+                        label + ": " + name + " composes a continuation: " + names);
             }
-            assertTrue(composition < names.size()
-                            && names.get(composition - 1).startsWith("load.local")
-                            && readsOffset(instructions.get(composition - 1), offset),
-                    label + ": " + name + " composition tests its own outcome: " + names);
             long releases = 0;
             // Up to the next numeric operation, which may reuse the same frame slot.
             for (int j = composition; j < names.size()
@@ -1636,15 +1626,11 @@ final class ProtosI115MCompactLoweringTest {
                 producer++;
             }
             int storeCell = -1;
-            int backward = -1;
             int release = -1;
             for (int j = producer + 1; j < names.size() && storeCell < 0; j++) {
                 String name = names.get(j);
-                if (backward < 0 && name.startsWith("branch.backward")) {
-                    backward = j;
-                } else if (backward >= 0
-                        && (name.startsWith("c.LoadAndClearTempLocal")
-                                || name.startsWith("c.RequireCanonicalBooleanResultFromLocal"))) {
+                if (name.startsWith("c.LoadAndClearTempLocal")
+                        || name.startsWith("c.RequireCanonicalBooleanResultFromLocal")) {
                     release = j;
                 } else if (name.startsWith("c.StoreCellFromLocal")) {
                     assertFalse(ordering, label + " validates an ordering result first: " + names);
@@ -1659,7 +1645,8 @@ final class ProtosI115MCompactLoweringTest {
                 }
             }
             int published = storeCell;
-            int composed = backward;
+            // I217: the producer's guard is its only branch; nothing is composed after it.
+            int composed = producer + 1;
             int released = release;
             // The direct cell write is its own release; a StoreCell follows its release.
             assertTrue(composed > producer && released > composed && published >= released,

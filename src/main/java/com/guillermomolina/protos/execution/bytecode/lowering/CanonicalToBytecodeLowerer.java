@@ -9593,40 +9593,18 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /**
-     * Composes a pending result from a direct source-function dispatch.
-     * The callee frames own their ReturnHomes.
+     * Records that this root emitted a generic dispatched invocation. Its result is always
+     * complete: a wait inside the callee parks the callee's thread in place, so nothing is
+     * composed here.
      */
     private void emitDispatchedContinuationComposition(
             ProtosBytecodeRootNodeGen.Builder builder,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-
         currentRootEmittedContinuationPath = true;
-
-        builder.beginWhile();
-
-        builder.beginIsContinuation();
-        builder.emitLoadLocal(childResult);
-        builder.endIsContinuation();
-
+        // An empty child: some callers emit the composition as a branch body.
         builder.beginBlock();
-
-        builder.beginStoreLocal(resumeValue);
-        builder.beginYield();
-        builder.emitLoadLocal(childResult);
-        builder.endYield();
-        builder.endStoreLocal();
-
-        // The resumption value is consumed here and is cleared at this last use.
-        builder.beginStoreLocal(childResult);
-        builder.beginResumeDispatchedContinuation();
-        builder.emitLoadLocal(childResult);
-        builder.emitLoadAndClearTempLocal(resumeValue);
-        builder.endResumeDispatchedContinuation();
-        builder.endStoreLocal();
-
         builder.endBlock();
-        builder.endWhile();
     }
 
     static void requireDefaultScratch(

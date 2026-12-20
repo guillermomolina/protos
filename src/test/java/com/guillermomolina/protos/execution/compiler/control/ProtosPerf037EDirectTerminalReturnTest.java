@@ -553,13 +553,13 @@ final class ProtosPerf037EDirectTerminalReturnTest {
                                     + "}",
                             module);
 
-            // I115: the two prefix calls compose a possible suspension; the
-            // final call shares the same activation state.
+            // I217: the two prefix calls return complete results and compose
+            // nothing; the final call shares the same activation state.
             List<String> names = instructionNames(run);
             assertEquals(3, names.stream()
                     .filter(name -> name.startsWith("c.CallNilaryMethod")).count(),
                     names.toString());
-            assertEquals(2, names.stream()
+            assertEquals(0, names.stream()
                     .filter(name -> name.startsWith("c.ResumeDispatchedContinuation")).count(),
                     names.toString());
 

@@ -2354,17 +2354,16 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             }
             assertTrue(next.startsWith("branch.false"),
                     () -> where + " answer is not its guard: " + names);
-            int composition = -1;
-            for (int j = i + 2; j < names.size(); j++) {
-                if (names.get(j).startsWith("c.IsContinuation")) {
-                    composition = j;
-                    break;
-                }
+            // I217: the result is complete; nothing is composed after the guard.
+            int check = i + 2;
+            for (int j = check; j < names.size()
+                    && !names.get(j).startsWith("c.Number")
+                    && !names.get(j).startsWith("c.RichCompare"); j++) {
+                String candidate = names.get(j);
+                assertFalse(candidate.startsWith("c.IsContinuation")
+                                || candidate.startsWith("c.ResumeDispatchedContinuation"),
+                        () -> where + " composes a continuation: " + names);
             }
-            int check = composition;
-            assertTrue(check > i + 1 && names.get(check - 1).startsWith("load.local")
-                            && readsOffset(instructions.get(check - 1), offset),
-                    () -> where + " composition tests its own outcome: " + names);
             long releases = 0;
             for (int j = check; j < names.size(); j++) {
                 if ((names.get(j).startsWith("c.LoadAndClearTempLocal")

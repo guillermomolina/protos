@@ -3041,8 +3041,8 @@ final class ProtosI115IndexedOperationTest {
             int indexed = onlyOperation(census, "c.BinarySubscript");
             int numeric = onlyOperation(census, "c.NumberAdd");
             census.assertDirectlyConsumed(indexed, numeric, "captured indexed sum");
-            assertEquals(1, census.ownedCompositions(numeric).size(),
-                    "the numeric producer retains exactly one continuation composition");
+            assertEquals(0, census.ownedCompositions(numeric).size(),
+                    "the numeric producer composes no continuation");
         }
     }
 
@@ -3872,104 +3872,6 @@ final class ProtosI115IndexedOperationTest {
                 assertTrue(slot.apply("c1").hasLongStorageForRuntime());
                 assertEquals(9L, slot.apply("c1").indexedAt(0));
                 assertEquals(1L, slot.apply("c2").indexedAt(0), "each literal execution owns storage");
-            } finally {
-                context.leave();
-            }
-        }
-    }
-
-    /*
-     * A redefined factory selected by the construction operation is invoked as an ordinary
-     * call: under a Task it suspends to its native leaf and resumes once without replay; without
-     * a Task it answers through its ordinary entry.
-     */
-    @Test
-    void redefinedArrayFactorySuspendsAndResumesWithoutReplay() throws Exception {
-        assertRedefinedArrayFactorySuspendsAndResumes(
-                "result: Array(firstValue, secondValue)\nresult", "MakeArray", true);
-    }
-
-    @Test
-    void redefinedConstantLongArrayFactorySuspendsAndResumesWithoutReplay() throws Exception {
-        assertRedefinedArrayFactorySuspendsAndResumes(
-                "result: Array(1, 2)\nresult", "MakeConstantLongArray", false);
-    }
-
-    private static void assertRedefinedArrayFactorySuspendsAndResumes(
-            String program, String operation, boolean dynamic) throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
-            context.initialize(ProtosLanguage.ID);
-            context.enter();
-            try {
-                ProtosLanguage language = ProtosLanguageContext.current().languageForRuntime();
-                ProtosObjectValue ordinary = new ProtosObjectValue(ProtosObjectValue.rootObject());
-                ProtosObjectValue completed = new ProtosObjectValue(ProtosObjectValue.rootObject());
-                var dependency = new ProtosPerf006B3CSuspensionCapableNativeLeafTest.Dependency();
-                java.util.concurrent.atomic.AtomicInteger capability =
-                        new java.util.concurrent.atomic.AtomicInteger();
-                java.util.concurrent.atomic.AtomicInteger resumes =
-                        new java.util.concurrent.atomic.AtomicInteger();
-                List<List<?>> supplied = new java.util.ArrayList<>();
-                ProtosClosureValue factory = ProtosClosureValue.suspensionCapableExternalClosure(
-                        (activation, arguments) -> {
-                            supplied.add(List.copyOf(arguments));
-                            return ordinary;
-                        },
-                        (activation, arguments) -> {
-                            capability.incrementAndGet();
-                            supplied.add(List.copyOf(arguments));
-                            return ProtosNativeSuspension.pending(
-                                    dependency,
-                                    () -> {
-                                        resumes.incrementAndGet();
-                                        return completed;
-                                    });
-                        });
-                ProtosBytecodeRootNode construction =
-                        ProtosPerf006B3CSuspensionCapableNativeLeafTest.lowerRoot(
-                                language,
-                                // A final call is terminal; keep the composed chain.
-                                program,
-                                "i115-redefined-array-factory-" + operation + ".protos");
-                assertTrue(names(construction).stream().anyMatch(name -> name.startsWith("c." + operation)),
-                        names(construction)::toString);
-
-                var plain = ProtosPerf006B3CSuspensionCapableNativeLeafTest.moduleActivation();
-                plain.context().createLocalSlot("Array", factory);
-                if (dynamic) {
-                    plain.context().createLocalSlot("firstValue", 1L);
-                    plain.context().createLocalSlot("secondValue", 2L);
-                }
-                assertSame(ordinary, construction.getCallTarget().call(plain));
-                assertEquals(0, capability.get());
-
-                var tasked = ProtosPerf006B3CSuspensionCapableNativeLeafTest.moduleActivation();
-                ProtosPerf006B3CSuspensionCapableNativeLeafTest.attachTaskIdentity(tasked);
-                tasked.context().createLocalSlot("Array", factory);
-                if (dynamic) {
-                    tasked.context().createLocalSlot("firstValue", 1L);
-                    tasked.context().createLocalSlot("secondValue", 2L);
-                }
-                com.oracle.truffle.api.bytecode.ContinuationResult continuation = assertInstanceOf(
-                        com.oracle.truffle.api.bytecode.ContinuationResult.class,
-                        construction.getCallTarget().call(tasked));
-                ProtosNativeSuspension yielded = assertInstanceOf(
-                        ProtosNativeSuspension.class,
-                        ProtosPerf006B3CSuspensionCapableNativeLeafTest
-                                .terminalContinuationResult(continuation));
-                assertSame(dependency, yielded.dependency());
-                assertEquals(1, capability.get(), "the factory must have suspended once");
-                assertEquals(0, resumes.get(), "resumption has not started yet");
-                assertSame(completed, continuation.continueWith(
-                        com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE));
-                assertEquals(1, capability.get(), "resume must not replay the factory");
-                assertEquals(1, resumes.get());
-                assertEquals(2, supplied.size());
-                for (List<?> arguments : supplied) {
-                    assertEquals(2, arguments.size());
-                    assertEquals(1L, ((Number) arguments.get(0)).longValue());
-                    assertEquals(2L, ((Number) arguments.get(1)).longValue());
-                }
             } finally {
                 context.leave();
             }

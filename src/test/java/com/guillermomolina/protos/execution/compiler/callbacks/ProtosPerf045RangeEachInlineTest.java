@@ -3232,19 +3232,14 @@ final class ProtosPerf045RangeEachInlineTest {
 
     /*
      * The producer owns its result: it stores the result in its constant
-     * outcome LocalAccessor and its own Boolean answer guards the
-     * composition, with no separate StoreAndTestContinuation between the
-     * producer and the guard. The conditional branch skips the composition
-     * loop, so a completed result never executes IsContinuation, Yield or
-     * ResumeDispatchedContinuation. The loop stays physically emitted as the
-     * cold branch for results that are suspensions.
+     * outcome LocalAccessor and its own Boolean answer is the guarding branch
+     * condition, with no separate StoreAndTestContinuation between the
+     * producer and the guard. I217: the result is always complete, so the
+     * guarded branch composes no continuation (no IsContinuation, Yield or
+     * ResumeDispatchedContinuation) before the skip target.
      *
      * The logical view drops only trace.* and tag.* rows; every row is the
      * original Instruction, with its own bytecode index and source section.
-     * The guarded composition must be this producer's own: no other
-     * producer lies between the guard and its IsContinuation, which reads
-     * the producer's outcome local, and its ResumeDispatchedContinuation
-     * writes the same local back, all before the skip target.
      */
     private static void assertCompositionGuardedByCompletion(
             List<Instruction> listed, String operation) {
@@ -3280,7 +3275,6 @@ final class ProtosPerf045RangeEachInlineTest {
                 outcomes.size(),
                 () -> names.get(producer) + " constant LocalAccessors: " + outcomes);
         LocalAccessor outcome = outcomes.get(0);
-        int outcomeOffset = localOffset(outcome);
         Instruction test = instructions.get(producer + 1);
         assertTrue(test.getName().contains("branch.false"),
                 () -> operation + " answer is the guarding branch condition: " + names);
@@ -3290,32 +3284,20 @@ final class ProtosPerf045RangeEachInlineTest {
         assertTrue(instructions.get(producer).getBytecodeIndex() < test.getBytecodeIndex()
                         && test.getBytecodeIndex() < skip,
                 () -> operation + " producer and branch precede the skip target: " + names);
-        int composition = indexAfter(names, "c.IsContinuation", producer);
-        assertTrue(composition > producer + 1, () -> "the cold composition remains emitted: " + names);
-        for (int index = producer + 2; index < composition; index++) {
-            String name = names.get(index);
-            assertFalse(isGuardedProducer(name),
-                    () -> operation + " guard reaches another producer's composition: " + names);
-        }
-        assertTrue(names.get(composition - 1).startsWith("load.local")
-                        && readsOffset(instructions.get(composition - 1), outcomeOffset),
-                () -> operation + " composition tests its own outcome local: " + names);
-        assertTrue(instructions.get(composition).getBytecodeIndex() < skip,
-                () -> operation + " skips its composition on completion: " + names);
-        int resume = indexAfter(names, "c.ResumeDispatchedContinuation", composition);
-        assertTrue(resume > composition && instructions.get(resume).getBytecodeIndex() < skip,
-                () -> operation + " keeps the whole loop on the suspended branch: " + names);
-        assertTrue(names.get(resume + 1).startsWith("store.local")
-                        && readsOffset(instructions.get(resume + 1), outcomeOffset),
-                () -> operation + " resumption writes back its own outcome local: " + names);
+        // I217: the producer's result is complete; nothing is composed on the guarded branch.
         int completion = -1;
-        for (int index = composition + 1; index < instructions.size(); index++) {
+        for (int index = producer + 2; index < instructions.size(); index++) {
             if (instructions.get(index).getBytecodeIndex() >= skip) {
                 completion = index;
                 break;
             }
+            String name = names.get(index);
+            assertFalse(name.startsWith("c.IsContinuation")
+                            || name.startsWith("c.ResumeDispatchedContinuation")
+                            || name.startsWith("yield"),
+                    () -> operation + " composes a continuation: " + names);
         }
-        assertTrue(completion > resume, () -> operation + " has a completed path: " + names);
+        assertTrue(completion > producer + 1, () -> operation + " has a completed path: " + names);
         return new GuardedComposition(instructions, names, producer, outcome, completion);
     }
 
@@ -3386,12 +3368,6 @@ final class ProtosPerf045RangeEachInlineTest {
                 .filter(instruction -> !instruction.getName().startsWith("trace.")
                         && !instruction.getName().startsWith("tag."))
                 .toList();
-    }
-
-    private static boolean isGuardedProducer(String name) {
-        return name.startsWith("c.Number") || name.startsWith("c.BinarySubscript")
-                || name.startsWith("c.SetItem") || name.startsWith("c.GetLen")
-                || name.startsWith("c.Call");
     }
 
     private static List<LocalAccessor> localAccessors(Instruction instruction) {
@@ -3499,14 +3475,11 @@ final class ProtosPerf045RangeEachInlineTest {
             }
         }
         assertEquals(1, stores, "exactly one deferred commit inside the suspension guard");
-        assertTrue(deferred > indexAfter(names, "c.ResumeDispatchedContinuation", producer));
-        assertTrue(names.get(deferred - 1).startsWith("branch.backward"),
-                "deferred commit follows the existing continuation loop immediately");
         assertFalse(isOperation(names.get(guarded.completion()), "StoreCellFromLocal"),
                 "normal completion skips the independent cell store");
-        assertEquals(1, names.subList(producer + 2, guarded.completion()).stream()
+        assertEquals(0, names.subList(producer + 2, guarded.completion()).stream()
                 .filter(name -> isOperation(name, "IsContinuation")).count(),
-                "one continuation composition owned by the producer");
+                "no continuation composition on the guarded branch");
         assertTrue(instructions.subList(0, producer).stream().anyMatch(instruction ->
                 isOperation(ProtosInstructionNames.of(instruction), "StoreCell")
                         && sameLocal(cell, localAccessors(instruction).get(0))),
