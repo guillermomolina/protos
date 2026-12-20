@@ -554,6 +554,7 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
     @Override
     protected void finalizeContext(ProtosLanguageContext context) {
         context.finalizeEmbeddedProcess();
+        context.closeHostedTaskThreads();
     }
 
     /**
@@ -563,6 +564,7 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
     @Override
     protected void disposeContext(ProtosLanguageContext context) {
         context.disposeEmbeddedProcess();
+        context.closeHostedTaskThreads();
     }
 
     String languageHomeForRuntime() {

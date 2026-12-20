@@ -18,6 +18,7 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosTask;
+import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosActorScheduler;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
@@ -475,6 +476,19 @@ public final class ProtosPolyglotProcessContext implements ProtosProcessExecutio
     @Override
     public Optional<ProtosActorScheduler> actorSchedulerForRuntime() {
         return Optional.of(runtimeHost.actorSchedulerForRuntime());
+    }
+
+    /**
+     * The Task threads of this Process's Context. Only guest execution of this Process asks for
+     * them, so the entered Context is its own.
+     */
+    @Override
+    public Optional<ProtosTaskThreads> taskThreadsForRuntime() {
+        ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
+        if (entered == null || entered.hostExecutionContextOrNullForRuntime() != context) {
+            return Optional.empty();
+        }
+        return entered.hostedTaskThreadsForRuntime();
     }
 
 

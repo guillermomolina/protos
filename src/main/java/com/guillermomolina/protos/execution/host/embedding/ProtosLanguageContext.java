@@ -20,6 +20,7 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -31,6 +32,7 @@ import com.oracle.truffle.api.source.Source;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 
 /** Host-side state owned by one initialized Polyglot Protos context. */
@@ -57,6 +59,8 @@ final class ProtosLanguageContext {
     private final Object embeddedProcessLock = new Object();
     private volatile boolean standardEmbedding;
     private volatile ProtosEmbeddedProcess embeddedProcess;
+    /* Task threads of a Process placed by a standalone host wrapper. Guarded by this. */
+    private ProtosTaskThreads hostedTaskThreads;
     /*
      * I115 LONG-6: PFactory-style numeric constructor associated with the
      * entered language Context, not with a call frame. It is established
@@ -238,6 +242,31 @@ final class ProtosLanguageContext {
         ProtosEmbeddedProcess existing = embeddedProcess;
         if (existing != null) {
             existing.abandonForContextDisposal();
+        }
+    }
+
+    /**
+     * The Task threads of the Process hosted by this Context through a standalone host, created
+     * lazily; empty when the Context forbids thread creation.
+     */
+    synchronized Optional<ProtosTaskThreads> hostedTaskThreadsForRuntime() {
+        if (hostedTaskThreads == null) {
+            if (!env.isCreateThreadAllowed()) {
+                return Optional.empty();
+            }
+            hostedTaskThreads = new ProtosTaskThreads(env);
+        }
+        return Optional.of(hostedTaskThreads);
+    }
+
+    /** Shuts down and joins the hosted Task threads, as Truffle requires before disposal. */
+    void closeHostedTaskThreads() {
+        ProtosTaskThreads existing;
+        synchronized (this) {
+            existing = hostedTaskThreads;
+        }
+        if (existing != null) {
+            existing.closeAndJoin();
         }
     }
 

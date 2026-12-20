@@ -117,7 +117,8 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
     /**
      * As above; {@code processCreationAuthorized} additionally permits native process creation
      * in this Context only, for a Process that holds an explicitly selected execution grant. It
-     * does not widen the source-readability IO access, all access or any other permission.
+     * does not widen the source-readability IO access, all access or any other permission. Every
+     * Context opened here permits thread creation, for the stack-preserving Task threads.
      */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     static ProtosPolyglotExecutionContext open(
@@ -140,7 +141,10 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                         .in(in)
                         .out(out)
                         .err(err)
-                        .allowIO(sourceReadability.ioAccess());
+                        .allowIO(sourceReadability.ioAccess())
+                        // The standalone host is its own embedder: its Tasks wait in place on
+                        // their own threads. Thread creation confers no guest authority.
+                        .allowCreateThread(true);
         if (engine != null) {
             builder.engine(engine);
         }
@@ -400,13 +404,20 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
      *
      * <p>If invoked from an entered carrier, actual Context.close is deferred until that carrier
      * leaves. New entries fail immediately after the request. Calls from other threads may wait for
-     * already-entered carriers through the existing exclusive close side.
+     * already-entered carriers through the existing exclusive close side. A thread that the
+     * runtime entered in this Context directly, such as a Task thread, also defers: the carrier
+     * that resumed it is still entered and closes the Context when it leaves.
      */
     void requestClose() {
         closeRequested = true;
-        if (lifecycle.getReadHoldCount() == 0) {
+        if (lifecycle.getReadHoldCount() == 0 && !enteredInThisContext()) {
             finishRequestedClose();
         }
+    }
+
+    private boolean enteredInThisContext() {
+        ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
+        return entered != null && entered.hostExecutionContextOrNullForRuntime() == this;
     }
 
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
