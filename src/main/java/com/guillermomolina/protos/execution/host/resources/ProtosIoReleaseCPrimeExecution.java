@@ -313,6 +313,12 @@ public final class ProtosIoReleaseCPrimeExecution {
             if (wait instanceof ProtosFutureValue terminal) {
                 return LowerOutcome.fromFuture(terminal);
             }
+            if (wait instanceof ProtosIoReleaseSuspension leaf
+                    && ProtosBytecodeIoReleaseExecution.waitsInPlace(release)) {
+                // On the release's own thread the wait parks that thread in place.
+                return ProtosBytecodeIoReleaseExecution.awaitInPlace(release, leaf);
+            }
+            // Without a thread the release root yields this wait (its own Bytecode Yield).
             return wait;
         }
 

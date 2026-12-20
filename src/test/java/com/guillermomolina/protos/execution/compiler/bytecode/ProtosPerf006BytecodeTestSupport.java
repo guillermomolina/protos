@@ -65,32 +65,6 @@ public final class ProtosPerf006BytecodeTestSupport {
         }
     }
 
-    public static ProtosClosureValue suspensionCapablePause(
-            Dependency dependency,
-            Object resumedValue) {
-        Objects.requireNonNull(dependency, "dependency");
-        Objects.requireNonNull(resumedValue, "resumedValue");
-        return ProtosClosureValue.suspensionCapableExternalClosure(
-                (activation, supplied) -> {
-                    throw new AssertionError(
-                            "C-prime integration used ordinary pause body");
-                },
-                (activation, supplied) -> {
-                    if (!supplied.isEmpty()) {
-                        throw new AssertionError("pause arity");
-                    }
-                    ProtosTask task =
-                            activation.task()
-                                    .orElseThrow(
-                                            () ->
-                                                    new IllegalStateException(
-                                                            "pause requires owning Task"));
-                    dependency.register(task);
-                    return ProtosNativeSuspension.pending(
-                            dependency,
-                            () -> resumedValue);
-                });
-    }
 
     public static ProtosClosureValue parsedBytecodeClosure(
             String characters,

@@ -4,7 +4,6 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.ProtosIoOperation;
-import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosTaskThread;
@@ -27,12 +26,10 @@ final class ProtosBytecodeIoOperationExecution
 
     private boolean started;
     private boolean finished;
-    /* The retained pending result: a ContinuationResult or an I112 terminal transport. */
-    private Object continuation;
     private ProtosIoOperationSuspension suspension;
     /* The thread keeping this execution's stack, when it runs on one. */
     private ProtosTaskThread unitThread;
-    /* Whether the execution waits in place for suspension's dependency, instead of retaining a continuation. */
+    /* Whether the execution waits in place for suspension's dependency on its own thread. */
     private boolean parked;
     /* Whether suspension is the wait a step returned, so the next step re-enters the root. */
     private boolean stepWait;
@@ -130,7 +127,6 @@ final class ProtosBytecodeIoOperationExecution
                     "operation-owned C-prime driver dispatched for another operation");
         }
 
-        Object resumeContinuation = null;
         ProtosIoOperationSuspension resumeSuspension = null;
         boolean initial = false;
         boolean resumeParked = false;
@@ -155,14 +151,6 @@ final class ProtosBytecodeIoOperationExecution
                 suspension = null;
                 stepWait = false;
                 nextStep = true;
-            } else if (continuation != null) {
-                if (!suspension.dependency().isReady()) {
-                    return;
-                }
-                resumeContinuation = continuation;
-                resumeSuspension = suspension;
-                continuation = null;
-                suspension = null;
             } else {
                 if (started) {
                     throw new IllegalStateException(
@@ -186,20 +174,11 @@ final class ProtosBytecodeIoOperationExecution
             return;
         }
         try {
-            Object outcome;
-            if (initial || nextStep) {
-                outcome = Objects.requireNonNull(
-                        statefulEntry
-                                ? target.call(activation, entryState)
-                                : target.call(activation),
-                        "operation-owned C-prime entry returned null");
-            } else {
-                resumeSuspension.releaseWait();
-                outcome = Objects.requireNonNull(
-                        ProtosTailCallContinuation.resume(
-                                resumeContinuation, ProtosNullValue.INSTANCE),
-                        "operation-owned C-prime continuation returned null");
-            }
+            Object outcome = Objects.requireNonNull(
+                    statefulEntry
+                            ? target.call(activation, entryState)
+                            : target.call(activation),
+                    "operation-owned C-prime entry returned null");
             driveOutcome(outcome);
         } catch (ProtosSignalException signalled) {
             finishFailure(signalled.error());
@@ -266,7 +245,7 @@ final class ProtosBytecodeIoOperationExecution
             synchronized (stateLock) {
                 discard = finished;
                 if (!discard) {
-                    if (continuation != null || suspension != null) {
+                    if (suspension != null) {
                         throw new IllegalStateException(
                                 "operation C-prime driver already retains a wait");
                     }
@@ -300,7 +279,6 @@ final class ProtosBytecodeIoOperationExecution
         boolean wasParked;
         synchronized (stateLock) {
             finished = true;
-            continuation = null;
             release = suspension;
             suspension = null;
             stepWait = false;
@@ -331,46 +309,8 @@ final class ProtosBytecodeIoOperationExecution
                         "operation-owned step returned null");
                 continue;
             }
-            if (!ProtosTailCallContinuation.isPending(outcome)) {
-                finishCompletion(outcome);
-                return;
-            }
-            Object next = outcome;
-
-            ProtosIoOperationSuspension leaf = operationSuspensionLeaf(next);
-            if (leaf.operation() != operation) {
-                leaf.releaseWait();
-                throw new IllegalStateException(
-                        "C-prime continuation yielded a suspension owned by another I/O operation");
-            }
-            if (leaf.dependency().isReady()) {
-                leaf.releaseWait();
-                outcome = Objects.requireNonNull(
-                        ProtosTailCallContinuation.resume(next, ProtosNullValue.INSTANCE),
-                        "ready operation-owned C-prime continuation returned null");
-                continue;
-            }
-
-            boolean release;
-            synchronized (stateLock) {
-                release = finished;
-                if (!release) {
-                    if (continuation != null || suspension != null) {
-                        throw new IllegalStateException(
-                                "operation C-prime driver already retains a continuation");
-                    }
-                    continuation = next;
-                    suspension = leaf;
-                }
-            }
-            if (release) {
-                leaf.releaseWait();
-                return;
-            }
-            leaf.retainWait();
-            if (leaf.dependency().isReady()) {
-                operation.requestDeferredCPrimeRunForRuntime();
-            }
+            // Any other outcome is complete: a guest wait inside a step waits in place.
+            finishCompletion(outcome);
             return;
         }
     }
@@ -393,7 +333,7 @@ final class ProtosBytecodeIoOperationExecution
         synchronized (stateLock) {
             release = finished;
             if (!release) {
-                if (continuation != null || suspension != null) {
+                if (suspension != null) {
                     throw new IllegalStateException(
                             "operation-owned step already retains a wait");
                 }
@@ -438,14 +378,5 @@ final class ProtosBytecodeIoOperationExecution
             throw new IllegalStateException(
                     "operation C-prime failure callback did not terminalize the I/O operation");
         }
-    }
-
-    private static ProtosIoOperationSuspension operationSuspensionLeaf(Object top) {
-        Object current = ProtosTailCallContinuation.suspensionLeaf(top);
-        if (!(current instanceof ProtosIoOperationSuspension suspension)) {
-            throw new UnsupportedOperationException(
-                    "PLAT029 operation-owned C-prime suspension requires an operation-owned suspension leaf");
-        }
-        return suspension;
     }
 }

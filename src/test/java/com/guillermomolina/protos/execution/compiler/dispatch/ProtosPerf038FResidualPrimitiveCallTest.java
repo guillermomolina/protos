@@ -346,9 +346,6 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
     void continuationClassDecisionMatchesTypeTests() {
         assertTrue(ProtosBytecodeRootNode.IsContinuation.isContinuationClass(
                 ContinuationResult.class));
-        // I217: only the I/O drivers' waits and the release root's continuation remain.
-        assertFalse(ProtosBytecodeRootNode.IsContinuation.isContinuationClass(
-                ProtosNativeSuspension.class));
         assertTrue(ProtosBytecodeRootNode.IsContinuation.isContinuationClass(
                 ProtosIoOperationSuspension.class));
         assertTrue(ProtosBytecodeRootNode.IsContinuation.isContinuationClass(
@@ -371,9 +368,6 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
                     ProtosBytecodeRootNode.IsContinuation.isContinuationClass(
                             ordinary.getClass()));
         }
-        // I217: the terminal transport is no longer a continuation.
-        assertFalse(ProtosBytecodeRootNode.IsContinuation.isContinuationClass(
-                ProtosTailCallContinuation.class));
         System.out.println("PERF038F_CONTINUATION_CLASS=PASS");
     }
 

@@ -101,7 +101,6 @@ final class ProtosPerf006B4GControlUnwindClosureTest {
             throws Exception {
         String production =
                 read("src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java")
-                        + read("src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosTailCallContinuation.java")
                         + read("src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeTaskExecution.java")
                         + read("src/main/java/com/guillermomolina/protos/execution/host/embedding/ProtosHostEntrySuspension.java")
                         + read("src/main/java/com/guillermomolina/protos/execution/host/tooling/ProtosDiagnosticTraceCapture.java");

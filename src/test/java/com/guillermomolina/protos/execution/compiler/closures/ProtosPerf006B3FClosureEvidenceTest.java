@@ -441,8 +441,6 @@ final class ProtosPerf006B3FClosureEvidenceTest {
                         Path.of(
                                 "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeTaskExecution.java"),
                         Path.of(
-                                "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosNativeSuspension.java"),
-                        Path.of(
                                 "src/main/java/com/guillermomolina/protos/runtime/actors/ProtosFutureValue.java"));
         Pattern staticTaskRegistry =
                 Pattern.compile(

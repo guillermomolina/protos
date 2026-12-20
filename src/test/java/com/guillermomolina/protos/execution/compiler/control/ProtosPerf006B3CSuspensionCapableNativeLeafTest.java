@@ -209,51 +209,7 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
 
 
 
-    /*
-     * Two independent external suspension-capable callbacks with their own ordinary
-     * and continuation bodies, both carried by the shared suspension wrapper class.
-     */
-    static ProtosClosureValue measureLeaf(
-            ProtosObjectValue ordinary,
-            Dependency dependency,
-            ProtosObjectValue completed,
-            AtomicInteger capabilityCalls,
-            AtomicInteger resumerCalls) {
-        return ProtosClosureValue.suspensionCapableExternalClosure(
-                (activation, supplied) -> ordinary,
-                (activation, supplied) -> {
-                    capabilityCalls.incrementAndGet();
-                    return ProtosNativeSuspension.pending(
-                            dependency,
-                            () -> {
-                                resumerCalls.incrementAndGet();
-                                return completed;
-                            });
-                });
-    }
 
-    static ProtosClosureValue labelLeaf(
-            ProtosObjectValue ordinary,
-            Dependency dependency,
-            ProtosObjectValue completed,
-            AtomicInteger capabilityCalls,
-            AtomicInteger resumerCalls) {
-        return ProtosClosureValue.suspensionCapableExternalClosure(
-                (activation, supplied) -> {
-                    assertEquals(0, supplied.size());
-                    return ordinary;
-                },
-                (activation, supplied) -> {
-                    capabilityCalls.incrementAndGet();
-                    assertEquals(0, supplied.size());
-                    return ProtosNativeSuspension.pending(
-                            dependency,
-                            () -> {
-                                resumerCalls.incrementAndGet();
-                                return completed;
-                            });
-                });
-    }
 
 
     static ProtosTask attachTaskIdentity(
@@ -326,25 +282,5 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
                 .newModuleActivation();
     }
 
-    /*
-     * The pending chain may include terminal-call transports
-     * (ProtosTailCallContinuation) between Truffle continuations; the leaf is
-     * found through both without consuming either, so the no-replay
-     * guarantees below still observe the original native suspension.
-     */
-    static Object terminalContinuationResult(ContinuationResult continuation) {
-        Object result = continuation.getResult();
-        int depth = 0;
-        while (ProtosTailCallContinuation.isPending(result)) {
-            depth++;
-            if (depth > 32) {
-                throw new AssertionError("unexpectedly deep Bytecode continuation composition");
-            }
-            result = result instanceof ContinuationResult nested
-                    ? nested.getResult()
-                    : ProtosTailCallContinuation.suspensionLeaf(result);
-        }
-        return result;
-    }
 
 }

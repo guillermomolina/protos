@@ -20,7 +20,6 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.control.ProtosNonLocalReturnException;
-import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosActor;
@@ -29,26 +28,13 @@ import com.guillermomolina.protos.runtime.ProtosTaskThread;
 import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.oracle.truffle.api.CallTarget;
-import com.oracle.truffle.api.bytecode.ContinuationResult;
-import com.oracle.truffle.api.nodes.ControlFlowException;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
- * PERF006-B3 adapter between one complete Bytecode C-prime chain and Task-local suspension
- * publication.
- *
- * <p>This class owns no scheduler state and no global continuation registry. The complete
- * top-level pending result, a {@link ContinuationResult} or the I112 terminal transport ({@link
- * ProtosTailCallContinuation}) of a root that ended in a suspended terminal call, is retained
- * only by the suspended {@link ProtosTask}. Nested continuation frames and transports remain
- * opaque state; this bridge walks their current result chain only far enough to find the
- * backend-private native suspension leaf and its dependency, and resumes the retained result
- * itself, never the call from its beginning.
- *
- * <p>A ready prerequisite is resumed synchronously without publishing a suspension. Otherwise
- * B3A's capture-pending/publication protocol atomically installs the complete top-level
- * continuation before the Task can become dispatchable.
+ * Runs the segments of a Task. With a stack-preserving Task thread, a wait inside a segment parks
+ * that thread in place; a Task its host caller drives waits on the host thread. Either way a
+ * segment's outcome is complete, so the Task completes with it.
  */
 final class ProtosBytecodeTaskExecution {
     private ProtosBytecodeTaskExecution() {}
@@ -200,31 +186,6 @@ final class ProtosBytecodeTaskExecution {
         return resumer.get();
     }
 
-    private static void resumePublished(
-            ProtosTask task,
-            ProtosActivation activation,
-            Object continuation,
-            ProtosTask.WaitDependency dependency) {
-        runSegment(
-                task,
-                activation,
-                () -> {
-                    if (task.cancellationRequested()) {
-                        return ProtosTailCallContinuation.resume(
-                                continuation,
-                                beginCancellationTransfer(
-                                        task,
-                                        "published C-prime resume"));
-                    }
-                    if (!task.consumeResume(dependency)) {
-                        throw new IllegalStateException(
-                                "published C-prime continuation resumed without its dependency");
-                    }
-                    return ProtosTailCallContinuation.resume(
-                            continuation, ProtosNullValue.INSTANCE);
-                });
-    }
-
     private static void runSegment(
             ProtosTask task,
             ProtosActivation activation,
@@ -250,92 +211,18 @@ final class ProtosBytecodeTaskExecution {
         }
     }
 
+    /* Every segment's outcome is complete: a wait inside it parks the Task's thread in place. */
     private static void driveOutcome(
             ProtosTask task,
             ProtosActivation activation,
-            Object initialOutcome) {
-        Object outcome = initialOutcome;
-        while (true) {
-            if (!ProtosTailCallContinuation.isPending(outcome)) {
-                task.complete(ProtosNumericValueSupport.guestValue(outcome));
-                return;
-            }
-            Object continuation = outcome;
-
-            ProtosNativeSuspension leaf =
-                    nativeSuspensionLeaf(continuation);
-            ProtosTask.WaitDependency dependency =
-                    leaf.dependency();
-
-            /*
-             * The native implementation registered its wait relationship before
-             * producing the leaf. If readiness/cancellation already won that
-             * race, B3A declines capture and we either observe cancellation or
-             * continue the already-ready C-prime chain immediately.
-             */
-            if (!task.beginSuspensionCapture(dependency)) {
-                if (task.cancellationRequested()) {
-                    outcome =
-                            Objects.requireNonNull(
-                                    ProtosTailCallContinuation.resume(
-                                            continuation,
-                                            beginCancellationTransfer(
-                                                    task,
-                                                    "pre-publication C-prime suspension")),
-                                    "cancelled C-prime continuation returned null");
-                    continue;
-                }
-                outcome =
-                        Objects.requireNonNull(
-                                ProtosTailCallContinuation.resume(
-                                        continuation, ProtosNullValue.INSTANCE),
-                                "ready C-prime continuation returned null");
-                continue;
-            }
-
-            ProtosTaskThread thread = task.stackThreadForRuntime();
-            if (thread != null && thread.isCurrent()) {
-                // The chain stays on this thread: park in place and resume it here.
-                thread.park(dependency);
-                if (task.cancellationRequested()) {
-                    outcome =
-                            Objects.requireNonNull(
-                                    ProtosTailCallContinuation.resume(
-                                            continuation,
-                                            beginCancellationTransfer(
-                                                    task,
-                                                    "parked C-prime resume")),
-                                    "cancelled C-prime continuation returned null");
-                    continue;
-                }
-                if (!task.consumeResume(dependency)) {
-                    throw new IllegalStateException(
-                            "parked C-prime continuation resumed without its dependency");
-                }
-                outcome =
-                        Objects.requireNonNull(
-                                ProtosTailCallContinuation.resume(
-                                        continuation, ProtosNullValue.INSTANCE),
-                                "resumed C-prime continuation returned null");
-                continue;
-            }
-
-            task.publishSuspensionContinuation(
-                    dependency,
-                    resumedTask ->
-                            resumePublished(
-                                    resumedTask,
-                                    activation,
-                                    continuation,
-                                    dependency));
-            return;
-        }
+            Object outcome) {
+        task.complete(ProtosNumericValueSupport.guestValue(outcome));
     }
 
     /**
      * A synchronous foreign callback inside {@code task}: the request runs
-     * through the shared dispatcher and any suspension is resolved in place
-     * (or rejected with an Error) without publishing a continuation.
+     * through the shared dispatcher; a wait inside it is resolved or rejected
+     * at its suspension point ({@link #awaitInForeignCallback}).
      */
     static Object invokeNestedSynchronous(
             ProtosTask task,
@@ -347,46 +234,11 @@ final class ProtosBytecodeTaskExecution {
         task.enterSynchronousForeignCallbackForRuntime();
         try {
             Object outcome = request.callUncached();
-            while (ProtosTailCallContinuation.isPending(outcome)) {
-                outcome =
-                        ProtosTailCallContinuation.resume(
-                                outcome,
-                                nestedResumeValue(
-                                        task,
-                                        nativeSuspensionLeaf(outcome).dependency(),
-                                        errorSite));
-            }
-            Objects.requireNonNull(outcome, "nested synchronous C-prime call returned null");
+            Objects.requireNonNull(outcome, "nested synchronous call returned null");
             return ProtosNumericValueSupport.guestValue(outcome);
         } finally {
             task.exitSynchronousForeignCallbackForRuntime();
         }
-    }
-
-    private static Object nestedResumeValue(
-            ProtosTask task, ProtosTask.WaitDependency dependency, ProtosActivation errorSite) {
-        try {
-            if (task.beginSuspensionCapture(dependency)) {
-                throw new IllegalStateException(
-                        "suspension capture began inside a synchronous foreign callback");
-            }
-        } catch (ProtosTask.SuspensionInForeignExtentRejected rejected) {
-            return new ProtosSignalException(ProtosCoreErrors.newError(errorSite));
-        }
-        if (task.cancellationRequested()) {
-            return beginCancellationTransfer(task, "synchronous foreign callback suspension");
-        }
-        return ProtosNullValue.INSTANCE;
-    }
-
-    /** Walks Truffle continuations and I112 terminal transports without consuming them. */
-    private static ProtosNativeSuspension nativeSuspensionLeaf(Object top) {
-        if (!(ProtosTailCallContinuation.suspensionLeaf(top)
-                instanceof ProtosNativeSuspension suspension)) {
-            throw new UnsupportedOperationException(
-                    "PERF006-B3 Task-owned C-prime suspension requires a native suspension leaf");
-        }
-        return suspension;
     }
 
     static ProtosTaskCancellationException beginCancellationTransfer(

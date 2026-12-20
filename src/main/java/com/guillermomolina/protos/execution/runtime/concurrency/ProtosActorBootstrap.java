@@ -152,9 +152,10 @@ public final class ProtosActorBootstrap {
      * initial MODULE/SOURCE, binding selection, binding invocation and behavior fixing.
      *
      * <p>The identity and bootstrap Context are prepared once. The Context-local {@link
-     * ProtosActorBootstrapCPrimeExecution} root executes module and binding in one C-prime
-     * continuation; every resumption uses {@link ProtosTailCallContinuation#resume} and never
-     * re-enters the initialization from the beginning. A terminal result is validated as an
+     * ProtosActorBootstrapCPrimeExecution} root executes module and binding in one call. A pending
+     * {@code Future.value()} waits in place, on the host caller of a synchronous initialization or
+     * on the own thread of a scheduled one, and never re-enters the initialization from the
+     * beginning. A terminal result is validated as an
      * ordinary behavior object and fixed by the single {@code completeInitialization}. An unhandled
      * Protos Error in any segment keeps the existing Actor/RootActor fatality. Termination before a
      * resumption makes the initialization terminally unsuccessful without running guest code.
@@ -359,9 +360,9 @@ public final class ProtosActorBootstrap {
 
         /*
          * The public synchronous initialize: the same engine and the same BOOTSTRAP authority. A
-         * pending Future.value() suspends the continuation; this host caller (never a scheduler
-         * carrier) then waits, dispatching only targeted completions without Task handoff, and
-         * resumes the same continuation. No Task of this Actor runs and nothing is replayed.
+         * pending Future.value() waits in place on this host caller (never a scheduler carrier),
+         * dispatching only targeted completions without Task handoff. No Task of this Actor runs
+         * and nothing is replayed.
          */
         private boolean runSynchronously() {
             prepareIdentity();
@@ -380,64 +381,27 @@ public final class ProtosActorBootstrap {
         }
 
         private boolean driveSynchronously() {
-            ProtosActorExecutionDomain domain = actor.executionDomain();
-            Object pending = null;
-            while (true) {
-                Object resumable = pending;
-                // One reservation per segment: running, then retaining or publishing its result.
-                Boolean terminal =
-                        reserved(
-                                () -> {
-                                    Object result;
-                                    try {
-                                        result =
-                                                resumable == null
-                                                        ? callRoot(true)
-                                                        : resumeInMode(resumable);
-                                    } catch (ProtosExecutionAbandoned abandoned) {
-                                        // Termination abandoned the in-place wait.
-                                        suspension.finishInPlaceAbandon();
-                                        return Boolean.FALSE;
-                                    }
-                                    if (!ProtosTailCallContinuation.isPending(result)) {
-                                        boolean ready = completeWith(result);
-                                        finishCustody();
-                                        return ready;
-                                    }
-                                    if (suspension == null) {
-                                        suspension =
-                                                new ProtosActorBootstrapSuspension(
-                                                        this, actor, null);
-                                    }
-                                    return suspension.suspend(result) ? null : Boolean.FALSE;
-                                });
-                if (terminal != null) {
-                    return terminal;
-                }
-                while (true) {
-                    if (suspension.cleanupPending()) {
-                        suspension.runCleanup();
-                        return false;
-                    }
-                    pending = suspension.takeForResume();
-                    if (pending != null) {
-                        break;
-                    }
-                    if (domain.dispatchTargetedRuntimeCompletionWithoutHandoffForRuntime()) {
-                        continue;
-                    }
-                    try {
-                        domain.awaitBootstrapWakeupForRuntime(
-                                () -> suspension.resumeReady() || suspension.cleanupPending());
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        actor.requestTerminationForRuntime();
-                    }
-                }
-            }
+            // The root's outcome is complete: a pending Future.value() waits in place on this
+            // host caller (awaitInPlace).
+            Boolean ready =
+                    reserved(
+                            () -> {
+                                Object result;
+                                try {
+                                    result = callRoot(true);
+                                } catch (ProtosExecutionAbandoned abandoned) {
+                                    // Termination abandoned the in-place wait.
+                                    suspension.finishInPlaceAbandon();
+                                    return Boolean.FALSE;
+                                }
+                                boolean completed = completeWith(result);
+                                finishCustody();
+                                return completed;
+                            });
+            return ready;
         }
 
-        // ---- scheduled engine entry -----------------------------------------------------
+        // ---- scheduled engine entry -----------------------------------------------------        // ---- scheduled engine entry -----------------------------------------------------
 
         /** The first control segment; runs once per initialization. */
         private void start() {
@@ -494,21 +458,13 @@ public final class ProtosActorBootstrap {
         private void stepReserved(Object pending) {
             Object result;
             try {
-                if (pending == null) {
-                    prepareIdentity();
-                    result = inContext(() -> callRoot(true));
-                } else {
-                    result = inContext(() -> resumeInMode(pending));
+                // A resumed segment is always an in-place wait, which step resumes itself.
+                if (pending != null) {
+                    throw new IllegalStateException(
+                            "Actor initialization has no retained continuation to resume");
                 }
-                if (ProtosTailCallContinuation.isPending(result)) {
-                    if (suspension == null) {
-                        suspension = new ProtosActorBootstrapSuspension(this, actor, scheduler);
-                    }
-                    if (!suspension.suspend(result)) {
-                        report(false);
-                    }
-                    return;
-                }
+                prepareIdentity();
+                result = inContext(() -> callRoot(true));
                 boolean ready = completeWith(result);
                 finishCustody();
                 report(ready);
@@ -523,28 +479,12 @@ public final class ProtosActorBootstrap {
                 }
                 report(false);
             } catch (RuntimeException | Error hostFailure) {
-                if (pending != null && hostFailure instanceof SegmentContextMismatch) {
-                    // Rejected before any guest code: the taken continuation is never resumed.
-                    ProtosTailCallContinuation.abandon(pending);
-                }
                 finishCustody();
                 failInitialModuleIfOwned();
                 hostFailed(hostFailure);
                 if (hostFailure instanceof Error error) {
                     throw error;
                 }
-            }
-        }
-
-        private Object resumeInMode(Object pending) {
-            HostEntryExtent previous =
-                    actor.executionDomain().swapHostEntryExtentForRuntime(HostEntryExtent.BOOTSTRAP);
-            try {
-                return Objects.requireNonNull(
-                        ProtosTailCallContinuation.resume(pending, ProtosNullValue.INSTANCE),
-                        "resumed Actor bootstrap continuation returned null");
-            } finally {
-                actor.executionDomain().swapHostEntryExtentForRuntime(previous);
             }
         }
 

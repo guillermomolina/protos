@@ -344,7 +344,6 @@ final class ProtosPerf038ITerminalMethodSendTest {
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 Object result = evaluate("pick(" + i + ")\n", "perf038i-proven.protos", module);
                 assertFalse(result instanceof ProtosCallRequest, "no continuation request");
-                assertFalse(ProtosTailCallContinuation.isSuspended(result));
                 assertInteger(i, result);
             }
             assertTerminalSite("pick", module);

@@ -10,6 +10,8 @@ import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosTaskThread;
 import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.oracle.truffle.api.CallTarget;
+import com.oracle.truffle.api.bytecode.ContinuationResult;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 
@@ -26,8 +28,8 @@ final class ProtosBytecodeIoReleaseExecution
     private final Object stateLock = new Object();
     private boolean started;
     private boolean finished;
-    /* The retained pending result: a ContinuationResult or an I112 terminal transport. */
-    private Object continuation;
+    /* The release root's own continuation, retained while it yields its lower Future's wait. */
+    private ContinuationResult continuation;
     private ProtosIoReleaseSuspension suspension;
     /* The thread keeping this execution's stack, when it runs on one. */
     private ProtosTaskThread unitThread;
@@ -88,7 +90,7 @@ final class ProtosBytecodeIoReleaseExecution
             throw new IllegalArgumentException(
                     "release-owned C-prime driver dispatched for another lifecycle release");
         }
-        Object resumeContinuation = null;
+        ContinuationResult resumeContinuation = null;
         ProtosIoReleaseSuspension resumeSuspension = null;
         boolean initial = false;
         boolean resumeParked = false;
@@ -132,8 +134,7 @@ final class ProtosBytecodeIoReleaseExecution
             } else {
                 resumeSuspension.releaseWait();
                 outcome = Objects.requireNonNull(
-                        ProtosTailCallContinuation.resume(
-                                resumeContinuation, ProtosNullValue.INSTANCE),
+                        resumeRoot(resumeContinuation),
                         "release-owned C-prime continuation returned null");
             }
             driveOutcome(outcome);
@@ -250,11 +251,10 @@ final class ProtosBytecodeIoReleaseExecution
     private void driveOutcome(Object initialOutcome) {
         Object outcome = initialOutcome;
         while (true) {
-            if (!ProtosTailCallContinuation.isPending(outcome)) {
+            if (!(outcome instanceof ContinuationResult next)) {
                 finishCompletion(outcome);
                 return;
             }
-            Object next = outcome;
             ProtosIoReleaseSuspension leaf = releaseSuspensionLeaf(next);
             if (leaf.release() != release) {
                 leaf.releaseWait();
@@ -264,7 +264,7 @@ final class ProtosBytecodeIoReleaseExecution
             if (leaf.dependency().isReady()) {
                 leaf.releaseWait();
                 outcome = Objects.requireNonNull(
-                        ProtosTailCallContinuation.resume(next, ProtosNullValue.INSTANCE),
+                        resumeRoot(next),
                         "ready release-owned C-prime continuation returned null");
                 continue;
             }
@@ -314,8 +314,24 @@ final class ProtosBytecodeIoReleaseExecution
         }
     }
 
-    private static ProtosIoReleaseSuspension releaseSuspensionLeaf(Object top) {
-        Object current = ProtosTailCallContinuation.suspensionLeaf(top);
+    /*
+     * Resumes the release root's own continuation; a control transfer leaving it completes the
+     * home its frame owns, as a dispatched call's would.
+     */
+    private static Object resumeRoot(ContinuationResult continuation) {
+        try {
+            return continuation.continueWith(ProtosNullValue.INSTANCE);
+        } catch (ControlFlowException transfer) {
+            return ProtosFunctionCallDispatchers.completeOwnedTransfer(
+                    ProtosFrameArguments.ownedReturnHomeOrNull(
+                            continuation.getFrame().getArguments()),
+                    transfer);
+        }
+    }
+
+    /* The release root yields its lower Future's wait directly. */
+    private static ProtosIoReleaseSuspension releaseSuspensionLeaf(ContinuationResult top) {
+        Object current = top.getResult();
         if (!(current instanceof ProtosIoReleaseSuspension suspension)) {
             throw new UnsupportedOperationException(
                     "PLAT030 release-owned C-prime suspension requires a release-owned suspension leaf");

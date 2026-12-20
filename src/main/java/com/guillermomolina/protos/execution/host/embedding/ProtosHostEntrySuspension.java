@@ -25,7 +25,6 @@ import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryWa
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
-import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosTask;
@@ -42,30 +41,27 @@ import java.util.function.Supplier;
  * FUTURES_AND_TASKS.md} §29, Suspendible host-initiated RootActor entries, HOST-FUT-1).
  *
  * <p>The entry stays on its Task-free call path: the compact direct call, or, for a Closure without
- * a compact target, the shared C-prime entry root ({@link #executeSelected}). Nothing here is allocated unless an
- * explicit suspension point actually finds its prerequisite pending: the domain only records the
- * {@link HostEntryExtent} of the running entry. A pending {@code Future.value()} then registers one
- * ordinary Future observer atomically with the pending-state check and returns the same
- * backend-private {@link ProtosNativeSuspension} leaf a Task uses, so the Bytecode roots between the
- * leaf and the entry yield the exact C-prime continuation. No second evaluator and no replay
- * exist: resumption continues that continuation, and the leaf re-projects the terminal outcome
- * through the ordinary §29 rules.
+ * a compact target, the shared entry root ({@link #executeSelected}). Nothing here is allocated
+ * unless an explicit suspension point actually finds its prerequisite pending: the domain only
+ * records the {@link HostEntryExtent} of the running entry. A pending {@code Future.value()} then
+ * registers one ordinary Future observer atomically with the pending-state check and waits in
+ * place on the entry's own thread, which keeps the guest stack. No second evaluator and no replay
+ * exist: the wait returns into the same frames, and the terminal outcome is projected through the
+ * ordinary §29 rules.
  *
- * <p>Custody: the suspended continuation is retained only by the host thread that is blocked in
- * {@link #resumeAfterWaits} while it still holds the RootActor entry, so RootActor exclusivity and
- * the unsafe-concurrent-entry rejection are unchanged. While blocked it dispatches the RootActor's
- * own runnable work (which may be what terminalizes the Future) and otherwise parks in a
+ * <p>The waiting host thread still holds the RootActor entry, so RootActor exclusivity and the
+ * unsafe-concurrent-entry rejection are unchanged. While blocked it dispatches the RootActor's own
+ * runnable work (which may be what terminalizes the Future) and otherwise parks in a
  * Truffle-interruptible region, so a cancelling Context close interrupts it. Process termination
- * or Context finalization ends the wait: the observer is removed, the continuation is dropped
- * without resuming guest code, and the host observes termination. The observed Future is never
- * cancelled by this.
+ * or Context finalization ends the wait: the observer is removed, no guest code resumes, and the
+ * host observes termination. The observed Future is never cancelled by this.
  */
 final class ProtosHostEntrySuspension {
     private ProtosHostEntrySuspension() {}
 
     /**
      * Test-only, read-only observation; null in production. Called on the entry thread once a
-     * host entry holds its suspended continuation and is about to wait for the observed Future.
+     * host entry is about to wait for the observed Future.
      * It changes nothing in the HOST-FUT-1 protocol.
      */
     static volatile java.util.function.Consumer<ProtosFutureValue> suspendedForTesting;
@@ -79,9 +75,8 @@ final class ProtosHostEntrySuspension {
     }
 
     /**
-     * The host-entry continuation body of {@code Future.value()}: the terminal outcome now, or the
-     * suspension leaf whose resumer projects the terminal outcome after the registered observer
-     * fired.
+     * The host-entry body of {@code Future.value()}: the terminal outcome now, or after the entry's
+     * thread waited in place for the registered observer to fire.
      */
     @TruffleBoundary
     static Object awaitFuture(ProtosActivation activation, ProtosFutureValue observed) {
@@ -194,17 +189,6 @@ final class ProtosHostEntrySuspension {
     }
 
     /**
-     * Drives a host-entry call whose body yielded {@code outcome} until it
-     * produces its ordinary result. I115: the pending result belongs to the
-     * callee frames, whose roots own their ReturnHomes; the driver only waits
-     * and resumes.
-     */
-    @TruffleBoundary
-    static Object resumeAfterWaits(ProtosEmbeddedProcess embedding, Object outcome) {
-        return drive(embedding, outcome);
-    }
-
-    /**
      * An outermost host entry of a Closure through the shared dispatcher,
      * suspendible exactly like a source entry: the host-entry extent of the
      * caller's domain lets suspension-capable builtins yield.
@@ -225,86 +209,25 @@ final class ProtosHostEntrySuspension {
         return drive(embedding, outcome);
     }
 
+    /* A host entry's outcome is complete: a wait inside it waits in place on the host thread. */
     private static Object drive(ProtosEmbeddedProcess embedding, Object outcome) {
         Objects.requireNonNull(embedding, "embedding");
-        while (ProtosTailCallContinuation.isPending(outcome)) {
-            Object continuation = outcome;
-            awaitReady(embedding, suspensionLeaf(continuation).dependency(), continuation);
-
-                outcome =
-                        Objects.requireNonNull(
-                                ProtosTailCallContinuation.resume(
-                                        continuation, ProtosNullValue.INSTANCE),
-                                "resumed host-entry continuation returned null");
-
-        }
         return ProtosNumericValueSupport.guestValue(outcome);
-    }
-
-    private static void awaitReady(
-            ProtosEmbeddedProcess embedding,
-            ProtosTask.WaitDependency dependency,
-            Object continuation) {
-        ProtosActorExecutionDomain domain = embedding.rootExecutionDomain();
-        // Actor-local work dispatched while waiting is not inside this entry's Bytecode extent.
-        HostEntryExtent entryExtent = domain.swapHostEntryExtentForRuntime(HostEntryExtent.NONE);
-        boolean ready = false;
-        try {
-            java.util.function.Consumer<ProtosFutureValue> observation = suspendedForTesting;
-            if (observation != null && dependency instanceof FutureDependency observer) {
-                observation.accept(observer.future);
-            }
-            while (true) {
-                /*
-                 * Liveness first: termination itself may terminalize the observed Future (Actor
-                 * TERMINATING cancels registered non-Task Futures), and a terminated entry must
-                 * not resume even when its dependency became ready (§29 rule 5).
-                 */
-                if (!embedding.hostEntryMayResume()) {
-                    throw embedding.suspendedEntryTerminated();
-                }
-                if (dependency.isReady()) {
-                    break;
-                }
-                if (domain.dispatchOne()) {
-                    continue;
-                }
-                TruffleSafepoint.setBlockedThreadInterruptible(
-                        null,
-                        waiting ->
-                                waiting.awaitHostEntryWakeupForRuntime(
-                                        () ->
-                                                dependency.isReady()
-                                                        || !embedding.hostEntryMayResume()),
-                        domain);
-            }
-            ready = true;
-        } finally {
-            domain.swapHostEntryExtentForRuntime(entryExtent);
-            if (!ready) {
-                // Abandoned: never resumed, so release the wait and close the return home.
-                if (dependency instanceof FutureDependency observer) {
-                    observer.release();
-                }
-                // Inner continuations first, then the homes their frames own.
-                ProtosTailCallContinuation.abandon(continuation);
-            }
-        }
     }
 
     /**
      * Drives one persistent CLI REPL submitted unit ({@code FUTURES_AND_TASKS.md} §29, Persistent
-     * CLI REPL execution and suspension) on the same C-prime continuation path as a host entry.
+     * CLI REPL execution and suspension), waiting in place like a host entry.
      *
-     * <p>Every guest segment runs under the scheduler's ordinary execution admission of the
-     * attached {@code actor} with the {@link HostEntryExtent#SUSPENDIBLE} extent installed only
-     * for that segment. A pending outcome releases the admission, so the scheduler runs eligible
-     * Actor-local work, and this host thread waits for the registered observer or the end of
-     * {@code live} without dispatching anything. The exact continuation is then resumed once under
-     * a fresh admission. The terminal value or escaping {@link ProtosSignalException} is projected
-     * by {@code project}/{@code projectError} while that admission is still held, so no live guest
-     * value leaves it. When {@code live} ends first, the continuation is abandoned under a
-     * cleanup-only admission and the unit ends with a host-side termination failure.
+     * <p>The unit runs under the scheduler's ordinary execution admission of the attached {@code
+     * actor} with the {@link HostEntryExtent#SUSPENDIBLE} extent installed. A pending wait releases
+     * the admission, so the scheduler runs eligible Actor-local work, while this host thread waits
+     * for the registered observer or the end of {@code live} without dispatching anything, then
+     * reacquires the admission ({@link #awaitPersistentInPlace}). The terminal value or escaping
+     * {@link ProtosSignalException} is projected by {@code project}/{@code projectError} while the
+     * admission is still held, so no live guest value leaves it. When {@code live} ends first, the
+     * unit unwinds without running further guest code and ends with a host-side termination
+     * failure.
      *
      * <p>The caller holds the unit's Task-free execution reservation for the whole call.
      */
@@ -336,52 +259,12 @@ final class ProtosHostEntrySuspension {
             Function<Object, R> project,
             Function<ProtosSignalException, R> projectError,
             BooleanSupplier live) {
+        // A unit's outcome is complete: a wait inside it waits in place (awaitPersistentInPlace).
         Object step =
                 scheduler.runPersistentSegment(
                         actor,
                         false,
                         () -> persistentSegment(domain, unitWait, firstSegment, project, projectError));
-        while (!(step instanceof Projected)) {
-            Object continuation = step;
-            ProtosTask.WaitDependency dependency = suspensionLeaf(continuation).dependency();
-            boolean[] started = new boolean[1];
-            try {
-                if (awaitPersistentDependency(domain, dependency, live)) {
-                    step =
-                            scheduler.runPersistentSegment(
-                                    actor,
-                                    false,
-                                    () -> {
-                                        // Rechecked under admission: a terminated unit never resumes.
-                                        if (!live.getAsBoolean()) {
-                                            return continuation;
-                                        }
-                                        started[0] = true;
-                                        return persistentSegment(
-                                                domain,
-                                                unitWait,
-                                                () ->
-                                                        ProtosTailCallContinuation.resume(
-                                                                continuation,
-                                                                ProtosNullValue.INSTANCE),
-                                                project,
-                                                projectError);
-                                    });
-                }
-            } catch (IllegalStateException refused) {
-                if (started[0]) {
-                    throw refused;
-                }
-                // Termination won the admission race; the continuation is abandoned below.
-            } finally {
-                if (!started[0]) {
-                    abandonPersistent(scheduler, actor, dependency, continuation);
-                }
-            }
-            if (!started[0]) {
-                throw persistentUnitTerminated();
-            }
-        }
         @SuppressWarnings("unchecked")
         R presentation = (R) ((Projected) step).presentation();
         return presentation;
@@ -413,9 +296,6 @@ final class ProtosHostEntrySuspension {
             if (previous != null) {
                 domain.swapHostEntryExtentForRuntime(previous);
             }
-        }
-        if (ProtosTailCallContinuation.isPending(outcome)) {
-            return outcome;
         }
         return new Projected(project.apply(ProtosNumericValueSupport.guestValue(outcome)));
     }
@@ -476,41 +356,10 @@ final class ProtosHostEntrySuspension {
         }
     }
 
-    /** Releases the exact observer and abandons the never-resumed continuation; runs no guest code. */
-    private static void abandonPersistent(
-            ProtosActorScheduler scheduler,
-            ProtosActor actor,
-            ProtosTask.WaitDependency dependency,
-            Object continuation) {
-        Runnable cleanup =
-                () -> {
-                    if (dependency instanceof FutureDependency observer) {
-                        observer.release();
-                    }
-                    ProtosTailCallContinuation.abandon(continuation);
-                };
-        scheduler.runPersistentSegment(
-                actor,
-                true,
-                () -> {
-                    cleanup.run();
-                    return null;
-                });
-    }
-
     @TruffleBoundary
     private static IllegalStateException persistentUnitTerminated() {
         return new IllegalStateException(
                 "the Protos Process terminated while a REPL input was suspended");
-    }
-
-    private static ProtosNativeSuspension suspensionLeaf(Object top) {
-        Object current = ProtosTailCallContinuation.suspensionLeaf(top);
-        if (!(current instanceof ProtosNativeSuspension suspension)) {
-            throw new IllegalStateException(
-                    "host-entry C-prime suspension requires a native suspension leaf");
-        }
-        return suspension;
     }
 
     /** One host entry's ordinary observer of one pending Future; inert once terminal. */

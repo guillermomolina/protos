@@ -591,7 +591,6 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             Object outcome = dispatchDirect(proven, arguments, module);
             DirectEntry reference = fastDirect(proven, module, supplied.clone());
             Object expected = ProtosDispatchTestSupport.enterRaw(reference);
-            assertFalse(ProtosTailCallContinuation.isSuspended(outcome));
             assertEquals(expected.getClass(), outcome.getClass(), "raw representation");
             assertEquals(expected, outcome);
             assertEquals("8", integerValue(ProtosDispatchTestSupport.enter(
@@ -610,7 +609,6 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             Object unknownOutcome = dispatchDirect(unknown, unknownArguments, module);
             // Synchronous completion: result and header only; the sealing
             // branch is not reached here (see the real-suspension test).
-            assertFalse(ProtosTailCallContinuation.isSuspended(unknownOutcome));
             assertEquals("17", integerValue(
                     com.guillermomolina.protos.runtime.ProtosNumericValueSupport.guestValue(unknownOutcome)));
             assertSame(module, unknownArguments[3]);
@@ -626,7 +624,6 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertTrue(module.executionDomain().dispatchOne());
             assertSame(task, taskArguments.get()[2], "the inherited Task is retained");
             assertSame(module, taskArguments.get()[3]);
-            assertFalse(ProtosTailCallContinuation.isSuspended(taskOutcome.get()));
             assertEquals("8", integerValue(
                     com.guillermomolina.protos.runtime.ProtosNumericValueSupport.guestValue(taskOutcome.get())));
         });
