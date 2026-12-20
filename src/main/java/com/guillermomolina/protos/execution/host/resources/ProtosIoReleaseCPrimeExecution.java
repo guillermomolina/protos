@@ -625,30 +625,6 @@ public final class ProtosIoReleaseCPrimeExecution {
         b.endIoReleaseCallRequest();
         b.endStoreLocal();
 
-        b.beginWhile();
-        b.beginIsContinuation();
-        b.emitLoadLocal(l.child);
-        b.endIsContinuation();
-
-        b.beginBlock();
-
-        b.beginStoreLocal(l.resume);
-        b.beginYield();
-        b.emitLoadLocal(l.child);
-        b.endYield();
-        b.endStoreLocal();
-
-        b.beginStoreLocal(l.child);
-        b.beginIoReleaseResumeChild();
-        b.emitLoadArgument(1);
-        b.emitLoadLocal(l.child);
-        b.emitLoadLocal(l.resume);
-        b.endIoReleaseResumeChild();
-        b.endStoreLocal();
-
-        b.endBlock();
-        b.endWhile();
-
         b.beginStoreLocal(l.targetResult);
         b.beginMaterializePrimitiveNumericCarrier(true);
         b.emitLoadLocal(l.child);

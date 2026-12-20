@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
 import com.guillermomolina.protos.execution.ProtosLanguage;
 import com.guillermomolina.protos.execution.ProtosPerf006BytecodeTestSupport;
-import com.guillermomolina.protos.execution.ProtosPerf006BytecodeTestSupport.Dependency;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import java.nio.file.Path;
 import java.util.List;
@@ -36,7 +35,8 @@ final class ProtosPerf006B6A6A3ActorGroupLifecycleIntegrationTest {
     @Test
     void cPrimeSuspensionFinalizesActorAndGroupRequestSendOnlyAfterTrueTerminalResume()
             throws Exception {
-        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+        try (Context context =
+                Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
@@ -160,7 +160,9 @@ final class ProtosPerf006B6A6A3ActorGroupLifecycleIntegrationTest {
                         prelude.newExecutionContext(),
                         actor.executionDomain());
 
-        Dependency dependency = new Dependency();
+        // I217: the handler waits on a real pending Future; its Task parks in place.
+        Gate dependency = new Gate(
+                new ProtosFutureValue(prelude.futurePrototype(), actor.executionDomain()), lexical);
         AtomicInteger probes = new AtomicInteger();
         lexical.context().createLocalSlot(
                 "probe",
@@ -169,15 +171,11 @@ final class ProtosPerf006B6A6A3ActorGroupLifecycleIntegrationTest {
                             probes.incrementAndGet();
                             return ProtosNullValue.INSTANCE;
                         }));
-        lexical.context().createLocalSlot(
-                "pause",
-                ProtosPerf006BytecodeTestSupport.suspensionCapablePause(
-                        dependency,
-                        ProtosNullValue.INSTANCE));
+        lexical.context().createLocalSlot("gate", dependency.future);
 
         ProtosClosureValue handler =
                 ProtosPerf006BytecodeTestSupport.parsedBytecodeClosure(
-                        "() => { probe()\npause()\n\"reply\" }",
+                        "() => { probe()\ngate.value()\n\"reply\" }",
                         name + ".protos",
                         lexical);
         ProtosObjectValue behavior =
@@ -226,14 +224,29 @@ final class ProtosPerf006B6A6A3ActorGroupLifecycleIntegrationTest {
         return new ProtosObjectValue(ProtosObjectValue.rootObject()).freeze();
     }
 
+    /* The pending Future a handler waits on, resolved by the test. */
+    private static final class Gate {
+        private final ProtosFutureValue future;
+        private final ProtosActivation owner;
+
+        private Gate(ProtosFutureValue future, ProtosActivation owner) {
+            this.future = future;
+            this.owner = owner;
+        }
+
+        boolean complete() {
+            return future.resolve(ProtosNullValue.INSTANCE, owner);
+        }
+    }
+
     private static final class Target {
         private final ProtosActor actor;
-        private final Dependency dependency;
+        private final Gate dependency;
         private final AtomicInteger probes;
 
         private Target(
                 ProtosActor actor,
-                Dependency dependency,
+                Gate dependency,
                 AtomicInteger probes) {
             this.actor = actor;
             this.dependency = dependency;

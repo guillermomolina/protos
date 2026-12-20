@@ -940,8 +940,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
     /*
      * Closes the materialized ReturnHome
-     * this activation owns when it terminates. A pending result (Bytecode DSL
-     * suspension or terminal transport) is not a termination; captured homes
+     * this activation owns when it terminates. A Bytecode DSL suspension is
+     * not a termination; captured homes
      * and the unobservable marker are never owned; closing is idempotent.
      */
     static void closeOwnedReturnHome(VirtualFrame frame, Object result) {
@@ -950,16 +950,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         if (owned == null) {
             return;
         }
-        if (result != null && suspendedOwnedResult(result)) {
+        if (result instanceof ContinuationResult) {
+            // The release root's own Yield is not a termination.
             return;
         }
         owned.closeOwned();
-    }
-
-    /** Physical owners alone need the full continuation classification. */
-    @TruffleBoundary
-    private static boolean suspendedOwnedResult(Object result) {
-        return ProtosTailCallContinuation.isSuspended(result);
     }
 
     @Operation(storeBytecodeIndex = false)
@@ -4491,8 +4486,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     null, root);
             return StoreAndTestContinuation.storeResult(
                     outcome,
-                    ProtosTailCallContinuation.completeCall(
-                            terminal, result, bytecode, bytecodeIndex),
+                    result,
                     frame, bytecode);
         }
 
@@ -5818,8 +5812,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     null, root);
             return StoreAndTestContinuation.storeResult(
                     outcome,
-                    ProtosTailCallContinuation.completeCall(
-                            terminal, result, bytecode, bytecodeIndex),
+                    result,
                     frame, bytecode);
         }
 
@@ -10679,16 +10672,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 VirtualFrame frame,
                 BytecodeNode bytecode) {
             if (!commitToCell) {
-                if (ProtosTailCallContinuation.isSuspended(value)) {
-                    return storeResult(outcome, value, frame, bytecode);
-                }
                 return storeResult(commitDestination, value, frame, bytecode);
             }
-            boolean pending = storeResult(outcome, value, frame, bytecode);
-            if (!pending) {
-                commitCompletedCell(commitDestination, outcome, assignmentSection, frame, bytecode);
-            }
-            return pending;
+            storeResult(outcome, value, frame, bytecode);
+            commitCompletedCell(commitDestination, outcome, assignmentSection, frame, bytecode);
+            return false;
         }
 
         @Specialization
@@ -10756,7 +10744,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 return false;
             }
             outcome.setObject(bytecode, frame, value);
-            return ProtosTailCallContinuation.isSuspended(value);
+            // I217: a result is always complete.
+            return false;
         }
     }
 
@@ -10792,19 +10781,17 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @Specialization(replaces = "continuationClassProfiled")
         public static boolean perform(Object value) {
             /*
-             * A native suspension is the leaf request. Yielding it from this
-             * root materializes the real C-prime ContinuationResult; callers
-             * then continue to see only ordinary nested ContinuationResults.
+             * I217: only the I/O step drivers and the release driver still classify a wait: an
+             * I/O operation or release leaf, or the release root's own continuation.
              */
-            return ProtosTailCallContinuation.isSuspended(value);
+            return value instanceof ContinuationResult
+                    || value instanceof ProtosIoOperationSuspension
+                    || value instanceof ProtosIoReleaseSuspension;
         }
 
         /** Exactly {@link IsContinuation#perform} for every instance of {@code type}. */
         static boolean isContinuationClass(Class<?> type) {
             return ContinuationResult.class.isAssignableFrom(type)
-                    || ProtosTailCallContinuation.class.isAssignableFrom(type)
-                    || ProtosTailCallContinuation.isMappedCompletionClass(type)
-                    || ProtosNativeSuspension.class.isAssignableFrom(type)
                     || ProtosIoOperationSuspension.class.isAssignableFrom(type)
                     || ProtosIoReleaseSuspension.class.isAssignableFrom(type);
         }
@@ -10913,53 +10900,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
-    /** The same transfer accounting at a resumed release callback, without replay. */
-    @Operation(storeBytecodeIndex = true)
-    public static final class IoReleaseResumeChild {
-        @Specialization(
-                guards = "result.getContinuationRootNode() == cachedRoot",
-                limit = "3")
-        public static Object direct(
-                ProtosIoReleaseCPrimeExecution.Sequence sequence,
-                ContinuationResult result,
-                Object resumeValue,
-                @Cached("result.getContinuationRootNode()") ContinuationRootNode cachedRoot,
-                @Cached("create(cachedRoot.getCallTarget())") DirectCallNode node) {
-            try {
-                return ResumeDispatchedContinuation.direct(result, resumeValue, cachedRoot, node);
-            } catch (ControlFlowException transfer) {
-                return sequence.finalizerTransfer(transfer);
-            }
-        }
-
-        @Specialization(replaces = "direct")
-        public static Object indirect(
-                ProtosIoReleaseCPrimeExecution.Sequence sequence,
-                ContinuationResult result,
-                Object resumeValue,
-                @Cached IndirectCallNode node) {
-            try {
-                return ResumeDispatchedContinuation.indirect(result, resumeValue, node);
-            } catch (ControlFlowException transfer) {
-                return sequence.finalizerTransfer(transfer);
-            }
-        }
-
-        @Fallback
-        public static Object leaf(
-                Object state,
-                Object pending,
-                Object resumeValue) {
-            ProtosIoReleaseCPrimeExecution.Sequence sequence =
-                    (ProtosIoReleaseCPrimeExecution.Sequence) state;
-            try {
-                return ProtosTailCallContinuation.resume(pending, resumeValue);
-            } catch (ControlFlowException transfer) {
-                return sequence.finalizerTransfer(transfer);
-            }
-        }
-    }
-
     /** the structured-protocol root is entered only for structured natives. */
     @Operation
     public static final class RejectUnstructuredInvocation {
@@ -11020,79 +10960,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     selector, root, ProtosFrameArguments.activation(frame));
         }
     }
-
-    /**
-     * Resumes a continuation returned directly by a source CallTarget.
-     *
-     * The suspended callee
-     * retains its own execution state; this operation only resumes
-     * that state and propagates control transfers.
-     */
-    @Operation(storeBytecodeIndex = true)
-    public static final class ResumeDispatchedContinuation {
-
-        @Specialization
-        public static Object terminal(
-                ProtosTailCallContinuation pending,
-                Object resumeValue) {
-
-                return ProtosTailCallContinuation.resume(
-                        pending, resumeValue);
-
-        }
-
-        @Specialization(
-                guards = "result.getContinuationRootNode() == cachedRoot",
-                limit = "3")
-        public static Object direct(
-                ContinuationResult result,
-                Object resumeValue,
-                @Cached("result.getContinuationRootNode()")
-                        ContinuationRootNode cachedRoot,
-                @Cached("create(cachedRoot.getCallTarget())")
-                        DirectCallNode node) {
-
-                try {
-                    return node.call(result.getFrame(), resumeValue);
-                } catch (ControlFlowException transfer) {
-                    // Direct unwind bypasses the resumed root's exceptional epilogue.
-                    return ProtosFunctionCallDispatchers.completeOwnedTransfer(
-                            ProtosFrameArguments.ownedReturnHomeOrNull(
-                                    result.getFrame().getArguments()),
-                            transfer);
-                }
-
-        }
-
-        @Specialization(replaces = "direct")
-        public static Object indirect(
-                ContinuationResult result,
-                Object resumeValue,
-                @Cached IndirectCallNode node) {
-
-                try {
-                    return node.call(
-                            result.getContinuationCallTarget(),
-                            result.getFrame(),
-                            resumeValue);
-                } catch (ControlFlowException transfer) {
-                    return ProtosFunctionCallDispatchers.completeOwnedTransfer(
-                            ProtosFrameArguments.ownedReturnHomeOrNull(
-                                    result.getFrame().getArguments()),
-                            transfer);
-                }
-
-        }
-
-        /* A builtin suspension leaf resumes through its own descriptor. */
-        @Fallback
-        public static Object leaf(
-                Object pending,
-                Object resumeValue) {
-            return ProtosTailCallContinuation.resume(pending, resumeValue);
-        }
-    }
-
 
     /*
      * I111-B: the operations below were declared by the former untagged

@@ -353,22 +353,11 @@ final class ProtosHostExecutableClosure implements TruffleObject {
         }
 
         /*
-         * Host classification of a dispatched outcome, kept inside the
-         * boundary that already owns host-entry waiting: a non-pending
-         * outcome is returned unchanged, a pending one is abandoned for a
-         * session adapter or waited on and resumed for an embedding entry.
+         * A dispatched outcome is always complete: a wait inside the entry parks its thread in
+         * place.
          */
-        @TruffleBoundary
         private static Object drivePending(ProtosEmbeddedProcess embedding, Object outcome) {
-            if (!ProtosTailCallContinuation.isPending(outcome)) {
-                return outcome;
-            }
-            if (embedding == null) {
-                ProtosTailCallContinuation.abandon(outcome);
-                throw new IllegalStateException(
-                        "a session host executable cannot drive a suspended continuation");
-            }
-            return ProtosHostEntrySuspension.resumeAfterWaits(embedding, outcome);
+            return outcome;
         }
 
         /*

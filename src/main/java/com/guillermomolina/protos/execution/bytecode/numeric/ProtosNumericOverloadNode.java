@@ -125,8 +125,7 @@ abstract class ProtosNumericOverloadNode extends Node {
                         null, null, null,
                         ProtosNumericValueSupport.guestValue(argument)),
                 null, root);
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     static TruffleString toTruffleString(String selector) {

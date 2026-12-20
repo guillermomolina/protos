@@ -118,7 +118,7 @@ public final class ProtosStandardFutureProtocol {
         throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
     }
 
-    /** Preserve the selected observation's continuation and map only successful completion. */
+    /** Observe the Future, then answer {@code normalResult} on successful completion. */
     public static Object awaitFutureThenForContinuationForRuntime(
             ProtosActivation activation,
             ProtosFutureValue observed,
@@ -126,8 +126,8 @@ public final class ProtosStandardFutureProtocol {
         Objects.requireNonNull(activation, "activation");
         Objects.requireNonNull(observed, "observed");
         Objects.requireNonNull(normalResult, "normalResult");
-        Object observedOutcome = observeValueForContinuation(activation, observed);
-        return ProtosTailCallContinuation.afterSuccessfulChild(observedOutcome, normalResult);
+        observeValueForContinuation(activation, observed);
+        return normalResult;
     }
 
     static void installObjectFuture() {

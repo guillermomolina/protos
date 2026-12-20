@@ -127,8 +127,7 @@ abstract class ProtosCallQuaternaryMethodNode extends Node {
         if (cachedCallee.provablyNonSuspendingBody()) {
             return outcome;
         }
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /*
@@ -174,8 +173,7 @@ abstract class ProtosCallQuaternaryMethodNode extends Node {
                 null, ProtosFrameArguments.functionCallMarker(), null, null, null, a0, a1, a2, a3),
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     @Specialization(guards = "isSourceFunction(method.callable())")
@@ -199,8 +197,7 @@ abstract class ProtosCallQuaternaryMethodNode extends Node {
                 frame, inliningTarget, terminal, method.callable(), arguments,
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /* Builtins, bound builtins and generic callables: the shared CallNode. */
@@ -227,8 +224,7 @@ abstract class ProtosCallQuaternaryMethodNode extends Node {
                 ProtosFrameArguments.dispatchedCall4(
                 null, ProtosFrameArguments.functionCallMarker(), null, null, null, a0, a1, a2, a3),
                 null, root);
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
 

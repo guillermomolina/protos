@@ -506,13 +506,9 @@ final class ProtosFunctionCallDispatchers {
                     ProtosExperimentalGetMethodNode.select(
                             instance, "init", null, caller);
 
-            Object initialized =
-                    callNamedPacket(initializer, packet, caller);
-
-            // A suspended init must finish before construct returns.
-            // Its normal return value is ignored; the instance wins.
-            return ProtosTailCallContinuation.afterSuccessfulChild(
-                    initialized, instance);
+            // The init's normal return value is ignored; the instance wins.
+            callNamedPacket(initializer, packet, caller);
+            return instance;
         }
 
         if (!(binding instanceof
@@ -1365,12 +1361,7 @@ final class ProtosFunctionCallDispatchers {
             prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         }
         Object outcome = callNode.call(arguments);
-        if (callee != null && callee.provablyNonSuspendingBody()) {
-            return outcome;
-        }
-        return sealIfSuspended(
-                frame, arguments, explicitCaller, outcome,
-                inliningTarget, suspensionPresence);
+        return outcome;
     }
 
     /**
@@ -1397,12 +1388,7 @@ final class ProtosFunctionCallDispatchers {
         prepareAuthorities(frame, closure, arguments, explicitCaller);
         prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         Object outcome = callNode.call(arguments);
-        if (callee != null && callee.provablyNonSuspendingBody()) {
-            return outcome;
-        }
-        return sealIfSuspended(
-                frame, arguments, explicitCaller, outcome,
-                inliningTarget, suspensionPresence);
+        return outcome;
     }
 
     /**
@@ -1561,45 +1547,6 @@ final class ProtosFunctionCallDispatchers {
         throw transfer;
     }
 
-    /**
-     * a suspended outcome leaves this boundary with the callee's B5
-     * header retained by the pending continuation. The caller is still
-     * live here, so its exact provenance is sealed into the callee's B5[3]
-     * before the pending outcome is returned: the guest caller frame's
-     * header when one exists, otherwise the explicit caller of a host entry.
-     * Ordinary results are returned first and unchanged, without reading
-     * the header or publishing the caller; exceptional transfers propagate.
-     * The seal itself is the cold boundary.
-     */
-    private static Object sealIfSuspended(
-            VirtualFrame frame,
-            Object[] arguments,
-            Object explicitCaller,
-            Object outcome,
-            Node inliningTarget,
-            InlinedConditionProfile suspensionPresence) {
-        if (frame == null) {
-            return sealHostSuspension(arguments, explicitCaller, outcome);
-        }
-        boolean suspended = ProtosTailCallContinuation.isSuspended(outcome);
-        if (!suspensionPresence.profile(inliningTarget, suspended)) {
-            return outcome;
-        }
-        ProtosFrameArguments.sealSuspendedCaller(
-                arguments, frame.getArguments(), explicitCaller);
-        return outcome;
-    }
-
-    /** Host entry without a guest frame: the explicit caller is sealed. */
-    @TruffleBoundary
-    private static Object sealHostSuspension(
-            Object[] arguments, Object explicitCaller, Object outcome) {
-        if (ProtosTailCallContinuation.isSuspended(outcome)) {
-            ProtosFrameArguments.sealSuspendedCaller(arguments, null, explicitCaller);
-        }
-        return outcome;
-    }
-
     /** {@code CallDispatchers.FunctionDirectInvokeNode}. */
     @GenerateInline
     @GenerateCached(false)
@@ -1661,12 +1608,7 @@ final class ProtosFunctionCallDispatchers {
                 }
                 throw transfer;
             }
-            if (callee != null && callee.provablyNonSuspendingBody()) {
-                return outcome;
-            }
-            return sealIfSuspended(
-                    frame, arguments, explicitCaller, outcome,
-                    inliningTarget, suspensionPresence);
+            return outcome;
         }
     }
 
@@ -1732,9 +1674,7 @@ final class ProtosFunctionCallDispatchers {
                 }
                 throw transfer;
             }
-            return sealIfSuspended(
-                    frame, arguments, explicitCaller, outcome,
-                    inliningTarget, suspensionPresence);
+            return outcome;
         }
     }
 
@@ -1743,7 +1683,7 @@ final class ProtosFunctionCallDispatchers {
      * return their exact results to the consuming Bytecode DSL operation.
      */
     private static Object projectForCaller(Object outcome, boolean acceptsCarrier) {
-        if (acceptsCarrier || ProtosTailCallContinuation.isSuspended(outcome)) {
+        if (acceptsCarrier) {
             return outcome;
         }
         return ProtosNumericValueSupport.guestValue(outcome);
@@ -1851,13 +1791,6 @@ final class ProtosFunctionCallDispatchers {
                         method,
                         new Object[] {ProtosNumericValueSupport.guestValue(argument)},
                         activation);
-        if (ProtosTailCallContinuation.isSuspended(outcome)) {
-            if (terminal) {
-                return ProtosTailCallContinuation.defer(outcome);
-            }
-            ProtosTailCallContinuation.abandon(outcome);
-            throw ProtosCoreErrors.signal(activation, ProtosCoreErrors.newError(activation));
-        }
         return outcome;
     }
 

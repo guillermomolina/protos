@@ -137,8 +137,7 @@ abstract class ProtosCallUnaryMethodNode extends Node {
         if (cachedCallee.provablyNonSuspendingBody()) {
             return outcome;
         }
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /* Observes the current publication state, so it is evaluated on every execution. */
@@ -219,8 +218,7 @@ abstract class ProtosCallUnaryMethodNode extends Node {
         if (cachedCallee.provablyNonSuspendingBody()) {
             return outcome;
         }
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     /*
@@ -263,8 +261,7 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                         null, null, null, a0),
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     @Specialization(guards = "isSourceFunction(method.callable())")
@@ -285,8 +282,7 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                 frame, inliningTarget, terminal, method.callable(), arguments,
                 null, root,
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     @ForceQuickening
@@ -331,8 +327,7 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                 ProtosFrameArguments.dispatchedCall1(
                 null, ProtosFrameArguments.functionCallMarker(), null, null, null, a0),
                 null, root);
-        return ProtosTailCallContinuation.completeCall(
-                terminal, outcome, bytecode, bytecodeIndex);
+        return outcome;
     }
 
     // The cached Shape proves only local `call` slot presence; a present
