@@ -71,6 +71,13 @@ public final class ProtosStandardFutureProtocol {
                 && !task.inSynchronousForeignCallbackForRuntime()) {
             return ProtosHostEntrySuspension.awaitHostDrivenTask(activation, task, observed);
         }
+        if (task != null && task.inSynchronousForeignCallbackForRuntime()) {
+            return observed.observeValueForContinuationForRuntime(
+                    activation,
+                    (dependency, resumer) ->
+                            ProtosBytecodeTaskExecution.awaitInForeignCallback(
+                                    task, activation, dependency, resumer));
+        }
         if (task != null && ProtosBytecodeTaskExecution.rejectsSuspension(task)) {
             return observed.observeValueForContinuationForRuntime(
                     activation,
@@ -80,7 +87,10 @@ public final class ProtosStandardFutureProtocol {
         }
         return observed.observeValueForContinuationForRuntime(
                 activation,
-                (dependency, resumer) -> ProtosNativeSuspension.pending(dependency, resumer));
+                (dependency, resumer) -> {
+                    throw new IllegalStateException(
+                            "a Task without a stack-preserving thread cannot suspend");
+                });
     }
 
     /*
@@ -217,6 +227,11 @@ public final class ProtosStandardFutureProtocol {
             leaf.releaseWait();
             return rejectedSuspension(activation, ready, observed);
         }
+        if (wait instanceof ProtosIoReleaseSuspension leaf) {
+            leaf.releaseWait();
+            throw new IllegalStateException(
+                    "an I/O release execution without its own thread cannot suspend in guest code");
+        }
         return wait;
     }
 
@@ -276,6 +291,11 @@ public final class ProtosStandardFutureProtocol {
             boolean ready = leaf.dependency().isReady();
             leaf.releaseWait();
             return rejectedSuspension(activation, ready, observed);
+        }
+        if (wait instanceof ProtosIoOperationSuspension leaf) {
+            leaf.releaseWait();
+            throw new IllegalStateException(
+                    "an I/O operation execution without its own thread cannot suspend");
         }
         return wait;
     }

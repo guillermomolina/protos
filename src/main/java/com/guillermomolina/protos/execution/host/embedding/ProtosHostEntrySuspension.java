@@ -93,7 +93,8 @@ final class ProtosHostEntrySuspension {
         }
         HostEntryWait wait = activation.executionDomain().hostEntryWaitForRuntime();
         if (wait == null) {
-            return ProtosNativeSuspension.pending(dependency, () -> observed.observeValue(activation));
+            dependency.release();
+            throw new IllegalStateException("a host entry without its own wait cannot suspend");
         }
         // The entry's own thread keeps this stack: wait here and finish the observation in place.
         try {

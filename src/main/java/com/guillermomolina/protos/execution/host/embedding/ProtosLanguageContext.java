@@ -276,6 +276,11 @@ final class ProtosLanguageContext {
         if (host.isPresent()) {
             return host.get().taskThreadsForRuntime().orElse(null);
         }
+        // A P domain has no Actor; its Tasks use the threads of the host it was placed under.
+        ProtosProcessExecutionHost placed = ProtosParallelRuntime.placementHostOrNull(domain);
+        if (placed != null) {
+            return placed.taskThreadsForRuntime().orElse(null);
+        }
         ProtosLanguageContext entered = currentIfEnteredForRuntime();
         return entered == null ? null : entered.hostedTaskThreadsForRuntime().orElse(null);
     }

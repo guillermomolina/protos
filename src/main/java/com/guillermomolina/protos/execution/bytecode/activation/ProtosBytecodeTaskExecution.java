@@ -145,6 +145,30 @@ final class ProtosBytecodeTaskExecution {
         throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
     }
 
+    /**
+     * The wait of a Task inside a synchronous foreign callback, whose wait relationship is already
+     * registered: a prerequisite that became ready is observed normally, a pending cancellation is
+     * honored, and otherwise an actual suspension is rejected with an Error at its point.
+     */
+    static Object awaitInForeignCallback(
+            ProtosTask task,
+            ProtosActivation activation,
+            ProtosTask.WaitDependency dependency,
+            java.util.function.Supplier<Object> resumer) {
+        try {
+            if (task.beginSuspensionCapture(dependency)) {
+                throw new IllegalStateException(
+                        "suspension capture began inside a synchronous foreign callback");
+            }
+        } catch (ProtosTask.SuspensionInForeignExtentRejected rejected) {
+            throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+        }
+        if (task.cancellationRequested()) {
+            throw beginCancellationTransfer(task, "synchronous foreign callback suspension");
+        }
+        return resumer.get();
+    }
+
     /** Whether a wait of {@code task} can park its own thread at the calling point. */
     static boolean parksInPlace(ProtosTask task) {
         ProtosTaskThread thread = task.stackThreadForRuntime();

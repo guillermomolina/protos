@@ -153,7 +153,8 @@ final class ProtosPerf006B6BFinalConformanceArchitectureTest {
         assertTrue(observation.contains("ProtosHostEntrySuspension.awaitFuture(activation, observed)"));
         assertTrue(observation.contains("ProtosActorBootstrapSuspension.awaitFuture(activation, observed)"));
         assertTrue(observation.contains("observed.observeValueForContinuationForRuntime("));
-        assertTrue(observation.contains("ProtosNativeSuspension.pending(dependency, resumer)"));
+        assertTrue(observation.contains("ProtosBytecodeTaskExecution.awaitInForeignCallback("));
+        assertTrue(observation.contains("a Task without a stack-preserving thread cannot suspend"));
         int previous = -1;
         for (String selection : List.of(
                 "activation.deferredCPrimeOperationForRuntime()",

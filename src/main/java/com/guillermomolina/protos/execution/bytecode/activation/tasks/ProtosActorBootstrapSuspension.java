@@ -175,7 +175,9 @@ final class ProtosActorBootstrapSuspension
         probe(ProbePoint.AFTER_REGISTRATION, observed);
         HostEntryWait wait = activation.executionDomain().hostEntryWaitForRuntime();
         if (wait == null) {
-            return ProtosNativeSuspension.pending(waiting, () -> observed.observeValue(activation));
+            waiting.release();
+            throw new IllegalStateException(
+                    "an Actor initialization without its own wait cannot suspend");
         }
         // The initialization's own thread keeps this stack: wait here and observe in place.
         try {
