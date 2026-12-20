@@ -78,6 +78,31 @@ public final class ProtosStandardFutureProtocol {
                 (dependency, resumer) -> ProtosNativeSuspension.pending(dependency, resumer));
     }
 
+    /*
+     * Whether guest code of this activation runs in a Process whose host does not permit guest
+     * thread creation, so an actual suspension signals an Error instead of waiting.
+     */
+    private static boolean rejectsSuspension(ProtosActivation activation) {
+        return activation.executionDomain()
+                .currentActorForRuntime()
+                .flatMap(ProtosActor::processForRuntime)
+                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
+                .map(host -> !host.permitsGuestThreadsForRuntime())
+                .orElse(false);
+    }
+
+    /*
+     * The released wait of guest code that may not suspend: a Future that became terminal
+     * meanwhile is observed normally; otherwise a fresh Error is signaled.
+     */
+    private static Object rejectedSuspension(
+            ProtosActivation activation, boolean ready, ProtosFutureValue observed) {
+        if (ready) {
+            return observed.observeValue(activation);
+        }
+        throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+    }
+
     /** Preserve the selected observation's continuation and map only successful completion. */
     public static Object awaitFutureThenForContinuationForRuntime(
             ProtosActivation activation,
@@ -182,6 +207,11 @@ public final class ProtosStandardFutureProtocol {
                 && ProtosBytecodeIoReleaseExecution.waitsInPlace(release)) {
             return ProtosBytecodeIoReleaseExecution.awaitInPlace(release, leaf);
         }
+        if (wait instanceof ProtosIoReleaseSuspension leaf && rejectsSuspension(activation)) {
+            boolean ready = leaf.dependency().isReady();
+            leaf.releaseWait();
+            return rejectedSuspension(activation, ready, observed);
+        }
         return wait;
     }
 
@@ -236,6 +266,11 @@ public final class ProtosStandardFutureProtocol {
         if (wait instanceof ProtosIoOperationSuspension leaf
                 && ProtosBytecodeIoOperationExecution.waitsInPlace(operation)) {
             return ProtosBytecodeIoOperationExecution.awaitInPlace(operation, leaf);
+        }
+        if (wait instanceof ProtosIoOperationSuspension leaf && rejectsSuspension(activation)) {
+            boolean ready = leaf.dependency().isReady();
+            leaf.releaseWait();
+            return rejectedSuspension(activation, ready, observed);
         }
         return wait;
     }

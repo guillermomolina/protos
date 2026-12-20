@@ -93,6 +93,41 @@ final class ProtosI217TaskThreadTest {
         }
     }
 
+    /** Each source read answers a still pending Task Future, so the reader waits between steps. */
+    private static final String READ_THROUGH_PENDING_SOURCE =
+            """
+            bytes: Encoding.UTF8.encode("hi")
+            state: { index: 0 }
+            source: {
+                read: (maximum) => {
+                    current: state.index
+                    state.index = current + 1
+                    value: null
+                    if(current == 0) { value = bytes }
+                    (() => { value }).future()
+                }
+                close: () => { (() => { null }).future() }
+            }
+            reader: TextReader(source, Encoding.UTF8)
+            reader.readText().value()
+            """;
+
+    /** I217-C2a: the TextReader's own wait on its source holds no continuation and no thread. */
+    @Test
+    void aTextReaderWaitsForItsSourceWithThreads() {
+        try (Context context = builder().allowCreateThread(true).build()) {
+            assertEquals("hi", context.eval(ProtosLanguage.ID, READ_THROUGH_PENDING_SOURCE).asString());
+        }
+    }
+
+    /** I217-C2a / D306-A: a runtime-internal wait is not a guest suspension and needs no thread. */
+    @Test
+    void aTextReaderWaitsForItsSourceWithoutThreads() {
+        try (Context context = builder().build()) {
+            assertEquals("hi", context.eval(ProtosLanguage.ID, READ_THROUGH_PENDING_SOURCE).asString());
+        }
+    }
+
     /** The inner Task is still pending when the outer one observes it, so the wait suspends. */
     private static final String SUSPENDING_WAIT =
             "outer: (() => { (() => { 41 }).future().value() + 1 }).future()\n";

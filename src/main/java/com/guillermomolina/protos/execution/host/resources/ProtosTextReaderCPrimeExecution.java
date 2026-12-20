@@ -118,6 +118,8 @@ public final class ProtosTextReaderCPrimeExecution {
         private final ProtosIoOperation operation;
         private final ProtosTextReader reader;
         private final Object source;
+        /* The lower wait a step returned, applied by the next step. Confined to the domain owner. */
+        private ProtosIoOperationSuspension retainedWait;
 
         CallState(ProtosIoOperation operation, ProtosTextReader reader, Object source) {
             this.operation = Objects.requireNonNull(operation, "operation");
@@ -178,6 +180,39 @@ public final class ProtosTextReaderCPrimeExecution {
             return wait;
         }
 
+        /**
+         * The first action of every step: applies the lower wait the previous step returned,
+         * whose wait relationship the execution already released, or asks for input on the first
+         * step.
+         */
+        Advance resumeStep() {
+            ProtosIoOperationSuspension wait = retainedWait;
+            if (wait == null) {
+                return Advance.needInput();
+            }
+            retainedWait = null;
+            Object resumed = wait.resume();
+            if (!(resumed instanceof LowerOutcome outcome)) {
+                throw new IllegalStateException(
+                        "TextReader lower wait resumed with an invalid carrier");
+            }
+            return applyLowerOutcome(outcome);
+        }
+
+        /** Keeps a pending lower wait for the next step; the step then returns it. */
+        Object retainStepWait(Object wait) {
+            if (!(wait instanceof ProtosIoOperationSuspension suspension)
+                    || suspension.operation() != operation) {
+                throw new IllegalStateException(
+                        "TextReader step returned an invalid lower wait");
+            }
+            if (retainedWait != null) {
+                throw new IllegalStateException("TextReader step already retains a lower wait");
+            }
+            retainedWait = suspension;
+            return suspension;
+        }
+
         Advance applyLowerOutcome(LowerOutcome outcome) {
             Objects.requireNonNull(outcome, "outcome");
             if (operation.terminal() && outcome.kind != LowerOutcome.Kind.FUTURE_TERMINAL) {
@@ -227,10 +262,12 @@ public final class ProtosTextReaderCPrimeExecution {
                             BytecodeLocal sourceResult = builder.createLocal("textReaderSourceResult", null);
                             BytecodeLocal invocation = builder.createLocal("textReaderSourceInvocation", null);
                             BytecodeLocal lowerOutcome = builder.createLocal("textReaderLowerOutcome", null);
-                            BytecodeLocal yielded = builder.createLocal("textReaderLowerYielded", null);
 
+                            // A step first applies the lower wait its previous step returned.
                             builder.beginStoreLocal(advance);
-                            builder.emitLoadConstant(Advance.needInput());
+                            builder.beginResumeTextReaderStep();
+                            builder.emitLoadArgument(1);
+                            builder.endResumeTextReaderStep();
                             builder.endStoreLocal();
 
                             builder.beginWhile();
@@ -315,28 +352,26 @@ public final class ProtosTextReaderCPrimeExecution {
                             builder.endIoInvocationSucceeded();
                             builder.endStoreLocal();
 
-                            builder.beginWhile();
+                            /*
+                             * A pending lower Future ends this step: the root returns the wait,
+                             * holding no continuation, and the execution starts the next step
+                             * once the Future is terminal.
+                             */
+                            builder.beginIfThen();
                             builder.beginIsContinuation();
                             builder.emitLoadLocal(lowerOutcome);
                             builder.endIsContinuation();
                             builder.beginBlock();
-                            builder.beginStoreLocal(yielded);
+                            ProtosIoCPrimeTransferAccounting.markCompleted(
+                                    builder, transferAccounting);
+                            builder.beginReturn();
+                            builder.beginRetainTextReaderStepWait();
+                            builder.emitLoadArgument(1);
                             builder.emitLoadLocal(lowerOutcome);
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(resume);
-                            builder.beginYield();
-                            builder.emitLoadLocal(yielded);
-                            builder.endYield();
-                            builder.endStoreLocal();
-                            builder.beginStoreLocal(lowerOutcome);
-                            builder.beginIoResumeOperationFutureWait("TextReader");
-                            builder.emitLoadArgument(0);
-                            builder.emitLoadLocal(yielded);
-                            builder.emitLoadLocal(resume);
-                            builder.endIoResumeOperationFutureWait();
-                            builder.endStoreLocal();
+                            builder.endRetainTextReaderStepWait();
+                            builder.endReturn();
                             builder.endBlock();
-                            builder.endWhile();
+                            builder.endIfThen();
 
                             builder.beginStoreLocal(advance);
                             builder.beginApplyTextReaderLowerOutcome();

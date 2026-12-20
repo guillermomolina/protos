@@ -11586,4 +11586,23 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return state.applyLowerOutcome(lowerOutcome);
         }
     }
+
+    /** Applies the lower wait the previous step returned, if any, and answers the next advance. */
+    @Operation
+    public static final class ResumeTextReaderStep {
+        @Specialization
+        public static Object perform(ProtosTextReaderCPrimeExecution.CallState state) {
+            return state.resumeStep();
+        }
+    }
+
+    /** Keeps a pending lower wait in the step state; the root then returns it. */
+    @Operation
+    public static final class RetainTextReaderStepWait {
+        @Specialization
+        public static Object perform(
+                ProtosTextReaderCPrimeExecution.CallState state, Object wait) {
+            return state.retainStepWait(wait);
+        }
+    }
 }

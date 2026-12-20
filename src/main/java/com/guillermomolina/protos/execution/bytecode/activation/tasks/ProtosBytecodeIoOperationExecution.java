@@ -34,6 +34,8 @@ final class ProtosBytecodeIoOperationExecution
     private ProtosTaskThread unitThread;
     /* Whether the execution waits in place for suspension's dependency, instead of retaining a continuation. */
     private boolean parked;
+    /* Whether suspension is the wait a step returned, so the next step re-enters the root. */
+    private boolean stepWait;
 
     private ProtosBytecodeIoOperationExecution(
             ProtosIoOperation operation,
@@ -132,6 +134,7 @@ final class ProtosBytecodeIoOperationExecution
         ProtosIoOperationSuspension resumeSuspension = null;
         boolean initial = false;
         boolean resumeParked = false;
+        boolean nextStep = false;
         synchronized (stateLock) {
             if (finished) {
                 return;
@@ -144,6 +147,14 @@ final class ProtosBytecodeIoOperationExecution
                 suspension = null;
                 parked = false;
                 resumeParked = true;
+            } else if (stepWait) {
+                if (!suspension.dependency().isReady()) {
+                    return;
+                }
+                resumeSuspension = suspension;
+                suspension = null;
+                stepWait = false;
+                nextStep = true;
             } else if (continuation != null) {
                 if (!suspension.dependency().isReady()) {
                     return;
@@ -167,12 +178,16 @@ final class ProtosBytecodeIoOperationExecution
             unitThread.resumeAndWait();
             return;
         }
-        if (initial && startOnOwnThread()) {
+        if (nextStep) {
+            // The step state applies the released wait when the root is entered again.
+            resumeSuspension.releaseWait();
+        }
+        if ((initial || nextStep) && startOnOwnThread()) {
             return;
         }
         try {
             Object outcome;
-            if (initial) {
+            if (initial || nextStep) {
                 outcome = Objects.requireNonNull(
                         statefulEntry
                                 ? target.call(activation, entryState)
@@ -288,6 +303,7 @@ final class ProtosBytecodeIoOperationExecution
             continuation = null;
             release = suspension;
             suspension = null;
+            stepWait = false;
             wasParked = parked;
             parked = false;
         }
@@ -303,6 +319,18 @@ final class ProtosBytecodeIoOperationExecution
     private void driveOutcome(Object initialOutcome) {
         Object outcome = initialOutcome;
         while (true) {
+            if (outcome instanceof ProtosIoOperationSuspension stepLeaf) {
+                if (!retainStepWait(stepLeaf)) {
+                    return;
+                }
+                // Ready already: the next step applies it at once.
+                outcome = Objects.requireNonNull(
+                        statefulEntry
+                                ? target.call(activation, entryState)
+                                : target.call(activation),
+                        "operation-owned step returned null");
+                continue;
+            }
             if (!ProtosTailCallContinuation.isPending(outcome)) {
                 finishCompletion(outcome);
                 return;
@@ -345,6 +373,43 @@ final class ProtosBytecodeIoOperationExecution
             }
             return;
         }
+    }
+
+    /*
+     * Retains the wait a step returned, holding no continuation; the next step starts when its
+     * dependency is ready. Returns true when it is already ready, after releasing it.
+     */
+    private boolean retainStepWait(ProtosIoOperationSuspension leaf) {
+        if (leaf.operation() != operation) {
+            leaf.releaseWait();
+            throw new IllegalStateException(
+                    "operation-owned step returned a wait owned by another I/O operation");
+        }
+        if (leaf.dependency().isReady()) {
+            leaf.releaseWait();
+            return true;
+        }
+        boolean release;
+        synchronized (stateLock) {
+            release = finished;
+            if (!release) {
+                if (continuation != null || suspension != null) {
+                    throw new IllegalStateException(
+                            "operation-owned step already retains a wait");
+                }
+                suspension = leaf;
+                stepWait = true;
+            }
+        }
+        if (release) {
+            leaf.releaseWait();
+            return false;
+        }
+        leaf.retainWait();
+        if (leaf.dependency().isReady()) {
+            operation.requestDeferredCPrimeRunForRuntime();
+        }
+        return false;
     }
 
     private void finishCompletion(Object value) {
