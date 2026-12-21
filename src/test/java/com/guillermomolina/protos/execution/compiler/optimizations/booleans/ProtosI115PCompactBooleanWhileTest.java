@@ -133,7 +133,7 @@ final class ProtosI115PCompactBooleanWhileTest {
                         operation + ": " + names);
             }
             assertFalse(names.stream()
-                    .anyMatch(name -> name.contains("MaterializeCurrentClosure")),
+                    .anyMatch(name -> name.contains("CreateClosure")),
                     names.toString());
 
             assertEquals("3", integerValue(target.call(module)));

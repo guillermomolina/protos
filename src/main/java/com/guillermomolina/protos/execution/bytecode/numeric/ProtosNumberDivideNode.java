@@ -33,7 +33,6 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.source.SourceSection;
 
 /**
  * The exact division operation {@code /}. Primitive specializations execute
@@ -53,20 +52,18 @@ import com.oracle.truffle.api.source.SourceSection;
 @ConstantOperand(type = boolean.class, name = "terminal")
 @ConstantOperand(type = LocalAccessor.class, name = "outcome")
 @ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
-@ConstantOperand(type = boolean.class, name = "commitToCell")
-@ConstantOperand(type = SourceSection.class, name = "assignmentSection")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosNumberDivideNode extends Node {
     static final String SELECTOR = "/";
 
     abstract boolean execute(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             Object left, Object right);
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     @StoreBytecodeIndex
     static boolean doLL(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             long left, long right,
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
@@ -75,72 +72,47 @@ abstract class ProtosNumberDivideNode extends Node {
         if (right != 0L && (left != Long.MIN_VALUE || right != -1L)
                 && left % right == 0L) {
             long result = left / right;
-            if (commitToCell) {
-                outcome.setLong(bytecode, frame, result);
-                ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                        commitDestination, outcome, assignmentSection, frame, bytecode);
-            } else {
-                commitDestination.setLong(bytecode, frame, result);
-            }
+            commitDestination.setLong(bytecode, frame, result);
             return false;
         }
         // No truncation: Fraction, MIN/-1 and zero take the exact factory path.
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection,
+        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                 divideIntegers(root, frame, node, left, right), frame, bytecode);
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     @StoreBytecodeIndex
     static boolean doDD(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             double left, double right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         double result = left / right;
-        if (commitToCell) {
-            outcome.setDouble(bytecode, frame, result);
-            ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                    commitDestination, outcome, assignmentSection, frame, bytecode);
-        } else {
-            commitDestination.setDouble(bytecode, frame, result);
-        }
+        commitDestination.setDouble(bytecode, frame, result);
         return false;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     @StoreBytecodeIndex
     static boolean doDL(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             double left, long right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         double result = left / right;
-        if (commitToCell) {
-            outcome.setDouble(bytecode, frame, result);
-            ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                    commitDestination, outcome, assignmentSection, frame, bytecode);
-        } else {
-            commitDestination.setDouble(bytecode, frame, result);
-        }
+        commitDestination.setDouble(bytecode, frame, result);
         return false;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     @StoreBytecodeIndex
     static boolean doLD(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             long left, double right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         double result = left / right;
-        if (commitToCell) {
-            outcome.setDouble(bytecode, frame, result);
-            ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                    commitDestination, outcome, assignmentSection, frame, bytecode);
-        } else {
-            commitDestination.setDouble(bytecode, frame, result);
-        }
+        commitDestination.setDouble(bytecode, frame, result);
         return false;
     }
 
@@ -148,7 +120,7 @@ abstract class ProtosNumberDivideNode extends Node {
     @StoreBytecodeIndex
     @InliningCutoff
     static boolean doGeneric(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             Object left, Object right,
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
@@ -156,8 +128,7 @@ abstract class ProtosNumberDivideNode extends Node {
             @Cached ProtosNumericOverloadNode overload,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         if (!selection.execute(frame, SELECTOR, left)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                    outcome, commitDestination, commitToCell, assignmentSection,
+            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                     overload.execute(frame, terminal, SELECTOR, left, right,
                     root, bytecode, bytecode.getBytecodeIndex(frame)), frame, bytecode);
         }
@@ -165,19 +136,16 @@ abstract class ProtosNumberDivideNode extends Node {
         Object argument = ProtosNumericValueSupport.guestValue(right);
         if (ProtosNumericValueSupport.isCurrentInteger(receiver)
                 && ProtosNumericValueSupport.isCurrentInteger(argument)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                    outcome, commitDestination, commitToCell, assignmentSection, divideIntegers(root, frame, node, receiver, argument),
+            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination, divideIntegers(root, frame, node, receiver, argument),
                     frame, bytecode);
         }
         if (isFloatOperand(receiver) && isFloatOperand(argument)
                 && (ProtosNumericValueSupport.isCurrentFloat(receiver)
                         || ProtosNumericValueSupport.isCurrentFloat(argument))) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                    outcome, commitDestination, commitToCell, assignmentSection,
+            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                     floatValue(receiver) / floatValue(argument), frame, bytecode);
         }
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection,
+        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                 ProtosNumericOperationSupport.arithmetic(root, frame, left, SELECTOR, right),
                 frame, bytecode);
     }

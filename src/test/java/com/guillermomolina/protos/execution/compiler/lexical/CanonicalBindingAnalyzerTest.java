@@ -812,7 +812,7 @@ class CanonicalBindingAnalyzerTest {
 
 
     @Test
-    void contextualWhileHasIndependentClosureScopesAndRealCaptures() {
+    void contextualWhileCallbacksAreInlineRegionsWithoutCells() {
         CanonicalSequence program = canonicalizeProgram(
                 "(() => { i: 0\n while(i < 2) { item: i\n i = i + 1 }\n i })");
 
@@ -836,7 +836,10 @@ class CanonicalBindingAnalyzerTest {
 
         assertTrue(loop.contextual());
         assertTrue(analysis.scopeOf(condition).isPresent());
-        assertEquals(CanonicalLexicalScope.Storage.CELL, outerScope.storageOf("i"));
+        // I218 (A2): callback literals of standard constructs are inline
+        // regions, not capture boundaries; only genuine Closures create cells.
+        assertTrue(bodyScope.inlineRegion());
+        assertEquals(CanonicalLexicalScope.Storage.LOCAL, outerScope.storageOf("i"));
         assertEquals(CanonicalLexicalScope.Storage.LOCAL, bodyScope.storageOf("item"));
         assertTrue(!outerScope.declaresName("item"));
         CanonicalBindingResolution.CapturedResolved captured =
@@ -847,7 +850,7 @@ class CanonicalBindingAnalyzerTest {
     }
 
     @Test
-    void contextualIfCapturesParentWithoutMovingItsDeclarations() {
+    void contextualIfBranchReadsParentWithoutCells() {
         CanonicalSequence program = canonicalizeProgram(
                 "(() => { value: 1\n if(true) { inside: value\n inside }\n value })");
 
@@ -867,7 +870,9 @@ class CanonicalBindingAnalyzerTest {
 
         assertTrue(conditional.contextual());
         assertTrue(!outerScope.declaresName("inside"));
-        assertEquals(CanonicalLexicalScope.Storage.CELL, outerScope.storageOf("value"));
+        // I218 (A2): the branch is an inline region; "value" stays a LOCAL.
+        assertTrue(branchScope.inlineRegion());
+        assertEquals(CanonicalLexicalScope.Storage.LOCAL, outerScope.storageOf("value"));
         assertEquals(CanonicalLexicalScope.Storage.LOCAL, branchScope.storageOf("inside"));
         CanonicalLookup read =
                 assertInstanceOf(CanonicalLookup.class, inside.value());

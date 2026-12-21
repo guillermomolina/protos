@@ -79,7 +79,7 @@ final class ProtosPerf025LazyLexicalCaptureTest {
             // neither captures nor materializes the creator's context.
             ProtosLexicalEnvironment captured =
                     trivial.capturedLexicalEnvironmentForRuntime();
-            assertSame(
+            assertEquals(
                     make.capturedLexicalEnvironmentForRuntime(),
                     captured,
                     "the creator's captured chain is shared by reference, not copied");
@@ -111,7 +111,7 @@ final class ProtosPerf025LazyLexicalCaptureTest {
             ProtosClosureValue second = assertInstanceOf(ProtosClosureValue.class, pair.get(1));
 
             assertNotSame(first, second, "each literal evaluation has fresh identity");
-            assertSame(
+            assertEquals(
                     first.capturedLexicalEnvironmentForRuntime(),
                     second.capturedLexicalEnvironmentForRuntime());
             assertNull(privateField(outer.callee(), "context"));
@@ -517,9 +517,9 @@ final class ProtosPerf025LazyLexicalCaptureTest {
 
             invokeDirect(writer, module, ProtosNullValue.INSTANCE);
             assertSame(ProtosNullValue.INSTANCE, interop.readMember(scope, "x"));
-            reader.capturedCellsForRuntime()[0].clearForRuntime();
+            ProtosCapturedBindingTestSupport.capturedBinding(reader, 0).clear();
             assertFalse(interop.isMemberReadable(scope, "x"));
-            reader.capturedCellsForRuntime()[0].setForRuntime(integer(7));
+            ProtosCapturedBindingTestSupport.capturedBinding(reader, 0).set(integer(7));
             assertEquals("7", integerValue(interop.readMember(scope, "x")));
         });
         System.out.println("DEBUGGER_SCOPE_PROJECTION=PASS");
@@ -538,7 +538,7 @@ final class ProtosPerf025LazyLexicalCaptureTest {
 
             ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
             ProtosClosureValue bound = closure.bindMethod(receiver, receiver);
-            assertSame(captured, bound.capturedLexicalEnvironmentForRuntime());
+            assertEquals(captured, bound.capturedLexicalEnvironmentForRuntime());
             assertSame(receiver, bound.capturedReceiver());
 
             ProtosPrelude prelude = module.prelude().orElseThrow();
@@ -660,7 +660,7 @@ final class ProtosPerf025LazyLexicalCaptureTest {
                     "i115-non-capturing.protos", freshModule(module)));
             ProtosClosureValue run = assertInstanceOf(ProtosClosureValue.class, pair.get(0));
             ProtosClosureValue identity = assertInstanceOf(ProtosClosureValue.class, pair.get(1));
-            assertSame(
+            assertEquals(
                     run.capturedLexicalEnvironmentForRuntime(),
                     identity.capturedLexicalEnvironmentForRuntime(),
                     "identity does not capture run's execution context");

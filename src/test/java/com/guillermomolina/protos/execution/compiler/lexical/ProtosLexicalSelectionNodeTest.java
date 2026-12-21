@@ -424,15 +424,15 @@ class ProtosLexicalSelectionNodeTest {
                             builder.endRoot();
                         });
                 String[] names = {new String("first"), "middle", "last"};
-                boolean[] cells = {false, true, false};
-                var layout = new ProtosBytecodeRootNode.LexicalFrameLayout(names, cells);
+                int[] scopeSlots = {-1, 1, -1};
+                var layout = new ProtosBytecodeRootNode.LexicalFrameLayout(names, scopeSlots);
                 names[0] = "changed";
-                cells[0] = true;
+                scopeSlots[0] = 1;
                 assertEquals(3, layout.size());
                 assertEquals("first", layout.name(0));
                 assertEquals(0, layout.ordinal(0));
-                assertFalse(layout.isCell(0));
-                assertTrue(layout.isCell(1));
+                assertEquals(-1, layout.scopeSlot(0));
+                assertEquals(1, layout.scopeSlot(1));
                 assertEquals(-1, layout.region());
                 for (int index = 0; index < layout.size(); index++) {
                     String equalName = new String(layout.name(index));
@@ -442,11 +442,11 @@ class ProtosLexicalSelectionNodeTest {
                 assertEquals(-1, layout.indexOf("missing"));
                 assertEquals(-1, layout.indexOf("changed"));
                 var other = new ProtosBytecodeRootNode.LexicalFrameLayout(
-                        new String[] {"other"}, new boolean[] {false});
+                        new String[] {"other"}, new int[] {-1});
                 boolean[] parameters = {false, true};
                 int[] ordinals = {0, 1};
                 var inline = new ProtosBytecodeRootNode.LexicalFrameLayout(
-                        new String[] {"alpha", "parameter"}, new boolean[2], 7, parameters, ordinals);
+                        new String[] {"alpha", "parameter"}, new int[] {-1, -1}, 7, parameters, ordinals);
                 parameters[0] = true;
                 ordinals[0] = 99;
                 assertFalse(inline.isParameter(0));
@@ -1542,9 +1542,9 @@ class ProtosLexicalSelectionNodeTest {
 
         assertNull(selection.execute(arguments, "name", false));
         assertSame(closure, arguments[0]);
-        for (boolean cell : new boolean[] {false, true}) {
+        for (int scopeSlot : new int[] {-1, 1}) {
             var layout = new ProtosBytecodeRootNode.LexicalFrameLayout(
-                    new String[] {new String("name")}, new boolean[] {cell});
+                    new String[] {new String("name")}, new int[] {scopeSlot});
             assertNull(selection.execute(arguments, "name", false, layout));
             assertSame(closure, arguments[0]);
         }

@@ -1032,7 +1032,9 @@ public abstract class ProtosNumericSelectionNode extends Node {
             }
             return prelude != null && home == prelude.stringPrototype()
                     && (("size".equals(selector) && ProtosStandardStringProtocol.isStandardSizeBehavior(behavior))
-                        || ("at".equals(selector) && ProtosStandardStringProtocol.isStandardAtBehavior(behavior)));
+                        || ("at".equals(selector) && ProtosStandardStringProtocol.isStandardAtBehavior(behavior))
+                        || ("each".equals(selector) && behavior instanceof ProtosClosureValue closure
+                            && ProtosStandardStringProtocol.isStandardEachImplementation(closure)));
         }
         if (!(behavior instanceof ProtosClosureValue closure)) {
             return false;

@@ -88,9 +88,9 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     "isSingleContext()",
                     "callable == cachedCallable",
                     "callNode != null",
-                    "phaseAdmissible(cachedCallee)"
+                    "phaseAdmissible(calleeRootOrNull(callNode))"
             },
-            assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
+            assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "calleeRootOrNull(callNode).callerNeedsStability()"},
             excludeForUncached = true,
             limit = "3")
     static Object callDirectSourceSend(
@@ -107,11 +107,9 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     ProtosClosureValue cachedCallable,
             @Cached("createDirectCallNodeOrNull(singleContextTargetOrNull(cachedCallable, rootOf($node)))")
                     DirectCallNode callNode,
-            @Cached(
-                    value = "calleeRootOrNull(callNode)",
-                    adopt = false)
+            @Bind("calleeRootOrNull(callNode)")
                     ProtosBytecodeRootNode cachedCallee,
-            @Cached("classifyMethodReturnHome(cachedCallable, cachedCallee)")
+            @Cached("classifyMethodReturnHome(cachedCallable, calleeRootOrNull(callNode))")
                     ProtosFunctionCallDispatchers.ReturnHomeMode cachedHomeMode,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
             @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,
@@ -159,9 +157,9 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     "canonicalCallSelected(callable, rootSelection, cachedShape, cachedLocalCallGetter)",
                     "callable == cachedCallable",
                     "callNode != null",
-                    "phaseAdmissible(cachedCallee)"
+                    "phaseAdmissible(calleeRootOrNull(callNode))"
             },
-            assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
+            assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "calleeRootOrNull(callNode).callerNeedsStability()"},
             excludeForUncached = true,
             limit = "3")
     static Object callCachedClosure(
@@ -186,9 +184,9 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     PropertyGetter cachedLocalCallGetter,
             @Cached("createDirectCallNodeOrNull(singleContextTargetOrNull(cachedCallable, rootOf($node)))")
                     DirectCallNode callNode,
-            @Cached(value = "calleeRootOrNull(callNode)", adopt = false)
+            @Bind("calleeRootOrNull(callNode)")
                     ProtosBytecodeRootNode cachedCallee,
-            @Cached("classifyReturnHome(cachedCallable, cachedCallee)")
+            @Cached("classifyReturnHome(cachedCallable, calleeRootOrNull(callNode))")
                     ProtosFunctionCallDispatchers.ReturnHomeMode cachedHomeMode,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
             @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,

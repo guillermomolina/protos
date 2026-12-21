@@ -83,7 +83,7 @@ final class ProtosI115NCompactBooleanTest {
             "TryPrimitiveNumeric",
             "IsCanonicalBooleanValue",
             "PromoteFrameLexicalAuthority",
-            "MaterializeCurrentClosure",
+            "CreateClosure",
             "PrepareSendOne",
             "EnterNestedStructuredDispatch",
             "ResumeContinuation",
@@ -96,7 +96,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void perf041PrimaryCase() throws Exception {
-        runCase("perf041", 2, """
+        runCase("perf041", 3, """
                 run: () => {
                     value: true
                     result: null
@@ -110,7 +110,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void trueIfTrueRunsCallback() throws Exception {
-        runCase("true-if-true", 2, """
+        runCase("true-if-true", 3, """
                 run: () => {
                     flag: true
                     out: 0
@@ -124,7 +124,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void falseIfTrueSkipsCallback() throws Exception {
-        runCase("false-if-true", 2, """
+        runCase("false-if-true", 3, """
                 run: () => {
                     seen: 7
                     off: false
@@ -137,7 +137,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void trueIfFalseSkipsCallback() throws Exception {
-        runCase("true-if-false", 2, """
+        runCase("true-if-false", 3, """
                 run: () => {
                     mark: 3
                     yes: true
@@ -150,7 +150,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void falseIfFalseRunsCallback() throws Exception {
-        runCase("false-if-false", 2, """
+        runCase("false-if-false", 3, """
                 run: () => {
                     no: false
                     count: 0
@@ -164,7 +164,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void ifTrueIfFalseSelectsFirst() throws Exception {
-        runCase("if-true-if-false-true", 2, """
+        runCase("if-true-if-false-true", 4, """
                 run: () => {
                     pick: true
                     pick.ifTrueIfFalse(() => 10, () => 20)
@@ -174,7 +174,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void ifTrueIfFalseSelectsSecond() throws Exception {
-        runCase("if-true-if-false-false", 2, """
+        runCase("if-true-if-false-false", 4, """
                 run: () => {
                     side: 1
                     choice: false
@@ -221,7 +221,7 @@ final class ProtosI115NCompactBooleanTest {
     @Test
     void computedCondition() throws Exception {
         // A computed receiver selects natively; its inline callback registers no root.
-        runCase("computed-condition", 2, """
+        runCase("computed-condition", 3, """
                 run: () => {
                     acc: 0
                     value: 2 < 3
@@ -235,7 +235,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void consecutiveIfTrueGrowDsl() throws Exception {
-        Census single = runCase("single-if-true", 2, """
+        Census single = runCase("single-if-true", 3, """
                 run: () => {
                     t: true
                     sum: 1
@@ -245,7 +245,7 @@ final class ProtosI115NCompactBooleanTest {
                     sum
                 }
                 """, result -> assertEquals(3, result.asInt()));
-        Census consecutive = runCase("consecutive-if-true", 2, """
+        Census consecutive = runCase("consecutive-if-true", 4, """
                 run: () => {
                     t: true
                     sum: 1
@@ -282,7 +282,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void consumedIfTrueReturnsCallbackResult() throws Exception {
-        runCase("consumed-if-true", 2, """
+        runCase("consumed-if-true", 3, """
                 run: () => {
                     base: 6
                     on: true
@@ -295,7 +295,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void discardedIfTrueUsesNoResultLocal() throws Exception {
-        Census census = runCase("discarded-if-true", 2, """
+        Census census = runCase("discarded-if-true", 3, """
                 run: () => {
                     z: 1
                     ready: true
@@ -305,7 +305,7 @@ final class ProtosI115NCompactBooleanTest {
                     z
                 }
                 """, result -> assertEquals(2, result.asInt()));
-        assertEquals(2, census.rootCount());
+        assertEquals(3, census.rootCount());
         assertFalse(census.resultLocal(),
                 "A discarded ifTrue must not allocate a result local");
     }
@@ -323,7 +323,7 @@ final class ProtosI115NCompactBooleanTest {
                     "the comparison result is validated as a canonical Boolean");
             // The validated comparison is canonical or signals, so no custom
             // ifTrue branch (and no callback materialization) is emitted.
-            assertFalse(names.stream().anyMatch(n -> n.contains("MaterializeSelectedCallback")),
+            assertFalse(names.stream().anyMatch(n -> n.contains("MaterializeDeclaredCallback")),
                     "a validated comparison condition needs no custom branch: " + names);
             assertTrue(names.stream().anyMatch(n -> isNativeBooleanControl(n)),
                     "the root selects the standard Boolean behavior natively");
@@ -592,7 +592,7 @@ final class ProtosI115NCompactBooleanTest {
         System.out.println("I115_N_DSL_FULL_TOTAL=" + total);
 
         assertEquals(rootCount, roots.size(),
-                "Only guarded controls register callback roots");
+                "Only guarded controls register callback roots (I218: in the same group)");
         boolean compact = false;
         int[] missPath = new int[MISS_PATH.size()];
         int structuredPreparations = 0;

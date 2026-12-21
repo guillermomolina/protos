@@ -39,12 +39,13 @@ import java.util.function.Function;
  *
  * <p>I115: an environment node carries only NAME bindings (the module
  * context and other materialized contexts). A Closure's LOCAL bindings never
- * enter it, and its captured CELL bindings are carried by the Closure value
- * itself as a constant-indexed array ({@link
- * ProtosClosureValue#capturedCellsForRuntime}), never looked up here by name.
- * The cells are not attached to environment nodes because a Closure that
- * does not capture its creator's context reuses the creator's own chain, so a
- * node's position does not identify the lexical owner of a cell.
+ * enter it, and its captured CELL bindings live in scope frames reached
+ * through the Closure value's declaration scope ({@link
+ * ProtosClosureValue#declarationFrameOrNullForRuntime}), never looked up here
+ * by name. Scope frames are not attached to environment nodes because a
+ * Closure that does not capture its creator's context reuses the creator's
+ * own chain, so a node's position does not identify the lexical owner of a
+ * captured binding.
  *
  * <p>Each activation creates at most one node for its own current context and
  * shares it, by reference, with every Closure it materializes and with the

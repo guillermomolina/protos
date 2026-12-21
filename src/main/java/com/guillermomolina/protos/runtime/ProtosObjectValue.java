@@ -340,6 +340,16 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
         }
     }
 
+    /**
+     * Whether a slot creation here may use the cached form
+     * {@link #createLocalSlotCanonical}: no binding authority is installed
+     * yet, or the installed one is this object's own storage.
+     */
+    public final boolean admitsCachedSlotCreationForRuntime() {
+        ProtosLexicalBindingAuthority authority = lexicalBindingAuthority;
+        return authority == EMPTY_LEXICAL_BINDINGS || isObjectAuthority(authority);
+    }
+
     private boolean isObjectAuthority(ProtosLexicalBindingAuthority authority) {
         return authority instanceof ProtosMapBackedLexicalBindingAuthority mapBacked
                 && mapBacked.isStoredIn(this);
@@ -629,7 +639,14 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
 
         ProtosLexicalBindingAuthorityCalls.put(
                 writableLexicalBindingAuthority(), name, value);
+        localSlotCreated(name);
     }
+
+    /*
+     * hook after a local slot is created; a Closure reports a slot of a
+     * standard loop selector to the language's core method Assumptions.
+     */
+    void localSlotCreated(String name) {}
 
     /**
      * Backend-only {@link #createLocalSlot(String, Object)} for an object whose
@@ -691,6 +708,7 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
 
         ((ProtosMapBackedLexicalBindingAuthority) writableLexicalBindingAuthority())
                 .putBindingCanonical(key, value, putNode);
+        localSlotCreated(name);
     }
 
     public void assignLocalSlot(String name, Object value) {

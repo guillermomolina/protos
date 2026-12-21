@@ -135,8 +135,8 @@ final class ProtosPerf025InlineCallbackPreparationTest {
                                 name -> name.startsWith("c.Call")
                                         || name.contains("GetMethod")
                                         || name.contains("MaterializeClosure")
-                                        || name.contains("MaterializeCurrentClosure")
-                                        || name.contains("CaptureClosureCells")
+                                        || name.contains("CreateClosure")
+                                        || name.contains("CreateScopeFrame")
                                         || name.contains("Activation")),
                         () -> "an admitted callback must not create a Closure or "
                                 + "activation nor dispatch per element: " + perElement);
@@ -311,7 +311,7 @@ final class ProtosPerf025InlineCallbackPreparationTest {
 
                 assertFalse(
                         names.stream().anyMatch(
-                                name -> name.contains("MaterializeCurrentClosure")),
+                                name -> name.contains("CreateClosure")),
                         () -> "inline callback must not materialize a Closure: "
                                 + names);
 
@@ -408,7 +408,7 @@ final class ProtosPerf025InlineCallbackPreparationTest {
                         "c.GetArrayEachSnapshot",
                         "c.IterationNext",
                         "c.ResetInlineCallbackLocal",
-                        "c.MaterializeCurrentClosure",
+                        "c.MaterializeDeclaredCallback",
                         "c.GetMethod",
                         "c.CallUnaryMethod");
 

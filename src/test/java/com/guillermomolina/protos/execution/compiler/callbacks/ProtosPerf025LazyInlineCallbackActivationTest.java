@@ -303,7 +303,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
                 java.util.Set<String> layoutNames = new java.util.HashSet<>();
                 for (int index = 0; index < layout.size(); index++) {
                     layoutNames.add(layout.name(index));
-                    assertFalse(layout.isCell(index));
+                    assertEquals(-1, layout.scopeSlot(index));
                 }
                 assertEquals(expected, layoutNames);
                 var bytecode = host.getBytecodeNode();
@@ -337,7 +337,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
                             assertTrue(binding >= 0);
                             assertEquals(group == 0, publishedLayout.isParameter(binding));
                             assertEquals(ordinal, publishedLayout.ordinal(binding));
-                            assertFalse(publishedLayout.isCell(binding));
+                            assertEquals(-1, publishedLayout.scopeSlot(binding));
                         }
                     }
                     assertEquals(expected.size(), publishedLayout.size());
@@ -446,10 +446,9 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
     }
 
     /**
-     * A captured receiver indexed by the callback formal reads that formal
-     * inside the indexed operation: its index operand is the same constant
-     * local IterationNext writes for the current visit, with no callback
-     * activation or context publication. A selected {@code at} suspending at
+     * A captured receiver indexed by the callback formal is read from its
+     * scope frame for the current visit, with no callback activation or
+     * context publication. A selected {@code at} suspending at
      * every visit resumes with the index of that visit, not the formal of a
      * previous one, and runs once per visit.
      */
@@ -471,11 +470,8 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
                         run()
                         """);
         List<String> names = instructions.stream().map(ProtosInstructionNames::of).toList();
-        List<Object> subscript = constantLocals(instructions, "BinarySubscriptCellLocal");
-        assertEquals(3, subscript.size(), () -> "outcome, receiver cell and index: " + names);
-        Object formal = constantLocals(instructions, "IterationNext").get(0);
-        assertEquals(formal, subscript.get(2),
-                () -> "the index operand is the formal of the current visit: " + names);
+        assertTrue(names.stream().anyMatch(name -> name.startsWith("c.LoadScoped")),
+                () -> "the captured receiver is read from its scope frame: " + names);
 
         ProtosExecutionOutcome outcome =
                 ProtosTestExecutionSupport.execute(

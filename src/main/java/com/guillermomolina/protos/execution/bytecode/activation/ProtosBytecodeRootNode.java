@@ -54,8 +54,8 @@ import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
 
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosModuleBindingLocation;
+import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosMapValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -73,6 +73,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.bytecode.BytecodeLocation;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.BytecodeRootNode;
@@ -105,7 +106,6 @@ import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.frame.VirtualFrame;
-import com.oracle.truffle.api.source.SourceSection;
 import com.oracle.truffle.api.profiles.ConditionProfile;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.nodes.ControlFlowException;
@@ -165,6 +165,8 @@ import com.oracle.truffle.api.source.Source;
         enableYield = true,
         enableTagInstrumentation = true,
         enableBlockScoping = false,
+        // a slow-path callback reads the root frame it was created over.
+        enableMaterializedLocalAccesses = true,
         enableSerialization = true,
         storeBytecodeIndexInFrame = true,
         defaultUncachedThreshold = "4",
@@ -406,24 +408,26 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      */
     static final class LexicalFrameLayout {
         @CompilationFinal(dimensions = 1) private final String[] names;
-        @CompilationFinal(dimensions = 1) private final boolean[] cells;
+        /* The scope-frame slot of a captured binding, else -1 (an ordinary local). */
+        @CompilationFinal(dimensions = 1) private final int[] scopeSlots;
         @CompilationFinal(dimensions = 1) private final boolean[] parameters;
         @CompilationFinal(dimensions = 1) private final int[] ordinals;
         private final int region;
+        private volatile int[] localOffsets;
 
-        LexicalFrameLayout(String[] names, boolean[] cells) {
-            this(names, cells, -1, new boolean[names.length], rootOrdinals(names.length));
+        LexicalFrameLayout(String[] names, int[] scopeSlots) {
+            this(names, scopeSlots, -1, new boolean[names.length], rootOrdinals(names.length));
         }
 
         LexicalFrameLayout(
-                String[] names, boolean[] cells, int region,
+                String[] names, int[] scopeSlots, int region,
                 boolean[] parameters, int[] ordinals) {
-            if (names.length != cells.length || names.length != parameters.length
+            if (names.length != scopeSlots.length || names.length != parameters.length
                     || names.length != ordinals.length) {
                 throw new IllegalArgumentException("inconsistent lexical frame layout");
             }
             this.names = names.clone();
-            this.cells = cells.clone();
+            this.scopeSlots = scopeSlots.clone();
             this.region = region;
             this.parameters = parameters.clone();
             this.ordinals = ordinals.clone();
@@ -445,8 +449,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return names[index];
         }
 
-        boolean isCell(int index) {
-            return cells[index];
+        /** The scope-frame slot of a captured binding, else -1. */
+        int scopeSlot(int index) {
+            return scopeSlots[index];
         }
 
         int region() {
@@ -459,6 +464,18 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         int ordinal(int index) {
             return ordinals[index];
+        }
+
+        /** Shares immutable coordinates, never a frame or an invocation's values. */
+        @TruffleBoundary
+        int[] localOffsets(BytecodeNode bytecode) {
+            int[] offsets = localOffsets;
+            if (offsets == null) {
+                offsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(bytecode, this);
+                // Concurrent first observations may resolve the same layout independently.
+                localOffsets = offsets;
+            }
+            return offsets;
         }
 
         /** The layout index of {@code name}, or {@code -1} for a name outside the layout. */
@@ -474,7 +491,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     static final LexicalFrameLayout EMPTY_LEXICAL_FRAME_LAYOUT =
-            new LexicalFrameLayout(new String[0], new boolean[0]);
+            new LexicalFrameLayout(new String[0], new int[0]);
 
     @CompilationFinal private transient volatile LocalRangeAccessor lexicalFrameRange;
 
@@ -716,7 +733,26 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * happened, and a postpublication root can never run before publication.
      */
     final boolean admissibleForCurrentStandardPublication() {
-        return loweredAfterStandardPublication == ProtosObjectValue.rootObject().isFrozen();
+        return declaredOverMaterializedFrame
+                || loweredAfterStandardPublication == ProtosObjectValue.rootObject().isFrozen();
+    }
+
+    /*
+     * the root of a callback literal declared over the
+     * materialized frame of its declaring root. It reads that root's locals
+     * through LoadLocalMaterialized, so it exists only in the declaring
+     * root's group and is never lowered again in isolation from its
+     * template. Its prepublication lowering keeps the ordinary sends, which
+     * remain correct after publication.
+     */
+    @CompilationFinal private transient boolean declaredOverMaterializedFrame;
+
+    final void markDeclaredOverMaterializedFrame() {
+        declaredOverMaterializedFrame = true;
+    }
+
+    final boolean declaredOverMaterializedFrame() {
+        return declaredOverMaterializedFrame;
     }
 
     final void recordReturnHomeProvenUnobservable(boolean proven) {
@@ -1079,53 +1115,155 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
-    // ---- lexical cells --------------------------------------------------------
-
-    /*
-     * (cell variables): a Closure binding captured by a nested
-     * Closure is one ProtosLexicalCell held in a Bytecode DSL local of its
-     * owning root. The owner creates the cell at entry; a capturing Closure
-     * receives the same cell instance at creation and copies it into its own
-     * local at entry. Reads and writes use the cell directly: there is no
-     * owner-frame selection and no name-based fallback.
+    /**
+     * the rest parameter of a callback that runs inline: the frozen
+     * Array of the values the construct supplies beyond the positional
+     * parameters, exactly as {@link LoadRestArguments} builds it for a
+     * genuine invocation.
      */
-
-    /** A fresh, uninitialized cell for one owned CELL binding. */
-    @Operation
-    public static final class CreateCell {
+    @Operation(storeBytecodeIndex = false)
+    public static final class InlineRestArguments {
         @Specialization
-        public static ProtosLexicalCell perform() {
-            return new ProtosLexicalCell();
+        public static Object perform(@Variadic Object[] values, @Bind VirtualFrame frame) {
+            return build(values, ProtosFrameArguments.preludeOrNull(frame.getArguments()));
+        }
+
+        @TruffleBoundary
+        static Object build(Object[] values, ProtosPrelude prelude) {
+            java.util.ArrayList<Object> rest = new java.util.ArrayList<>(values.length);
+            for (Object value : values) {
+                rest.add(ProtosNumericValueSupport.guestValue(value));
+            }
+            if (prelude == null) {
+                throw new IllegalStateException("parameter binding requires an owning Core prelude");
+            }
+            return prelude.newFrozenArray(rest);
         }
     }
 
-    /** Captured cell {@code index} of the invoked Closure, read at root entry. */
+    // ---- captured bindings in scope frames -------------------------------------
+
+    /*
+     * A binding captured by a nested Closure lives in the scope frame of the
+     * activation that owns it: one fresh materialized frame per Closure
+     * activation, or per invocation of an inline callback, holding only its
+     * captured bindings. Slot 0 is the parent scope (the next enclosing scope
+     * frame, or null); slots 1..n are the bindings, Java null when ABSENT. A
+     * Closure captures the innermost scope frame of its creator, never the
+     * creator's own frame, which stays virtual.
+     *
+     * Every root keeps its innermost scope in a root local: its own scope
+     * frame, or else the scope it was declared in. A captured binding is
+     * reached from that local by following the parent link {@code depth}
+     * times. A missing scope (a P projection) behaves exactly as an ABSENT
+     * binding.
+     */
+
+    static final int PARENT_SCOPE_SLOT = 0;
+
+    /**
+     * The local info of the scope-frame local of an inline callback region:
+     * its region and the names of its captured bindings in slot order, so
+     * tooling can project them by name.
+     */
+    record InlineScopeFrameInfo(int region, java.util.List<String> names) {}
+
+    /** The scope the invoked Closure was declared in; null when it has none. */
     @Operation(storeBytecodeIndex = false)
-    @ConstantOperand(type = int.class, name = "index")
-    public static final class LoadCapturedCell {
+    public static final class DeclarationScope {
         @Specialization
-        public static ProtosLexicalCell perform(int index, @Bind VirtualFrame frame) {
-            return ProtosFrameArguments.capturedCells(frame.getArguments())[index];
+        public static Object perform(@Bind VirtualFrame frame) {
+            return ProtosFrameArguments.declarationFrame(frame.getArguments());
+        }
+    }
+
+    /** No scope: the operand of a Closure creation that captures no binding. */
+    @Operation(storeBytecodeIndex = false)
+    public static final class NoScope {
+        @Specialization
+        public static Object perform() {
+            return null;
         }
     }
 
     /**
-     * The value of a cell whose binding the lowering proved PRESENT (an
+     * A fresh scope frame for one activation (or one inline invocation), with
+     * every binding ABSENT and {@code parent} as its parent scope. It shares
+     * the owner's frame arguments, so the owner's activation, once published,
+     * is reachable from it.
+     */
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = FrameDescriptor.class, name = "descriptor")
+    public static final class CreateScopeFrame {
+        @Specialization
+        @ExplodeLoop
+        public static Object perform(
+                FrameDescriptor descriptor,
+                Object parent,
+                @Bind VirtualFrame frame) {
+            MaterializedFrame scope =
+                    Truffle.getRuntime()
+                            .createVirtualFrame(frame.getArguments(), descriptor)
+                            .materialize();
+            scope.setObject(PARENT_SCOPE_SLOT, parent);
+            for (int slot = PARENT_SCOPE_SLOT + 1; slot < descriptor.getNumberOfSlots(); slot++) {
+                scope.setObject(slot, null);
+            }
+            return scope;
+        }
+    }
+
+    /** The scope frame {@code depth} parent links out of {@code base}, or null. */
+    @ExplodeLoop
+    static MaterializedFrame scopeAt(
+            LocalAccessor base, int depth, BytecodeNode bytecode, VirtualFrame frame) {
+        MaterializedFrame current = scopeOrNull(base.getObject(bytecode, frame));
+        for (int level = 0; level < depth; level++) {
+            if (current == null) {
+                return null;
+            }
+            current = scopeOrNull(current.getObject(PARENT_SCOPE_SLOT));
+        }
+        return current;
+    }
+
+    /* The value of a scope binding, or null when it is ABSENT. */
+    static Object scopeValueOrNull(MaterializedFrame scope, int slot) {
+        return scope == null ? null : scope.getObject(slot);
+    }
+
+    /*
+     * The guest Context of the activation owning {@code scope} when it already
+     * exists, else null. Never publishes or materializes anything.
+     */
+    static ProtosObjectValue scopeContextOrNull(MaterializedFrame scope) {
+        Object[] arguments = scope.getArguments();
+        return ProtosFrameArguments.hasPublishedActivation(arguments)
+                ? ProtosFrameArguments.publishedActivation(arguments)
+                        .materializedContextOrNullForRuntime()
+                : null;
+    }
+
+    /**
+     * The value of a captured binding the lowering proved PRESENT (an
      * established binding whose owner's Context can never be observed). An
-     * ABSENT cell here is an internal invariant violation, answered with the
-     * unqualified-lookup Error; every other cell read uses {@link
-     * LoadLexicalCell}.
+     * ABSENT binding here is an internal invariant violation, answered with
+     * the unqualified-lookup Error; every other read uses {@link
+     * LoadLexicalScoped}.
      */
     @Operation(storeBytecodeIndex = true)
-    @ConstantOperand(type = LocalAccessor.class, name = "cell")
-    public static final class LoadCell {
+    @ConstantOperand(type = LocalAccessor.class, name = "base")
+    @ConstantOperand(type = int.class, name = "depth")
+    @ConstantOperand(type = int.class, name = "slot")
+    public static final class LoadScoped {
         @Specialization
         public static Object perform(
-                LocalAccessor cell,
+                LocalAccessor base,
+                int depth,
+                int slot,
                 @Bind VirtualFrame frame,
                 @Bind BytecodeNode bytecode) {
-            ProtosLexicalCell lexicalCell = (ProtosLexicalCell) cell.getObject(bytecode, frame);
-            Object value = lexicalCell.valueOrNullForRuntime();
+            Object value = scopeValueOrNull(scopeAt(base, depth, bytecode, frame), slot);
             if (value == null) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw uninitializedCellError(frame.getArguments());
@@ -1141,64 +1279,30 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         ProtosFrameArguments.activation(arguments)));
     }
 
-    /** Stores the guest value {@code value} into the cell held by {@code cell}. */
+    /**
+     * Stores the guest value {@code value} into a captured binding: its
+     * establishment by its owner, or an assignment the lowering proved
+     * admissible. Without a scope (a P projection) the store signals the
+     * absent-binding Error.
+     */
     @Operation(storeBytecodeIndex = true)
-    @ConstantOperand(type = LocalAccessor.class, name = "cell")
-    public static final class StoreCell {
+    @ConstantOperand(type = LocalAccessor.class, name = "base")
+    @ConstantOperand(type = int.class, name = "depth")
+    @ConstantOperand(type = int.class, name = "slot")
+    public static final class StoreScoped {
         @Specialization
         public static void perform(
-                LocalAccessor cell,
+                LocalAccessor base,
+                int depth,
+                int slot,
                 Object value,
                 @Bind VirtualFrame frame,
                 @Bind BytecodeNode bytecode) {
-            ProtosLexicalCell lexicalCell = (ProtosLexicalCell) cell.getObject(bytecode, frame);
-            if (lexicalCell.isDiscardedParallelCaptureForRuntime()) {
+            MaterializedFrame scope = scopeAt(base, depth, bytecode, frame);
+            if (scope == null) {
                 throw uninitializedCellError(frame.getArguments());
             }
-            lexicalCell.setForRuntime(value);
-        }
-    }
-
-    /**
-     * Stores a completed value, held in the temporary local {@code value},
-     * into the cell held by {@code cell}: the value is read at its last use
-     * and cleared, exactly as {@link LoadAndClearTempLocal} does, and then
-     * written with the {@link StoreCell} semantics. Nothing here invokes
-     * guest behavior.
-     */
-    @Operation(storeBytecodeIndex = true)
-    @ConstantOperand(type = LocalAccessor.class, name = "cell")
-    @ConstantOperand(type = LocalAccessor.class, name = "value")
-    public static final class StoreCellFromLocal {
-        @Specialization
-        public static void perform(
-                LocalAccessor cell,
-                LocalAccessor value,
-                @Bind VirtualFrame frame,
-                @Bind BytecodeNode bytecode) {
-            Object completedValue =
-                    LoadAndClearTempLocal.doObject(value, frame, bytecode);
-            StoreCell.perform(cell, completedValue, frame, bytecode);
-        }
-    }
-
-    /**
-     * Collects the creator's cell references in the constant capture order
-     * before constructing the Closure.
-     */
-    @Operation
-    public static final class CaptureClosureCells {
-        @Specialization
-        public static ProtosLexicalCell[] perform(
-                @Variadic Object[] cells) {
-            ProtosLexicalCell[] captured = new ProtosLexicalCell[cells.length];
-            try {
-                System.arraycopy(cells, 0, captured, 0, cells.length);
-            } catch (Throwable failure) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw failure;
-            }
-            return captured;
+            scope.setObject(slot, ProtosNumericValueSupport.guestValue(value));
         }
     }
 
@@ -1250,12 +1354,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @NonIdempotent
     public static boolean localBindingPresent(LocalAccessor local, BytecodeNode bytecode, VirtualFrame frame) {
         return !local.isCleared(bytecode, frame) && local.getObject(bytecode, frame) != null;
-    }
-
-    /* Whether a cell's binding is PRESENT; re-evaluated on every execution. */
-    @NonIdempotent
-    public static boolean cellBindingPresent(ProtosLexicalCell cell) {
-        return cell.isPresentForRuntime();
     }
 
     @TruffleBoundary
@@ -1326,7 +1424,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 new ProtosBytecodeLexicalFrameView(
                         frame, bytecode.getBytecodeLocation(bytecodeIndex), layout, this);
         activation.installPublishedClosureLexicalAuthorityForRuntime(view);
-        view.attachCellOwners(activation);
     }
 
     /**
@@ -1380,7 +1477,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = LocalRangeAccessor.class, name = "parameters")
     @ConstantOperand(type = LocalRangeAccessor.class, name = "ownLocals")
     @ConstantOperand(type = LexicalFrameLayout.class, name = "layout")
-    @ConstantOperand(type = ProtosSelectedCallbackPlan.class, name = "callback")
+    @ConstantOperand(type = CanonicalClosure.class, name = "definition")
+    @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
     public static final class PublishInlineCallbackContext {
         @Specialization
         public static ProtosObjectValue perform(
@@ -1388,23 +1486,66 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 LocalRangeAccessor parameters,
                 LocalRangeAccessor ownLocals,
                 LexicalFrameLayout layout,
-                ProtosSelectedCallbackPlan callback,
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosActivation creator,
+                @Bind VirtualFrame frame,
+                @Bind ProtosBytecodeRootNode root,
+                @Bind BytecodeNode bytecode,
+                @Bind("$bytecodeIndex") int bytecodeIndex) {
+            return PublishInlineCallbackActivation.perform(
+                    activationCache, parameters, ownLocals, layout, definition,
+                    executionPlanCell, creator, frame, root, bytecode, bytecodeIndex).context();
+        }
+    }
+
+    /**
+     * the genuine activation of the current inline invocation of a
+     * callback region, as {@link PublishInlineCallbackContext} creates it,
+     * for an object construction inside the region whose body may select the
+     * region bindings by name. {@code creator} is the activation the region
+     * is declared in: the enclosing region's inline activation, or this
+     * root's.
+     */
+    @Operation(storeBytecodeIndex = true)
+    @ConstantOperand(type = LocalAccessor.class, name = "activationCache")
+    @ConstantOperand(type = LocalRangeAccessor.class, name = "parameters")
+    @ConstantOperand(type = LocalRangeAccessor.class, name = "ownLocals")
+    @ConstantOperand(type = LexicalFrameLayout.class, name = "layout")
+    @ConstantOperand(type = CanonicalClosure.class, name = "definition")
+    @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
+    public static final class PublishInlineCallbackActivation {
+        @Specialization
+        public static ProtosActivation perform(
+                LocalAccessor activationCache,
+                LocalRangeAccessor parameters,
+                LocalRangeAccessor ownLocals,
+                LexicalFrameLayout layout,
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosActivation creator,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
                 @Bind BytecodeNode bytecode,
                 @Bind("$bytecodeIndex") int bytecodeIndex) {
             if (!activationCache.isCleared(bytecode, frame)
                     && activationCache.getObject(bytecode, frame) instanceof ProtosActivation inline) {
-                return inline.context();
+                return inline;
             }
-            ProtosActivation creator = lexicalActivation(frame, root);
-            root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, creator);
-            ProtosActivation inline = materialize(
-                    frame.materialize(), bytecode.getBytecodeLocation(bytecodeIndex),
-                    layout, parameters, ownLocals, callback, creator);
+            root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, lexicalActivation(frame, root));
+            MaterializedFrame declaration = frame.materialize();
+            ProtosActivation inline = PublishInlineCallbackContextSupport.materialize(
+                    declaration, bytecode.getBytecodeLocation(bytecodeIndex),
+                    layout, parameters, ownLocals,
+                    MaterializeClosure.create(definition, executionPlanCell, creator, declaration),
+                    creator);
             activationCache.setObject(bytecode, frame, inline);
-            return inline.context();
+            return inline;
         }
+    }
+
+    static final class PublishInlineCallbackContextSupport {
+        private PublishInlineCallbackContextSupport() {}
 
         @TruffleBoundary
         static ProtosActivation materialize(
@@ -1413,9 +1554,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 LexicalFrameLayout layout,
                 LocalRangeAccessor parameters,
                 LocalRangeAccessor ownLocals,
-                ProtosSelectedCallbackPlan callback,
+                ProtosClosureValue closure,
                 ProtosActivation creator) {
-            ProtosClosureValue closure = callback.materialize(creator);
             ProtosActivation inline = ProtosActivation.forClosureInvocation(
                     closure,
                     java.util.List.of(),
@@ -1426,7 +1566,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             ProtosBytecodeLexicalFrameView view =
                     new ProtosBytecodeLexicalFrameView(frame, location, layout, parameters, ownLocals);
             inline.installPublishedClosureLexicalAuthorityForRuntime(view);
-            view.attachCellOwners(inline);
             return inline;
         }
     }
@@ -1536,28 +1675,42 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * Presence-aware read of a CELL binding (owned or captured): the cell's
-     * value while it is PRESENT, else live lexical selection, which may reach
-     * an outer binding or the receiver. Presence belongs to the cell itself.
+     * Presence-aware read of a captured binding: its value in its scope frame
+     * while it is PRESENT, else live lexical selection, which may reach a
+     * further outer binding or the receiver. Presence belongs to the scope
+     * slot itself, so a removal is observed by every Closure reaching it.
      */
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = String.class, name = "name")
-    public static final class LoadLexicalCell {
+    @ConstantOperand(type = LocalAccessor.class, name = "base")
+    @ConstantOperand(type = int.class, name = "depth")
+    @ConstantOperand(type = int.class, name = "slot")
+    public static final class LoadLexicalScoped {
         @NonIdempotent
-        static boolean cellPresent(ProtosLexicalCell cell) {
-            return ProtosBytecodeRootNode.cellBindingPresent(cell);
+        static boolean scopedPresent(
+                LocalAccessor base, int depth, int slot, BytecodeNode bytecode, VirtualFrame frame) {
+            return scopeValueOrNull(scopeAt(base, depth, bytecode, frame), slot) != null;
         }
 
-        @Specialization(guards = "cellPresent(cell)")
-        public static Object present(String name, ProtosLexicalCell cell) {
-            return cell.valueOrNullForRuntime();
+        @Specialization(guards = "scopedPresent(base, depth, slot, bytecode, frame)")
+        public static Object present(
+                String name,
+                LocalAccessor base,
+                int depth,
+                int slot,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode) {
+            return scopeValueOrNull(scopeAt(base, depth, bytecode, frame), slot);
         }
 
-        @Specialization(guards = "!cellPresent(cell)")
+        @Specialization(guards = "!scopedPresent(base, depth, slot, bytecode, frame)")
         public static Object absent(
                 String name,
-                ProtosLexicalCell cell,
+                LocalAccessor base,
+                int depth,
+                int slot,
                 @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
                 @Bind ProtosBytecodeRootNode root,
                 @Cached ProtosLexicalSelectionNode selection) {
             return selection.execute(lexicalActivation(frame, root), name, false);
@@ -1623,22 +1776,29 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * Write-target selection of a bare assignment to a CELL binding, before
-     * its right-hand side: the cell itself while its binding is PRESENT, else
-     * the destination selected by live lexical selection.
+     * Write-target selection of a bare assignment to a captured binding,
+     * before its right-hand side: its scope frame while the binding is
+     * PRESENT, else the destination selected by live lexical selection.
      */
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = String.class, name = "name")
-    public static final class SelectLexicalCellWrite {
+    @ConstantOperand(type = LocalAccessor.class, name = "base")
+    @ConstantOperand(type = int.class, name = "depth")
+    @ConstantOperand(type = int.class, name = "slot")
+    public static final class SelectLexicalScopedWrite {
         @Specialization
         public static Object perform(
                 String name,
-                ProtosLexicalCell cell,
+                LocalAccessor base,
+                int depth,
+                int slot,
                 @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
                 @Bind ProtosBytecodeRootNode root,
                 @Cached ProtosLexicalSelectionNode selection) {
-            if (cell.isPresentForRuntime()) {
-                return cell;
+            MaterializedFrame scope = scopeAt(base, depth, bytecode, frame);
+            if (scopeValueOrNull(scope, slot) != null) {
+                return scope;
             }
             return selection.execute(lexicalActivation(frame, root), name, true);
         }
@@ -1646,24 +1806,29 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
     /**
      * The assignment through a destination selected by {@link
-     * SelectLexicalCellWrite}; never selects again. A selected cell must still
-     * be PRESENT and its owner's Context not FROZEN.
+     * SelectLexicalScopedWrite}; never selects again. A selected scope frame
+     * must still hold the binding PRESENT and its owner's Context must not be
+     * FROZEN.
      */
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = String.class, name = "name")
-    public static final class AssignLexicalCell {
+    @ConstantOperand(type = int.class, name = "slot")
+    public static final class AssignLexicalScoped {
         @Specialization
         public static Object perform(
                 String name,
+                int slot,
                 Object destination,
                 Object value,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root) {
-            if (destination instanceof ProtosLexicalCell cell) {
-                if (!cell.isPresentForRuntime() || cell.ownerContextFrozenForRuntime()) {
+            if (destination instanceof MaterializedFrame scope) {
+                ProtosObjectValue context = scopeContextOrNull(scope);
+                if (scope.getObject(slot) == null
+                        || (context != null && context.isFrozen())) {
                     throw lexicalMutationError(lexicalActivation(frame, root));
                 }
-                cell.setForRuntime(value);
+                scope.setObject(slot, ProtosNumericValueSupport.guestValue(value));
                 return value;
             }
             return ProtosFrameLocalBindings.assignResolvedLexicalTarget(
@@ -1671,6 +1836,37 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     (ResolvedLexicalWriteTarget) destination,
                     name,
                     value);
+        }
+    }
+
+    /**
+     * A target-less creation of a captured binding in its owner's scope frame
+     * that may find it PRESENT (a duplicate creation) or the owner's Context
+     * CLOSED/FROZEN: the ordinary {@code :} rules, then the store into the
+     * same slot, which every capturing Closure keeps sharing.
+     */
+    @Operation(storeBytecodeIndex = true)
+    @ConstantOperand(type = String.class, name = "name")
+    @ConstantOperand(type = LocalAccessor.class, name = "base")
+    @ConstantOperand(type = int.class, name = "slot")
+    public static final class CreateLexicalScoped {
+        @Specialization
+        public static Object perform(
+                String name,
+                LocalAccessor base,
+                int slot,
+                Object value,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind ProtosBytecodeRootNode root) {
+            MaterializedFrame scope = scopeAt(base, 0, bytecode, frame);
+            ProtosObjectValue context = observedContextOrNull(frame);
+            if (scopeValueOrNull(scope, slot) != null
+                    || (context != null && !context.isOpen())) {
+                throw lexicalMutationError(lexicalActivation(frame, root));
+            }
+            scope.setObject(slot, ProtosNumericValueSupport.guestValue(value));
+            return value;
         }
     }
 
@@ -1697,32 +1893,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 throw lexicalMutationError(lexicalActivation(frame, root));
             }
             local.setObject(bytecode, frame, value);
-            return value;
-        }
-    }
-
-    /**
-     * The CELL counterpart of {@link CreateLexicalLocal}: a recreation
-     * establishes the value in the same cell, which every capturing Closure
-     * keeps sharing.
-     */
-    @Operation(storeBytecodeIndex = true)
-    @ConstantOperand(type = String.class, name = "name")
-    public static final class CreateLexicalCell {
-        @Specialization
-        public static Object perform(
-                String name,
-                ProtosLexicalCell cell,
-                Object value,
-                @Bind VirtualFrame frame,
-                @Bind ProtosBytecodeRootNode root) {
-            ProtosObjectValue context = observedContextOrNull(frame);
-            if (cell.isPresentForRuntime()
-                    || (context != null && !context.isOpen())
-                    || cell.ownerContextRejectsCreationForRuntime()) {
-                throw lexicalMutationError(lexicalActivation(frame, root));
-            }
-            cell.setForRuntime(ProtosNumericValueSupport.guestValue(value));
             return value;
         }
     }
@@ -2065,8 +2235,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = boolean.class, name = "terminal")
     @ConstantOperand(type = LocalAccessor.class, name = "outcome")
     @ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
-    @ConstantOperand(type = boolean.class, name = "commitToCell")
-    @ConstantOperand(type = SourceSection.class, name = "assignmentSection")
     public static final class NumberQuotient {
         static final String SELECTOR = "div";
 
@@ -2077,26 +2245,20 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @Specialization(guards = {"fitsLong(left, right)",
                 "selection.execute(frame, SELECTOR, left)"})
         public static boolean small(boolean terminal, LocalAccessor outcome,
-                LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+                LocalAccessor commitDestination,
                 long left, long right,
                 @Bind VirtualFrame frame,
                 @Shared("selection") @Cached ProtosNumericSelectionNode selection,
                 @Bind BytecodeNode bytecode) {
             long result = left / right;
-            if (commitToCell) {
-                outcome.setLong(bytecode, frame, result);
-                StoreAndTestContinuation.commitCompletedCell(
-                        commitDestination, outcome, assignmentSection, frame, bytecode);
-            } else {
-                commitDestination.setLong(bytecode, frame, result);
-            }
+            commitDestination.setLong(bytecode, frame, result);
             return false;
         }
 
         @Specialization
         @InliningCutoff
         public static boolean exact(boolean terminal, LocalAccessor outcome,
-                LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+                LocalAccessor commitDestination,
                 Object left, Object right,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
@@ -2105,13 +2267,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Shared("selection") @Cached ProtosNumericSelectionNode selection,
                 @Cached ProtosNumericOverloadNode overload) {
             if (selection.execute(frame, SELECTOR, left)) {
-                return StoreAndTestContinuation.storeResultAndCommit(
-                        outcome, commitDestination, commitToCell, assignmentSection,
+                return StoreAndTestContinuation.storeResult(commitDestination,
                         ProtosNumericOperationSupport.arithmetic(root, frame, left, SELECTOR, right),
                         frame, bytecode);
             }
-            return StoreAndTestContinuation.storeResultAndCommit(
-                    outcome, commitDestination, commitToCell, assignmentSection,
+            return StoreAndTestContinuation.storeResult(commitDestination,
                     overload.execute(frame, terminal, SELECTOR, left, right,
                     root, bytecode, bytecodeIndex), frame, bytecode);
         }
@@ -2126,26 +2286,18 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = boolean.class, name = "terminal")
     @ConstantOperand(type = LocalAccessor.class, name = "outcome")
     @ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
-    @ConstantOperand(type = boolean.class, name = "commitToCell")
-    @ConstantOperand(type = SourceSection.class, name = "assignmentSection")
     public static final class NumberRemainder {
         @Specialization(guards = {"right != 0",
                 "selection.execute(frame, selector, left)"})
         public static boolean small(String selector, boolean terminal,
                 LocalAccessor outcome,
-                LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+                LocalAccessor commitDestination,
                 long left, long right,
                 @Bind VirtualFrame frame,
                 @Shared("selection") @Cached ProtosNumericSelectionNode selection,
                 @Bind BytecodeNode bytecode) {
             long result = left % right;
-            if (commitToCell) {
-                outcome.setLong(bytecode, frame, result);
-                StoreAndTestContinuation.commitCompletedCell(
-                        commitDestination, outcome, assignmentSection, frame, bytecode);
-            } else {
-                commitDestination.setLong(bytecode, frame, result);
-            }
+            commitDestination.setLong(bytecode, frame, result);
             return false;
         }
 
@@ -2153,7 +2305,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @InliningCutoff
         public static boolean exact(String selector, boolean terminal,
                 LocalAccessor outcome,
-                LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+                LocalAccessor commitDestination,
                 Object left, Object right,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
@@ -2163,13 +2315,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached ProtosNumericOverloadNode overload) {
             if ("mod".equals(selector)
                     && selection.execute(frame, selector, left)) {
-                return StoreAndTestContinuation.storeResultAndCommit(
-                        outcome, commitDestination, commitToCell, assignmentSection,
+                return StoreAndTestContinuation.storeResult(commitDestination,
                         ProtosNumericOperationSupport.arithmetic(root, frame, left, selector, right),
                         frame, bytecode);
             }
-            return StoreAndTestContinuation.storeResultAndCommit(
-                    outcome, commitDestination, commitToCell, assignmentSection,
+            return StoreAndTestContinuation.storeResult(commitDestination,
                     overload.execute(frame, terminal, selector, left, right,
                     root, bytecode, bytecodeIndex), frame, bytecode);
         }
@@ -2548,9 +2698,29 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
+    /** A forward scalar cursor over an immutable String, private to one iteration. */
+    public static final class StringEachCursor {
+        private final ProtosStringValue text;
+        private final int length;
+        private int next;
+
+        StringEachCursor(ProtosStringValue text, int length) {
+            this.text = text;
+            this.length = length;
+        }
+
+        boolean hasNext() {
+            return next < length;
+        }
+
+        ProtosStringValue advance(TruffleString.SubstringNode substring) {
+            return text.scalarAtForRuntime(next++, substring);
+        }
+    }
+
     /**
-     * The single shallow snapshot of a standard Array or Bytes {@code each}
-     * receiver, stored in the constant {@code snapshot} local.
+     * The shallow snapshot of an indexed collection, or forward cursor of a
+     * String, stored in the constant {@code snapshot} local.
      *
      * <p>The operation specializes on the behavior actually selected for
      * {@code each}: it stores the snapshot and answers true only when that
@@ -2571,6 +2741,25 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation(storeBytecodeIndex = false)
     @ConstantOperand(type = LocalAccessor.class, name = "snapshot")
     public static final class GetArrayEachSnapshot {
+        @Specialization
+        public static boolean doString(
+                LocalAccessor snapshot,
+                ProtosStringValue receiver,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Cached ProtosNumericSelectionNode selection,
+                @Cached TruffleString.CodePointLengthNode length,
+                @Cached(value = "rootCallSelection()", allowUncached = true)
+                        ProtosStandardObjectProtocol.CanonicalRootCallSelection callSelection) {
+            if (callSelection == null || !callSelection.isValid()
+                    || !selection.execute(frame, "each", receiver)) {
+                return false;
+            }
+            snapshot.setObject(bytecode, frame,
+                    new StringEachCursor(receiver, receiver.scalarCountForRuntime(length)));
+            return true;
+        }
+
         @Specialization(
                 guards = {
                     "isSingleContext()",
@@ -2783,6 +2972,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         static boolean isArrayOrIndexedFamilyValue(Object receiver) {
             return receiver instanceof ProtosArrayValue
+                    || receiver instanceof ProtosStringValue
                     || isIndexedFamilyValue(receiver);
         }
 
@@ -2979,6 +3169,22 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = LocalAccessor.class, name = "element")
     @ConstantOperand(type = LocalAccessor.class, name = "cursor")
     public static final class IterationNext {
+        @Specialization(guards = "isString(iteration)")
+        public static boolean doString(
+                LocalAccessor element,
+                LocalAccessor cursor,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("cursor.getObject(bytecode, frame)") Object iteration,
+                @Cached TruffleString.SubstringNode substring) {
+            StringEachCursor state = (StringEachCursor) iteration;
+            if (!state.hasNext()) {
+                return false;
+            }
+            element.setObject(bytecode, frame, state.advance(substring));
+            return true;
+        }
+
         /*
          * The cursor is read inside the operation from its constant local, so
          * no separate cursor load is executed per advance, and each iteration
@@ -3144,6 +3350,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         static boolean isAssociation(Object iteration) {
             return iteration instanceof AssociationEachSnapshot;
+        }
+
+        static boolean isString(Object iteration) {
+            return iteration instanceof StringEachCursor;
         }
 
         static boolean isArrayIntegerStorage(Object iteration) {
@@ -4926,133 +5136,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
-    /**
-     * {@link BinarySubscript} over a receiver held by a lexical cell and an
-     * index held by a local, both provably PRESENT, read inside the operation
-     * instead of by a separate {@link LoadCell} and {@code load.local}. The
-     * receiver is read first, exactly as {@link LoadCell} reads it, then the
-     * index as the local's exact current guest value. The DSL specializes
-     * the indexed access on that value. The indexed
-     * selection, access, outcome store and continuation answer are those of
-     * {@link BinarySubscript}, through {@link CellLocalSubscriptNode}.
-     */
-    @Operation(storeBytecodeIndex = true)
-    @ConstantOperand(type = LocalAccessor.class, name = "outcome")
-    @ConstantOperand(type = LocalAccessor.class, name = "receiverCell")
-    @ConstantOperand(type = LocalAccessor.class, name = "index")
-    public static final class BinarySubscriptCellLocal {
-        @Specialization
-        public static boolean perform(
-                LocalAccessor outcome,
-                LocalAccessor receiverCell,
-                LocalAccessor index,
-                @Bind VirtualFrame frame,
-                @Bind BytecodeNode bytecode,
-                @Bind ProtosBytecodeRootNode root,
-                @Cached CellLocalSubscriptNode subscript) {
-            Object receiver = LoadCell.perform(receiverCell, frame, bytecode);
-            return subscript.execute(
-                    frame, outcome, receiver, index.getObject(bytecode, frame), root, bytecode);
-        }
-    }
-
-    /*
-     * The indexed selection of BinarySubscriptCellLocal over its already read
-     * operands. Each specialization has the guard of the BinarySubscript
-     * specialization of the same name and executes that specialization's own
-     * method, so the standard Array/Bytes access, bounds handling, selection
-     * check, outcome store and selected-behavior fallback stay owned by
-     * BinarySubscript.
-     */
-    @GenerateUncached
-    @GenerateInline(false)
-    abstract static class CellLocalSubscriptNode extends Node {
-        static final String SELECTOR = BinarySubscript.SELECTOR;
-
-        abstract boolean execute(VirtualFrame frame, LocalAccessor outcome, Object receiver,
-                Object index, ProtosBytecodeRootNode root, BytecodeNode bytecode);
-
-        @Specialization(guards = "stringSelection.execute(frame, SELECTOR, string)", limit = "1")
-        static boolean doString(VirtualFrame frame, LocalAccessor outcome, ProtosStringValue string, long index,
-                ProtosBytecodeRootNode root, BytecodeNode bytecode,
-                @Cached ProtosNumericSelectionNode stringSelection,
-                @Cached TruffleString.CodePointLengthNode length,
-                @Cached TruffleString.SubstringNode substring,
-                @Bind Node inliningTarget,
-                @Shared("indexError") @Cached InlinedBranchProfile errorProfile) {
-            return BinarySubscript.doString(outcome, string, index, frame,
-                    stringSelection, length, substring, inliningTarget, errorProfile, bytecode);
-        }
-
-        @Specialization(guards = {"array.hasLongStorageForRuntime()",
-                "selection.execute(frame, SELECTOR, array)"})
-        static boolean doLongStorage(
-                VirtualFrame frame, LocalAccessor outcome, ProtosArrayValue array, long index,
-                ProtosBytecodeRootNode root, BytecodeNode bytecode,
-                @Shared("selection") @Cached StandardIndexedSelectionNode selection,
-                @Bind Node inliningTarget,
-                @Shared("indexError") @Cached InlinedBranchProfile errorProfile) {
-            return BinarySubscript.doLongStorage(outcome, array, index, frame,
-                    selection, inliningTarget, errorProfile, bytecode);
-        }
-
-        @Specialization(guards = {"array.hasDoubleStorageForRuntime()",
-                "selection.execute(frame, SELECTOR, array)"})
-        static boolean doDoubleStorage(
-                VirtualFrame frame, LocalAccessor outcome, ProtosArrayValue array, long index,
-                ProtosBytecodeRootNode root, BytecodeNode bytecode,
-                @Shared("selection") @Cached StandardIndexedSelectionNode selection,
-                @Bind Node inliningTarget,
-                @Shared("indexError") @Cached InlinedBranchProfile errorProfile) {
-            return BinarySubscript.doDoubleStorage(outcome, array, index, frame,
-                    selection, inliningTarget, errorProfile, bytecode);
-        }
-
-        @Specialization(guards = {"array.hasBooleanStorageForRuntime()",
-                "selection.execute(frame, SELECTOR, array)"})
-        static boolean doBooleanStorage(
-                VirtualFrame frame, LocalAccessor outcome, ProtosArrayValue array, long index,
-                ProtosBytecodeRootNode root, BytecodeNode bytecode,
-                @Shared("selection") @Cached StandardIndexedSelectionNode selection,
-                @Bind Node inliningTarget,
-                @Shared("indexError") @Cached InlinedBranchProfile errorProfile) {
-            return BinarySubscript.doBooleanStorage(outcome, array, index, frame,
-                    selection, inliningTarget, errorProfile, bytecode);
-        }
-
-        @Specialization(guards = "selection.execute(frame, SELECTOR, array)",
-                replaces = {"doLongStorage", "doDoubleStorage", "doBooleanStorage"})
-        static boolean doArray(
-                VirtualFrame frame, LocalAccessor outcome, ProtosArrayValue array, long index,
-                ProtosBytecodeRootNode root, BytecodeNode bytecode,
-                @Shared("selection") @Cached StandardIndexedSelectionNode selection,
-                @Bind Node inliningTarget,
-                @Shared("indexError") @Cached InlinedBranchProfile errorProfile) {
-            return BinarySubscript.doArray(outcome, array, index, frame,
-                    selection, inliningTarget, errorProfile, bytecode);
-        }
-
-        @Specialization(guards = "selection.execute(frame, SELECTOR, bytes)")
-        static boolean doBytes(
-                VirtualFrame frame, LocalAccessor outcome, ProtosBytesValue bytes, long index,
-                ProtosBytecodeRootNode root, BytecodeNode bytecode,
-                @Shared("selection") @Cached StandardIndexedSelectionNode selection,
-                @Bind Node inliningTarget,
-                @Shared("indexError") @Cached InlinedBranchProfile errorProfile) {
-            return BinarySubscript.doBytes(outcome, bytes, index, frame,
-                    selection, inliningTarget, errorProfile, bytecode);
-        }
-
-        @Fallback
-        @InliningCutoff
-        static boolean doSelected(
-                VirtualFrame frame, LocalAccessor outcome, Object receiver, Object index,
-                ProtosBytecodeRootNode root, BytecodeNode bytecode,
-                @Cached ProtosFunctionCallDispatchers.CallNode call) {
-            return BinarySubscript.doSelected(outcome, receiver, index, frame, root, call, bytecode);
-        }
-    }
-
     /*
      * The standard atPut result is the inserted value; a redefined atPut
      * answers the result of its invocation. Indexed assignment discards this
@@ -6242,14 +6325,34 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             }
             ProtosActivation activation =
                     ProtosFrameArguments.activation(frame);
-            CreateCurrentLocalSlot.perform(activation, name, value);
+            CreateCurrentLocalSlot.createGeneral(activation, name, value);
         }
     }
 
     @Operation
     public static final class CreateCurrentLocalSlot {
+        /*
+         * The name is canonicalized when the bytecode is built, so the
+         * cached property nodes see the same key at every execution.
+         */
         @Specialization
-        public static Object perform(ProtosActivation activation, String name, Object value) {
+        public static Object perform(
+                ProtosActivation activation,
+                String name,
+                Object value,
+                @Cached DynamicObject.GetNode getNode,
+                @Cached DynamicObject.PutNode putNode) {
+            try {
+                activation.createCurrentLocalSlotForRuntime(name, value, getNode, putNode);
+            } catch (IllegalStateException invalidMutation) {
+                throw new ProtosSignalException(
+                        ProtosCoreErrors.newError(activation));
+            }
+            return value;
+        }
+
+        /** The general creation, for callers outside this operation. */
+        static Object createGeneral(ProtosActivation activation, String name, Object value) {
             try {
                 activation.createCurrentLocalSlotForRuntime(name, value);
             } catch (IllegalStateException invalidMutation) {
@@ -6852,27 +6955,65 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     // ---- Closure literals and inline Object construction ---------------------------
 
     /**
-     * The genuine Closure of a callback literal that this root normally runs
-     * inline, created only when a conditional receiver is not a canonical
-     * Boolean and ordinary dispatch must receive the callback. The frame is
-     * first bound to its live frame-backed view, so the Closure, which selects
-     * the creating root's bindings by name, reads and writes the very frame
-     * locals the inline execution uses. Never executed while the receiver is
-     * true or false.
+     * the genuine Closure of a callback literal
+     * that this root runs as an inline region, created only on the slow path,
+     * when the receiver of the standard construct selects another behavior.
+     * Its declaration frame is this root's own frame, materialized here
+     *; the Closure's root reads and
+     * writes this root's locals and inline-region locals through it with
+     * {@code LoadLocalMaterialized}/{@code StoreLocalMaterialized}. The
+     * frame is first bound to its frame-backed view so sites that select a
+     * binding by name reach the same locals. Never executed while the
+     * standard behavior is selected.
      */
     @Operation(storeBytecodeIndex = true)
-    public static final class MaterializeSelectedCallback {
+    @ConstantOperand(type = CanonicalClosure.class, name = "definition")
+    @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
+    public static final class MaterializeDeclaredCallback {
         @Specialization
         public static ProtosClosureValue perform(
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
                 ProtosActivation activation,
-                ProtosSelectedCallbackPlan callback,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
                 @Bind BytecodeNode bytecode,
                 @Bind("$bytecodeIndex") int bytecodeIndex) {
             root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, activation);
-            return callback.materialize(activation);
+            return MaterializeClosure.create(
+                    definition, executionPlanCell, activation, frame.materialize());
         }
+    }
+
+    /**
+     * the declaration frame {@code depth} links out of this activation
+     * (depth 1 is the frame the invoked Closure was declared in). Each link
+     * follows argument 0 of the frame reached so far to its Closure's
+     * declaration frame.
+     */
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = int.class, name = "depth")
+    public static final class LoadDeclarationFrame {
+        @Specialization
+        @ExplodeLoop
+        public static MaterializedFrame perform(int depth, @Bind VirtualFrame frame) {
+            MaterializedFrame declaration =
+                    ProtosFrameArguments.declarationFrame(frame.getArguments());
+            for (int link = 1; link < depth; link++) {
+                declaration = ProtosFrameArguments.declarationFrame(declaration.getArguments());
+            }
+            return declaration;
+        }
+    }
+
+    /*
+     * The scope frame a Closure created here captures: the innermost scope
+     * frame of the creating activation (its own, an inline invocation's, or
+     * the one it was itself declared in), or none. The operand is the Java
+     * null of a scope-holding local that holds no scope.
+     */
+    static MaterializedFrame scopeOrNull(Object declarationScope) {
+        return declarationScope instanceof MaterializedFrame scope ? scope : null;
     }
 
     @Operation
@@ -6884,7 +7025,15 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 ProtosActivation activation,
-                ProtosLexicalCell[] capturedCells) {
+                Object declarationScope) {
+            return create(definition, executionPlanCell, activation, scopeOrNull(declarationScope));
+        }
+
+        static ProtosClosureValue create(
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosActivation activation,
+                MaterializedFrame declarationFrame) {
             return new ProtosClosureValue(
                     definition,
                     activation.lexicalEnvironmentForClosureCapture(),
@@ -6894,144 +7043,45 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.prelude().orElse(null),
                     executionPlanCell.plan(),
                     activation.currentModuleKey().orElse(null),
-                    capturedCells);
+                    declarationFrame);
         }
     }
 
     /**
-     * Root-level Closure creation (I092, I112). The creating activation is
-     * this root's own frame argument 0, bound from the frame rather than
-     * loaded as a Bytecode operand. A published activation is captured
-     * unchanged. A creator-context capture publishes its exact activation
-     * before its frame can return. With {@code compactCapture} (the I092
-     * admission for a root with no frame-owned lexical bindings), the guest
-     * Context remains deferred; other roots use {@link CurrentActivation}
-     * followed by {@link MaterializeClosure}.
-     *
-     * <p>PLAT066-C: {@code capturesCreatorContext} is the lowering's
-     * classification of this exact Closure ({@code
-     * CanonicalCompilationFacts#capturesCreatorContext}). When it is false
-     * the Closure has no free cell bindings: it receives its creator's own captured environment
-     * and the creator's activation is neither materialized nor published,
-     * and no compact capture owner is created. That classification is a
-     * recorded divergence from the unconditional capture of {@code
-     * CALLABLES.md}, pending an owner decision.
-     *
-     * <p>: when {@code mayObserveReturnHome} (the
-     * lowering's {@code CanonicalCompilationFacts#mayObserveReturnHome}) is
-     * also false and the complete lexical subtree is proven independent,
-     * the {@code nonCapturing} specializations build the
-     * lightweight {@link ProtosClosureValue#experimentalNonCapturing}
-     * representation without binding the frame: the creator's activation is
-     * not consulted, and its frame header is read only for the admitted
-     * Prelude the new Closure retains. A
-     * definition that may observe its ReturnHome ({@code ^}) keeps the * construction with the creator's ReturnHome. Inherited-only captures
-     * retain the existing chain without creating a new creator context.
+     * root-level
+     * Closure creation. The creator's receiver, homes, Prelude and module are
+     * read from this root's frame arguments, published or still compact,
+     * without publishing an activation. Captured bindings travel in the
+     * declaration scope frame. {@code capturesCreatorContext} is the
+     * lowering's classification: only a Closure whose body may
+     * select its creator's bindings by name keeps the creator's activation in
+     * its lexical environment (deferred while the creator stays compact);
+     * every other Closure inherits the creator's own captured environment.
      */
     @Operation(storeBytecodeIndex = true)
-    @ConstantOperand(type = boolean.class, name = "compactCapture")
     @ConstantOperand(type = boolean.class, name = "capturesCreatorContext")
     @ConstantOperand(type = boolean.class, name = "requiresInheritedLexicalEnvironment")
     @ConstantOperand(type = boolean.class, name = "mayObserveReturnHome")
     @ConstantOperand(type = CanonicalClosure.class, name = "definition")
     @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
-    public static final class MaterializeCurrentClosure {
+    public static final class CreateClosure {
         /*
-         * Identity PIC over the creating Closure. While the creator is still
-         * the compact argument 0 of this root and carries its own Prelude,
-         * that Prelude and its defining module key are final fields of that
-         * exact creator, so they are cached with the frozen plan cell. The
-         * creator's own Prelude is the complete creation-time answer, so no
-         * caller recovery is ever needed on this path. A fresh Closure is
-         * still created at every execution; no Closure, capture, Task,
-         * ReturnHome, caller or activation is cached. A published creator, a
-         * different creator or one without its own Prelude takes the general
-         * specializations below.
+         * A definition that captures nothing of its creator (no creator
+         * context, no inherited lexical chain, no observable ReturnHome) is
+         * the lightweight representation: only the creator's Prelude and
+         * module key, read from the frame header without publishing it.
          */
-        @Specialization(
-                guards = {
-                    "!capturesCreatorContext",
-                    "!requiresInheritedLexicalEnvironment",
-                    "!mayObserveReturnHome",
-                    "isSingleContext()",
-                    "executionPlanCell == cachedCell",
-                    "creator != null",
-                    "creator == cachedCreator",
-                    "cachedPrelude != null"
-                },
-                limit = "3")
-        public static ProtosClosureValue nonCapturingCreatorCached(
-                boolean compactCapture,
+        @Specialization(guards = {
+                "!capturesCreatorContext",
+                "!requiresInheritedLexicalEnvironment",
+                "!mayObserveReturnHome"})
+        public static ProtosClosureValue lightweight(
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
-                @Bind VirtualFrame frame,
-                @Bind("admittedCompactCreatorOrNull(frame)") ProtosClosureValue creator,
-                @Cached(value = "creator", weak = true) ProtosClosureValue cachedCreator,
-                @Cached("executionPlanCell") ProtosClosureExecutionPlanCell cachedCell,
-                @Cached("cachedCell.plan()") ProtosClosureExecutionPlan cachedPlan,
-                @Cached("cachedCreator.preludeOrNullForRuntime()") ProtosPrelude cachedPrelude,
-                @Cached("cachedCreator.definingModuleKeyOrNullForRuntime()")
-                        ProtosModuleKey cachedModuleKey) {
-            return ProtosClosureValue.experimentalNonCapturing(
-                    definition, cachedPlan, cachedModuleKey, cachedPrelude,
-                    capturedCells);
-        }
-
-        /*
-         * each source-literal plan cell is frozen before guest execution.
-         * Cache the plan by cell identity so a fresh non-capturing Closure does
-         * not reload the cell at each invocation. This cache stores only the
-         * plan, never the Closure or any lexical/caller state. Other cells,
-         * including projected or rematerialized definitions, remain distinct.
-         */
-        @Specialization(
-                guards = {
-                    "!capturesCreatorContext",
-                    "!requiresInheritedLexicalEnvironment",
-                    "!mayObserveReturnHome",
-                    "executionPlanCell == cachedCell"
-                },
-                replaces = "nonCapturingCreatorCached",
-                limit = "3")
-        public static ProtosClosureValue nonCapturingCached(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
-                CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
-                @Cached("executionPlanCell") ProtosClosureExecutionPlanCell cachedCell,
-                @Cached("cachedCell.plan()") ProtosClosureExecutionPlan cachedPlan,
-                @Bind VirtualFrame frame) {
-            return ProtosClosureValue.experimentalNonCapturing(
-                    definition, cachedPlan,
-                    ProtosFrameArguments.admittedDefiningModuleKeyForClosureCreation(
-                            frame.getArguments()),
-                    ProtosFrameArguments.creatorPreludeForClosureCreation(
-                            frame.getArguments()),
-                    capturedCells);
-        }
-
-        @Specialization(
-                guards = {
-                    "!capturesCreatorContext",
-                    "!requiresInheritedLexicalEnvironment",
-                    "!mayObserveReturnHome"
-                },
-                replaces = "nonCapturingCached")
-        public static ProtosClosureValue nonCapturing(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
-                CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
+                Object declarationScope,
                 @Bind VirtualFrame frame) {
             return ProtosClosureValue.experimentalNonCapturing(
                     definition, executionPlanCell.plan(),
@@ -7039,53 +7089,25 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                             frame.getArguments()),
                     ProtosFrameArguments.creatorPreludeForClosureCreation(
                             frame.getArguments()),
-                    capturedCells);
+                    scopeOrNull(declarationScope));
         }
 
         @Specialization(guards = {
                 "!capturesCreatorContext",
                 "requiresInheritedLexicalEnvironment || mayObserveReturnHome",
                 "hasPublishedActivation(frame)"})
-        public static ProtosClosureValue publishedWithoutCreatorContext(
-                boolean compactCapture,
+        public static ProtosClosureValue publishedInherited(
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
+                Object declarationScope,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
-            return new ProtosClosureValue(
-                    definition,
-                    activation.capturedLexicalEnvironmentForRuntime(),
-                    activation.receiver(),
-                    activation.methodHomeOrNullForRuntime(),
-                    activation.returnHomeOrNullForRuntime(),
-                    activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
-                    capturedCells);
-        }
-
-        @Specialization(guards = {
-                "!capturesCreatorContext",
-                "requiresInheritedLexicalEnvironment || mayObserveReturnHome",
-                "!hasPublishedActivation(frame)"})
-        public static ProtosClosureValue compactWithoutCreatorContext(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
-                CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
-                @Bind VirtualFrame frame) {
-            return ProtosFrameArguments.materializeCompactClosure(
-                    frame.getArguments(), definition, executionPlanCell,
-                    false, requiresInheritedLexicalEnvironment, mayObserveReturnHome,
-                    capturedCells);
+            return create(definition, executionPlanCell, activation,
+                    activation.capturedLexicalEnvironmentForRuntime(), declarationScope);
         }
 
         @Specialization(guards = {
@@ -7093,102 +7115,80 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 "hasPublishedActivation(frame)",
                 "hasMaterializedCaptureContext(frame)"})
         public static ProtosClosureValue publishedMaterialized(
-                boolean compactCapture,
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
+                Object declarationScope,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
-            return new ProtosClosureValue(
-                    definition,
+            return create(definition, executionPlanCell, activation,
                     activation.lexicalEnvironmentForMaterializedContextCaptureForRuntime(),
-                    activation.receiver(),
-                    activation.methodHomeOrNullForRuntime(),
-                    activation.returnHomeOrNullForRuntime(),
-                    activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
-                    capturedCells);
+                    declarationScope);
         }
 
         @Specialization(guards = {
                 "capturesCreatorContext",
                 "hasPublishedActivation(frame)",
                 "!hasMaterializedCaptureContext(frame)"})
-        public static ProtosClosureValue publishedGeneral(
-                boolean compactCapture,
+        public static ProtosClosureValue publishedCapturing(
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
+                Object declarationScope,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
+            return create(definition, executionPlanCell, activation,
+                    activation.lexicalEnvironmentForClosureCapture(), declarationScope);
+        }
+
+        @Specialization(guards = {
+                "capturesFromCreator(capturesCreatorContext, requiresInheritedLexicalEnvironment, mayObserveReturnHome)",
+                "!hasPublishedActivation(frame)"})
+        public static ProtosClosureValue compact(
+                boolean capturesCreatorContext,
+                boolean requiresInheritedLexicalEnvironment,
+                boolean mayObserveReturnHome,
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
+                Object declarationScope,
+                @Bind VirtualFrame frame) {
+            return ProtosFrameArguments.materializeCompactClosure(
+                    frame.getArguments(), definition, executionPlanCell,
+                    capturesCreatorContext, requiresInheritedLexicalEnvironment,
+                    mayObserveReturnHome, scopeOrNull(declarationScope));
+        }
+
+        private static ProtosClosureValue create(
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosActivation activation,
+                ProtosLexicalEnvironment environment,
+                Object declarationScope) {
             return new ProtosClosureValue(
                     definition,
-                    activation.lexicalEnvironmentForClosureCapture(),
+                    environment,
                     activation.receiver(),
                     activation.methodHomeOrNullForRuntime(),
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
                     activation.currentModuleKey().orElse(null),
-                    capturedCells);
+                    scopeOrNull(declarationScope));
         }
 
-        @Specialization(guards = {
-                "capturesCreatorContext",
-                "compactCapture",
-                "!hasPublishedActivation(frame)"})
-        public static ProtosClosureValue compact(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
-                CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
-                @Bind VirtualFrame frame) {
-            return ProtosFrameArguments.materializeCompactClosure(
-                    frame.getArguments(), definition, executionPlanCell,
-                    true, requiresInheritedLexicalEnvironment, mayObserveReturnHome,
-                    capturedCells);
-        }
-
-        @Specialization(guards = {
-                "capturesCreatorContext",
-                "!compactCapture",
-                "!hasPublishedActivation(frame)"})
-        public static ProtosClosureValue rich(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
-                CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
-                ProtosLexicalCell[] capturedCells,
-                @Bind VirtualFrame frame) {
-            return MaterializeClosure.perform(
-                    definition,
-                    executionPlanCell,
-                    ProtosFrameArguments.activation(frame),
-                    capturedCells);
-        }
-
-        @NonIdempotent
-        static ProtosClosureValue admittedCompactCreatorOrNull(VirtualFrame frame) {
-            return ProtosFrameArguments.admittedCompactCreatorOrNull(frame.getArguments());
-        }
-
+        /* Whether the definition retains anything of its creator beyond Prelude and module. */
         @Idempotent
-        static boolean isSingleContext() {
-            return ProtosCallUnaryMethodNode.isSingleContext();
+        static boolean capturesFromCreator(
+                boolean capturesCreatorContext,
+                boolean requiresInheritedLexicalEnvironment,
+                boolean mayObserveReturnHome) {
+            return capturesCreatorContext || requiresInheritedLexicalEnvironment || mayObserveReturnHome;
         }
 
         @NonIdempotent
@@ -10525,9 +10525,26 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation
     @ConstantOperand(type = String.class, name = "selector")
     public static final class IsStandardLoopReceiver {
-        @Specialization
+        /*
+         * while no Closure has its
+         * own slot of this selector, the receiver kind is the whole guard. The
+         * first such slot invalidates the Assumption and deoptimizes the site.
+         */
+        @Specialization(assumptions = "selectorAbsent", excludeForUncached = true)
+        public static boolean doUnoverridden(
+                String selector,
+                ProtosClosureValue value,
+                @Cached("closureLoopSelectorAbsent($node, selector)") Assumption selectorAbsent) {
+            return true;
+        }
+
+        @Specialization(replaces = "doUnoverridden")
         public static boolean doClosure(String selector, ProtosClosureValue value) {
             return !value.hasLocalSlot(selector);
+        }
+
+        static Assumption closureLoopSelectorAbsent(Node node, String selector) {
+            return ProtosLanguage.get(node).coreMethodAssumptions().closureLoopSelectorAbsent(selector);
         }
 
         @Fallback
@@ -10648,37 +10665,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation(storeBytecodeIndex = false)
     @ConstantOperand(type = LocalAccessor.class, name = "outcome")
     public static final class StoreAndTestContinuation {
-        // Numeric evaluation has already completed; only this write can acquire assignment provenance.
-        static void commitCompletedCell(
-                LocalAccessor commitCell,
-                LocalAccessor outcome,
-                SourceSection assignmentSection,
-                VirtualFrame frame,
-                BytecodeNode bytecode) {
-            try {
-                StoreCellFromLocal.perform(commitCell, outcome, frame, bytecode);
-            } catch (ProtosSignalException failure) {
-                failure.recordAssignmentFailureIfAbsentForRuntime(assignmentSection);
-                throw failure;
-            }
-        }
-
-        static boolean storeResultAndCommit(
-                LocalAccessor outcome,
-                LocalAccessor commitDestination,
-                boolean commitToCell,
-                SourceSection assignmentSection,
-                Object value,
-                VirtualFrame frame,
-                BytecodeNode bytecode) {
-            if (!commitToCell) {
-                return storeResult(commitDestination, value, frame, bytecode);
-            }
-            storeResult(outcome, value, frame, bytecode);
-            commitCompletedCell(commitDestination, outcome, assignmentSection, frame, bytecode);
-            return false;
-        }
-
         @Specialization
         public static boolean doLong(
                 LocalAccessor outcome,
@@ -10830,6 +10816,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * performs a {@link ProtosCallRequest} produced by a structured
      * protocol, Task or I/O state through the shared dispatcher. The request
      * already carries its callable, B5 arguments and calling activation.
+     * A semantic Closure operand denotes its already-selected body with no
+     * supplied arguments; it is activated without selecting {@code call}.
      */
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = boolean.class, name = "terminal")
@@ -10851,28 +10839,16 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     frame, terminal, request.callable(), request.arguments(),
                     request.caller(), root);
         }
-    }
 
-    /**
-     * Direct activation of a semantic Closure already selected by a
-     * standard protocol (the condition and body of a validated standard
-     * loop): its own body runs with no supplied arguments through the
-     * shared selected-body dispatcher, and {@code call} is never selected.
-     * As for every in-frame call, the caller is the current frame's own
-     * activation, resolved by the dispatcher rather than passed here.
-     * Suspension composition follows in the lowering, as for every
-     * non-terminal call.
-     */
-    @Operation(storeBytecodeIndex = true)
-    public static final class CallSelectedClosureBody {
         @Specialization
-        public static Object perform(
+        public static Object closureBody(
+                boolean terminal,
                 ProtosClosureValue closure,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
                 @Cached ProtosFunctionCallDispatchers.SelectedBodyCallNode selectedBody) {
             return selectedBody.execute(
-                    frame, false, closure,
+                    frame, terminal, closure,
                     ProtosFrameArguments.functionCallArguments0(),
                     null, root);
         }

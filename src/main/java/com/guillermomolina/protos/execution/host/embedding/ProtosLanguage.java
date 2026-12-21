@@ -145,6 +145,9 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
             LanguageReference.create(ProtosLanguage.class);
 
     private final ProtosSourceCompiler sourceCompiler = new ProtosSourceCompiler();
+    /* per-selector "not overridden" Assumptions of guarded inline regions. */
+    private final ProtosCoreMethodAssumptions coreMethodAssumptions =
+            new ProtosCoreMethodAssumptions();
 
     /*
      * PLAT084-C: executable code is owned by this language instance and shared by every
@@ -207,6 +210,10 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
     }
 
     /** The language of {@code node}'s root, or of the entered Context when {@code node} is null. */
+    ProtosCoreMethodAssumptions coreMethodAssumptions() {
+        return coreMethodAssumptions;
+    }
+
     static ProtosLanguage get(Node node) {
         return REFERENCE.get(node);
     }
@@ -369,7 +376,9 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
      */
     ProtosClosureExecutionPlan effectiveExecutionPlan(ProtosClosureExecutionPlan plan) {
         Objects.requireNonNull(plan, "plan");
-        if (plan.languageForRuntime() == this && plan.admissibleForCurrentStandardPublication()) {
+        if (plan.declaredOverMaterializedFrame()
+                || (plan.languageForRuntime() == this && plan.admissibleForCurrentStandardPublication())) {
+            // a declared callback root exists only in its declaring group.
             return plan;
         }
         return executionPlanForTemplate(plan.templateForRuntime());

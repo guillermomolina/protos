@@ -449,7 +449,7 @@ final class ProtosI115RFactorialCaptureTest {
             assertEquals(1, indexStartingWith(names, "c.BindLexicalFrameRange"),
                     names.toString());
             assertTrue(bind == 2, "Missing parameter binding: " + names);
-            assertTrue(indexStartingWith(names, "c.CreateCell") < 0, names.toString());
+            assertTrue(indexStartingWith(names, "c.CreateScopeFrame") < 0, names.toString());
             for (String required : List.of(
                     "c.RichCompareGt", "c.RequireCanonicalBooleanResult", "c.NumberMultiply")) {
                 assertEquals(1, names.stream().filter(
@@ -473,7 +473,7 @@ final class ProtosI115RFactorialCaptureTest {
             assertTrue(names.get(names.size() - 1).equals("return"), names.toString());
             for (String forbidden : List.of(
                     // GetMethod here is only a guarded message fallback.
-                    "c.CallNilaryMethod", "c.MaterializeCurrentClosure")) {
+                    "c.CallNilaryMethod", "c.CreateClosure")) {
                 assertTrue(names.stream().noneMatch(name -> name.startsWith(forbidden)),
                         "No separate callback machinery: " + forbidden + " in " + names);
             }
@@ -802,7 +802,7 @@ final class ProtosI115RFactorialCaptureTest {
                 "InvokeClosureOneTail",
                 "InvokeExperimentalClosureOneTail",
                 "InvokeStaticClosureOneTail",
-                "MaterializeCurrentClosure")) {
+                "CreateClosure")) {
             assertTrue(
                     names.stream().noneMatch(
                             instruction -> instruction.contains(retired)),
@@ -875,7 +875,7 @@ final class ProtosI115RFactorialCaptureTest {
                             name -> name.startsWith("c.RequireCanonicalBooleanResult")),
                     "ifTrue is native control flow in compute: " + computeNames);
             assertTrue(computeNames.stream().noneMatch(
-                            name -> name.startsWith("c.MaterializeCurrentClosure")),
+                            name -> name.startsWith("c.CreateClosure")),
                     "no callback Closure is created for ifTrue: " + computeNames);
 
             assertEquals(
@@ -1103,7 +1103,7 @@ final class ProtosI115RFactorialCaptureTest {
         assertEquals(1, indexStartingWith(names, "c.BindLexicalFrameRange"),
                 names.toString());
         assertTrue(indexStartingWith(names, "c.CopySuppliedArguments") == 2
-                        || (bind >= 0 && names.get(bind + 1).startsWith("c.StoreCell")),
+                        || (bind >= 0 && names.get(bind + 1).startsWith("c.StoreScoped")),
                 "Missing parameter binding: " + names);
         for (String required : List.of(
                 "c.RichCompareGt", "c.NumberMultiply", "c.NumberSubtract", "c.ReadGlobal")) {
@@ -1171,7 +1171,7 @@ final class ProtosI115RFactorialCaptureTest {
                 "one ordinary creation of run: " + names);
         assertEquals(
                 2L,
-                countStartingWith(names, "c.MaterializeCurrentClosure"),
+                countStartingWith(names, "c.CreateClosure"),
                 "both source Closures must be materialized: " + names);
         assertTrue(
                 indexStartingWith(names, "c.CreateDiscardedModuleBinding")
@@ -1204,7 +1204,7 @@ final class ProtosI115RFactorialCaptureTest {
                 "generated lexical range: " + names);
         assertTrue(names.get(2).startsWith("c.CopySuppliedArguments"),
                 "supplied n is bound into its native local: " + names);
-        assertEquals(0, countStartingWith(names, "c.CreateCell"), names.toString());
+        assertEquals(0, countStartingWith(names, "c.CreateScopeFrame"), names.toString());
 
         for (String one : List.of(
                 "c.RichCompareGt", "c.NumberSubtract", "c.NumberMultiply",
@@ -1251,7 +1251,7 @@ final class ProtosI115RFactorialCaptureTest {
         for (String forbidden : List.of(
                 "c.CallNilaryMethod", "c.CallBinaryMethod",
                 "c.CallTernaryMethod", "c.CallQuaternaryMethod", "c.CallVarargsMethod",
-                "c.MaterializeCurrentClosure")) {
+                "c.CreateClosure")) {
             assertEquals(0, countStartingWith(names, forbidden), forbidden + ": " + names);
         }
         assertTrue(countStartingWith(names, "c.EpilogForReturn") >= 1,

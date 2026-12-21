@@ -35,7 +35,6 @@ import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosExecutionContextValue;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -165,7 +164,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                             builder.endRoot();
                         }).getNode(0);
                 root.recordLexicalFrameLayout(new ProtosBytecodeRootNode.LexicalFrameLayout(
-                        new String[] {"liveName"}, new boolean[] {false}));
+                        new String[] {"liveName"}, new int[] {-1}));
                 for (ProtosClosureValue invocation : List.of(reader, receiverReader)) {
                     for (int attempt = 0; attempt < 8; attempt++) {
                         Object expected = attempt % 2 == 0 ? localValue : ProtosNullValue.INSTANCE;
@@ -635,11 +634,10 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
                     creator, receiver, methodHome, module, new Object[0]);
             Object callerPayload = arguments[3];
-            ProtosLexicalCell[] captures = new ProtosLexicalCell[0];
             ProtosClosureValue inherited = ProtosFrameArguments.materializeCompactClosure(
                     arguments, definition.definition(), cell, false, true, false,
-                    captures);
-            assertSame(captures, inherited.capturedCellsForRuntime());
+                    null);
+            assertSame(null, inherited.declarationFrameOrNullForRuntime());
             assertSame(creator, arguments[0]);
             assertSame(callerPayload, arguments[3]);
             assertSame(creator.capturedLexicalEnvironmentForRuntime(),
@@ -665,9 +663,9 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     })()
                     """, module);
 
-            ProtosLexicalCell[] captures = original.capturedCellsForRuntime();
-            assertEquals(1, captures.length);
-            ProtosLexicalCell captured = captures[0];
+            assertEquals(1, ProtosCapturedBindingTestSupport.capturedBindingCount(original));
+            var scope = original.declarationFrameOrNullForRuntime();
+            var captured = ProtosCapturedBindingTestSupport.capturedBinding(original, 0);
 
             ProtosClosureExecutionPlanCell cell =
                     ProtosClosureExecutionPlanCell.pendingGroup();
@@ -684,22 +682,23 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue created =
                     ProtosFrameArguments.materializeCompactClosure(
                             arguments, original.definition(), cell,
-                            false, true, false, captures);
+                            false, true, false, scope);
 
             assertNotSame(original, created);
             assertSame(creator, arguments[0]);
             assertSame(callerPayload, arguments[3]);
             assertSame(receiver, created.capturedReceiver());
             assertSame(methodHome, created.methodHome().orElseThrow());
-            assertSame(captures, created.capturedCellsForRuntime());
-            assertSame(captured, created.capturedCellsForRuntime()[0]);
-            assertEquals(17L, captured.valueOrNullForRuntime());
+            assertSame(scope, created.declarationFrameOrNullForRuntime());
+            assertTrue(captured.sameBindingAs(
+                    ProtosCapturedBindingTestSupport.capturedBinding(created, 0)));
+            assertEquals(17L, captured.valueOrNull());
 
-            captured.setForRuntime(23L);
+            captured.set(23L);
             assertEquals(23L,
-                    original.capturedCellsForRuntime()[0].valueOrNullForRuntime());
+                    ProtosCapturedBindingTestSupport.capturedBinding(original, 0).valueOrNull());
             assertEquals(23L,
-                    created.capturedCellsForRuntime()[0].valueOrNullForRuntime());
+                    ProtosCapturedBindingTestSupport.capturedBinding(created, 0).valueOrNull());
 
             assertSame(creator, arguments[0]);
             assertSame(callerPayload, arguments[3]);
@@ -735,7 +734,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             // I115: the unified parameter binding reads the supplied position
             // and keeps the LOCAL binding in its native local.
             assertBindsSuppliedPositions(names);
-            assertNone(names, "CreateCell");
+            assertNone(names, "CreateScopeFrame");
             assertTrue(localNames(identity).contains("value"));
             assertNoRetired(names);
             assertEquals(
@@ -820,7 +819,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue defaulted = closure("(value: 1) => { value }", module);
             assertEquals(List.of(0), constantIntegersOf(defaulted, "HasSuppliedArgument", "index"));
             assertEquals(List.of(0), suppliedPositions(defaulted));
-            assertNone(instructionNames(defaulted), "CreateCell");
+            assertNone(instructionNames(defaulted), "CreateScopeFrame");
             assertNoRetired(instructionNames(defaulted));
 
             ProtosClosureValue restOnly = closure("(...value) => { value }", module);
@@ -838,13 +837,13 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue observing = closure("(value) => { context\nvalue }", module);
             assertContains(instructionNames(observing), "PublishCurrentClosureContext");
             assertBindsSuppliedPositions(instructionNames(observing));
-            assertNone(instructionNames(observing), "CreateCell");
+            assertNone(instructionNames(observing), "CreateScopeFrame");
             assertNoRetired(instructionNames(observing));
 
             ProtosClosureValue capturing = closure("(value) => { () => value }", module);
-            assertContains(instructionNames(capturing), "CreateCell");
-            assertContains(instructionNames(capturing), "StoreCell");
-            assertContains(instructionNames(capturing), "CaptureClosureCells");
+            assertContains(instructionNames(capturing), "CreateScopeFrame");
+            assertContains(instructionNames(capturing), "StoreScoped");
+            assertContains(instructionNames(capturing), "CreateScopeFrame");
             assertNone(instructionNames(capturing), "CurrentActivation");
             assertNoRetired(instructionNames(capturing));
 
@@ -916,7 +915,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         java.util.stream.IntStream.range(0, count).boxed().toList(),
                         suppliedPositions(closure));
                 assertNone(instructions, "CurrentActivation");
-                assertNone(instructions, "CreateCell");
+                assertNone(instructions, "CreateScopeFrame");
                 assertNoRetired(instructions);
 
                 Object[] values = new Object[count];
@@ -995,13 +994,13 @@ final class ProtosPerf025CompactCalleeExecutionTest {
 
             ProtosClosureValue observing = closure("(a, b) => { context\nb }", module);
             assertContains(instructionNames(observing), "PublishCurrentClosureContext");
-            assertNone(instructionNames(observing), "CreateCell");
+            assertNone(instructionNames(observing), "CreateScopeFrame");
             assertNoRetired(instructionNames(observing));
 
             ProtosClosureValue capturing = closure("(a, b) => { () => a }", module);
-            assertEquals(1, countOf(instructionNames(capturing), "CreateCell"),
+            assertEquals(1, countOf(instructionNames(capturing), "CreateScopeFrame"),
                     "only the captured a is a CELL binding");
-            assertContains(instructionNames(capturing), "CaptureClosureCells");
+            assertContains(instructionNames(capturing), "CreateScopeFrame");
             assertNoRetired(instructionNames(capturing));
         });
 
@@ -1127,8 +1126,8 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             // A default capturing an earlier parameter makes it a CELL binding.
             ProtosClosureValue captured =
                     closure("(a, b, c: () => a) => { c }", module);
-            assertEquals(1, countOf(instructionNames(captured), "CreateCell"));
-            assertContains(instructionNames(captured), "CaptureClosureCells");
+            assertEquals(1, countOf(instructionNames(captured), "CreateScopeFrame"));
+            assertContains(instructionNames(captured), "CreateScopeFrame");
             assertNoRetired(instructionNames(captured));
 
             // A Context mutation must not bypass D179 presence rules.
@@ -2492,9 +2491,9 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             assertNone(names, "CreateCurrentIndexedLocalSlot");
             assertNone(names, "CreateCurrentLocalSlot");
             assertNone(names, RETIRED_ARCHITECTURE);
-            assertContains(names, "CreateCell");
-            assertContains(names, "StoreCell");
-            assertContains(names, "CaptureClosureCells");
+            assertContains(names, "CreateScopeFrame");
+            assertContains(names, "StoreScoped");
+            assertContains(names, "CreateScopeFrame");
             assertContains(names, "store.local");
             assertTrue(localNames(run).contains("identity"),
                     () -> "identity owns a native local: " + localNames(run));

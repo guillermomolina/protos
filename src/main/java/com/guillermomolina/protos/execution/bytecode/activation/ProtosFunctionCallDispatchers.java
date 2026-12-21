@@ -656,11 +656,11 @@ final class ProtosFunctionCallDispatchers {
                     "closure == cachedClosure",
                     "methodInvocation == cachedMethodInvocation",
                     "cachedTarget != null",
-                    "phaseAdmissible(cachedCallee)"
+                    "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
                 assumptions = {
                     "cachedClosure.codeStableAssumptionForRuntime()",
-                    "cachedCallee.callerNeedsStability()"
+                    "calleeRootOrNull(cachedTarget).callerNeedsStability()"
                 },
                 limit = "3")
         static Object callFunctionCached(
@@ -679,9 +679,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached("functionCallTarget(cachedClosure, enteredContext)")
                         RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
-                @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
+                @Bind("calleeRootOrNull(cachedTarget)")
                         ProtosBytecodeRootNode cachedCallee,
-                @Cached("classifyReturnHome(cachedClosure, cachedCallee, cachedMethodInvocation)")
+                @Cached("classifyReturnHome(cachedClosure, calleeRootOrNull(cachedTarget), cachedMethodInvocation)")
                         ReturnHomeMode cachedHomeMode,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
@@ -727,9 +727,9 @@ final class ProtosFunctionCallDispatchers {
                 guards = {
                     "effectiveTarget != null",
                     "effectiveTarget == cachedTarget",
-                    "phaseAdmissible(cachedCallee)"
+                    "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
-                assumptions = "cachedCallee.callerNeedsStability()",
+                assumptions = "calleeRootOrNull(cachedTarget).callerNeedsStability()",
                 limit = "3",
                 replaces = "callFunctionCached")
         static Object callFunctionCachedCt(
@@ -745,13 +745,15 @@ final class ProtosFunctionCallDispatchers {
                         RootCallTarget effectiveTarget,
                 @Cached("effectiveTarget") RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
-                @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
+                @Bind("calleeRootOrNull(cachedTarget)")
                         ProtosBytecodeRootNode cachedCallee,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
                 @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
-            return invokeSharedTarget(
-                    frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
+            return invokeCachedClosure(
+                    frame, inliningTarget,
+                    classifyReturnHome(closure, cachedCallee, !ProtosFrameArguments.isFunctionCall(arguments)),
+                    prepareTask, suspensionPresence, invoke, callNode,
                     cachedCallee, closure, arguments, callerReference);
         }
 
@@ -767,9 +769,9 @@ final class ProtosFunctionCallDispatchers {
                     "template == cachedTemplate",
                     "enteredContext.languageForRuntime() == cachedLanguage",
                     "cachedTarget != null",
-                    "phaseAdmissible(cachedCallee)"
+                    "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
-                assumptions = "cachedCallee.callerNeedsStability()",
+                assumptions = "calleeRootOrNull(cachedTarget).callerNeedsStability()",
                 limit = "3",
                 replaces = "callFunctionCached")
         static Object callFunctionCachedTemplate(
@@ -787,13 +789,15 @@ final class ProtosFunctionCallDispatchers {
                 @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
                 @Cached("templateTarget(cachedTemplate, cachedLanguage)") RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
-                @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
+                @Bind("calleeRootOrNull(cachedTarget)")
                         ProtosBytecodeRootNode cachedCallee,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
                 @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
-            return invokeSharedTarget(
-                    frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
+            return invokeCachedClosure(
+                    frame, inliningTarget,
+                    classifyReturnHome(closure, cachedCallee, !ProtosFrameArguments.isFunctionCall(arguments)),
+                    prepareTask, suspensionPresence, invoke, callNode,
                     cachedCallee, closure, arguments, callerReference);
         }
 
@@ -1263,9 +1267,9 @@ final class ProtosFunctionCallDispatchers {
     }
 
     /**
-     * Shared entry of every identity-keyed direct-call cache. The mode is a
-     * per-entry constant of the cache, so partial evaluation keeps exactly
-     * one of the three routes.
+     * Shared entry of the direct-call caches. Identity-keyed entries supply
+     * a constant mode; target-keyed entries classify the current Closure on
+     * every call, since Closures sharing a target may capture different homes.
      */
     static Object invokeCachedClosure(
             VirtualFrame frame,
@@ -1398,45 +1402,6 @@ final class ProtosFunctionCallDispatchers {
         prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         Object outcome = callNode.call(arguments);
         return outcome;
-    }
-
-    /**
-     * Invocation through a cached executable shared by several Closures. The
-     * ReturnHome route is selected from the current Closure on every call,
-     * because Closures sharing one target may capture different homes: an
-     * ordinary invocation's captured home travels with its exact identity;
-     * an immediate method invocation never uses the captured home; a source
-     * invocation whose effective root proves its home unobservable uses the
-     * shared marker, and every other case owns a fresh physical home.
-     */
-    static Object invokeSharedTarget(
-            VirtualFrame frame,
-            Node inliningTarget,
-            PrepareInvocationTaskNode prepareTask,
-            InlinedConditionProfile suspensionPresence,
-            FunctionDirectInvokeNode invoke,
-            DirectCallNode callNode,
-            ProtosBytecodeRootNode callee,
-            ProtosClosureValue closure,
-            Object[] arguments,
-            Object explicitCaller) {
-        if (ProtosFrameArguments.isFunctionCall(arguments)
-                && closure.capturedReturnHomeOrNullForRuntime() != null) {
-            return invokeCapturedHome(
-                    frame, inliningTarget, prepareTask, suspensionPresence,
-                    callNode, callee, closure, arguments, explicitCaller);
-        }
-        if (!closure.hasNativeBody()
-                && closure.definition() != null
-                && callee != null
-                && callee.returnHomeProvenUnobservable()) {
-            return invokeUnobservableHome(
-                    frame, inliningTarget, prepareTask, suspensionPresence,
-                    callNode, callee, closure, arguments, explicitCaller);
-        }
-        return invoke.execute(
-                frame, inliningTarget, callNode, callee,
-                closure, arguments, explicitCaller);
     }
 
     /*

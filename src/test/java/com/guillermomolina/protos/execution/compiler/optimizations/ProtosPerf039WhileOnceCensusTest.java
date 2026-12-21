@@ -247,7 +247,7 @@ final class ProtosPerf039WhileOnceCensusTest {
             assertFalse(signatures.stream().anyMatch(text -> text.contains("(whileTrue)")),
                     () -> caseName + " must not send whileTrue: " + signatures);
             assertFalse(signatures.stream().anyMatch(text -> text.startsWith("c.CallNilaryMethod")
-                            || text.contains("MaterializeCurrentClosure")),
+                            || text.contains("CreateClosure")),
                     () -> caseName + " must not dispatch or materialize callbacks: " + signatures);
 
             if (!activeLoop) {

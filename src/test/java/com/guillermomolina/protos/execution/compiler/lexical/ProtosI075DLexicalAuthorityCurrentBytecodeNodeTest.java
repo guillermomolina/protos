@@ -219,21 +219,23 @@ final class ProtosI075DLexicalAuthorityCurrentBytecodeNodeTest {
                             BytecodeLocal x = builder.createLocal("x", null);
 
                             builder.beginStoreLocal(x);
-                            builder.emitCreateCell();
+                            builder.beginCreateScopeFrame(ProtosCapturedBindingTestSupport.ONE_BINDING_SCOPE);
+                                builder.emitNoScope();
+                                builder.endCreateScopeFrame();
                             builder.endStoreLocal();
 
-                            builder.beginStoreCell(x);
+                            builder.beginStoreScoped(x, 0, 1);
                             builder.beginYield();
                             builder.emitLoadConstant(ProtosNullValue.INSTANCE);
                             builder.endYield();
-                            builder.endStoreCell();
+                            builder.endStoreScoped();
 
                             builder.beginYield();
                             builder.emitLoadConstant(ProtosNullValue.INSTANCE);
                             builder.endYield();
 
                             builder.beginReturn();
-                            builder.emitLoadCell(x);
+                            builder.emitLoadScoped(x, 0, 1);
                             builder.endReturn();
 
                             builder.endRoot();

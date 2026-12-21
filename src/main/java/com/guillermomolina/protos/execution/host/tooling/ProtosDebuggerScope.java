@@ -147,11 +147,11 @@ final class ProtosDebuggerScope implements TruffleObject {
             return List.copyOf(names);
         }
 
-        List<String> capturedNames = capturedCellNames();
-        var cells = activation.capturedCellsForRuntime();
-        for (int index = 0; index < capturedNames.size(); index++) {
-            if (cells[index].isPresentForRuntime()) {
-                names.add(capturedNames.get(index));
+        var scope = activation.declarationFrameOrNullForRuntime();
+        for (var captured : capturedBindings()) {
+            if (ProtosFrameArguments.capturedValueOrNullForTooling(
+                    scope, captured.depth(), captured.slot()) != null) {
+                names.add(captured.name());
             }
         }
 
@@ -209,15 +209,15 @@ final class ProtosDebuggerScope implements TruffleObject {
         }
     }
 
-    /** Tooling reads the shared cells live; no captured value is copied. */
-    private List<String> capturedCellNames() {
+    /** Tooling reads the shared scope frames live; no captured value is copied. */
+    private List<ProtosClosureExecutionPlan.CapturedBindingForTooling> capturedBindings() {
         var closure = activation.invokedClosureOrNullForRuntime();
-        if (closure == null || activation.capturedCellsForRuntime().length == 0) {
+        if (closure == null || activation.declarationFrameOrNullForRuntime() == null) {
             return List.of();
         }
         // Inert definition metadata only: observation never prepares executable code.
         var template = closure.executionTemplateOrNullForRuntime();
-        return template == null ? List.of() : template.capturedCellNamesForTooling();
+        return template == null ? List.of() : template.capturedBindingsForTooling();
     }
 
     /** Resolve only for this observation; Scope retains no creator or frame registry. */
@@ -242,11 +242,11 @@ final class ProtosDebuggerScope implements TruffleObject {
             return lexicalCreatorScope.rawLexicalValue(member);
         }
 
-        List<String> capturedNames = capturedCellNames();
-        var cells = activation.capturedCellsForRuntime();
-        for (int index = 0; index < capturedNames.size(); index++) {
-            if (capturedNames.get(index).equals(member)) {
-                Object value = cells[index].valueOrNullForRuntime();
+        var scope = activation.declarationFrameOrNullForRuntime();
+        for (var captured : capturedBindings()) {
+            if (captured.name().equals(member)) {
+                Object value = ProtosFrameArguments.capturedValueOrNullForTooling(
+                        scope, captured.depth(), captured.slot());
                 if (value != null) {
                     return Optional.of(value);
                 }

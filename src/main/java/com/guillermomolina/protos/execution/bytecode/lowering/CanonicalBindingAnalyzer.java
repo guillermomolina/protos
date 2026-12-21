@@ -126,6 +126,9 @@ final class CanonicalBindingAnalyzer {
             new IdentityHashMap<>();
     private final Map<CanonicalAssign, CanonicalBindingAnalysis.LexicalAccess> assignAccesses =
             new IdentityHashMap<>();
+    /* callback literals of standard constructs, walked as inline regions. */
+    private final java.util.Set<CanonicalClosure> inlineCallbackLiterals =
+            java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     private final java.util.Set<Object> presenceCheckedCreates =
             java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     /*
@@ -307,12 +310,17 @@ final class CanonicalBindingAnalyzer {
             }
             case CanonicalSequence sequence -> walkSequence(sequence, scope);
             case CanonicalSend send -> {
+                inlineCallbackLiterals.addAll(CanonicalInlineCallbackSites.inlineCallbacks(send));
                 walk(send.receiver(), scope);
                 for (CanonicalExpression argument : send.arguments()) {
                     walk(argument, scope);
                 }
             }
             case CanonicalCall call -> {
+                CanonicalClosure callee = CanonicalInlineCallbackSites.inlineCallee(call);
+                if (callee != null) {
+                    inlineCallbackLiterals.add(callee);
+                }
                 walk(call.receiver(), scope);
                 for (CanonicalExpression argument : call.arguments()) {
                     walk(argument, scope);
@@ -399,6 +407,9 @@ final class CanonicalBindingAnalyzer {
                         CanonicalLexicalScope.Kind.CLOSURE,
                         enclosing);
         closureScopes.put(closure, closureScope);
+        if (enclosing != null && inlineCallbackLiterals.contains(closure)) {
+            closureScope.markInlineRegion();
+        }
 
         /*
          * Every parameter's identity exists from Closure entry. Declare those
@@ -472,7 +483,8 @@ final class CanonicalBindingAnalyzer {
     /*
      * I115: a reference reaching a Closure-owned binding through one or more
      * nested Closure scopes makes that binding a cell, and each crossed
-     * Closure scope carries the cell. Object construction scopes are not
+     * Closure scope carries the cell. an inline region of a
+     * standard construct is not crossed; only genuine Closures create cells. Object construction scopes are not
      * capture scopes and are skipped exactly as outwardScope() skips them.
      */
     private static void classifyClosureCapture(
@@ -486,7 +498,7 @@ final class CanonicalBindingAnalyzer {
         for (CanonicalLexicalScope scope = referenceScope;
                 scope != null && scope != owner;
                 scope = scope.outwardScope()) {
-            if (scope.kind() == CanonicalLexicalScope.Kind.CLOSURE) {
+            if (scope.captureBoundary()) {
                 crossed.add(scope);
             }
         }
@@ -561,7 +573,23 @@ final class CanonicalBindingAnalyzer {
         if (site == null || site.kind() != CanonicalLexicalScope.Kind.OBJECT_BODY || from == null) {
             return;
         }
+        /*
+         * the construction is emitted in the frame of the nearest
+         * genuine Closure root; the inline regions between the body and that
+         * root are part of the same frame.
+         */
         CanonicalLexicalScope enclosingRoot = site.outwardScope();
+        List<CanonicalLexicalScope> regions = new ArrayList<>();
+        while (enclosingRoot != null && enclosingRoot.inlineRegion()) {
+            regions.add(enclosingRoot);
+            if (enclosingRoot.declaresName(name) && onSelectionPath(from, enclosingRoot)) {
+                // Selection reaches the region binding through its inline activation.
+                for (CanonicalLexicalScope region : regions) {
+                    region.markRequiresInlineActivation();
+                }
+            }
+            enclosingRoot = enclosingRoot.outwardScope();
+        }
         if (enclosingRoot == null
                 || enclosingRoot.kind() != CanonicalLexicalScope.Kind.CLOSURE
                 || !enclosingRoot.declaresName(name)

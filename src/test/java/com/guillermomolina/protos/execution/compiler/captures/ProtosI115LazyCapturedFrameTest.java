@@ -63,8 +63,7 @@ final class ProtosI115LazyCapturedFrameTest {
                     closurePlan(fixture, "(a) => { unused: () => 1\n a }");
             List<String> names = instructionNames(activationNode(plan));
             // PLAT066-C: the nested Closure uses nothing of this activation.
-            assertNone(names, "CreateCell");
-            assertNone(names, "CaptureClosureCells");
+            assertNone(names, "CreateScopeFrame");
             assertNone(names, "PublishCurrentClosureContext");
             assertNone(names, "EnsureCurrentClosureLexicalView");
         });
@@ -75,17 +74,13 @@ final class ProtosI115LazyCapturedFrameTest {
         withFixture(fixture -> {
             ClosureUnderTest plan = closurePlan(fixture, "(x) => { g: () => x\n g }");
             List<String> names = instructionNames(activationNode(plan));
-            // The captured x is a cell created once, before the Closure that
-            // captures it; nothing binds or publishes the frame.
-            assertEquals(1, count(names, "CreateCell"), names::toString);
-            assertEquals(1, count(names, "CaptureClosureCells"), names::toString);
-            assertEquals(1, count(names, "MaterializeCurrentClosure"), names::toString);
+            // The scope holding x exists before the Closure captures it;
+            // nothing binds or publishes the root frame.
+            assertEquals(1, count(names, "CreateScopeFrame"), names::toString);
+            assertEquals(1, count(names, "CreateClosure"), names::toString);
             assertTrue(
-                    indexOf(names, "CreateCell") < indexOf(names, "CaptureClosureCells"),
-                    () -> "the cell must exist before collecting captures: " + names);
-            assertTrue(
-                    indexOf(names, "CaptureClosureCells")
-                            < indexOf(names, "MaterializeCurrentClosure"),
+                    indexOf(names, "CreateScopeFrame")
+                            < indexOf(names, "CreateClosure"),
                     () -> "captures must precede Closure construction: " + names);
             assertNone(names, "PublishCurrentClosureContext");
             assertNone(names, "EnsureCurrentClosureLexicalView");
@@ -113,7 +108,7 @@ final class ProtosI115LazyCapturedFrameTest {
             ClosureUnderTest plan = closurePlan(fixture, "(a) => { b: a\n b = a\n b }");
             List<String> names = instructionNames(activationNode(plan));
             // Own bindings are plain frame locals: no cell, no view, no publication.
-            assertNone(names, "CreateCell");
+            assertNone(names, "CreateScopeFrame");
             assertNone(names, "PublishCurrentClosureContext");
             assertNone(names, "EnsureCurrentClosureLexicalView");
             assertContains(names, "store.local");
@@ -274,7 +269,7 @@ final class ProtosI115LazyCapturedFrameTest {
             ClosureUnderTest plan =
                     closurePlan(fixture, "(x) => { g: () => ^x\n" + "g()\n" + "99 }");
             // The returning Closure captures x as a cell of this activation.
-            assertContains(instructionNames(activationNode(plan)), "CaptureClosureCells");
+            assertContains(instructionNames(activationNode(plan)), "CreateScopeFrame");
             ProtosObjectValue argument = newObject();
             assertSame(argument, ProtosClosureInvoker.invoke(
                     plan.closure, List.of(argument), fixture.module));

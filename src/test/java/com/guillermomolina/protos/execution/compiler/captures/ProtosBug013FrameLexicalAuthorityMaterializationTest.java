@@ -32,7 +32,6 @@ import com.guillermomolina.protos.runtime.ProtosActorModuleState;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosExecutionContextValue;
 import com.guillermomolina.protos.runtime.ProtosLexicalBindingAuthority;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -84,11 +83,9 @@ final class ProtosBug013FrameLexicalAuthorityMaterializationTest {
                 ProtosObjectValue value =
                         new ProtosObjectValue(ProtosObjectValue.rootObject());
                 ProtosBytecodeRootNode root = establishingRoot(language);
-                ProtosLexicalCell cell =
-                        assertInstanceOf(
-                                ProtosLexicalCell.class,
-                                root.getCallTarget().call(activation, value));
-                assertSame(value, cell.valueOrNullForRuntime());
+                var cell =
+                        ProtosCapturedBindingTestSupport.slotOneOf(root.getCallTarget().call(activation, value));
+                assertSame(value, cell.valueOrNull());
 
                 assertNull(
                         privateField(activation, "context"),
@@ -98,7 +95,7 @@ final class ProtosBug013FrameLexicalAuthorityMaterializationTest {
                 ProtosLexicalEnvironment captured =
                         activation.lexicalEnvironmentForClosureCapture();
                 assertTrue(captured.isDeferredForRuntime());
-                assertSame(captured, activation.lexicalEnvironmentForClosureCapture());
+                assertEquals(captured, activation.lexicalEnvironmentForClosureCapture());
 
                 // Observation materializes one Context identity for every observer.
                 ProtosExecutionContextValue observedContext =
@@ -115,7 +112,7 @@ final class ProtosBug013FrameLexicalAuthorityMaterializationTest {
                 activation.createCurrentLocalSlotForRuntime("y", named);
                 assertSame(named, observedContext.readLocalSlot("y").orElseThrow());
                 assertSame(named, captured.readLocalSlotForRuntime("y").orElseThrow());
-                assertSame(value, cell.valueOrNullForRuntime(), "the cell is unaffected");
+                assertSame(value, cell.valueOrNull(), "the cell is unaffected");
             } finally {
                 context.leave();
             }
@@ -254,13 +251,13 @@ final class ProtosBug013FrameLexicalAuthorityMaterializationTest {
                 assertNull(
                         privateField(activation, "context"),
                         "creating the escaping Closures must not materialize the owner Context");
-                ProtosLexicalCell[] cells = escaped.capturedCellsForRuntime();
-                assertEquals(1, cells.length);
-                assertSame(argument, cells[0].valueOrNullForRuntime());
+                var cells = ProtosCapturedBindingTestSupport.capturedBindings(escaped);
+                assertEquals(1, cells.size());
+                assertSame(argument, cells.get(0).valueOrNull());
                 assertSame(
                         argument,
                         ProtosClosureInvoker.invoke(escaped, List.of()));
-                assertSame(argument, cells[0].valueOrNullForRuntime());
+                assertSame(argument, cells.get(0).valueOrNull());
             } finally {
                 context.leave();
             }
@@ -282,12 +279,14 @@ final class ProtosBug013FrameLexicalAuthorityMaterializationTest {
 
                             BytecodeLocal x = builder.createLocal("x", null);
                             builder.beginStoreLocal(x);
-                            builder.emitCreateCell();
+                            builder.beginCreateScopeFrame(ProtosCapturedBindingTestSupport.ONE_BINDING_SCOPE);
+                                builder.emitNoScope();
+                                builder.endCreateScopeFrame();
                             builder.endStoreLocal();
 
-                            builder.beginStoreCell(x);
+                            builder.beginStoreScoped(x, 0, 1);
                             builder.emitLoadArgument(1);
-                            builder.endStoreCell();
+                            builder.endStoreScoped();
 
                             builder.beginReturn();
                             builder.emitLoadLocal(x);

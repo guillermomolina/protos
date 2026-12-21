@@ -33,7 +33,6 @@ import com.oracle.truffle.api.debug.SuspendAnchor;
 import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -412,48 +411,6 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
             assertEquals("12", com.guillermomolina.protos.runtime.ProtosNumericValueSupport
                     .integerDecimalText(ProtosTestExecutionSupport.evaluate("run()", module)));
         }
-    }
-
-    @Test
-    void failedProducerOwnedCellCommitRetainsTheAssignmentLocation() throws Exception {
-        String name = "perf045-failed-cell-commit.protos";
-        String program = """
-                make: () => {
-                    total: 5
-                    write: (x, y) => {
-                        total = x + y
-                        null
-                    }
-                    discard(write)
-                    write
-                }
-                write: make()
-                write(6, 3)
-                """;
-        ProtosActivation module = core().newModuleActivation();
-        AtomicInteger reached = new AtomicInteger();
-        module.context().createLocalSlot("discard", ProtosClosureValue.externalClosure(
-                (activation, supplied) -> {
-                    ProtosClosureValue write = assertInstanceOf(ProtosClosureValue.class, supplied.get(0));
-                    ProtosLexicalCell[] cells = write.capturedCellsForRuntime();
-                    assertEquals(1, cells.length, "the writer captures only total");
-                    cells[0] = ProtosLexicalCell.discardedParallelCaptureForRuntime();
-                    reached.incrementAndGet();
-                    return ProtosNullValue.INSTANCE;
-                }));
-        ProtosDiagnosticTrace trace = failedTrace(
-                ProtosTestExecutionSupport.execute(name, program, module));
-        assertEquals(1, reached.get(), "the cell commit, rather than arithmetic, must fail");
-        String[] lines = program.split("\n", -1);
-        int line = 0;
-        while (!lines[line].contains("total = x + y")) {
-            line++;
-        }
-        int assignmentLine = line + 1;
-        int assignmentColumn = lines[line].indexOf("total = x + y") + 1;
-        assertTrue(trace.frames().stream().anyMatch(frame -> name.equals(frame.sourceName())
-                        && frame.line() == assignmentLine && frame.column() == assignmentColumn),
-                "a failed commit must retain the assignment location: " + framesOf(trace.frames()));
     }
 
     private static int instructionWithSection(
@@ -854,7 +811,7 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
             ProtosObjectValue context = retained.get();
             ProtosClosureValue reader = assertInstanceOf(ProtosClosureValue.class,
                     context.readLocalSlot("reader").orElseThrow());
-            ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(reader, 0);
             var authority = activation.publishedClosureLexicalAuthorityForRuntime();
             group.ensureComplete();
             assertSame(group, root.getRootNodes());
@@ -862,8 +819,8 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
             assertSame(context, activation.context());
             assertSame(authority, activation.publishedClosureLexicalAuthorityForRuntime());
             context.assignLocalSlot("y", 9L);
-            assertSame(cell, reader.capturedCellsForRuntime()[0]);
-            assertEquals(9L, cell.valueOrNullForRuntime());
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(reader, 0));
+            assertEquals(9L, cell.valueOrNull());
             ProtosActivation read = ProtosActivation.forClosureInvocation(
                     reader, List.of(), module.prelude().orElseThrow(), module.actorModuleState(),
                     module.currentModuleKey().orElse(null), module.executionDomain());

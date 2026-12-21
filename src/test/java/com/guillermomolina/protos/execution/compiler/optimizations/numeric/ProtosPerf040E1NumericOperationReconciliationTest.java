@@ -2362,7 +2362,7 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             for (int j = check; j < names.size(); j++) {
                 if ((names.get(j).startsWith("c.LoadAndClearTempLocal")
                                 || names.get(j).startsWith("c.RequireCanonicalBooleanResultFromLocal")
-                                || directCommit && names.get(j).startsWith("c.StoreCellFromLocal"))
+                                || directCommit && names.get(j).startsWith("c.StoreScoped"))
                         && instructions.get(j).getArguments().stream().anyMatch(argument ->
                                 argument.getKind() == Instruction.Argument.Kind.CONSTANT
                                         && outcome.equals(String.valueOf(argument.asConstant())))) {
@@ -2725,18 +2725,18 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
 
     /*
      * Operand layout shared by every arithmetic fast path:
-     * (frame, terminal, outcome, commitCell, commitToCell, assignmentSection, left, right, ...).
+     * (frame, terminal, outcome, commitDestination, left, right, ...).
      */
     private static final int OUTCOME = 2;
-    private static final int LEFT_OPERAND = 6;
+    private static final int LEFT_OPERAND = 4;
 
     private static void assertGuestLongOperands(Method method, String where) {
         Class<?>[] parameters = method.getParameterTypes();
         assertTrue(parameters.length > LEFT_OPERAND + 1, where);
         assertSame(com.oracle.truffle.api.bytecode.LocalAccessor.class, parameters[OUTCOME],
                 where + " outcome local");
-        assertSame(com.oracle.truffle.api.source.SourceSection.class, parameters[LEFT_OPERAND - 1],
-                where + " assignment provenance constant");
+        assertSame(com.oracle.truffle.api.bytecode.LocalAccessor.class, parameters[LEFT_OPERAND - 1],
+                where + " commit destination local");
         assertSame(long.class, parameters[LEFT_OPERAND], where + " left operand");
         assertSame(long.class, parameters[LEFT_OPERAND + 1], where + " right operand");
     }

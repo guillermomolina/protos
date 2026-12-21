@@ -499,15 +499,15 @@ final class CanonicalBindingAnalysis {
                 || !ownsInlineMultipleCreations(ownScope)) {
             return false;
         }
+        // A captured parameter lives in the invocation's scope frame.
         for (CanonicalBindingIdentity identity : parameterIdentities.values()) {
-            if (identity.owner() != ownScope
-                    || storageOf(identity) != CanonicalLexicalScope.Storage.LOCAL) {
+            if (identity.owner() != ownScope) {
                 return false;
             }
         }
+        // A captured creation lives in the invocation's scope frame.
         for (CanonicalBindingIdentity identity : createIdentities.values()) {
-            if (identity.owner() != ownScope
-                    || storageOf(identity) != CanonicalLexicalScope.Storage.LOCAL) {
+            if (identity.owner() != ownScope) {
                 return false;
             }
         }
@@ -1146,11 +1146,16 @@ final class CanonicalBindingAnalysis {
             java.util.ArrayList<CanonicalBindingIdentity> remapped = new java.util.ArrayList<>();
             for (CanonicalBindingIdentity free : entry.getKey().freeCells()) {
                 CanonicalLexicalScope reparsedOwner = reparsedByOriginal.get(free.owner());
-                remapped.add(
-                        reparsedOwner != null
-                                ? reparsedOwner.identity(free.name())
-                                : portableOwner(free.owner(), portableOwnerLayouts)
-                                        .identity(free.name()));
+                if (reparsedOwner != null) {
+                    remapped.add(reparsedOwner.identity(free.name()));
+                    continue;
+                }
+                CanonicalBindingIdentity portable =
+                        portableOwner(free.owner(), portableOwnerLayouts).identity(free.name());
+                remapped.add(portable);
+                // Only the original whole-tree analysis saw the scope frames outside the reparsed Closure.
+                entry.getValue().recordDeclarationScopeDepth(
+                        portable, entry.getKey().declarationScopeDepth(free));
             }
             entry.getValue().replaceFreeCells(remapped);
         }

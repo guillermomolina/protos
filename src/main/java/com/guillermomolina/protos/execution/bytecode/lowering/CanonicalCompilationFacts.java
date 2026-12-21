@@ -662,41 +662,11 @@ final class CanonicalCompilationFacts {
                     || (parameter.defaultValue().isPresent()
                             && demandsPersistentFrame(
                                     parameter.defaultValue().orElseThrow(),
-                                    analysis, scope, ownBindingsOnly, false, null))) {
+                                    analysis, scope, ownBindingsOnly, false))) {
                 return true;
             }
         }
-        return demandsPersistentFrame(body, analysis, scope, ownBindingsOnly, false, null);
-    }
-
-    /**
-     * Whether the body of {@code definition}, executed inline in a physical
-     * root, still requires a persistent frame authority. Its nested callbacks
-     * that {@code inline} also runs in that root create no context and are
-     * analyzed as part of the same region, so their accesses to this
-     * region's bindings demand nothing; every other demand is as in
-     * {@link #requiresPersistentFrameAuthority}.
-     */
-    static boolean inlineBodyRequiresPersistentFrameAuthority(
-            CanonicalClosure definition,
-            CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope,
-            CanonicalInlineStoragePlan.InlinePolicy inline) {
-        if (definition == null || analysis == null || scope == null) {
-            return true;
-        }
-        for (CanonicalParameter parameter : definition.parameters()) {
-            if (analysis.identityOf(parameter)
-                            .map(identity -> identity.owner() != scope)
-                            .orElse(true)
-                    || (parameter.defaultValue().isPresent()
-                            && demandsPersistentFrame(
-                                    parameter.defaultValue().orElseThrow(),
-                                    analysis, scope, false, false, null))) {
-                return true;
-            }
-        }
-        return demandsPersistentFrame(definition.body(), analysis, scope, false, false, inline);
+        return demandsPersistentFrame(body, analysis, scope, ownBindingsOnly, false);
     }
 
     /**
@@ -739,7 +709,7 @@ final class CanonicalCompilationFacts {
                 return false;
             }
         }
-        return !demandsPersistentFrame(body, analysis, scope, false, true, null);
+        return !demandsPersistentFrame(body, analysis, scope, false, true);
     }
 
     /**
@@ -951,8 +921,7 @@ final class CanonicalCompilationFacts {
             CanonicalBindingAnalysis analysis,
             CanonicalLexicalScope scope,
             boolean ownBindingsOnly,
-            boolean promotable,
-            CanonicalInlineStoragePlan.InlinePolicy inline) {
+            boolean promotable) {
         if (expression instanceof CanonicalLiteral) {
             return false;
         }
@@ -966,16 +935,12 @@ final class CanonicalCompilationFacts {
         }
         if (expression instanceof CanonicalIntrinsic intrinsic) {
             // I115 lazy context: observing the context is a promotion point.
-            // An inline callback region publishes its own activation's
-            // context lazily, so observing it demands nothing of the frame.
             return !promotable
-                    && inline == null
                     && intrinsic.kind() == CanonicalIntrinsic.Kind.CONTEXT;
         }
         if (expression instanceof CanonicalLookup lookup) {
             return (ownBindingsOnly || scope.declaresName(lookup.name()))
                     && !resolvedInScope(analysis.resolutionOf(lookup), scope)
-                    && !capturedFromInlineRegion(analysis.resolutionOf(lookup), scope, inline)
                     && !(ownBindingsOnly
                             && transportedFreeCell(analysis.resolutionOf(lookup), scope)
                             && analysis.accessOf(lookup)
@@ -983,27 +948,26 @@ final class CanonicalCompilationFacts {
         }
         if (expression instanceof CanonicalAssign assign) {
             if (assign.target().isPresent()) {
-                return demandsPersistentFrame(assign.target().orElseThrow(), analysis, scope, ownBindingsOnly, promotable, inline)
-                        || demandsPersistentFrame(assign.value(), analysis, scope, ownBindingsOnly, promotable, inline);
+                return demandsPersistentFrame(assign.target().orElseThrow(), analysis, scope, ownBindingsOnly, promotable)
+                        || demandsPersistentFrame(assign.value(), analysis, scope, ownBindingsOnly, promotable);
             }
             return ((ownBindingsOnly || scope.declaresName(assign.name()))
                             && !resolvedInScope(analysis.resolutionOf(assign), scope)
-                            && !capturedFromInlineRegion(analysis.resolutionOf(assign), scope, inline)
                             && !(ownBindingsOnly
                                     && transportedFreeCell(analysis.resolutionOf(assign), scope)
                                     && analysis.accessOf(assign)
                                             != CanonicalBindingAnalysis.LexicalAccess.SELECTED))
-                    || demandsPersistentFrame(assign.value(), analysis, scope, ownBindingsOnly, promotable, inline);
+                    || demandsPersistentFrame(assign.value(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalCreate create) {
             if (create.target().isPresent()) {
-                return demandsPersistentFrame(create.target().orElseThrow(), analysis, scope, ownBindingsOnly, promotable, inline)
-                        || demandsPersistentFrame(create.value(), analysis, scope, ownBindingsOnly, promotable, inline);
+                return demandsPersistentFrame(create.target().orElseThrow(), analysis, scope, ownBindingsOnly, promotable)
+                        || demandsPersistentFrame(create.value(), analysis, scope, ownBindingsOnly, promotable);
             }
             return analysis.identityOf(create)
                             .map(identity -> identity.owner() != scope)
                             .orElse(true)
-                    || demandsPersistentFrame(create.value(), analysis, scope, ownBindingsOnly, promotable, inline);
+                    || demandsPersistentFrame(create.value(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalMultipleCreate create) {
             return analysis.identitiesOf(create)
@@ -1011,71 +975,68 @@ final class CanonicalCompilationFacts {
                                     || identities.stream()
                                             .anyMatch(identity -> identity.owner() != scope))
                             .orElse(true)
-                    || demandsPersistentFrame(create.value(), analysis, scope, ownBindingsOnly, promotable, inline);
+                    || demandsPersistentFrame(create.value(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalSequence sequence) {
-            return anyDemandsPersistentFrame(sequence.expressions(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return anyDemandsPersistentFrame(sequence.expressions(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalCall call) {
-            return demandsPersistentFrame(call.receiver(), analysis, scope, ownBindingsOnly, promotable, inline)
-                    || anyDemandsPersistentFrame(call.arguments(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return demandsPersistentFrame(call.receiver(), analysis, scope, ownBindingsOnly, promotable)
+                    || anyDemandsPersistentFrame(call.arguments(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalSend send) {
-            // Contextual operands are ordinary Closure boundaries for
-            // lexical capture and persistent-frame analysis, except a
-            // callback that the same inline policy runs in this region.
-            if (operandDemandsPersistentFrame(send, 0, send.receiver(),
-                    analysis, scope, ownBindingsOnly, promotable, inline)) {
+            if (demandsPersistentFrame(send.receiver(),
+                    analysis, scope, ownBindingsOnly, promotable)) {
                 return true;
             }
-            for (int index = 0; index < send.arguments().size(); index++) {
-                if (operandDemandsPersistentFrame(send, index + 1, send.arguments().get(index),
-                        analysis, scope, ownBindingsOnly, promotable, inline)) {
+            for (CanonicalExpression argument : send.arguments()) {
+                if (demandsPersistentFrame(argument,
+                        analysis, scope, ownBindingsOnly, promotable)) {
                     return true;
                 }
             }
             return false;
         }
         if (expression instanceof CanonicalSuperSend superSend) {
-            return anyDemandsPersistentFrame(superSend.arguments(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return anyDemandsPersistentFrame(superSend.arguments(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalMember member) {
-            return demandsPersistentFrame(member.receiver(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return demandsPersistentFrame(member.receiver(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalIdentity identity) {
-            return demandsPersistentFrame(identity.left(), analysis, scope, ownBindingsOnly, promotable, inline)
-                    || demandsPersistentFrame(identity.right(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return demandsPersistentFrame(identity.left(), analysis, scope, ownBindingsOnly, promotable)
+                    || demandsPersistentFrame(identity.right(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalNotIdentity identity) {
-            return demandsPersistentFrame(identity.left(), analysis, scope, ownBindingsOnly, promotable, inline)
-                    || demandsPersistentFrame(identity.right(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return demandsPersistentFrame(identity.left(), analysis, scope, ownBindingsOnly, promotable)
+                    || demandsPersistentFrame(identity.right(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalDerivedInequality inequality) {
-            return demandsPersistentFrame(inequality.left(), analysis, scope, ownBindingsOnly, promotable, inline)
-                    || demandsPersistentFrame(inequality.right(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return demandsPersistentFrame(inequality.left(), analysis, scope, ownBindingsOnly, promotable)
+                    || demandsPersistentFrame(inequality.right(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalIndexedAssign indexed) {
-            return demandsPersistentFrame(indexed.receiver(), analysis, scope, ownBindingsOnly, promotable, inline)
-                    || demandsPersistentFrame(indexed.index(), analysis, scope, ownBindingsOnly, promotable, inline)
-                    || demandsPersistentFrame(indexed.value(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return demandsPersistentFrame(indexed.receiver(), analysis, scope, ownBindingsOnly, promotable)
+                    || demandsPersistentFrame(indexed.index(), analysis, scope, ownBindingsOnly, promotable)
+                    || demandsPersistentFrame(indexed.value(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalMapConstruction map) {
-            if (demandsPersistentFrame(map.factory(), analysis, scope, ownBindingsOnly, promotable, inline)) {
+            if (demandsPersistentFrame(map.factory(), analysis, scope, ownBindingsOnly, promotable)) {
                 return true;
             }
             for (CanonicalMapConstruction.Entry entry : map.entries()) {
-                if (demandsPersistentFrame(entry.key(), analysis, scope, ownBindingsOnly, promotable, inline)
-                        || demandsPersistentFrame(entry.value(), analysis, scope, ownBindingsOnly, promotable, inline)) {
+                if (demandsPersistentFrame(entry.key(), analysis, scope, ownBindingsOnly, promotable)
+                        || demandsPersistentFrame(entry.value(), analysis, scope, ownBindingsOnly, promotable)) {
                     return true;
                 }
             }
             return false;
         }
         if (expression instanceof CanonicalReturn returnExpression) {
-            return demandsPersistentFrame(returnExpression.value(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return demandsPersistentFrame(returnExpression.value(), analysis, scope, ownBindingsOnly, promotable);
         }
         if (expression instanceof CanonicalSpread spread) {
-            return demandsPersistentFrame(spread.expression(), analysis, scope, ownBindingsOnly, promotable, inline);
+            return demandsPersistentFrame(spread.expression(), analysis, scope, ownBindingsOnly, promotable);
         }
         return true;
     }
@@ -1085,10 +1046,9 @@ final class CanonicalCompilationFacts {
             CanonicalBindingAnalysis analysis,
             CanonicalLexicalScope scope,
             boolean ownBindingsOnly,
-            boolean promotable,
-            CanonicalInlineStoragePlan.InlinePolicy inline) {
+            boolean promotable) {
         for (CanonicalExpression expression : expressions) {
-            if (demandsPersistentFrame(expression, analysis, scope, ownBindingsOnly, promotable, inline)) {
+            if (demandsPersistentFrame(expression, analysis, scope, ownBindingsOnly, promotable)) {
                 return true;
             }
         }
@@ -1096,37 +1056,10 @@ final class CanonicalCompilationFacts {
     }
 
     /*
-     * An inline callback creates no execution context: its body runs in the
-     * region being analyzed, under the same site-aware admission the storage
-     * plan and the emission apply. When ordinary dispatch can also create the
-     * callback as a genuine Closure, that branch keeps its own demand. Any
-     * other operand keeps its ordinary demand.
-     */
-    private static boolean operandDemandsPersistentFrame(
-            CanonicalSend send,
-            int position,
-            CanonicalExpression operand,
-            CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope,
-            boolean ownBindingsOnly,
-            boolean promotable,
-            CanonicalInlineStoragePlan.InlinePolicy inline) {
-        if (inline != null
-                && operand instanceof CanonicalClosure closure
-                && inline.admitsInlineCallback(send, position, closure)) {
-            return inline.materializesInlineCallback(send, position)
-                    && demandsPersistentFrame(
-                            closure, analysis, scope, ownBindingsOnly, promotable, inline);
-        }
-        return demandsPersistentFrame(
-                operand, analysis, scope, ownBindingsOnly, promotable, inline);
-    }
-
-    /*
      * A reference to an enclosing CELL binding that this Closure's scope
-     * carries among its free cells: the Closure receives that cell by
-     * reference when it is created (CaptureClosureCells), so reading or
-     * assigning it never needs the creator's execution context.
+     * carries among its free cells: the Closure captures the scope frame
+     * holding it when it is created, so reading or assigning it never needs
+     * the creator's execution context.
      */
     private static boolean transportedFreeCell(
             Optional<CanonicalBindingResolution> resolution,
@@ -1145,22 +1078,6 @@ final class CanonicalCompilationFacts {
         }
         return CanonicalBindingAnalysis.storageOf(identity) == CanonicalLexicalScope.Storage.CELL
                 && CanonicalBindingAnalysis.freeCellsOf(scope).contains(identity);
-    }
-
-    /*
-     * Inside an inline region, a nested callback that the same policy runs
-     * inline reaches a binding of the region by its exact identity, through
-     * the region's own BytecodeLocal: no execution context is needed.
-     */
-    private static boolean capturedFromInlineRegion(
-            Optional<CanonicalBindingResolution> resolution,
-            CanonicalLexicalScope scope,
-            CanonicalInlineStoragePlan.InlinePolicy inline) {
-        return inline != null
-                && resolution.isPresent()
-                && resolution.orElseThrow()
-                        instanceof CanonicalBindingResolution.CapturedResolved captured
-                && captured.identity().owner() == scope;
     }
 
     private static boolean resolvedInScope(

@@ -49,7 +49,7 @@ import org.junit.jupiter.api.Test;
 /**
  * I115-H1: the local unary Closure calls once admitted by the retired I115-H
  * static invocation now take the ordinary lowering: the Closure is created
- * and bound ({@code MaterializeCurrentClosure}) and, since I115-H11, called
+ * and bound ({@code CreateClosure}) and, since I115-H11, called
  * through {@code CallUnaryMethod}, whose dynamic {@code
  * Object.call} selection, caches and Assumptions decide the target, with B5+
  * frame arguments.
@@ -61,7 +61,7 @@ final class ProtosI115HStaticClosureCallTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
     private static final int PAST_CACHE_LIMITS = 12;
     private static final String TERMINAL_CALL = "c.CallUnaryMethod";
-    private static final String MATERIALIZE = "c.MaterializeCurrentClosure";
+    private static final String MATERIALIZE = "c.CreateClosure";
 
     private static final String RUN = """
             run: () => {
@@ -746,7 +746,7 @@ final class ProtosI115HStaticClosureCallTest {
         assertEquals(1, plain.indexOf("c.BindLexicalFrameRange"),
                 plain::toString);
         assertTrue(plain.indexOf("c.CopySuppliedArguments") == 2
-                        || (load >= 0 && plain.get(load + 1).equals("c.StoreCell")),
+                        || (load >= 0 && plain.get(load + 1).equals("c.StoreScoped")),
                 plain::toString);
         int compare = plain.indexOf(comparison);
         int condition = plain.indexOf("c.RequireCanonicalBooleanResultFromLocal");

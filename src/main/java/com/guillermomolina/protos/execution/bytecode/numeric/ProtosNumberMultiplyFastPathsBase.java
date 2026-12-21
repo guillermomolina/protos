@@ -28,7 +28,6 @@ import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.source.SourceSection;
 
 /**
  * Primitive long and double multiplication. Every specialization executes only
@@ -43,79 +42,55 @@ abstract class ProtosNumberMultiplyFastPathsBase extends Node {
     static final String SELECTOR = "*";
 
     abstract boolean execute(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             Object left, Object right);
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)",
             rewriteOn = ArithmeticException.class)
     @StoreBytecodeIndex
     static boolean doLL(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             long left, long right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         long result = Math.multiplyExact(left, right);
-        if (commitToCell) {
-            outcome.setLong(bytecode, frame, result);
-            ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                    commitDestination, outcome, assignmentSection, frame, bytecode);
-        } else {
-            commitDestination.setLong(bytecode, frame, result);
-        }
+        commitDestination.setLong(bytecode, frame, result);
         return false;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     @StoreBytecodeIndex
     static boolean doDD(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             double left, double right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         double result = left * right;
-        if (commitToCell) {
-            outcome.setDouble(bytecode, frame, result);
-            ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                    commitDestination, outcome, assignmentSection, frame, bytecode);
-        } else {
-            commitDestination.setDouble(bytecode, frame, result);
-        }
+        commitDestination.setDouble(bytecode, frame, result);
         return false;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     @StoreBytecodeIndex
     static boolean doDL(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             double left, long right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         double result = left * right;
-        if (commitToCell) {
-            outcome.setDouble(bytecode, frame, result);
-            ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                    commitDestination, outcome, assignmentSection, frame, bytecode);
-        } else {
-            commitDestination.setDouble(bytecode, frame, result);
-        }
+        commitDestination.setDouble(bytecode, frame, result);
         return false;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     @StoreBytecodeIndex
     static boolean doLD(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             long left, double right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         double result = left * right;
-        if (commitToCell) {
-            outcome.setDouble(bytecode, frame, result);
-            ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                    commitDestination, outcome, assignmentSection, frame, bytecode);
-        } else {
-            commitDestination.setDouble(bytecode, frame, result);
-        }
+        commitDestination.setDouble(bytecode, frame, result);
         return false;
     }
 

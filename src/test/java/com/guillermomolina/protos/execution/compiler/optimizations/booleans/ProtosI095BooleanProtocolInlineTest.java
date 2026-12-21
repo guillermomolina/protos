@@ -169,7 +169,9 @@ final class ProtosI095BooleanProtocolInlineTest {
 
     /** Each callback is proven independently; an unproven one keeps its root. */
     @Test
-    void ifTrueIfFalsePartialAdmissionFallsBackPerBranch() throws Exception {
+    // I218 (PLAT087-C): a parameterized literal binds its defaults inline, so
+    // both branches run inline; the results are unchanged.
+    void ifTrueIfFalseParameterizedBranchRunsInline() throws Exception {
         String inlineTrue = """
                 run: (b) => {
                     p: probe
@@ -188,12 +190,11 @@ final class ProtosI095BooleanProtocolInlineTest {
                 """;
         Execution forward = execute(false, inlineTrue);
         assertInteger(12, forward.value());
-        assertEquals(List.of(INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH + 1),
+        assertEquals(List.of(INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH),
                 forward.probe().stacks.stream().map(List::size).toList(),
                 forward.probe()::toString);
         Regions forwardRegions = regions(forward.rootOfFirstProbe());
         assertAggressive(forwardRegions.onTrue());
-        assertOrdinaryCallback(forwardRegions.onFalse());
         assertParity(inlineTrue, 12);
 
         String inlineFalse = """
@@ -214,11 +215,10 @@ final class ProtosI095BooleanProtocolInlineTest {
                 """;
         Execution reversed = execute(false, inlineFalse);
         assertInteger(12, reversed.value());
-        assertEquals(List.of(INLINE_DEPTH, INLINE_DEPTH + 1, INLINE_DEPTH, INLINE_DEPTH),
+        assertEquals(List.of(INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH, INLINE_DEPTH),
                 reversed.probe().stacks.stream().map(List::size).toList(),
                 reversed.probe()::toString);
         Regions regions = regions(reversed.rootOfFirstProbe());
-        assertOrdinaryCallback(regions.onTrue());
         assertAggressive(regions.onFalse());
         assertParity(inlineFalse, 12);
 
@@ -860,16 +860,8 @@ final class ProtosI095BooleanProtocolInlineTest {
     /** An inline region: its callback is never materialized as a Closure. */
     private static void assertAggressive(List<String> region) {
         assertFalse(region.stream().anyMatch(name -> name.contains("MaterializeClosure")
-                        || name.contains("MaterializeCurrentClosure")
-                        || name.contains("MaterializeSelectedCallback")),
-                region::toString);
-    }
-
-    /** An unproven callback: invoked as an ordinary Closure, with no inline body. */
-    private static void assertOrdinaryCallback(List<String> region) {
-        assertTrue(region.stream().anyMatch(name -> name.contains("CallNilaryMethod")),
-                region::toString);
-        assertFalse(region.stream().anyMatch(name -> name.contains("ResetInlineCallbackLocal")),
+                        || name.contains("CreateClosure")
+                        || name.contains("MaterializeDeclaredCallback")),
                 region::toString);
     }
 

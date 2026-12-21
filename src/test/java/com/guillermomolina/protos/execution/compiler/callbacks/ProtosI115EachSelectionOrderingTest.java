@@ -161,7 +161,7 @@ final class ProtosI115EachSelectionOrderingTest {
 
                 int iterator = firstIndex(instructions, nativeIterator);
                 int argument =
-                        firstIndex(instructions, "MaterializeCurrentClosure");
+                        firstIndex(instructions, "MaterializeDeclaredCallback");
                 int selection = firstIndex(instructions, "GetMethod");
                 int invocation = firstIndex(instructions, "CallUnaryMethod");
 

@@ -29,18 +29,6 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeTagTreeNodeExports.java",
       "class": "ProtosBytecodeTagTreeNodeExports",
-      "method": "lexicalCreatorForTooling(ProtosActivation)",
-      "family": "BytecodeNode",
-      "operation": "getLocalValue",
-      "arity": 3,
-      "arguments": "BYTECODE_INDEX=bytecodeIndex, LOCAL_OFFSET=localOffsets[local]",
-      "occurrence": 0,
-      "provenance": "BYTECODE_INDEX=UNKNOWN;LOCAL_OFFSET=UNKNOWN",
-      "pe_reachability": "BOUNDARY_CUT"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeTagTreeNodeExports.java",
-      "class": "ProtosBytecodeTagTreeNodeExports",
       "method": "normalInlineCallbackBindings(TagTreeNode,MaterializedFrame,int)",
       "family": "BytecodeNode",
       "operation": "getLocalNames",
@@ -71,6 +59,30 @@
       "arity": 3,
       "arguments": "BYTECODE_INDEX=index, LOCAL_OFFSET=offset",
       "occurrence": 0,
+      "provenance": "BYTECODE_INDEX=HELPER_PARAMETER;LOCAL_OFFSET=RUNTIME_VALUE",
+      "pe_reachability": "BOUNDARY_CUT"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeTagTreeNodeExports.java",
+      "class": "ProtosBytecodeTagTreeNodeExports",
+      "method": "normalInlineCallbackBindings(TagTreeNode,MaterializedFrame,int)",
+      "family": "BytecodeNode",
+      "operation": "getLocalInfo",
+      "arity": 2,
+      "arguments": "BYTECODE_INDEX=index, LOCAL_OFFSET=offset",
+      "occurrence": 1,
+      "provenance": "BYTECODE_INDEX=HELPER_PARAMETER;LOCAL_OFFSET=RUNTIME_VALUE",
+      "pe_reachability": "BOUNDARY_CUT"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeTagTreeNodeExports.java",
+      "class": "ProtosBytecodeTagTreeNodeExports",
+      "method": "normalInlineCallbackBindings(TagTreeNode,MaterializedFrame,int)",
+      "family": "BytecodeNode",
+      "operation": "getLocalValue",
+      "arity": 3,
+      "arguments": "BYTECODE_INDEX=index, LOCAL_OFFSET=offset",
+      "occurrence": 1,
       "provenance": "BYTECODE_INDEX=HELPER_PARAMETER;LOCAL_OFFSET=RUNTIME_VALUE",
       "pe_reachability": "BOUNDARY_CUT"
     },

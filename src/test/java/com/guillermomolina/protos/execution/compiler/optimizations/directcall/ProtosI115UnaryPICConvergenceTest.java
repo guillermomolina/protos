@@ -1050,7 +1050,7 @@ final class ProtosI115UnaryPICConvergenceTest {
             // The focal operations appear in order; structural and
             // instrumentation instructions may lie between them.
             List<String> expected = List.of(
-                    "c.MaterializeCurrentClosure",
+                    "c.CreateClosure",
                     "store.local",
                     "load.local",
                     "c.CallUnaryMethod",
@@ -1451,7 +1451,9 @@ final class ProtosI115UnaryPICConvergenceTest {
             }
             assertNotSame(targets[0], targets[1]);
             assertNotSame(targets[0].capturedReceiver(), targets[1].capturedReceiver());
-            assertNotSame(targets[0].capturedCellsForRuntime()[0], targets[1].capturedCellsForRuntime()[0]);
+            assertNotSame(
+                    ProtosCapturedBindingTestSupport.capturedBinding(targets[0], 0).scope(),
+                    ProtosCapturedBindingTestSupport.capturedBinding(targets[1], 0).scope());
             assertSame(targets[0].executionPlan().orElseThrow().bytecodeActivationTargetForComposition(),
                     targets[1].executionPlan().orElseThrow().bytecodeActivationTargetForComposition());
             assertSame(sites[0], sites[1]);

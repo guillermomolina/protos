@@ -141,7 +141,7 @@ final class ProtosI112TerminalCallBudgetTest {
                 List<String> identity = census.signatures().get(1);
                 for (String required : List.of(
                         "c.EnterRoot",
-                        "c.MaterializeCurrentClosure",
+                        "c.CreateClosure",
                         "c.CreateDiscardedModuleBinding",
                         "c.ReadGlobal",
                         "c.CallUnaryMethod",
@@ -393,7 +393,7 @@ final class ProtosI112TerminalCallBudgetTest {
                 }
                 assertEquals(
                         1,
-                        count(run, "c.MaterializeCurrentClosure"),
+                        count(run, "c.CreateClosure"),
                         () -> "one Closure creation in run\n" + census.fullReport());
                 assertTrue(
                         !run.contains("c.CopySuppliedArguments"),

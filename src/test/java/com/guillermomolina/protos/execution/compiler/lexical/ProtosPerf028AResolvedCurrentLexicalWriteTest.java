@@ -462,7 +462,7 @@ final class ProtosPerf028AResolvedCurrentLexicalWriteTest {
                             capturedNames.stream().noneMatch(name ->
                                     name.contains("SelectLexicalLocalWrite")
                                             || name.contains("AssignLexicalLocal")
-                                            || name.contains("SelectLexicalCellWrite")),
+                                            || name.contains("SelectLexicalScopedWrite")),
                             () -> "captured module write used a local binding write: "
                                     + capturedNames);
                     ProtosActivation capturedInvocation = fixture.invocationOf(captured.closure);
