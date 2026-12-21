@@ -219,7 +219,7 @@ public final class ProtosClosureExecutionPlan {
     }
 
     /*
-     * I218: whether this plan's root is a callback literal declared over its
+     * whether this plan's root is a callback literal declared over its
      * declaring root's materialized frame; such a plan is never lowered again
      * from its template.
      */

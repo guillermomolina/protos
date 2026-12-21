@@ -149,7 +149,7 @@ final class CanonicalToBytecodeLowerer {
             bytecodeClosurePlans = new java.util.IdentityHashMap<>();
 
     /*
-     * I218: the nested roots of callback literals declared over a
+     * the nested roots of callback literals declared over a
      * materialized frame, one per distinct declaration context of the
      * literal: the same literal created in two roots (inline in its root and
      * in the slow-path root of an enclosing callback), or in two inline copies
@@ -268,7 +268,7 @@ final class CanonicalToBytecodeLowerer {
     private DeclaredCallback currentInlineContextCallback;
 
     /*
-     * I218: the inline activation of the innermost enclosing inline region
+     * the inline activation of the innermost enclosing inline region
      * that has one (context observation or by-name selection of its
      * bindings from an object construction), chained to the enclosing one.
      */
@@ -327,11 +327,11 @@ final class CanonicalToBytecodeLowerer {
         }
     }
 
-    /* I218: the declaration context of the callback root being lowered, or null. */
+    /* the declaration context of the callback root being lowered, or null. */
     private DeclarationContext currentDeclarationContext;
 
     /*
-     * I218: a callback literal of a standard construct as a genuine Closure:
+     * a callback literal of a standard construct as a genuine Closure:
      * its definition and the plan cell of its nested root, which reads the
      * creating root's locals through the materialized declaration frame.
      */
@@ -381,17 +381,6 @@ final class CanonicalToBytecodeLowerer {
     private java.util.Set<CanonicalClosure> closureRootsLoweredThisParse =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
-
-    /*
-     * I095-B6a: independent, lexically scoped Bytecode locals belonging to
-     * one inline callback. Only the existing PERF034/036 straight-line
-     * scalar proof permits this lane. No callback invocation/activation is
-     * created, and none of these locals can alias a root binding by name.
-     */
-    // Physical storage is in the parent root; lexical ownership remains the callback.
-    // Tooling uses this prefix to project a virtual callback scope on demand.
-    /* root-level Closure creation never materializes its creator (see beginClosureCapture). */
-    private static final boolean COMPACT_ROOT_CLOSURE_CAPTURE = true;
     /* the name of the root local holding the root's innermost scope frame. */
     static final String SCOPE_FRAME_LOCAL_NAME = "scope:";
     static final String NORMAL_INLINE_CALLBACK_BINDING_LOCAL_PREFIX =
@@ -401,7 +390,7 @@ final class CanonicalToBytecodeLowerer {
     private int nextInlineCallbackRegion;
     private int currentInlineCallbackRegion;
 
-    /* I218: the scope (in the root's analysis) of the inline region being emitted, or null. */
+    /* the scope (in the root's analysis) of the inline region being emitted, or null. */
     private CanonicalLexicalScope currentInlineRegionScope;
 
     /*
@@ -773,7 +762,7 @@ final class CanonicalToBytecodeLowerer {
 
 
     /*
-     * I218: the plan cell of {@code definition}, a callback literal of a
+     * the plan cell of {@code definition}, a callback literal of a
      * standard construct, declared over the frame of the root being lowered.
      * Emitted once per declaring root and parse, like bytecodeClosurePlan.
      */
@@ -2678,7 +2667,7 @@ final class CanonicalToBytecodeLowerer {
     /*
      * The scope frame this root's captured accesses start from outside its
      * own: the invoked Closure's declaration scope, or, for the root of a
-     * callback literal declared over a materialized frame (I218), the scope
+     * callback literal declared over a materialized frame, the scope
      * frame held by the declaring root at the creation point.
      */
     private void emitDeclarationScope(ProtosBytecodeRootNodeGen.Builder builder) {
@@ -2767,7 +2756,7 @@ final class CanonicalToBytecodeLowerer {
 
     /**
      * the physical storage of {@code identity} in the root being
-     * lowered: its lexical storage. I218: inline regions never cross a capture
+     * lowered: its lexical storage. inline regions never cross a capture
      * boundary, so a binding they reach is a LOCAL unless a genuine Closure
      * captures it.
      */
@@ -3185,7 +3174,7 @@ final class CanonicalToBytecodeLowerer {
             CanonicalClosure closure,
             ProtosClosureExecutionPlanCell plan) {
         if (inlineRegionLiteral(closure)) {
-            // I218: a callback literal is always declared over this frame.
+            // a callback literal is always declared over this frame.
             builder.beginMaterializeDeclaredCallback(closure, plan);
             emitCurrentActivation(builder);
             builder.endMaterializeDeclaredCallback();
@@ -5938,6 +5927,7 @@ final class CanonicalToBytecodeLowerer {
          */
         CanonicalBindingIdentity identity = currentRootAnalysis.identityOf(create).orElse(null);
         return identity != null
+                && !(create.value() instanceof CanonicalClosure)
                 && currentRootTopScope != null
                 && currentRootTopScope.kind() == CanonicalLexicalScope.Kind.CLOSURE
                 && identity.owner() == currentRootTopScope
@@ -5970,16 +5960,15 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * I218 (option 2): a LOCAL binding of an enclosing root (or of one of its
+     * a LOCAL binding of an enclosing root (or of one of its
      * inline regions) reached from the nested root of a callback literal on
      * the slow path: the enclosing root's local, read and written through the
-     * declaration frame {@code depth} links out (TruffleRuby declarationFrame
-     * at depth, Bytecode DSL LoadLocalMaterialized/StoreLocalMaterialized).
+     * declaration frame {@code depth} links out (Bytecode DSL LoadLocalMaterialized/StoreLocalMaterialized).
      */
     private record MaterializedAccess(BytecodeLocal local, int depth) {}
 
     /*
-     * I218: the bindings of the frame a callback literal is declared over,
+     * the bindings of the frame a callback literal is declared over,
      * fixed at its creation point: the declaring root's LOCAL bindings and
      * those of its enclosing inline regions, the local holding the innermost
      * scope frame there, and the declaring root's own declaration context
@@ -7478,7 +7467,7 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * I218: the parameters of an inline callback that the construct does not
+     * the parameters of an inline callback that the construct does not
      * supply, bound in declaration order exactly as a genuine invocation
      * binds them: a default is evaluated in the region (seeing the earlier
      * parameters), a parameter without one is null (D203), and a rest
@@ -7550,7 +7539,7 @@ final class CanonicalToBytecodeLowerer {
                         ? null
                         : currentRootAnalysis.scopeOf(closure).orElse(null);
         if (regionScope == null) {
-            // I218: region bindings are resolved through the root's analysis only.
+            // region bindings are resolved through the root's analysis only.
             throw new AssertionError("inline region outside its root analysis");
         }
         java.util.Map<String, BindingStorage> storages = new java.util.LinkedHashMap<>();
@@ -7580,7 +7569,7 @@ final class CanonicalToBytecodeLowerer {
         boolean scopedBindings = false;
         /*
          * A captured parameter lives in the invocation's scope frame: its
-         * staged argument is copied there once the frame exists (A1).
+         * staged argument is copied there once the frame exists.
          */
         java.util.Map<BytecodeLocal, Integer> capturedParameters =
                 new java.util.LinkedHashMap<>();
@@ -8066,7 +8055,7 @@ final class CanonicalToBytecodeLowerer {
      * keeps only the standard Boolean selection.
      */
     private boolean admitsSelectedCallbacks(java.util.List<CanonicalExpression> arguments) {
-        // I218: the slow path always declares the literals over the materialized frame.
+        // the slow path always declares the literals over the materialized frame.
         return true;
     }
 
@@ -9581,7 +9570,7 @@ final class CanonicalToBytecodeLowerer {
 
     /*
      * I112: at root level the creating activation is the root's own frame
-     * argument 0, bound by MaterializeCurrentClosure itself rather than
+     * argument 0, bound by CreateClosure itself rather than
      * loaded as an operand. a root's LOCAL and CELL bindings are never
      * part of its context, so a still-compact root always captures without
      * materializing its activation. Inline object regions keep their
@@ -9608,25 +9597,11 @@ final class CanonicalToBytecodeLowerer {
                                 .orElse(java.util.List.of());
         if (currentActivationLocal == null) {
             /*
-             * invariant of the compactCapture operand: it answers whether
-             * capturing the creator may keep its guest Context deferred.
-             * Under the storage model a captured context never needs
-             * a copy of the creator's frame: CELL bindings are reached
-             * through the captured scope frame, NAME bindings already live
-             * in the creator's context object, and a creator whose LOCAL/CELL
-             * bindings may be selected by name has already bound its frame to
-             * a frame-backed view (, emitClosureCapture). A captured
-             * owner is resolved while its frame is live; its guest Context
-             * remains deferred, so the answer is statically true
-             * for every root-level creation; only an inline object region,
-             * which has an explicit activation, uses MaterializeClosure. The
-             * operation's other modes are thereby unreachable from lowering.
-             *
-             * both the ReturnHome and transitive inherited-environment
-             * facts gate the lightweight representation.
+             * root-level creation reads the creator's facts from the
+             * frame arguments (CreateClosure); only an inline object region,
+             * which has an explicit activation, uses MaterializeClosure.
              */
-            builder.beginMaterializeCurrentClosure(
-                    COMPACT_ROOT_CLOSURE_CAPTURE,
+            builder.beginCreateClosure(
                     CanonicalCompilationFacts.capturesCreatorContext(
                             closure, currentRootAnalysis),
                     CanonicalCompilationFacts.requiresInheritedLexicalEnvironment(
@@ -9660,7 +9635,7 @@ final class CanonicalToBytecodeLowerer {
             builder.emitLoadLocal(currentCaptureScopeLocal);
         }
         if (currentActivationLocal == null) {
-            builder.endMaterializeCurrentClosure();
+            builder.endCreateClosure();
         } else {
             builder.endMaterializeClosure();
         }
@@ -10615,7 +10590,7 @@ final class CanonicalToBytecodeLowerer {
      * A failed proof retains the established B-prime path.
      */
     /*
-     * I218 (PLAT087-C): the single inline decision. Every callback literal
+     * the single inline decision. Every callback literal
      * of a standard construct is an inline region of its root.
      */
     private static boolean inlineRegionUnder(
@@ -10628,7 +10603,7 @@ final class CanonicalToBytecodeLowerer {
 
     private boolean admitsNormalInlineControlBody(
             CanonicalClosure closure, ControlSiteContext context) {
-        // I218: parameters are bound inline; every literal runs inline.
+        // parameters are bound inline; every literal runs inline.
         return inlineRegionUnder(closure, context);
     }
 
@@ -11815,7 +11790,7 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * I218 (option 2): the slow path of a standard construct. The callback
+     * the slow path of a standard construct. The callback
      * literal, which this root otherwise runs as an inline region, becomes a
      * genuine Closure declared over this root's materialized frame; its
      * nested root reaches this root's bindings through that frame.

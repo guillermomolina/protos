@@ -126,7 +126,7 @@ final class CanonicalBindingAnalyzer {
             new IdentityHashMap<>();
     private final Map<CanonicalAssign, CanonicalBindingAnalysis.LexicalAccess> assignAccesses =
             new IdentityHashMap<>();
-    /* I218: callback literals of standard constructs, walked as inline regions. */
+    /* callback literals of standard constructs, walked as inline regions. */
     private final java.util.Set<CanonicalClosure> inlineCallbackLiterals =
             java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     private final java.util.Set<Object> presenceCheckedCreates =
@@ -483,7 +483,7 @@ final class CanonicalBindingAnalyzer {
     /*
      * I115: a reference reaching a Closure-owned binding through one or more
      * nested Closure scopes makes that binding a cell, and each crossed
-     * Closure scope carries the cell. I218 (A2): an inline region of a
+     * Closure scope carries the cell. an inline region of a
      * standard construct is not crossed; only genuine Closures create cells. Object construction scopes are not
      * capture scopes and are skipped exactly as outwardScope() skips them.
      */
@@ -574,7 +574,7 @@ final class CanonicalBindingAnalyzer {
             return;
         }
         /*
-         * I218: the construction is emitted in the frame of the nearest
+         * the construction is emitted in the frame of the nearest
          * genuine Closure root; the inline regions between the body and that
          * root are part of the same frame.
          */

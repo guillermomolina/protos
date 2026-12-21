@@ -499,13 +499,13 @@ final class CanonicalBindingAnalysis {
                 || !ownsInlineMultipleCreations(ownScope)) {
             return false;
         }
-        // A captured parameter lives in the invocation's scope frame (A1).
+        // A captured parameter lives in the invocation's scope frame.
         for (CanonicalBindingIdentity identity : parameterIdentities.values()) {
             if (identity.owner() != ownScope) {
                 return false;
             }
         }
-        // A captured creation lives in the invocation's scope frame (A1).
+        // A captured creation lives in the invocation's scope frame.
         for (CanonicalBindingIdentity identity : createIdentities.values()) {
             if (identity.owner() != ownScope) {
                 return false;

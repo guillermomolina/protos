@@ -514,7 +514,7 @@ final class ProtosI101ProfileSpecializedLoweringTest {
                     // only f is created and called.
                     for (String operation : List.of(
                             "c.CallNilaryMethod",
-                            "c.MaterializeCurrentClosure")) {
+                            "c.CreateClosure")) {
                         assertEquals(
                                 1L,
                                 run.stream()

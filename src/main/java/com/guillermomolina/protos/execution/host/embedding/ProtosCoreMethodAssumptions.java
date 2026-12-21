@@ -23,9 +23,9 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.Truffle;
 
 /**
- * I218 (PLAT087-C): the per-selector "not overridden" Assumptions of the
+ * the per-selector "not overridden" Assumptions of the
  * standard constructs whose inline regions are guarded by the kind of their
- * receiver (TruffleRuby {@code CoreMethodAssumptions}). One instance belongs
+ * receiver. One instance belongs
  * to each {@link ProtosLanguage}.
  *
  * <p>A standard loop runs its literal callbacks inline when its receiver is a

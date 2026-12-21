@@ -860,7 +860,7 @@ final class ProtosI095BooleanProtocolInlineTest {
     /** An inline region: its callback is never materialized as a Closure. */
     private static void assertAggressive(List<String> region) {
         assertFalse(region.stream().anyMatch(name -> name.contains("MaterializeClosure")
-                        || name.contains("MaterializeCurrentClosure")
+                        || name.contains("CreateClosure")
                         || name.contains("MaterializeDeclaredCallback")),
                 region::toString);
     }

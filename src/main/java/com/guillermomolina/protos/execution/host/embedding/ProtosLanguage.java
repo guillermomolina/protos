@@ -145,7 +145,7 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
             LanguageReference.create(ProtosLanguage.class);
 
     private final ProtosSourceCompiler sourceCompiler = new ProtosSourceCompiler();
-    /* I218: per-selector "not overridden" Assumptions of guarded inline regions. */
+    /* per-selector "not overridden" Assumptions of guarded inline regions. */
     private final ProtosCoreMethodAssumptions coreMethodAssumptions =
             new ProtosCoreMethodAssumptions();
 
@@ -378,7 +378,7 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
         Objects.requireNonNull(plan, "plan");
         if (plan.declaredOverMaterializedFrame()
                 || (plan.languageForRuntime() == this && plan.admissibleForCurrentStandardPublication())) {
-            // I218: a declared callback root exists only in its declaring group.
+            // a declared callback root exists only in its declaring group.
             return plan;
         }
         return executionPlanForTemplate(plan.templateForRuntime());

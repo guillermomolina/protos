@@ -1050,7 +1050,7 @@ final class ProtosI115UnaryPICConvergenceTest {
             // The focal operations appear in order; structural and
             // instrumentation instructions may lie between them.
             List<String> expected = List.of(
-                    "c.MaterializeCurrentClosure",
+                    "c.CreateClosure",
                     "store.local",
                     "load.local",
                     "c.CallUnaryMethod",

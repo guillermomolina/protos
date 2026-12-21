@@ -473,7 +473,7 @@ final class ProtosI115RFactorialCaptureTest {
             assertTrue(names.get(names.size() - 1).equals("return"), names.toString());
             for (String forbidden : List.of(
                     // GetMethod here is only a guarded message fallback.
-                    "c.CallNilaryMethod", "c.MaterializeCurrentClosure")) {
+                    "c.CallNilaryMethod", "c.CreateClosure")) {
                 assertTrue(names.stream().noneMatch(name -> name.startsWith(forbidden)),
                         "No separate callback machinery: " + forbidden + " in " + names);
             }
@@ -802,7 +802,7 @@ final class ProtosI115RFactorialCaptureTest {
                 "InvokeClosureOneTail",
                 "InvokeExperimentalClosureOneTail",
                 "InvokeStaticClosureOneTail",
-                "MaterializeCurrentClosure")) {
+                "CreateClosure")) {
             assertTrue(
                     names.stream().noneMatch(
                             instruction -> instruction.contains(retired)),
@@ -875,7 +875,7 @@ final class ProtosI115RFactorialCaptureTest {
                             name -> name.startsWith("c.RequireCanonicalBooleanResult")),
                     "ifTrue is native control flow in compute: " + computeNames);
             assertTrue(computeNames.stream().noneMatch(
-                            name -> name.startsWith("c.MaterializeCurrentClosure")),
+                            name -> name.startsWith("c.CreateClosure")),
                     "no callback Closure is created for ifTrue: " + computeNames);
 
             assertEquals(
@@ -1171,7 +1171,7 @@ final class ProtosI115RFactorialCaptureTest {
                 "one ordinary creation of run: " + names);
         assertEquals(
                 2L,
-                countStartingWith(names, "c.MaterializeCurrentClosure"),
+                countStartingWith(names, "c.CreateClosure"),
                 "both source Closures must be materialized: " + names);
         assertTrue(
                 indexStartingWith(names, "c.CreateDiscardedModuleBinding")
@@ -1251,7 +1251,7 @@ final class ProtosI115RFactorialCaptureTest {
         for (String forbidden : List.of(
                 "c.CallNilaryMethod", "c.CallBinaryMethod",
                 "c.CallTernaryMethod", "c.CallQuaternaryMethod", "c.CallVarargsMethod",
-                "c.MaterializeCurrentClosure")) {
+                "c.CreateClosure")) {
             assertEquals(0, countStartingWith(names, forbidden), forbidden + ": " + names);
         }
         assertTrue(countStartingWith(names, "c.EpilogForReturn") >= 1,

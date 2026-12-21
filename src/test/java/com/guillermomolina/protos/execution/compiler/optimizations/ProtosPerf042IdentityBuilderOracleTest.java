@@ -459,7 +459,7 @@ final class ProtosPerf042IdentityBuilderOracleTest {
                 assertTrue(!names.contains(absent),
                         () -> absent + " in run: " + names);
             }
-            assertEquals(1, names.stream().filter("c.MaterializeCurrentClosure"::equals).count(),
+            assertEquals(1, names.stream().filter("c.CreateClosure"::equals).count(),
                     () -> "one Closure creation in run: " + names);
 
             /*

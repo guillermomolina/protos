@@ -654,7 +654,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
             assertEquals(1, count(mixed, "c.CallUnaryMethod"), mixed.toString());
             assertEquals(1, count(mixed, "c.CallNilaryMethod"), mixed.toString());
             assertSelectionPrecedesEachCall(mixed);
-            assertEquals(0, count(mixed, "c.MaterializeCurrentClosure"), mixed.toString());
+            assertEquals(0, count(mixed, "c.CreateClosure"), mixed.toString());
             assertEquals(0, count(mixed, "c.CaptureClosureCells"), mixed.toString());
             assertReplacedAbsent("lessMixed", mixed);
             for (int call = 0; call < WARM; call++) {
@@ -1661,7 +1661,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
                 assertSelectionPrecedesEachCall(runNames);
                 for (List<String> names : List.of(calleeNames, runNames)) {
                     assertTrue(names.stream().noneMatch(
-                                    name -> name.contains("MaterializeCurrentClosure")),
+                                    name -> name.contains("CreateClosure")),
                             names.toString());
                     assertReplacedAbsent(selector, names);
                 }
@@ -1755,7 +1755,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
             assertSelectionPrecedesEachCall(runNames);
             for (List<String> names : List.of(calleeNames, runNames)) {
                 assertTrue(names.stream().noneMatch(
-                                name -> name.contains("MaterializeCurrentClosure")),
+                                name -> name.contains("CreateClosure")),
                         names.toString());
                 assertReplacedAbsent("plusOne", names);
             }

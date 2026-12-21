@@ -28,9 +28,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * I218 (PLAT087-C, A2): the callback literals of the standard constructs,
+ * the callback literals of the standard constructs,
  * which the lowering always runs as inline regions of the enclosing root
- * (TruffleSOM {@code mergeIntoScope}, TruffleRuby inlined operations). The
+ * The
  * decision is purely syntactic, made once for the binding analysis and the
  * lowering alike: an inline region is not a capture boundary, so its
  * references to enclosing bindings never create cells. When the receiver

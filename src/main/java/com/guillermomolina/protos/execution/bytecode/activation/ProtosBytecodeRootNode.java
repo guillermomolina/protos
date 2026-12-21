@@ -55,6 +55,7 @@ import com.guillermomolina.protos.runtime.ProtosBytesValue;
 
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosModuleBindingLocation;
+import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosMapValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -164,7 +165,7 @@ import com.oracle.truffle.api.source.Source;
         enableYield = true,
         enableTagInstrumentation = true,
         enableBlockScoping = false,
-        // PLAT087 option 2: a slow-path callback reads the root frame it was created over.
+        // a slow-path callback reads the root frame it was created over.
         enableMaterializedLocalAccesses = true,
         enableSerialization = true,
         storeBytecodeIndexInFrame = true,
@@ -724,7 +725,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /*
-     * I218 (option 2): the root of a callback literal declared over the
+     * the root of a callback literal declared over the
      * materialized frame of its declaring root. It reads that root's locals
      * through LoadLocalMaterialized, so it exists only in the declaring
      * root's group and is never lowered again in isolation from its
@@ -1102,7 +1103,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * I218: the rest parameter of a callback that runs inline: the frozen
+     * the rest parameter of a callback that runs inline: the frozen
      * Array of the values the construct supplies beyond the positional
      * parameters, exactly as {@link LoadRestArguments} builds it for a
      * genuine invocation.
@@ -1486,7 +1487,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * I218: the genuine activation of the current inline invocation of a
+     * the genuine activation of the current inline invocation of a
      * callback region, as {@link PublishInlineCallbackContext} creates it,
      * for an object construction inside the region whose body may select the
      * region bindings by name. {@code creator} is the activation the region
@@ -6861,12 +6862,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     // ---- Closure literals and inline Object construction ---------------------------
 
     /**
-     * I218 (PLAT087-C, option 2): the genuine Closure of a callback literal
+     * the genuine Closure of a callback literal
      * that this root runs as an inline region, created only on the slow path,
      * when the receiver of the standard construct selects another behavior.
      * Its declaration frame is this root's own frame, materialized here
-     * (TruffleRuby {@code declarationFrame} with {@code
-     * InlinedOperationNode.rewriteAndCall}); the Closure's root reads and
+     *; the Closure's root reads and
      * writes this root's locals and inline-region locals through it with
      * {@code LoadLocalMaterialized}/{@code StoreLocalMaterialized}. The
      * frame is first bound to its frame-backed view so sites that select a
@@ -6893,7 +6893,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * I218: the declaration frame {@code depth} links out of this activation
+     * the declaration frame {@code depth} links out of this activation
      * (depth 1 is the frame the invoked Closure was declared in). Each link
      * follows argument 0 of the frame reached so far to its Closure's
      * declaration frame.
@@ -6955,133 +6955,34 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * Root-level Closure creation (I092, I112). The creating activation is
-     * this root's own frame argument 0, bound from the frame rather than
-     * loaded as a Bytecode operand. A published activation is captured
-     * unchanged. A creator-context capture publishes its exact activation
-     * before its frame can return. With {@code compactCapture} (the I092
-     * admission for a root with no frame-owned lexical bindings), the guest
-     * Context remains deferred; other roots use {@link CurrentActivation}
-     * followed by {@link MaterializeClosure}.
-     *
-     * <p>PLAT066-C: {@code capturesCreatorContext} is the lowering's
-     * classification of this exact Closure ({@code
-     * CanonicalCompilationFacts#capturesCreatorContext}). When it is false
-     * the Closure has no free cell bindings: it receives its creator's own captured environment
-     * and the creator's activation is neither materialized nor published,
-     * and no compact capture owner is created. That classification is a
-     * recorded divergence from the unconditional capture of {@code
-     * CALLABLES.md}, pending an owner decision.
-     *
-     * <p>: when {@code mayObserveReturnHome} (the
-     * lowering's {@code CanonicalCompilationFacts#mayObserveReturnHome}) is
-     * also false and the complete lexical subtree is proven independent,
-     * the {@code nonCapturing} specializations build the
-     * lightweight {@link ProtosClosureValue#experimentalNonCapturing}
-     * representation without binding the frame: the creator's activation is
-     * not consulted, and its frame header is read only for the admitted
-     * Prelude the new Closure retains. A
-     * definition that may observe its ReturnHome ({@code ^}) keeps the * construction with the creator's ReturnHome. Inherited-only captures
-     * retain the existing chain without creating a new creator context.
+     * root-level
+     * Closure creation. The creator's receiver, homes, Prelude and module are
+     * read from this root's frame arguments, published or still compact,
+     * without publishing an activation. Captured bindings travel in the
+     * declaration scope frame. {@code capturesCreatorContext} is the
+     * lowering's classification: only a Closure whose body may
+     * select its creator's bindings by name keeps the creator's activation in
+     * its lexical environment (deferred while the creator stays compact);
+     * every other Closure inherits the creator's own captured environment.
      */
     @Operation(storeBytecodeIndex = true)
-    @ConstantOperand(type = boolean.class, name = "compactCapture")
     @ConstantOperand(type = boolean.class, name = "capturesCreatorContext")
     @ConstantOperand(type = boolean.class, name = "requiresInheritedLexicalEnvironment")
     @ConstantOperand(type = boolean.class, name = "mayObserveReturnHome")
     @ConstantOperand(type = CanonicalClosure.class, name = "definition")
     @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
-    public static final class MaterializeCurrentClosure {
+    public static final class CreateClosure {
         /*
-         * Identity PIC over the creating Closure. While the creator is still
-         * the compact argument 0 of this root and carries its own Prelude,
-         * that Prelude and its defining module key are final fields of that
-         * exact creator, so they are cached with the frozen plan cell. The
-         * creator's own Prelude is the complete creation-time answer, so no
-         * caller recovery is ever needed on this path. A fresh Closure is
-         * still created at every execution; no Closure, capture, Task,
-         * ReturnHome, caller or activation is cached. A published creator, a
-         * different creator or one without its own Prelude takes the general
-         * specializations below.
+         * A definition that captures nothing of its creator (no creator
+         * context, no inherited lexical chain, no observable ReturnHome) is
+         * the lightweight representation: only the creator's Prelude and
+         * module key, read from the frame header without publishing it.
          */
-        @Specialization(
-                guards = {
-                    "!capturesCreatorContext",
-                    "!requiresInheritedLexicalEnvironment",
-                    "!mayObserveReturnHome",
-                    "isSingleContext()",
-                    "executionPlanCell == cachedCell",
-                    "creator != null",
-                    "creator == cachedCreator",
-                    "cachedPrelude != null"
-                },
-                limit = "3")
-        public static ProtosClosureValue nonCapturingCreatorCached(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
-                CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
-                Object declarationScope,
-                @Bind VirtualFrame frame,
-                @Bind("admittedCompactCreatorOrNull(frame)") ProtosClosureValue creator,
-                @Cached(value = "creator", weak = true) ProtosClosureValue cachedCreator,
-                @Cached("executionPlanCell") ProtosClosureExecutionPlanCell cachedCell,
-                @Cached("cachedCell.plan()") ProtosClosureExecutionPlan cachedPlan,
-                @Cached("cachedCreator.preludeOrNullForRuntime()") ProtosPrelude cachedPrelude,
-                @Cached("cachedCreator.definingModuleKeyOrNullForRuntime()")
-                        ProtosModuleKey cachedModuleKey) {
-            return ProtosClosureValue.experimentalNonCapturing(
-                    definition, cachedPlan, cachedModuleKey, cachedPrelude,
-                    scopeOrNull(declarationScope));
-        }
-
-        /*
-         * each source-literal plan cell is frozen before guest execution.
-         * Cache the plan by cell identity so a fresh non-capturing Closure does
-         * not reload the cell at each invocation. This cache stores only the
-         * plan, never the Closure or any lexical/caller state. Other cells,
-         * including projected or rematerialized definitions, remain distinct.
-         */
-        @Specialization(
-                guards = {
-                    "!capturesCreatorContext",
-                    "!requiresInheritedLexicalEnvironment",
-                    "!mayObserveReturnHome",
-                    "executionPlanCell == cachedCell"
-                },
-                replaces = "nonCapturingCreatorCached",
-                limit = "3")
-        public static ProtosClosureValue nonCapturingCached(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
-                CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
-                Object declarationScope,
-                @Cached("executionPlanCell") ProtosClosureExecutionPlanCell cachedCell,
-                @Cached("cachedCell.plan()") ProtosClosureExecutionPlan cachedPlan,
-                @Bind VirtualFrame frame) {
-            return ProtosClosureValue.experimentalNonCapturing(
-                    definition, cachedPlan,
-                    ProtosFrameArguments.admittedDefiningModuleKeyForClosureCreation(
-                            frame.getArguments()),
-                    ProtosFrameArguments.creatorPreludeForClosureCreation(
-                            frame.getArguments()),
-                    scopeOrNull(declarationScope));
-        }
-
-        @Specialization(
-                guards = {
-                    "!capturesCreatorContext",
-                    "!requiresInheritedLexicalEnvironment",
-                    "!mayObserveReturnHome"
-                },
-                replaces = "nonCapturingCached")
-        public static ProtosClosureValue nonCapturing(
-                boolean compactCapture,
+        @Specialization(guards = {
+                "!capturesCreatorContext",
+                "!requiresInheritedLexicalEnvironment",
+                "!mayObserveReturnHome"})
+        public static ProtosClosureValue lightweight(
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
@@ -7102,8 +7003,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 "!capturesCreatorContext",
                 "requiresInheritedLexicalEnvironment || mayObserveReturnHome",
                 "hasPublishedActivation(frame)"})
-        public static ProtosClosureValue publishedWithoutCreatorContext(
-                boolean compactCapture,
+        public static ProtosClosureValue publishedInherited(
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
@@ -7113,35 +7013,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
-            return new ProtosClosureValue(
-                    definition,
-                    activation.capturedLexicalEnvironmentForRuntime(),
-                    activation.receiver(),
-                    activation.methodHomeOrNullForRuntime(),
-                    activation.returnHomeOrNullForRuntime(),
-                    activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
-                    scopeOrNull(declarationScope));
-        }
-
-        @Specialization(guards = {
-                "!capturesCreatorContext",
-                "requiresInheritedLexicalEnvironment || mayObserveReturnHome",
-                "!hasPublishedActivation(frame)"})
-        public static ProtosClosureValue compactWithoutCreatorContext(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
-                CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
-                Object declarationScope,
-                @Bind VirtualFrame frame) {
-            return ProtosFrameArguments.materializeCompactClosure(
-                    frame.getArguments(), definition, executionPlanCell,
-                    false, requiresInheritedLexicalEnvironment, mayObserveReturnHome,
-                    scopeOrNull(declarationScope));
+            return create(definition, executionPlanCell, activation,
+                    activation.capturedLexicalEnvironmentForRuntime(), declarationScope);
         }
 
         @Specialization(guards = {
@@ -7149,7 +7022,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 "hasPublishedActivation(frame)",
                 "hasMaterializedCaptureContext(frame)"})
         public static ProtosClosureValue publishedMaterialized(
-                boolean compactCapture,
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
@@ -7159,24 +7031,16 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
-            return new ProtosClosureValue(
-                    definition,
+            return create(definition, executionPlanCell, activation,
                     activation.lexicalEnvironmentForMaterializedContextCaptureForRuntime(),
-                    activation.receiver(),
-                    activation.methodHomeOrNullForRuntime(),
-                    activation.returnHomeOrNullForRuntime(),
-                    activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
-                    scopeOrNull(declarationScope));
+                    declarationScope);
         }
 
         @Specialization(guards = {
                 "capturesCreatorContext",
                 "hasPublishedActivation(frame)",
                 "!hasMaterializedCaptureContext(frame)"})
-        public static ProtosClosureValue publishedGeneral(
-                boolean compactCapture,
+        public static ProtosClosureValue publishedCapturing(
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
@@ -7186,24 +7050,14 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
-            return new ProtosClosureValue(
-                    definition,
-                    activation.lexicalEnvironmentForClosureCapture(),
-                    activation.receiver(),
-                    activation.methodHomeOrNullForRuntime(),
-                    activation.returnHomeOrNullForRuntime(),
-                    activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
-                    scopeOrNull(declarationScope));
+            return create(definition, executionPlanCell, activation,
+                    activation.lexicalEnvironmentForClosureCapture(), declarationScope);
         }
 
         @Specialization(guards = {
-                "capturesCreatorContext",
-                "compactCapture",
+                "capturesFromCreator(capturesCreatorContext, requiresInheritedLexicalEnvironment, mayObserveReturnHome)",
                 "!hasPublishedActivation(frame)"})
         public static ProtosClosureValue compact(
-                boolean compactCapture,
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
@@ -7213,38 +7067,35 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind VirtualFrame frame) {
             return ProtosFrameArguments.materializeCompactClosure(
                     frame.getArguments(), definition, executionPlanCell,
-                    true, requiresInheritedLexicalEnvironment, mayObserveReturnHome,
-                    scopeOrNull(declarationScope));
+                    capturesCreatorContext, requiresInheritedLexicalEnvironment,
+                    mayObserveReturnHome, scopeOrNull(declarationScope));
         }
 
-        @Specialization(guards = {
-                "capturesCreatorContext",
-                "!compactCapture",
-                "!hasPublishedActivation(frame)"})
-        public static ProtosClosureValue rich(
-                boolean compactCapture,
-                boolean capturesCreatorContext,
-                boolean requiresInheritedLexicalEnvironment,
-                boolean mayObserveReturnHome,
+        private static ProtosClosureValue create(
                 CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
-                Object declarationScope,
-                @Bind VirtualFrame frame) {
-            return MaterializeClosure.create(
+                ProtosActivation activation,
+                ProtosLexicalEnvironment environment,
+                Object declarationScope) {
+            return new ProtosClosureValue(
                     definition,
-                    executionPlanCell,
-                    ProtosFrameArguments.activation(frame),
+                    environment,
+                    activation.receiver(),
+                    activation.methodHomeOrNullForRuntime(),
+                    activation.returnHomeOrNullForRuntime(),
+                    activation.preludeOrNullForRuntime(),
+                    executionPlanCell.plan(),
+                    activation.currentModuleKey().orElse(null),
                     scopeOrNull(declarationScope));
         }
 
-        @NonIdempotent
-        static ProtosClosureValue admittedCompactCreatorOrNull(VirtualFrame frame) {
-            return ProtosFrameArguments.admittedCompactCreatorOrNull(frame.getArguments());
-        }
-
+        /* Whether the definition retains anything of its creator beyond Prelude and module. */
         @Idempotent
-        static boolean isSingleContext() {
-            return ProtosCallUnaryMethodNode.isSingleContext();
+        static boolean capturesFromCreator(
+                boolean capturesCreatorContext,
+                boolean requiresInheritedLexicalEnvironment,
+                boolean mayObserveReturnHome) {
+            return capturesCreatorContext || requiresInheritedLexicalEnvironment || mayObserveReturnHome;
         }
 
         @NonIdempotent
@@ -10582,7 +10433,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = String.class, name = "selector")
     public static final class IsStandardLoopReceiver {
         /*
-         * I218 (TruffleRuby CoreMethodAssumptions): while no Closure has its
+         * while no Closure has its
          * own slot of this selector, the receiver kind is the whole guard. The
          * first such slot invalidates the Assumption and deoptimizes the site.
          */

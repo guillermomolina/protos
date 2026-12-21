@@ -727,8 +727,19 @@ final class ProtosI096InlineClosureLiteralCallTest {
                 """;
         Execution normal = execute(false, source);
         assertInteger(42, normal.value());
-        assertSourceClosureCallSite(
-                normal.probe(), "CallNilaryMethod");
+        // I218: an immediately invoked parameterless literal is an inline
+        // region of the caller root: the probe sees no callee root.
+        assertEquals(1, normal.probe().calls.get(), normal.probe()::toString);
+        List<RootNode> stack = normal.probe().stacks.get(0);
+        assertEquals(3, stack.size(), normal.probe()::toString);
+        ProtosBytecodeRootNode caller =
+                assertInstanceOf(ProtosBytecodeRootNode.class, stack.get(1));
+        caller.getRootNodes().ensureComplete();
+        // Only probe() is called; the literal is neither created nor called.
+        assertEquals(1, count(instructionNames(caller), "CallNilaryMethod"),
+                () -> instructionNames(caller).toString());
+        assertEquals(0, count(instructionNames(caller), "CreateClosure"),
+                () -> instructionNames(caller).toString());
         assertParity(source, 42);
         System.out.println("I096_A_C0_INLINE=YES");
     }
@@ -2802,7 +2813,7 @@ final class ProtosI096InlineClosureLiteralCallTest {
     }
 
     private static int closureCreations(List<String> names) {
-        return count(names, "MaterializeClosure") + count(names, "MaterializeCurrentClosure");
+        return count(names, "MaterializeClosure") + count(names, "CreateClosure");
     }
 
     private static List<Integer> candidateRegions(List<ProtosBytecodeRootNode> roots) {

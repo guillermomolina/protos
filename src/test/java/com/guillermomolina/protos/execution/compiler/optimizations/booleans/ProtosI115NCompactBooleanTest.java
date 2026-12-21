@@ -83,7 +83,7 @@ final class ProtosI115NCompactBooleanTest {
             "TryPrimitiveNumeric",
             "IsCanonicalBooleanValue",
             "PromoteFrameLexicalAuthority",
-            "MaterializeCurrentClosure",
+            "CreateClosure",
             "PrepareSendOne",
             "EnterNestedStructuredDispatch",
             "ResumeContinuation",

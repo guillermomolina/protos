@@ -77,10 +77,10 @@ final class ProtosI115LazyCapturedFrameTest {
             // The scope holding x exists before the Closure captures it;
             // nothing binds or publishes the root frame.
             assertEquals(1, count(names, "CreateScopeFrame"), names::toString);
-            assertEquals(1, count(names, "MaterializeCurrentClosure"), names::toString);
+            assertEquals(1, count(names, "CreateClosure"), names::toString);
             assertTrue(
                     indexOf(names, "CreateScopeFrame")
-                            < indexOf(names, "MaterializeCurrentClosure"),
+                            < indexOf(names, "CreateClosure"),
                     () -> "captures must precede Closure construction: " + names);
             assertNone(names, "PublishCurrentClosureContext");
             assertNone(names, "EnsureCurrentClosureLexicalView");

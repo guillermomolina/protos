@@ -115,7 +115,7 @@ final class CanonicalLexicalScope {
     }
 
     /*
-     * I218 (A2): a CLOSURE scope that is the callback literal of a standard
+     * a CLOSURE scope that is the callback literal of a standard
      * construct, always run as an inline region of its enclosing root. It
      * is not a capture boundary: references through it never create cells.
      */
@@ -131,7 +131,7 @@ final class CanonicalLexicalScope {
     }
 
     /*
-     * I218: an inline region whose bindings an object construction inside it
+     * an inline region whose bindings an object construction inside it
      * may select by name: each inline invocation gets its genuine activation
      * over the region locals, as when the region observes its context.
      */

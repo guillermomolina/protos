@@ -633,7 +633,7 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
     }
 
     /*
-     * I218: hook after a local slot is created; a Closure reports a slot of a
+     * hook after a local slot is created; a Closure reports a slot of a
      * standard loop selector to the language's core method Assumptions.
      */
     void localSlotCreated(String name) {}

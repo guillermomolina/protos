@@ -61,7 +61,7 @@ final class ProtosPerf053CapturedControlInliningTest {
     private static final String METHOD_START = "result: -1";
     private static final List<String> ABSENT_IN_METHOD_ROOT = List.of(
             "c.CaptureClosureCells",
-            "c.MaterializeCurrentClosure",
+            "c.CreateClosure",
             "c.CallNilaryMethod");
 
     /*
@@ -368,7 +368,7 @@ final class ProtosPerf053CapturedControlInliningTest {
 
             List<String> instructions = names(owner);
             assertTrue(count(instructions, "c.CreateScopeFrame") >= 1);
-            assertTrue(count(instructions, "c.MaterializeCurrentClosure")
+            assertTrue(count(instructions, "c.CreateClosure")
                             + count(instructions, "c.MaterializeClosure") >= 1,
                     "the escaping Closure captures the invocation's scope: " + instructions);
 
