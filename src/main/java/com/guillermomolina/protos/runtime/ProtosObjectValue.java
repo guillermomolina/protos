@@ -629,7 +629,14 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
 
         ProtosLexicalBindingAuthorityCalls.put(
                 writableLexicalBindingAuthority(), name, value);
+        localSlotCreated(name);
     }
+
+    /*
+     * I218: hook after a local slot is created; a Closure reports a slot of a
+     * standard loop selector to the language's core method Assumptions.
+     */
+    void localSlotCreated(String name) {}
 
     /**
      * Backend-only {@link #createLocalSlot(String, Object)} for an object whose
@@ -691,6 +698,7 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
 
         ((ProtosMapBackedLexicalBindingAuthority) writableLexicalBindingAuthority())
                 .putBindingCanonical(key, value, putNode);
+        localSlotCreated(name);
     }
 
     public void assignLocalSlot(String name, Object value) {

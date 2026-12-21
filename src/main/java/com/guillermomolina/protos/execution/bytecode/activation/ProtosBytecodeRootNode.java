@@ -10581,9 +10581,26 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation
     @ConstantOperand(type = String.class, name = "selector")
     public static final class IsStandardLoopReceiver {
-        @Specialization
+        /*
+         * I218 (TruffleRuby CoreMethodAssumptions): while no Closure has its
+         * own slot of this selector, the receiver kind is the whole guard. The
+         * first such slot invalidates the Assumption and deoptimizes the site.
+         */
+        @Specialization(assumptions = "selectorAbsent", excludeForUncached = true)
+        public static boolean doUnoverridden(
+                String selector,
+                ProtosClosureValue value,
+                @Cached("closureLoopSelectorAbsent($node, selector)") Assumption selectorAbsent) {
+            return true;
+        }
+
+        @Specialization(replaces = "doUnoverridden")
         public static boolean doClosure(String selector, ProtosClosureValue value) {
             return !value.hasLocalSlot(selector);
+        }
+
+        static Assumption closureLoopSelectorAbsent(Node node, String selector) {
+            return ProtosLanguage.get(node).coreMethodAssumptions().closureLoopSelectorAbsent(selector);
         }
 
         @Fallback

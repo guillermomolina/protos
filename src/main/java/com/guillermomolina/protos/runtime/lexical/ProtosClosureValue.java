@@ -597,6 +597,12 @@ public final class ProtosClosureValue extends ProtosObjectValue {
      * or projects to another Context, so reading it cannot make a deferred
      * plan eager.
      */
+    @Override
+    void localSlotCreated(String name) {
+        com.guillermomolina.protos.execution.ProtosCoreMethodAssumptions
+                .onClosureSlotCreated(this, name);
+    }
+
     public ProtosClosureExecutionPlan preparedExecutionPlanOrNullForRuntime() {
         return executionPlan;
     }

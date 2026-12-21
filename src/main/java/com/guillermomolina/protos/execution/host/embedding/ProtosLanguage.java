@@ -145,6 +145,9 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
             LanguageReference.create(ProtosLanguage.class);
 
     private final ProtosSourceCompiler sourceCompiler = new ProtosSourceCompiler();
+    /* I218: per-selector "not overridden" Assumptions of guarded inline regions. */
+    private final ProtosCoreMethodAssumptions coreMethodAssumptions =
+            new ProtosCoreMethodAssumptions();
 
     /*
      * PLAT084-C: executable code is owned by this language instance and shared by every
@@ -207,6 +210,10 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
     }
 
     /** The language of {@code node}'s root, or of the entered Context when {@code node} is null. */
+    ProtosCoreMethodAssumptions coreMethodAssumptions() {
+        return coreMethodAssumptions;
+    }
+
     static ProtosLanguage get(Node node) {
         return REFERENCE.get(node);
     }
