@@ -9908,10 +9908,10 @@ final class CanonicalToBytecodeLowerer {
      * the physical depth, from the running Bytecode root, of the module
      * context owning a site accepted by {@link #isStaticModuleBinding}:
      * {@code 0} when the running root is the module root itself, else the
-     * number of Closure roots crossed. Every scope on the running root's
-     * outward chain is a genuine activation, so that depth is the number of
-     * outward hops from the root's scope to the owner; inline regions
-     * between the site and the root add lexical depth but no physical hop.
+     * number of Closure roots crossed: the outward hops from the root's scope
+     * to the owner, not counting enclosing inline regions. Inline regions,
+     * between the site and the root or enclosing the root's declaration, add
+     * lexical depth but no physical hop.
      *
      * <p>A rematerialized (reparsed) Closure analysis restores an owner
      * outside its own tree as a detached portable layout, which is on no
@@ -9931,9 +9931,18 @@ final class CanonicalToBytecodeLowerer {
         int depth = 0;
         for (CanonicalLexicalScope current = currentRootTopScope;
                 current != null;
-                current = current.outwardScope(), depth++) {
+                current = current.outwardScope()) {
             if (current == identity.owner()) {
                 return depth;
+            }
+            /*
+             * An enclosing inline region runs in the frame of the root that
+             * declares it, and a Closure created there captures that root's
+             * activation, so the region adds no physical hop. The running
+             * root itself is always its own activation.
+             */
+            if (current == currentRootTopScope || !current.inlineRegion()) {
+                depth++;
             }
         }
         if (identity.owner().outwardScope() == null

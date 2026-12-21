@@ -226,8 +226,8 @@ final class ProtosPerf025StringProofPreservationTest {
             int end = root.indexOf("public static final class", start + 1);
             assertFalse(root.substring(start, end).contains("getUncached()"), operation);
         }
-        int fused = root.indexOf("abstract static class CellLocalSubscriptNode");
-        assertFalse(root.substring(fused, root.indexOf("public static final class SetItem", fused)).contains("getUncached()"));
+        // I218 removed the fused cell-local subscript: captured subscripts use BinarySubscript.
+        assertFalse(root.contains("abstract static class CellLocalSubscriptNode"));
     }
 
     @Test
