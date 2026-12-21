@@ -413,6 +413,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @CompilationFinal(dimensions = 1) private final boolean[] parameters;
         @CompilationFinal(dimensions = 1) private final int[] ordinals;
         private final int region;
+        private volatile int[] localOffsets;
 
         LexicalFrameLayout(String[] names, int[] scopeSlots) {
             this(names, scopeSlots, -1, new boolean[names.length], rootOrdinals(names.length));
@@ -463,6 +464,18 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         int ordinal(int index) {
             return ordinals[index];
+        }
+
+        /** Shares immutable coordinates, never a frame or an invocation's values. */
+        @TruffleBoundary
+        int[] localOffsets(BytecodeNode bytecode) {
+            int[] offsets = localOffsets;
+            if (offsets == null) {
+                offsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(bytecode, this);
+                // Concurrent first observations may resolve the same layout independently.
+                localOffsets = offsets;
+            }
+            return offsets;
         }
 
         /** The layout index of {@code name}, or {@code -1} for a name outside the layout. */
@@ -2685,9 +2698,29 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
+    /** A forward scalar cursor over an immutable String, private to one iteration. */
+    public static final class StringEachCursor {
+        private final ProtosStringValue text;
+        private final int length;
+        private int next;
+
+        StringEachCursor(ProtosStringValue text, int length) {
+            this.text = text;
+            this.length = length;
+        }
+
+        boolean hasNext() {
+            return next < length;
+        }
+
+        ProtosStringValue advance(TruffleString.SubstringNode substring) {
+            return text.scalarAtForRuntime(next++, substring);
+        }
+    }
+
     /**
-     * The single shallow snapshot of a standard Array or Bytes {@code each}
-     * receiver, stored in the constant {@code snapshot} local.
+     * The shallow snapshot of an indexed collection, or forward cursor of a
+     * String, stored in the constant {@code snapshot} local.
      *
      * <p>The operation specializes on the behavior actually selected for
      * {@code each}: it stores the snapshot and answers true only when that
@@ -2708,6 +2741,25 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation(storeBytecodeIndex = false)
     @ConstantOperand(type = LocalAccessor.class, name = "snapshot")
     public static final class GetArrayEachSnapshot {
+        @Specialization
+        public static boolean doString(
+                LocalAccessor snapshot,
+                ProtosStringValue receiver,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Cached ProtosNumericSelectionNode selection,
+                @Cached TruffleString.CodePointLengthNode length,
+                @Cached(value = "rootCallSelection()", allowUncached = true)
+                        ProtosStandardObjectProtocol.CanonicalRootCallSelection callSelection) {
+            if (callSelection == null || !callSelection.isValid()
+                    || !selection.execute(frame, "each", receiver)) {
+                return false;
+            }
+            snapshot.setObject(bytecode, frame,
+                    new StringEachCursor(receiver, receiver.scalarCountForRuntime(length)));
+            return true;
+        }
+
         @Specialization(
                 guards = {
                     "isSingleContext()",
@@ -2920,6 +2972,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         static boolean isArrayOrIndexedFamilyValue(Object receiver) {
             return receiver instanceof ProtosArrayValue
+                    || receiver instanceof ProtosStringValue
                     || isIndexedFamilyValue(receiver);
         }
 
@@ -3116,6 +3169,22 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = LocalAccessor.class, name = "element")
     @ConstantOperand(type = LocalAccessor.class, name = "cursor")
     public static final class IterationNext {
+        @Specialization(guards = "isString(iteration)")
+        public static boolean doString(
+                LocalAccessor element,
+                LocalAccessor cursor,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("cursor.getObject(bytecode, frame)") Object iteration,
+                @Cached TruffleString.SubstringNode substring) {
+            StringEachCursor state = (StringEachCursor) iteration;
+            if (!state.hasNext()) {
+                return false;
+            }
+            element.setObject(bytecode, frame, state.advance(substring));
+            return true;
+        }
+
         /*
          * The cursor is read inside the operation from its constant local, so
          * no separate cursor load is executed per advance, and each iteration
@@ -3281,6 +3350,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         static boolean isAssociation(Object iteration) {
             return iteration instanceof AssociationEachSnapshot;
+        }
+
+        static boolean isString(Object iteration) {
+            return iteration instanceof StringEachCursor;
         }
 
         static boolean isArrayIntegerStorage(Object iteration) {
@@ -6252,14 +6325,34 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             }
             ProtosActivation activation =
                     ProtosFrameArguments.activation(frame);
-            CreateCurrentLocalSlot.perform(activation, name, value);
+            CreateCurrentLocalSlot.createGeneral(activation, name, value);
         }
     }
 
     @Operation
     public static final class CreateCurrentLocalSlot {
+        /*
+         * The name is canonicalized when the bytecode is built, so the
+         * cached property nodes see the same key at every execution.
+         */
         @Specialization
-        public static Object perform(ProtosActivation activation, String name, Object value) {
+        public static Object perform(
+                ProtosActivation activation,
+                String name,
+                Object value,
+                @Cached DynamicObject.GetNode getNode,
+                @Cached DynamicObject.PutNode putNode) {
+            try {
+                activation.createCurrentLocalSlotForRuntime(name, value, getNode, putNode);
+            } catch (IllegalStateException invalidMutation) {
+                throw new ProtosSignalException(
+                        ProtosCoreErrors.newError(activation));
+            }
+            return value;
+        }
+
+        /** The general creation, for callers outside this operation. */
+        static Object createGeneral(ProtosActivation activation, String name, Object value) {
             try {
                 activation.createCurrentLocalSlotForRuntime(name, value);
             } catch (IllegalStateException invalidMutation) {

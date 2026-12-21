@@ -113,7 +113,7 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
         this.root = root;
         this.parameters = parameters;
         this.ownLocals = ownLocals;
-        this.localOffsets = resolveLocalOffsets(currentBytecode(), layout);
+        this.localOffsets = layout.localOffsets(currentBytecode());
     }
 
     /**

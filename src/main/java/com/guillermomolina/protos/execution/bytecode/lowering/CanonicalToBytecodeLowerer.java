@@ -2786,7 +2786,7 @@ final class CanonicalToBytecodeLowerer {
         beginMutationResult(builder, result);
         builder.beginCreateCurrentLocalSlot();
         emitCurrentActivation(builder);
-        builder.emitLoadConstant(create.name());
+        builder.emitLoadConstant(attributeName(create.name()));
         builder.emitLoadLocal(value);
         builder.endCreateCurrentLocalSlot();
         endMutationResult(builder, result);
@@ -3161,7 +3161,7 @@ final class CanonicalToBytecodeLowerer {
         } else {
             builder.beginCreateCurrentLocalSlot();
             emitCurrentActivation(builder);
-            builder.emitLoadConstant(create.name());
+            builder.emitLoadConstant(attributeName(create.name()));
             emitClosureCapture(builder, closure, plan);
             builder.endCreateCurrentLocalSlot();
         }

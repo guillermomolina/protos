@@ -17,6 +17,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
@@ -48,6 +49,24 @@ final class ProtosI218CapturedInlineParameterTest {
                 """, module);
         assertEquals("102030", ProtosNumericValueSupport.integerDecimalText(
                 ProtosTestExecutionSupport.evaluate("run()", module)));
+    }
+
+    @Test
+    void everyStringVisitCapturesItsOwnScalar() throws Exception {
+        ProtosActivation module = new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
+        assertSame(Boolean.TRUE, ProtosTestExecutionSupport.evaluate("""
+                run: () => {
+                    readers: [null, null, null]
+                    i: 0
+                    for(scalar in "A😀B") {
+                        readers[i] = () => scalar
+                        i = i + 1
+                    }
+                    ((i == 3) && (readers[0]() == "A") &&
+                        (readers[1]() == "😀") && (readers[2]() == "B"))
+                }
+                run()
+                """, module));
     }
 
     @Test

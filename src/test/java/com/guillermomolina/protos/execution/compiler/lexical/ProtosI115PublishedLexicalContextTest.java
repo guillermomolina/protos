@@ -507,6 +507,37 @@ final class ProtosI115PublishedLexicalContextTest {
     }
 
     @Test
+    void publishedViewsShareCoordinatesWithoutSharingInvocationValues() throws Exception {
+        withFixture(f -> {
+            ProtosClosureValue make = closure(f, "((v) => { x: v\n context })");
+            ProtosActivation first = invocation(f, make, 1L);
+            ProtosActivation second = invocation(f, make, 2L);
+            var plan = make.executionPlan().orElseThrow();
+            var root = plan.bytecodeActivationRootForTesting();
+            root.getRootNodes().ensureComplete();
+            root.getBytecodeNode().setUncachedThreshold(0);
+            plan.executeBytecodeActivationForTesting(first);
+            plan.executeBytecodeActivationForTesting(second);
+
+            var firstView = assertInstanceOf(ProtosBytecodeLexicalFrameView.class,
+                    first.publishedClosureLexicalAuthorityForRuntime());
+            var secondView = assertInstanceOf(ProtosBytecodeLexicalFrameView.class,
+                    second.publishedClosureLexicalAuthorityForRuntime());
+            var offsets = ProtosBytecodeLexicalFrameView.class.getDeclaredField("localOffsets");
+            offsets.setAccessible(true);
+            assertSame(offsets.get(firstView), offsets.get(secondView));
+
+            first.context().assignLocalSlot("x", 10L);
+            assertEquals(10L, local(first.context(), "x"));
+            assertEquals(2L, local(second.context(), "x"));
+            root.getRootNodes().ensureSourceInformation();
+            second.context().assignLocalSlot("x", 20L);
+            assertEquals(10L, local(first.context(), "x"));
+            assertEquals(20L, local(second.context(), "x"));
+        });
+    }
+
+    @Test
     void generatedRangeIsPublishedOnceAndSharedWithoutSharingInvocationStorage() throws Exception {
         withFixture(f -> {
             ProtosClosureValue make = closure(f, "((v) => { x: v\n context })");

@@ -20,6 +20,7 @@ package com.guillermomolina.protos.runtime;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.oracle.truffle.api.frame.MaterializedFrame;
+import com.oracle.truffle.api.object.DynamicObject;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -769,6 +770,30 @@ public final class ProtosActivation {
         }
 
         context().createLocalSlot(name, value);
+    }
+
+    /**
+     * {@link #createCurrentLocalSlotForRuntime(String, Object)} for a name
+     * canonicalized when the bytecode was built. When the Context stores its
+     * slots as its own properties, the same checks, in the same order, and
+     * the write go through the caller's cached nodes; otherwise the
+     * creation is the general one.
+     */
+    public void createCurrentLocalSlotForRuntime(
+            String canonicalName,
+            Object value,
+            DynamicObject.GetNode getNode,
+            DynamicObject.PutNode putNode) {
+        if (context == null && frameLexicalAuthority != null) {
+            createCurrentLocalSlotForRuntime(canonicalName, value);
+            return;
+        }
+        ProtosObjectValue current = context();
+        if (current.admitsCachedSlotCreationForRuntime()) {
+            current.createLocalSlotCanonical(canonicalName, value, getNode, putNode);
+            return;
+        }
+        current.createLocalSlot(canonicalName, value);
     }
 
     public void assignCurrentLocalSlotForRuntime(

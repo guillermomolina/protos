@@ -797,8 +797,21 @@ public final class ProtosPrelude {
         return object;
     }
 
+    /*
+     * The bindings are frozen before construction completes, so a resolved
+     * standard prototype never changes for this prelude. Concurrent first
+     * reads may resolve the same object independently.
+     */
+    private volatile ProtosObjectValue numberPrototype;
+    private volatile ProtosObjectValue stringPrototype;
+
     public ProtosObjectValue numberPrototype() {
-        return requiredOrdinaryBinding("Number");
+        ProtosObjectValue prototype = numberPrototype;
+        if (prototype == null) {
+            prototype = requiredOrdinaryBinding("Number");
+            numberPrototype = prototype;
+        }
+        return prototype;
     }
 
     public ProtosObjectValue integerPrototype() {
@@ -881,7 +894,12 @@ public final class ProtosPrelude {
     }
 
     public ProtosObjectValue stringPrototype() {
-        return requiredOrdinaryBinding("String");
+        ProtosObjectValue prototype = stringPrototype;
+        if (prototype == null) {
+            prototype = requiredOrdinaryBinding("String");
+            stringPrototype = prototype;
+        }
+        return prototype;
     }
 
     public ProtosObjectValue encodingPrototype() {

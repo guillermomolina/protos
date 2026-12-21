@@ -340,6 +340,16 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
         }
     }
 
+    /**
+     * Whether a slot creation here may use the cached form
+     * {@link #createLocalSlotCanonical}: no binding authority is installed
+     * yet, or the installed one is this object's own storage.
+     */
+    public final boolean admitsCachedSlotCreationForRuntime() {
+        ProtosLexicalBindingAuthority authority = lexicalBindingAuthority;
+        return authority == EMPTY_LEXICAL_BINDINGS || isObjectAuthority(authority);
+    }
+
     private boolean isObjectAuthority(ProtosLexicalBindingAuthority authority) {
         return authority instanceof ProtosMapBackedLexicalBindingAuthority mapBacked
                 && mapBacked.isStoredIn(this);
