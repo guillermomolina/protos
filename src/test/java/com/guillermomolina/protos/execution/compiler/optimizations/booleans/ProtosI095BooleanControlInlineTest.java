@@ -904,9 +904,9 @@ final class ProtosI095BooleanControlInlineTest {
         System.out.println("I095_C_ABRUPT_AND_SUSPENSION=PASS");
     }
 
-    /** An unproven callback keeps the established topology. */
+    /** I218 (PLAT087-C): a callback writing an outer binding still runs inline. */
     @Test
-    void unprovenCallbackKeepsTheEstablishedTopology() throws Exception {
+    void outerWritingCallbackRunsInline() throws Exception {
         String source = """
                 run: (b) => {
                     probe()
@@ -920,14 +920,11 @@ final class ProtosI095BooleanControlInlineTest {
                 """;
         Execution normal = execute(false, source);
         List<String> names = instructionNames(normal.rootOfFirstProbe());
-        // The callback writes a binding that is not its direct parent's: it is
-        // not admitted and stays a genuine Closure. The control itself still
-        // selects natively, without sending ifFalse.
-        assertTrue(position(names, "ResetInlineCallbackLocal") < 0, names::toString);
-        assertTrue(position(names, "MaterializeCurrentClosure") >= 0
-                || position(names, "MaterializeClosure") >= 0, names::toString);
+        // The callback writes a binding that is not its direct parent's; it
+        // is an inline region all the same, and the control selects natively.
+        assertTrue(position(names, "ResetInlineCallbackLocal") >= 0, names::toString);
         assertTrue(position(names, "CanonicalControlCondition") >= 0, names::toString);
-        System.out.println("I095_C_UNPROVEN_FALLBACK=PASS");
+        System.out.println("I095_C_OUTER_WRITE_INLINE=PASS");
     }
 
     private record Execution(Object value, Probe probe) {

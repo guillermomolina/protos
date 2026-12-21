@@ -218,6 +218,15 @@ public final class ProtosClosureExecutionPlan {
         return bytecodePlan.activationRootForTesting().admissibleForCurrentStandardPublication();
     }
 
+    /*
+     * I218: whether this plan's root is a callback literal declared over its
+     * declaring root's materialized frame; such a plan is never lowered again
+     * from its template.
+     */
+    boolean declaredOverMaterializedFrame() {
+        return bytecodePlan.activationRootForTesting().declaredOverMaterializedFrame();
+    }
+
     /**
      * Lowers {@code template} for {@code language} through the single existing lowerer, with the
      * exact stored binding analysis. Used by the language executable cache on a projection miss.

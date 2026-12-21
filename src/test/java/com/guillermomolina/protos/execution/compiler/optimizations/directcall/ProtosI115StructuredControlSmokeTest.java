@@ -282,7 +282,7 @@ final class ProtosI115StructuredControlSmokeTest {
             assertTrue(names.stream().noneMatch(name -> isInstruction(name, "c.CreateScopeFrame")),
                     names::toString);
             assertTrue(names.stream().anyMatch(
-                    name -> isInstruction(name, "c.MaterializeSelectedCallback")), names::toString);
+                    name -> isInstruction(name, "c.MaterializeDeclaredCallback")), names::toString);
         });
     }
 

@@ -211,9 +211,10 @@ final class ProtosPerf026B3BooleanInlineCallbackTest {
         System.out.println("PERF026_B3_MISMATCHED_POSITION_FALLBACK_PRESERVED=YES");
     }
 
+    // I218 (PLAT087-C): every literal runs inline, parameterized ones included.
     @Test
-    void nonEligibleLiteralsRetainTheirPhysicalRoot() throws Exception {
-        assertCallbackRootPreserved(
+    void parameterizedAndNestedClosureLiteralsRunInline() throws Exception {
+        assertCallbackInlined(
                 """
                 run: () => {
                     true.ifTrueIfFalse((x: 1) => {
@@ -223,9 +224,10 @@ final class ProtosPerf026B3BooleanInlineCallbackTest {
                 }
                 run()
                 """);
-        System.out.println("PERF026_B3_PARAMETERIZED_LITERAL_ROOT_PRESERVED=YES");
+        System.out.println("PERF026_B3_PARAMETERIZED_LITERAL_INLINED=YES");
 
-        assertCallbackRootPreserved(
+        // I218: a literal that creates a nested Closure is still an inline region.
+        assertCallbackInlined(
                 """
                 run: () => {
                     false.ifTrueIfFalse(() => { 1 }, () => {
@@ -236,7 +238,7 @@ final class ProtosPerf026B3BooleanInlineCallbackTest {
                 }
                 run()
                 """);
-        System.out.println("PERF026_B3_NESTED_CLOSURE_LITERAL_ROOT_PRESERVED=YES");
+        System.out.println("PERF026_B3_NESTED_CLOSURE_LITERAL_INLINED=YES");
     }
 
     @Test
@@ -630,6 +632,22 @@ final class ProtosPerf026B3BooleanInlineCallbackTest {
         assertSame(moduleRoot, stack.get(3), scenario);
 
         return calleeRoot;
+    }
+
+    private static void assertCallbackInlined(String characters) throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                Probe probe = new Probe();
+                ProtosBytecodeRootNode root = lowerRoot(characters);
+                callWithSignalDetail(root, probe.module(), "B3 inline");
+                assertEquals(1, probe.calls.get(), characters);
+                assertProbeCalledInline(probe.stack, characters);
+            } finally {
+                context.leave();
+            }
+        }
     }
 
     private static void assertCallbackRootPreserved(String characters) throws Exception {

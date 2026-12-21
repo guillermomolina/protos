@@ -510,15 +510,17 @@ final class ProtosI101ProfileSpecializedLoweringTest {
                     ProtosBytecodeRootNode module =
                             compile(program, "omitted-callbacks-" + mode);
                     List<String> run = completeSignature(groupRoots(module).get(1));
+                    // I218: the immediately invoked literal is an inline region;
+                    // only f is created and called.
                     for (String operation : List.of(
                             "c.CallNilaryMethod",
                             "c.MaterializeCurrentClosure")) {
                         assertEquals(
-                                2L,
+                                1L,
                                 run.stream()
                                         .filter(entry -> entry.startsWith(operation))
                                         .count(),
-                                () -> mode + " two " + operation + ": " + run);
+                                () -> mode + " one " + operation + ": " + run);
                     }
                     assertEquals(
                             0L,

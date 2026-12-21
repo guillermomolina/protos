@@ -369,7 +369,9 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
      */
     ProtosClosureExecutionPlan effectiveExecutionPlan(ProtosClosureExecutionPlan plan) {
         Objects.requireNonNull(plan, "plan");
-        if (plan.languageForRuntime() == this && plan.admissibleForCurrentStandardPublication()) {
+        if (plan.declaredOverMaterializedFrame()
+                || (plan.languageForRuntime() == this && plan.admissibleForCurrentStandardPublication())) {
+            // I218: a declared callback root exists only in its declaring group.
             return plan;
         }
         return executionPlanForTemplate(plan.templateForRuntime());

@@ -43,8 +43,8 @@
     },
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
-      "class": "ProtosBytecodeRootNode.PublishInlineCallbackContext",
-      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
+      "class": "ProtosBytecodeRootNode.PublishInlineCallbackActivation",
+      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,CanonicalClosure,ProtosClosureExecutionPlanCell,ProtosActivation,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
       "family": "LocalAccessor",
       "operation": "isCleared",
       "receiver": "activationCache",
@@ -56,8 +56,8 @@
     },
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
-      "class": "ProtosBytecodeRootNode.PublishInlineCallbackContext",
-      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
+      "class": "ProtosBytecodeRootNode.PublishInlineCallbackActivation",
+      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,CanonicalClosure,ProtosClosureExecutionPlanCell,ProtosActivation,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
       "family": "LocalAccessor",
       "operation": "getObject",
       "receiver": "activationCache",
@@ -69,8 +69,8 @@
     },
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
-      "class": "ProtosBytecodeRootNode.PublishInlineCallbackContext",
-      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
+      "class": "ProtosBytecodeRootNode.PublishInlineCallbackActivation",
+      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,CanonicalClosure,ProtosClosureExecutionPlanCell,ProtosActivation,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
       "family": "LocalAccessor",
       "operation": "setObject",
       "receiver": "activationCache",

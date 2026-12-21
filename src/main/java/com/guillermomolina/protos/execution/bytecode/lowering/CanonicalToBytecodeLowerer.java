@@ -148,10 +148,19 @@ final class CanonicalToBytecodeLowerer {
     private final java.util.IdentityHashMap<CanonicalClosure, ProtosClosureExecutionPlanCell>
             bytecodeClosurePlans = new java.util.IdentityHashMap<>();
 
-    // Standalone plans are shared by the compilers of this compilation unit.
-    // Their identity survives builder replay.
-    private final java.util.Map<CanonicalClosure, ProtosSelectedCallbackPlan>
-            selectedCallbackPlans;
+    /*
+     * I218: the nested roots of callback literals declared over a
+     * materialized frame, one per distinct declaration context of the
+     * literal: the same literal created in two roots (inline in its root and
+     * in the slow-path root of an enclosing callback), or in two inline copies
+     * of one body, reads different declaration locals. Contexts are numbered
+     * in the order this parse first meets them, which every reparse repeats.
+     */
+    private final java.util.IdentityHashMap<CanonicalClosure,
+                    java.util.List<ProtosClosureExecutionPlanCell>>
+            declaredCallbackPlans = new java.util.IdentityHashMap<>();
+    private java.util.Map<CanonicalClosure, java.util.List<DeclarationContext>>
+            declaredRootsLoweredThisParse = new java.util.IdentityHashMap<>();
 
     /**
      * PERF013 Slice A: Closure roots nested (via {@link #lowerNestedClosureRoot})
@@ -256,114 +265,78 @@ final class CanonicalToBytecodeLowerer {
     /* The cache allocated by the inline body wrapper for the body it opens next. */
     private BytecodeLocal pendingInlineContextCache;
     private ProtosBytecodeRootNode.LexicalFrameLayout currentInlineContextLayout;
-    private ProtosSelectedCallbackPlan currentInlineContextCallback;
-
-    private java.util.Set<CanonicalBindingIdentity> currentRootPromotedCells =
-            java.util.Set.of();
-
-    /* the inline decisions of this lowerer, as consulted at emission. */
-    private final CanonicalInlineStoragePlan.InlinePolicy inlineStoragePolicy = inlinePolicyUnder(null);
-
-    /**
-     * The inline decisions under the admission {@code context} of the site
-     * being decided, or under the live emission context when it is
-     * {@code null}.
-     */
-    private CanonicalInlineStoragePlan.InlinePolicy inlinePolicyUnder(ControlSiteContext context) {
-        return new CanonicalInlineStoragePlan.InlinePolicy() {
-                @Override
-                public boolean admitsInline(CanonicalClosure closure) {
-                    return context == null
-                            ? admitsInlineControlClosure(closure)
-                            : admitsInlineControlClosure(closure, context);
-                }
-
-                @Override
-                public boolean inlineCallbackPosition(CanonicalSend send, int position) {
-                    ControlSelector control = ControlSelector.of(send.message(), send.arguments());
-                    if (control != null) {
-                        return control.callbackPosition(position)
-                                && (withoutCustomSelection(control, send.receiver())
-                                        || admitsSelectedCallbacks(send.arguments()));
-                    }
-                    /*
-                     * The right operand of and/or runs inline for a canonical
-                     * receiver. It is an inline position only when any other
-                     * receiver can receive it over the live frame; otherwise
-                     * that receiver gets a genuine Closure with cells.
-                     */
-                    return position == 1
-                            && !send.contextual()
-                            && nativeBooleanControl(send.message(), send.arguments()) != null
-                            && admitsSelectedCallbacks(send.arguments());
-                }
-
-                @Override
-                public boolean admitsInlineCallback(
-                        CanonicalSend send, int position, CanonicalClosure closure) {
-                    if (inlineCallbackPosition(send, position)) {
-                        return admitsInline(closure);
-                    }
-                    int arity = iterationCallbackArity(send, position, closure);
-                    return arity > 0 && admitsEachInlineCallback(
-                            closure,
-                            context == null ? currentControlSiteContext() : context,
-                            arity);
-                }
-
-                @Override
-                public boolean materializesInlineCallback(CanonicalSend send, int position) {
-                    if (iterationCallbackArity(send, position, null) > 0) {
-                        // The custom-selection branch transports cells only
-                        // when it cannot create the callback over the live
-                        // frame (emitPendingIterationCallback).
-                        return !iterationCallbackOverLiveFrame(
-                                (CanonicalClosure) send.arguments().get(position - 1));
-                    }
-                    if (!inlineCallbackPosition(send, position)) {
-                        return false;
-                    }
-                    ControlSelector control = ControlSelector.of(send.message(), send.arguments());
-                    if (control != null && withoutCustomSelection(control, send.receiver())) {
-                        // No custom-selection branch exists for this receiver.
-                        return false;
-                    }
-                    return transportsSelectedCallbackCells(send.arguments());
-                }
-            };
-    }
+    private DeclaredCallback currentInlineContextCallback;
 
     /*
-     * The ordinary parameter count of the literal callback operand at
-     * {@code position} (0: receiver) of an iteration send whose emission may
-     * run that callback inline, or 0. It follows the emission's order: the
-     * standard Array {@code each} and the Range {@code each} callback take one
-     * parameter, the association {@code each} callback two, and only the
-     * last operand of {@code eachStep(step, callback)} is a callback. A
-     * {@code null} closure asks only whether the position is such a site.
+     * I218: the inline activation of the innermost enclosing inline region
+     * that has one (context observation or by-name selection of its
+     * bindings from an object construction), chained to the enclosing one.
      */
-    private static int iterationCallbackArity(
-            CanonicalSend send, int position, CanonicalClosure closure) {
-        if (!rangeIterationSend(send)
-                || position != send.arguments().size()
-                || !(send.arguments().get(position - 1) instanceof CanonicalClosure literal)
-                || (closure != null && literal != closure)) {
-            return 0;
+    private record RegionActivation(
+            BytecodeLocal cache,
+            BytecodeLocal[] parameters,
+            BytecodeLocal[] ownLocals,
+            ProtosBytecodeRootNode.LexicalFrameLayout layout,
+            DeclaredCallback callback,
+            RegionActivation outer) {}
+
+    private RegionActivation currentRegionActivation;
+
+    /* The parameter names of the Closure root being lowered. */
+    private java.util.Set<String> currentRootParameterNames = java.util.Set.of();
+
+    private boolean regionNeedsActivation(CanonicalClosure closure, CanonicalLexicalScope isolatedScope) {
+        if (isolatedScope != null && isolatedScope.observesContext()) {
+            return true;
         }
-        int parameters = literal.parameters().size();
-        if ("eachStep".equals(send.message())) {
-            return parameters == 1 ? 1 : 0;
-        }
-        return parameters == 1 || parameters == 2 ? parameters : 0;
+        return currentRootAnalysis != null
+                && currentRootAnalysis.scopeOf(closure)
+                        .map(CanonicalLexicalScope::requiresInlineActivation)
+                        .orElse(false);
     }
 
+    /* The activation the given region is declared in: its enclosing region's, or this root's. */
+    private void emitRegionCreatorActivation(
+            ProtosBytecodeRootNodeGen.Builder builder, RegionActivation region) {
+        if (region.outer() == null) {
+            emitCurrentActivation(builder);
+        } else {
+            emitRegionActivation(builder, region.outer());
+        }
+    }
+
+    private void emitRegionActivation(
+            ProtosBytecodeRootNodeGen.Builder builder, RegionActivation region) {
+        builder.beginPublishInlineCallbackActivation(
+                region.cache(),
+                region.parameters(),
+                region.ownLocals(),
+                region.layout(),
+                region.callback().definition(),
+                region.callback().plan());
+        emitRegionCreatorActivation(builder, region);
+        builder.endPublishInlineCallbackActivation();
+    }
+
+    /* The activation an object construction emitted here is declared in. */
+    private void emitConstructionCreatorActivation(ProtosBytecodeRootNodeGen.Builder builder) {
+        if (currentRegionActivation == null) {
+            emitCurrentActivation(builder);
+        } else {
+            emitRegionActivation(builder, currentRegionActivation);
+        }
+    }
+
+    /* I218: the declaration context of the callback root being lowered, or null. */
+    private DeclarationContext currentDeclarationContext;
+
     /*
-     * PERF034-C: direct BytecodeLocal storage is admitted only for a
-     * statically complete, effect-free, straight-line local body.
-     * This is per-root lowering state, not runtime/global state.
+     * I218: a callback literal of a standard construct as a genuine Closure:
+     * its definition and the plan cell of its nested root, which reads the
+     * creating root's locals through the materialized declaration frame.
      */
-    private java.util.Set<String> currentRootScalarLocals =
-            java.util.Set.of();
+    private record DeclaredCallback(
+            CanonicalClosure definition, ProtosClosureExecutionPlanCell plan) {}
 
     /*
      *: the parse configuration selected only when the
@@ -428,10 +401,8 @@ final class CanonicalToBytecodeLowerer {
     private int nextInlineCallbackRegion;
     private int currentInlineCallbackRegion;
 
-    private java.util.Map<String, BindingStorage> currentInlineBindingStorages =
-            java.util.Map.of();
-    private CanonicalBindingAnalysis currentNormalCallbackScalarAnalysis;
-    private CanonicalLexicalScope currentNormalCallbackScalarScope;
+    /* I218: the scope (in the root's analysis) of the inline region being emitted, or null. */
+    private CanonicalLexicalScope currentInlineRegionScope;
 
     /*
      * The binding locals of every inline region being emitted in the current
@@ -477,21 +448,9 @@ final class CanonicalToBytecodeLowerer {
             ProtosLanguage language,
             Source source,
             CanonicalBindingAnalysis inheritedBindingAnalysis) {
-        this(language, source, inheritedBindingAnalysis,
-                new java.util.IdentityHashMap<>());
-    }
-
-    private CanonicalToBytecodeLowerer(
-            ProtosLanguage language,
-            Source source,
-            CanonicalBindingAnalysis inheritedBindingAnalysis,
-            java.util.Map<CanonicalClosure, ProtosSelectedCallbackPlan>
-                    selectedCallbackPlans) {
         this.language = Objects.requireNonNull(language, "language");
         this.source = Objects.requireNonNull(source, "source");
         this.inheritedBindingAnalysis = inheritedBindingAnalysis;
-        this.selectedCallbackPlans = Objects.requireNonNull(
-                selectedCallbackPlans, "selectedCallbackPlans");
         this.standardObjectPublished = ProtosObjectValue.rootObject().isFrozen();
     }
 
@@ -728,25 +687,6 @@ final class CanonicalToBytecodeLowerer {
                         CanonicalNonSuspensionAnalysis.Precondition.STANDARD_OBJECT_PUBLISHED));
     }
 
-    private ProtosSelectedCallbackPlan selectedCallbackPlan(CanonicalClosure definition) {
-        ProtosSelectedCallbackPlan existing = selectedCallbackPlans.get(definition);
-        if (existing != null) {
-            return existing;
-        }
-        CanonicalBindingAnalysis analysis =
-                CanonicalBindingAnalyzer.analyzeClosure(definition);
-        ProtosBytecodeRootNode root =
-                new CanonicalToBytecodeLowerer(
-                        language, source, analysis, selectedCallbackPlans)
-                        .lowerClosureActivationRoot(definition);
-        ProtosSelectedCallbackPlan prepared =
-                new ProtosSelectedCallbackPlan(
-                        ProtosClosureExecutionPlan.bytecode(
-                                definition, language, source, analysis, root));
-        selectedCallbackPlans.put(definition, prepared);
-        return prepared;
-    }
-
     /**
      * PERF013 Slice A/A2: construction path for a Closure reached while
      * emitting an already-open enclosing root's own body — including a
@@ -783,6 +723,9 @@ final class CanonicalToBytecodeLowerer {
     private ProtosClosureExecutionPlanCell bytecodeClosurePlan(
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalClosure definition) {
+        if (inlineRegionLiteral(definition)) {
+            return declaredCallbackPlan(builder, definition);
+        }
         ProtosClosureExecutionPlanCell existing = bytecodeClosurePlans.get(definition);
         boolean loweredInThisParse = !closureRootsLoweredThisParse.add(definition);
         if (loweredInThisParse && existing != null) {
@@ -798,8 +741,14 @@ final class CanonicalToBytecodeLowerer {
             bytecodeClosurePlans.put(definition, cell);
         }
 
-        ProtosBytecodeRootNode nestedRoot =
-                lowerNestedClosureRoot(builder, definition);
+        DeclarationContext savedDeclarationContext = currentDeclarationContext;
+        ProtosBytecodeRootNode nestedRoot;
+        currentDeclarationContext = null;
+        try {
+            nestedRoot = lowerNestedClosureRoot(builder, definition);
+        } finally {
+            currentDeclarationContext = savedDeclarationContext;
+        }
         // I096-B1: after the nested root restored this root's state.
         currentRootMaterializedClosures.add(definition);
 
@@ -822,6 +771,58 @@ final class CanonicalToBytecodeLowerer {
         return cell;
     }
 
+
+    /*
+     * I218: the plan cell of {@code definition}, a callback literal of a
+     * standard construct, declared over the frame of the root being lowered.
+     * Emitted once per declaring root and parse, like bytecodeClosurePlan.
+     */
+    private ProtosClosureExecutionPlanCell declaredCallbackPlan(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            CanonicalClosure definition) {
+        DeclarationContext declaration = declarationContextHere();
+        java.util.List<DeclarationContext> seen = declaredRootsLoweredThisParse
+                .computeIfAbsent(definition, ignored -> new java.util.ArrayList<>());
+        int index = seen.indexOf(declaration);
+        boolean loweredInThisParse = index >= 0;
+        if (!loweredInThisParse) {
+            index = seen.size();
+            seen.add(declaration);
+        }
+        java.util.List<ProtosClosureExecutionPlanCell> byContext =
+                declaredCallbackPlans.computeIfAbsent(
+                        definition, ignored -> new java.util.ArrayList<>());
+        ProtosClosureExecutionPlanCell existing =
+                index < byContext.size() ? byContext.get(index) : null;
+        if (loweredInThisParse && existing != null) {
+            currentRootMaterializedClosures.add(definition);
+            return existing;
+        }
+        ProtosClosureExecutionPlanCell cell = existing;
+        if (cell == null) {
+            cell = ProtosClosureExecutionPlanCell.pendingGroup();
+            byContext.add(cell);
+        }
+        DeclarationContext savedDeclarationContext = currentDeclarationContext;
+        ProtosBytecodeRootNode nestedRoot;
+        currentDeclarationContext = declaration;
+        try {
+            nestedRoot = lowerNestedClosureRoot(builder, definition);
+        } finally {
+            currentDeclarationContext = savedDeclarationContext;
+        }
+        currentRootMaterializedClosures.add(definition);
+        if (existing != null) {
+            return existing;
+        }
+        pendingGroupClosures.add(
+                new PendingGroupClosure(
+                        definition,
+                        bindingAnalysisForNestedClosure(definition),
+                        nestedRoot,
+                        cell));
+        return cell;
+    }
 
     /**
      * Preparation-time metadata registration only. Every {@link
@@ -914,9 +915,12 @@ final class CanonicalToBytecodeLowerer {
                             builder -> {
                                 java.util.Set<CanonicalClosure> savedLoweredThisParse =
                                         closureRootsLoweredThisParse;
+                                java.util.Map<CanonicalClosure, java.util.List<DeclarationContext>>
+                                        savedDeclaredThisParse = declaredRootsLoweredThisParse;
                                 closureRootsLoweredThisParse =
                                         java.util.Collections.newSetFromMap(
                                                 new java.util.IdentityHashMap<>());
+                                declaredRootsLoweredThisParse = new java.util.IdentityHashMap<>();
                                 try {
                                     /*
                                      * Root-inside-Source is the Bytecode DSL
@@ -933,6 +937,7 @@ final class CanonicalToBytecodeLowerer {
                                     builder.endSource();
                                 } finally {
                                     closureRootsLoweredThisParse = savedLoweredThisParse;
+                                    declaredRootsLoweredThisParse = savedDeclaredThisParse;
                                 }
                             });
 
@@ -1009,9 +1014,6 @@ final class CanonicalToBytecodeLowerer {
         BytecodeLocal savedActivationLocal = currentActivationLocal;
         BytecodeLocal savedRootScopeLocal = currentRootScopeLocal;
         BytecodeLocal savedCaptureScopeLocal = currentCaptureScopeLocal;
-        java.util.Set<CanonicalBindingIdentity> savedPromotedCells =
-                currentRootPromotedCells;
-        java.util.Set<String> savedScalarLocals = currentRootScalarLocals;
         java.util.Map<CanonicalCall, CanonicalClosure> savedBindingCallCandidates =
                 currentRootBindingCallCandidates;
         java.util.Set<CanonicalClosure> savedMaterializedClosures =
@@ -1019,32 +1021,32 @@ final class CanonicalToBytecodeLowerer {
         int savedNextInlineCallbackRegion = nextInlineCallbackRegion;
         int savedInlineCallbackRegion = currentInlineCallbackRegion;
         boolean savedInlineClosureCallBody = currentInlineClosureCallBody;
-        var savedInlineStorages = currentInlineBindingStorages;
         var savedInlineRegions = enclosingInlineRegionStorages;
-        var savedInlineAnalysis = currentNormalCallbackScalarAnalysis;
-        var savedInlineScope = currentNormalCallbackScalarScope;
+        var savedInlineRegionScope = currentInlineRegionScope;
         var savedInlineContextCache = currentInlineContextCache;
         var savedInlineContextParameters = currentInlineContextParameters;
         var savedInlineContextOwnLocals = currentInlineContextOwnLocals;
         var savedPendingInlineContextCache = pendingInlineContextCache;
         var savedInlineContextLayout = currentInlineContextLayout;
         var savedInlineContextCallback = currentInlineContextCallback;
+        var savedRegionActivation = currentRegionActivation;
+        var savedRootParameterNames = currentRootParameterNames;
         boolean savedContinuationPath = currentRootEmittedContinuationPath;
         boolean savedTerminalInvocation = currentRootEmittedTerminalInvocation;
         try {
             nextInlineCallbackRegion = 0;
             currentInlineCallbackRegion = 0;
             currentInlineClosureCallBody = false;
-            currentInlineBindingStorages = java.util.Map.of();
             enclosingInlineRegionStorages = java.util.Map.of();
-            currentNormalCallbackScalarAnalysis = null;
-            currentNormalCallbackScalarScope = null;
+            currentInlineRegionScope = null;
             currentInlineContextCache = null;
             currentInlineContextParameters = null;
             currentInlineContextOwnLocals = null;
             pendingInlineContextCache = null;
             currentInlineContextLayout = null;
             currentInlineContextCallback = null;
+            currentRegionActivation = null;
+            currentRootParameterNames = java.util.Set.of();
             currentRootEmittedContinuationPath = false;
             currentRootEmittedTerminalInvocation = false;
             /*
@@ -1068,9 +1070,7 @@ final class CanonicalToBytecodeLowerer {
             currentRootFrameLocals = java.util.Map.of();
             currentRootScopeLocal = null;
             currentCaptureScopeLocal = null;
-            currentRootPromotedCells = java.util.Set.of();
             currentActivationLocal = null;
-            currentRootScalarLocals = java.util.Set.of();
             ProtosBytecodeRootNode root = emitRootBody(
                     builder,
                     sequence,
@@ -1087,22 +1087,20 @@ final class CanonicalToBytecodeLowerer {
             currentRootFrameLocals = savedFrameLocals;
             currentRootScopeLocal = savedRootScopeLocal;
             currentCaptureScopeLocal = savedCaptureScopeLocal;
-            currentRootPromotedCells = savedPromotedCells;
             currentActivationLocal = savedActivationLocal;
-            currentRootScalarLocals = savedScalarLocals;
             currentRootBindingCallCandidates = savedBindingCallCandidates;
             currentRootMaterializedClosures = savedMaterializedClosures;
             currentInlineClosureCallBody = savedInlineClosureCallBody;
-            currentInlineBindingStorages = savedInlineStorages;
             enclosingInlineRegionStorages = savedInlineRegions;
-            currentNormalCallbackScalarAnalysis = savedInlineAnalysis;
-            currentNormalCallbackScalarScope = savedInlineScope;
+            currentInlineRegionScope = savedInlineRegionScope;
             currentInlineContextCache = savedInlineContextCache;
             currentInlineContextParameters = savedInlineContextParameters;
             currentInlineContextOwnLocals = savedInlineContextOwnLocals;
             pendingInlineContextCache = savedPendingInlineContextCache;
             currentInlineContextLayout = savedInlineContextLayout;
             currentInlineContextCallback = savedInlineContextCallback;
+            currentRegionActivation = savedRegionActivation;
+            currentRootParameterNames = savedRootParameterNames;
         }
     }
 
@@ -1189,16 +1187,7 @@ final class CanonicalToBytecodeLowerer {
                     frameLocals.put(name, builder.createLocal(name, Boolean.TRUE));
                 }
             }
-            /*
-             * the physical storage plan is fixed before the prologue,
-             * from this root's analysis and the same inline policy the
-             * emission sites use. A promoted identity keeps its ordinary
-             * local and gets no cell.
-             */
             currentRootFrameLocals = java.util.Collections.unmodifiableMap(frameLocals);
-            currentRootPromotedCells = CanonicalInlineStoragePlan.promotedCells(
-                    sequence, activationDefinition, scopeForThisRoot,
-                    currentRootAnalysis, inlineStoragePolicy);
             /*
              * A root whose captures all became ordinary locals and which
              * reaches no enclosing captured binding needs no scope frame.
@@ -1207,13 +1196,23 @@ final class CanonicalToBytecodeLowerer {
              * The scope local follows the contiguous binding range.
              */
             boolean ownsScopedBindings = scopeForThisRoot.cellNamesInDeclarationOrder().stream()
-                    .anyMatch(name -> !currentRootPromotedCells.contains(scopeForThisRoot.identity(name)));
-            if (ownsScopedBindings || !scopeForThisRoot.freeCells().isEmpty()) {
+                    .findAny().isPresent();
+            if (ownsScopedBindings
+                    || !scopeForThisRoot.freeCells().isEmpty()
+                    || (currentDeclarationContext != null
+                            && currentDeclarationContext.captureScopeLocal() != null)) {
                 currentRootScopeLocal = builder.createLocal(SCOPE_FRAME_LOCAL_NAME, Boolean.TRUE);
             }
         }
         currentRootFrameLocals = java.util.Collections.unmodifiableMap(frameLocals);
         currentCaptureScopeLocal = currentRootScopeLocal;
+        java.util.Set<String> parameterNames = new java.util.HashSet<>();
+        if (activationDefinition != null) {
+            for (CanonicalParameter parameter : activationDefinition.parameters()) {
+                parameterNames.add(parameter.name());
+            }
+        }
+        currentRootParameterNames = java.util.Set.copyOf(parameterNames);
 
         /*
          * This physical root is a genuine semantic source activation.
@@ -1233,14 +1232,6 @@ final class CanonicalToBytecodeLowerer {
         }
         emitScopePrologue(builder, scopeForThisRoot);
 
-        currentRootScalarLocals =
-                currentRootFrameLocals.isEmpty()
-                        ? java.util.Set.of()
-                        : scalarLocalNamesForRoot(
-                                sequence,
-                                activationDefinition,
-                                currentRootAnalysis,
-                                scopeForThisRoot);
 
         BytecodeLocal defaultValue = null;
         BytecodeLocal defaultPreparedCall = null;
@@ -1563,6 +1554,9 @@ final class CanonicalToBytecodeLowerer {
         builder.endBlock();
         ProtosBytecodeRootNode result = builder.endRoot();
         result.markSemanticActivationRoot();
+        if (currentDeclarationContext != null) {
+            result.markDeclaredOverMaterializedFrame();
+        }
         if (activationDefinition != null) {
             result.recordReturnHomeProvenUnobservable(
                     !compilationFacts.mayObserveReturnHome(activationDefinition));
@@ -1686,7 +1680,6 @@ final class CanonicalToBytecodeLowerer {
         int[] scopeSlots = new int[names.length];
         for (int index = 0; index < names.length; index++) {
             scopeSlots[index] = scope.needsCell(names[index])
-                            && !currentRootPromotedCells.contains(scope.identity(names[index]))
                     ? scope.scopeSlotOf(names[index])
                     : -1;
         }
@@ -1967,167 +1960,6 @@ final class CanonicalToBytecodeLowerer {
     }
 
 
-    /**
-     * PERF034-C: only a parameterless source Closure with an effect-free
-     * straight-line body may use builtin StoreLocal/LoadLocal for its own
-     * bindings. Each creation must establish a fresh, statically owned
-     * name exactly once; reads must select an already-established name.
-     *
-     * No calls, context observation, closures, objects, mutation,
-     * duplicate creation, candidate lookup or dynamic lookup are admitted.
-     * All other programs retain the existing authoritative lowering.
-     */
-    private static java.util.Set<String> scalarLocalNamesForRoot(
-            CanonicalSequence body,
-            CanonicalClosure definition,
-            CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope) {
-        if (definition == null
-                || !definition.parameters().isEmpty()
-                || analysis == null
-                || scope == null) {
-            return java.util.Set.of();
-        }
-
-        java.util.LinkedHashSet<String> established =
-                new java.util.LinkedHashSet<>();
-
-        java.util.List<CanonicalExpression> expressions = body.expressions();
-        for (int index = 0; index < expressions.size(); index++) {
-            CanonicalExpression expression = expressions.get(index);
-            if (expression instanceof CanonicalCreate create) {
-                if (create.target().isPresent()
-                        || !(create.value() instanceof CanonicalLiteral
-                                || (create.value() instanceof CanonicalLookup read
-                                        && readsEstablishedScalar(
-                                                read,
-                                                analysis,
-                                                scope,
-                                                established)))
-                        || analysis.identityOf(create)
-                                .map(identity ->
-                                        identity.owner() != scope
-                                                || !identity.name().equals(
-                                                        create.name()))
-                                .orElse(true)
-                        || !established.add(create.name())) {
-                    return java.util.Set.of();
-                }
-                continue;
-            }
-
-            if (expression instanceof CanonicalLookup lookup) {
-                if (!readsEstablishedScalar(
-                        lookup, analysis, scope, established)) {
-                    return java.util.Set.of();
-                }
-                continue;
-            }
-
-            /*
-             * PERF036-A: a bare assignment whose destination is Resolved to
-             * an already-established binding of this scope, and whose RHS is
-             * a literal or an established scalar read. Such an RHS cannot
-             * observe, remove, freeze or close the destination.
-             */
-            if (expression instanceof CanonicalAssign assign) {
-                if (assign.target().isPresent()
-                        || !(assign.value() instanceof CanonicalLiteral
-                                || (assign.value() instanceof CanonicalLookup read
-                                        && readsEstablishedScalar(
-                                                read,
-                                                analysis,
-                                                scope,
-                                                established)))
-                        || !assignsEstablishedScalar(
-                                assign, analysis, scope, established)) {
-                    return java.util.Set.of();
-                }
-                continue;
-            }
-
-            /*
-             * PERF043-A: a terminal send cannot invalidate an earlier local
-             * read. Admit only a single, effect-free operand evaluation on
-             * each side. The selected method remains entirely dynamic.
-             */
-            if (index == expressions.size() - 1
-                    && expression instanceof CanonicalSend send
-                    && java.util.Set.of("+", "-", "*", "/")
-                            .contains(send.message())
-                    && send.arguments().size() == 1
-                    && scalarTerminalOperand(
-                            send.receiver(), analysis, scope, established)
-                    && scalarTerminalOperand(
-                            send.arguments().get(0), analysis, scope, established)) {
-                continue;
-            }
-
-            if (!(expression instanceof CanonicalLiteral)) {
-                return java.util.Set.of();
-            }
-        }
-
-        return java.util.Set.copyOf(established);
-    }
-
-    /**
-     * PERF034-C/E: {@code lookup} is a {@code Resolved} read of a binding
-     * owned by {@code scope} (its lexical identity, not its spelling) that an
-     * earlier creation of the same straight-line body already established.
-     * Such a read is effect-free and cannot reach a capture or a dynamic
-     * binding.
-     */
-    private static boolean scalarTerminalOperand(
-            CanonicalExpression expression,
-            CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope,
-            java.util.Set<String> established) {
-        return expression instanceof CanonicalLiteral
-                || (expression instanceof CanonicalLookup lookup
-                        && readsEstablishedScalar(
-                                lookup, analysis, scope, established));
-    }
-
-    private static boolean readsEstablishedScalar(
-            CanonicalLookup lookup,
-            CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope,
-            java.util.Set<String> established) {
-        return analysis.resolutionOf(lookup)
-                .map(resolution ->
-                        resolution
-                                instanceof CanonicalBindingResolution.Resolved resolved
-                                && resolved.identity().owner() == scope
-                                && resolved.identity().name().equals(lookup.name())
-                                && established.contains(
-                                        resolved.identity().name()))
-                .orElse(false);
-    }
-
-    /**
-     * PERF036-A: the assignment counterpart of {@link
-     * #readsEstablishedScalar}: {@code assign}'s destination is {@code
-     * Resolved} to a binding of {@code scope} that an earlier creation of the
-     * same straight-line body already established.
-     */
-    private static boolean assignsEstablishedScalar(
-            CanonicalAssign assign,
-            CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope,
-            java.util.Set<String> established) {
-        return analysis.resolutionOf(assign)
-                .map(resolution ->
-                        resolution
-                                instanceof CanonicalBindingResolution.Resolved resolved
-                                && resolved.identity().owner() == scope
-                                && resolved.identity().name().equals(assign.name())
-                                && established.contains(
-                                        resolved.identity().name()))
-                .orElse(false);
-    }
-
-
     /** PERF034-C / an admitted scalar read stored into {@code result}. */
     private void emitScalarLocalReadToResult(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -2141,10 +1973,25 @@ final class CanonicalToBytecodeLowerer {
      * the root being lowered (outside any inline activation region).
      */
     private boolean isScalarLocalRead(CanonicalLookup lookup) {
-        return currentInlineBindingStorages.isEmpty()
-                && currentActivationLocal == null
-                && currentRootScalarLocals.contains(lookup.name());
+        if (currentActivationLocal != null
+                || currentRootAnalysis == null
+                || currentRootTopScope == null
+                || currentRootTopScope.kind() != CanonicalLexicalScope.Kind.CLOSURE
+                || currentRootAnalysis.accessOf(lookup)
+                        != CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
+            return false;
+        }
+        CanonicalBindingIdentity identity = staticIdentityOrNull(
+                currentRootAnalysis.resolutionOf(lookup).orElse(null));
+        // A parameter keeps the ordinary parameter read.
+        return identity != null
+                && identity.owner() == currentRootTopScope
+                && !currentRootParameterNames.contains(identity.name())
+                && enclosingRegionStorageOrNull(identity) == null
+                && CanonicalBindingAnalysis.storageOf(identity)
+                        == CanonicalLexicalScope.Storage.LOCAL;
     }
+
 
     /**
      * load.local: a statically resolved current-root scalar
@@ -2457,15 +2304,13 @@ final class CanonicalToBytecodeLowerer {
             return false;
         }
 
-        if (!currentInlineClosureCallBody
-                && currentInlineBindingStorages.isEmpty()) {
+        if (!currentInlineClosureCallBody) {
             return true;
         }
 
         if (read == null
                 || currentRootAnalysis == null
-                || currentNormalCallbackScalarScope == null
-                || currentNormalCallbackScalarScope.observesContext()
+                || currentInlineRegionScope == null
                 || currentInlineContextCache != null) {
             return false;
         }
@@ -2822,12 +2667,29 @@ final class CanonicalToBytecodeLowerer {
         builder.beginStoreLocal(currentRootScopeLocal);
         if (scope.ownsScopeFrame()) {
             builder.beginCreateScopeFrame(scopeFrameDescriptor(scope));
-            builder.emitDeclarationScope();
+            emitDeclarationScope(builder);
             builder.endCreateScopeFrame();
         } else {
-            builder.emitDeclarationScope();
+            emitDeclarationScope(builder);
         }
         builder.endStoreLocal();
+    }
+
+    /*
+     * The scope frame this root's captured accesses start from outside its
+     * own: the invoked Closure's declaration scope, or, for the root of a
+     * callback literal declared over a materialized frame (I218), the scope
+     * frame held by the declaring root at the creation point.
+     */
+    private void emitDeclarationScope(ProtosBytecodeRootNodeGen.Builder builder) {
+        if (currentDeclarationContext == null) {
+            builder.emitDeclarationScope();
+        } else if (currentDeclarationContext.captureScopeLocal() == null) {
+            builder.emitNoScope();
+        } else {
+            emitLoadMaterialized(builder, new MaterializedAccess(
+                    currentDeclarationContext.captureScopeLocal(), 1));
+        }
     }
 
     /* The frame layout of a scope frame: the parent scope, then one slot per captured binding. */
@@ -2889,7 +2751,8 @@ final class CanonicalToBytecodeLowerer {
         if (region != null) {
             return region.local();
         }
-        if (physicalStorageOf(identity) != CanonicalLexicalScope.Storage.LOCAL) {
+        if (physicalStorageOf(identity) != CanonicalLexicalScope.Storage.LOCAL
+                || materializedAccessOrNull(identity) != null) {
             return null;
         }
         BytecodeLocal local =
@@ -2904,11 +2767,9 @@ final class CanonicalToBytecodeLowerer {
 
     /**
      * the physical storage of {@code identity} in the root being
-     * lowered: its lexical storage, except that a CELL identity promoted by
-     * {@link InlineStoragePlan} is a LOCAL of its owner root. A promoted
-     * identity is only ever accessed from that root's inline region, so a
-     * not-yet-established access executes in place, before its binding
-     * point, exactly like a LOCAL one.
+     * lowered: its lexical storage. I218: inline regions never cross a capture
+     * boundary, so a binding they reach is a LOCAL unless a genuine Closure
+     * captures it.
      */
     private CanonicalLexicalScope.Storage physicalStorageOf(CanonicalBindingIdentity identity) {
         BindingStorage region = enclosingRegionStorageOrNull(identity);
@@ -2916,9 +2777,6 @@ final class CanonicalToBytecodeLowerer {
             return region.scoped() != null
                     ? CanonicalLexicalScope.Storage.CELL
                     : CanonicalLexicalScope.Storage.LOCAL;
-        }
-        if (currentRootPromotedCells.contains(identity)) {
-            return CanonicalLexicalScope.Storage.LOCAL;
         }
         return CanonicalBindingAnalysis.storageOf(identity);
     }
@@ -3183,8 +3041,7 @@ final class CanonicalToBytecodeLowerer {
                     && currentRootTopScope.kind()
                             == CanonicalLexicalScope.Kind.ROOT
                     && currentActivationLocal == null
-                    && !currentInlineClosureCallBody
-                    && currentInlineBindingStorages.isEmpty()) {
+                    && !currentInlineClosureCallBody) {
                 beginStatement(builder, create);
                 ProtosClosureExecutionPlanCell plan =
                         bytecodeClosurePlan(builder, closure);
@@ -3271,8 +3128,7 @@ final class CanonicalToBytecodeLowerer {
                 && create.target().isEmpty()
                 && create.value() instanceof CanonicalClosure
                 && currentActivationLocal == null
-                && currentInlineBindingStorages.isEmpty()
-                && !currentRootScalarLocals.contains(create.name())
+                && !currentInlineClosureCallBody
                 && !requiresPresenceCheckedCreation(create);
     }
 
@@ -3328,6 +3184,13 @@ final class CanonicalToBytecodeLowerer {
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalClosure closure,
             ProtosClosureExecutionPlanCell plan) {
+        if (inlineRegionLiteral(closure)) {
+            // I218: a callback literal is always declared over this frame.
+            builder.beginMaterializeDeclaredCallback(closure, plan);
+            emitCurrentActivation(builder);
+            builder.endMaterializeDeclaredCallback();
+            return;
+        }
         boolean bindsFrame = requiresLexicalViewBeforeCapture(closure);
         if (bindsFrame) {
             /*
@@ -3404,7 +3267,6 @@ final class CanonicalToBytecodeLowerer {
         if (!(last instanceof CanonicalCall call)
                 || currentActivationLocal != null
                 || currentInlineClosureCallBody
-                || !currentInlineBindingStorages.isEmpty()
                 || hasVectorArgument(call.arguments())
                 || !isTerminalCallOperand(call.receiver())) {
             return false;
@@ -3438,7 +3300,6 @@ final class CanonicalToBytecodeLowerer {
         if (!(last instanceof CanonicalSend send)
                 || currentActivationLocal != null
                 || currentInlineClosureCallBody
-                || !currentInlineBindingStorages.isEmpty()
                 || send.arguments().size() != 1
                 || hasVectorArgument(send.arguments())
                 || primitiveNumericSendCandidate(send)
@@ -3587,15 +3448,6 @@ final class CanonicalToBytecodeLowerer {
      */
 
     private boolean isDirectLookup(CanonicalLookup lookup) {
-        if (currentInlineBindingStorages.containsKey(lookup.name())) {
-            CanonicalBindingResolution resolution =
-                    currentNormalCallbackScalarAnalysis == null
-                            ? null
-                            : currentNormalCallbackScalarAnalysis.resolutionOf(lookup)
-                                    .orElse(null);
-            return resolution instanceof CanonicalBindingResolution.Resolved resolved
-                    && resolved.identity().owner() == currentNormalCallbackScalarScope;
-        }
 
         if (currentRootAnalysis == null) {
             return false;
@@ -3836,14 +3688,6 @@ final class CanonicalToBytecodeLowerer {
     private BytecodeLocal directLocalOperandOrNull(CanonicalExpression expression) {
         if (!(expression instanceof CanonicalLookup lookup)) {
             return null;
-        }
-        if (currentInlineBindingStorages.containsKey(lookup.name())) {
-            CanonicalBindingResolution resolution =
-                    currentNormalCallbackScalarAnalysis.resolutionOf(lookup).orElse(null);
-            return resolution instanceof CanonicalBindingResolution.Resolved resolved
-                            && resolved.identity().owner() == currentNormalCallbackScalarScope
-                    ? currentInlineBindingStorages.get(lookup.name()).local()
-                    : null;
         }
         if (currentRootAnalysis == null) {
             return null;
@@ -5584,7 +5428,7 @@ final class CanonicalToBytecodeLowerer {
 
         builder.beginStoreLocal(constructionActivation);
         builder.beginNewObjectConstructionActivation();
-        emitCurrentActivation(builder);
+        emitConstructionCreatorActivation(builder);
         builder.emitLoadLocal(constructed);
         builder.endNewObjectConstructionActivation();
         builder.endStoreLocal();
@@ -5795,53 +5639,32 @@ final class CanonicalToBytecodeLowerer {
                     preparedCall, childResult, resumeValue);
             return;
         }
-        if (!currentInlineBindingStorages.isEmpty()) {
-            BindingStorage own = currentInlineBindingStorages.get(create.name());
-            CanonicalBindingIdentity identity =
-                    currentNormalCallbackScalarAnalysis.identityOf(create).orElse(null);
-            if (create.target().isPresent()
-                    || own == null
-                    || identity == null
-                    || identity.owner() != currentNormalCallbackScalarScope) {
-                throw new AssertionError(
-                        "I095-B6a unproven callback creation: " + create.name());
-            }
-            emitBindingWrite(
-                    builder, own,
-                    expressionBindingValue(
-                            builder, create.value(), false,
-                            preparedCall, childResult, resumeValue),
-                    result);
-            return;
-        }
         if (create.target().isEmpty()) {
-            if (currentActivationLocal == null
-                    && currentRootScalarLocals.contains(create.name())) {
-                // PERF034-C/E: an admitted scalar root contains no Closure
-                // literal, so its bindings are always plain LOCALs.
-                BytecodeLocal local = currentRootFrameLocals.get(create.name());
-                if (local == null) {
-                    throw new AssertionError(
-                            "missing scalar creation local: " + create.name());
-                }
-                BindingValue value = expressionBindingValue(
-                        builder, create.value(), false,
-                        preparedCall, childResult, resumeValue);
-                if (value.suspendable()) {
-                    throw new AssertionError("scalar creation must be synchronous");
-                }
-                emitBindingWrite(
-                        builder, BindingStorage.ofLocal(local),
-                        BindingValue.synchronous(() -> emitPresenceCheckedCreateOperation(
-                                builder, create.name(), BindingStorage.ofLocal(local),
-                                value.direct())),
-                        result);
-                return;
-            }
             CanonicalBindingIdentity identity =
                     currentRootAnalysis == null
                             ? null
                             : currentRootAnalysis.identityOf(create).orElse(null);
+            if (identity != null
+                    && requiresPresenceCheckedCreation(create)
+                    && !(create.value() instanceof CanonicalClosure)
+                    && !requiresContinuationScratch(create.value())) {
+                BindingStorage storage = bindingStorageOrNull(identity);
+                if (storage != null && storage.local() != null) {
+                    /*
+                     * A synchronous RHS is the direct operand of the checked
+                     * creation, which establishes the binding in its local.
+                     */
+                    BindingValue value = expressionBindingValue(
+                            builder, create.value(), false,
+                            preparedCall, childResult, resumeValue);
+                    emitBindingWrite(
+                            builder, storage,
+                            BindingValue.synchronous(() -> emitPresenceCheckedCreateOperation(
+                                    builder, create.name(), storage, value.direct())),
+                            result);
+                    return;
+                }
+            }
             if (identity != null
                     && requiresPresenceCheckedCreation(create)
                     && emitPresenceCheckedCreate(
@@ -5896,8 +5719,7 @@ final class CanonicalToBytecodeLowerer {
                 childResult,
                 resumeValue);
 
-        CanonicalBindingAnalysis analysis = currentNormalCallbackScalarAnalysis != null
-                ? currentNormalCallbackScalarAnalysis : currentRootAnalysis;
+        CanonicalBindingAnalysis analysis = currentRootAnalysis;
         emitMultipleCreateCurrentBindings(
                 builder,
                 create.names(),
@@ -5921,81 +5743,8 @@ final class CanonicalToBytecodeLowerer {
                     preparedCall, childResult, resumeValue);
             return;
         }
-        if (!currentInlineBindingStorages.isEmpty()
-                && currentInlineBindingStorages.containsKey(assign.name())) {
-            BindingStorage own = currentInlineBindingStorages.get(assign.name());
-            CanonicalBindingResolution resolution =
-                    currentNormalCallbackScalarAnalysis.resolutionOf(assign)
-                            .orElse(null);
-            if (assign.target().isPresent()
-                    || own == null
-                    || !(resolution instanceof CanonicalBindingResolution.Resolved resolved)
-                    || resolved.identity().owner() != currentNormalCallbackScalarScope) {
-                throw new AssertionError(
-                        "I095-B6a unproven callback assignment: " + assign.name());
-            }
-            emitBindingWrite(
-                    builder, own,
-                    expressionBindingValue(
-                            builder, assign.value(), false,
-                            preparedCall, childResult, resumeValue),
-                    result);
-            return;
-        }
-        if (isScalarLocalAssign(assign)) {
-            emitScalarAssign(builder, assign, result);
-            return;
-        }
         emitResolvedBodyAssign(
                 builder, assign, result, preparedCall, childResult, resumeValue);
-    }
-
-    /**
-     * PERF036-A: whether {@code assign} is an admitted scalar assignment of
-     * the root being lowered (outside any inline activation region). Within
-     * an admitted root every bare assignment was proven by {@link
-     * #scalarLocalNamesForRoot}.
-     */
-    private boolean isScalarLocalAssign(CanonicalAssign assign) {
-        return currentInlineBindingStorages.isEmpty()
-                && assign.target().isEmpty()
-                && currentActivationLocal == null
-                && currentRootScalarLocals.contains(assign.name());
-    }
-
-    /**
-     * store.local: write an admitted scalar binding directly.
-     *
-     * <p>an admitted scalar root never observes its Context, so
-     * the binding cannot be removed, recreated or shadowed: the direct write
-     * is exactly the semantic write.
-     */
-    private void emitScalarAssign(
-            ProtosBytecodeRootNodeGen.Builder builder,
-            CanonicalAssign assign,
-            BytecodeLocal result) {
-        BytecodeLocal local = currentRootFrameLocals.get(assign.name());
-        if (local == null) {
-            throw new AssertionError(
-                    "admitted scalar assignment is missing: " + assign.name());
-        }
-        builder.beginStoreLocal(local);
-        if (assign.value() instanceof CanonicalLiteral literal) {
-            emitLiteral(builder, literal);
-        } else if (assign.value() instanceof CanonicalLookup read
-                && isScalarLocalRead(read)) {
-            builder.emitLoadLocal(currentRootFrameLocals.get(read.name()));
-        } else {
-            throw new AssertionError(
-                    "admitted scalar assignment has an unproven value: "
-                            + assign.value().getClass().getSimpleName());
-        }
-        builder.endStoreLocal();
-        if (result != null) {
-            builder.beginStoreLocal(result);
-            builder.emitLoadLocal(local);
-            builder.endStoreLocal();
-        }
     }
 
     /**
@@ -6176,8 +5925,24 @@ final class CanonicalToBytecodeLowerer {
 
     /* whether a target-less creation must apply the ':' presence rules. */
     private boolean requiresPresenceCheckedCreation(CanonicalCreate create) {
-        return currentRootAnalysis != null
-                && currentRootAnalysis.requiresPresenceCheckedCreation(create);
+        if (currentRootAnalysis == null) {
+            return false;
+        }
+        if (currentRootAnalysis.requiresPresenceCheckedCreation(create)) {
+            return true;
+        }
+        /*
+         * The Context of this activation may already be published (and
+         * frozen or closed) by its caller: the creation of an own LOCAL
+         * binding of a Closure root applies the ':' rules to it.
+         */
+        CanonicalBindingIdentity identity = currentRootAnalysis.identityOf(create).orElse(null);
+        return identity != null
+                && currentRootTopScope != null
+                && currentRootTopScope.kind() == CanonicalLexicalScope.Kind.CLOSURE
+                && identity.owner() == currentRootTopScope
+                && enclosingRegionStorageOrNull(identity) == null
+                && CanonicalBindingAnalysis.storageOf(identity) == CanonicalLexicalScope.Storage.LOCAL;
     }
 
     /** the static identity of a bare assignment, or {@code null}. */
@@ -6193,10 +5958,92 @@ final class CanonicalToBytecodeLowerer {
      * {@code scoped} (a CELL binding's scope-frame access) and {@code local}
      * (a LOCAL binding's frame local) is non-null.
      */
-    private record BindingStorage(ScopedAccess scoped, BytecodeLocal local) {
+    private record BindingStorage(
+            ScopedAccess scoped, BytecodeLocal local, MaterializedAccess materialized) {
+        BindingStorage(ScopedAccess scoped, BytecodeLocal local) {
+            this(scoped, local, null);
+        }
+
         static BindingStorage ofLocal(BytecodeLocal local) {
             return new BindingStorage(null, Objects.requireNonNull(local, "local"));
         }
+    }
+
+    /*
+     * I218 (option 2): a LOCAL binding of an enclosing root (or of one of its
+     * inline regions) reached from the nested root of a callback literal on
+     * the slow path: the enclosing root's local, read and written through the
+     * declaration frame {@code depth} links out (TruffleRuby declarationFrame
+     * at depth, Bytecode DSL LoadLocalMaterialized/StoreLocalMaterialized).
+     */
+    private record MaterializedAccess(BytecodeLocal local, int depth) {}
+
+    /*
+     * I218: the bindings of the frame a callback literal is declared over,
+     * fixed at its creation point: the declaring root's LOCAL bindings and
+     * those of its enclosing inline regions, the local holding the innermost
+     * scope frame there, and the declaring root's own declaration context
+     * when it is itself such a callback root.
+     */
+    private record DeclarationContext(
+            java.util.Map<CanonicalBindingIdentity, BytecodeLocal> locals,
+            BytecodeLocal captureScopeLocal,
+            DeclarationContext parent) {}
+
+    private static void emitLoadMaterialized(
+            ProtosBytecodeRootNodeGen.Builder builder, MaterializedAccess access) {
+        builder.beginLoadLocalMaterialized(access.local());
+        builder.emitLoadDeclarationFrame(access.depth());
+        builder.endLoadLocalMaterialized();
+    }
+
+    /* The materialized access of {@code identity} from the root being lowered, or null. */
+    private MaterializedAccess materializedAccessOrNull(CanonicalBindingIdentity identity) {
+        if (identity == null) {
+            return null;
+        }
+        int depth = 1;
+        for (DeclarationContext context = currentDeclarationContext;
+                context != null;
+                context = context.parent(), depth++) {
+            BytecodeLocal local = context.locals().get(identity);
+            if (local != null) {
+                return new MaterializedAccess(local, depth);
+            }
+        }
+        return null;
+    }
+
+    /*
+     * The declaration context of a callback literal created at the current
+     * emission point of this root.
+     */
+    private DeclarationContext declarationContextHere() {
+        java.util.Map<CanonicalBindingIdentity, BytecodeLocal> locals =
+                new java.util.IdentityHashMap<>();
+        if (currentRootTopScope != null
+                && currentRootTopScope.kind() == CanonicalLexicalScope.Kind.CLOSURE) {
+            for (java.util.Map.Entry<String, BytecodeLocal> entry : currentRootFrameLocals.entrySet()) {
+                CanonicalBindingIdentity identity = currentRootTopScope.identity(entry.getKey());
+                if (identity != null
+                        && CanonicalBindingAnalysis.storageOf(identity)
+                                == CanonicalLexicalScope.Storage.LOCAL) {
+                    locals.put(identity, entry.getValue());
+                }
+            }
+        }
+        for (java.util.Map.Entry<CanonicalLexicalScope, java.util.Map<String, BindingStorage>> region
+                : enclosingInlineRegionStorages.entrySet()) {
+            for (java.util.Map.Entry<String, BindingStorage> binding : region.getValue().entrySet()) {
+                if (binding.getValue().local() != null) {
+                    locals.put(region.getKey().identity(binding.getKey()), binding.getValue().local());
+                }
+            }
+        }
+        return new DeclarationContext(
+                java.util.Collections.unmodifiableMap(locals),
+                currentCaptureScopeLocal,
+                currentDeclarationContext);
     }
 
     /*
@@ -6236,16 +6083,13 @@ final class CanonicalToBytecodeLowerer {
      * storage.
      */
     private BindingStorage bindingStorageOrNull(CanonicalBindingIdentity identity) {
-        if (identity != null && identity.owner() == currentNormalCallbackScalarScope) {
-            BindingStorage storage = currentInlineBindingStorages.get(identity.name());
-            if (storage == null) {
-                throw new AssertionError("missing inline binding: " + identity.name());
-            }
-            return storage;
-        }
         BindingStorage region = enclosingRegionStorageOrNull(identity);
         if (region != null) {
             return region;
+        }
+        MaterializedAccess materialized = materializedAccessOrNull(identity);
+        if (materialized != null) {
+            return new BindingStorage(null, null, materialized);
         }
         ScopedAccess scoped = scopedAccessOrNull(identity);
         if (scoped != null) {
@@ -6395,6 +6239,20 @@ final class CanonicalToBytecodeLowerer {
             BindingStorage storage,
             BindingValue value,
             BytecodeLocal result) {
+        MaterializedAccess materialized = storage.materialized();
+        if (materialized != null) {
+            BytecodeLocal completed =
+                    result != null ? result : builder.createLocal("declaredStoreValue", null);
+            emitBindingValueToLocal(builder, value, completed);
+            builder.beginStoreLocalMaterialized(materialized.local());
+            builder.emitLoadDeclarationFrame(materialized.depth());
+            builder.emitLoadLocal(completed);
+            builder.endStoreLocalMaterialized();
+            if (result == null) {
+                builder.emitClearLocal(completed);
+            }
+            return;
+        }
         ScopedAccess scoped = storage.scoped();
         if (scoped != null) {
             if (!value.suspendable() && result == null) {
@@ -7585,7 +7443,7 @@ final class CanonicalToBytecodeLowerer {
         builder.beginBlock();
         CanonicalLexicalScope ownScope =
                 compilationFacts.isolatedClosureAnalysis(closure).scopeOf(closure).orElse(null);
-        if (ownScope != null && ownScope.observesContext()) {
+        if (regionNeedsActivation(closure, ownScope)) {
             /*
              * The activation an invocation materializes for its context must
              * stop viewing the region locals when the invocation ends, by
@@ -7619,6 +7477,48 @@ final class CanonicalToBytecodeLowerer {
         builder.endSourceSection();
     }
 
+    /*
+     * I218: the parameters of an inline callback that the construct does not
+     * supply, bound in declaration order exactly as a genuine invocation
+     * binds them: a default is evaluated in the region (seeing the earlier
+     * parameters), a parameter without one is null (D203), and a rest
+     * parameter is the frozen Array of the values supplied beyond the
+     * positional parameters (none for a construct supplying fewer).
+     */
+    private void emitUnsuppliedInlineParameters(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            CanonicalClosure closure,
+            java.util.Map<String, BytecodeLocal> boundParameters,
+            java.util.Map<String, BindingStorage> storages,
+            BytecodeLocal scratch,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue) {
+        for (CanonicalParameter parameter : closure.parameters()) {
+            if (boundParameters.containsKey(parameter.name())) {
+                continue;
+            }
+            BindingStorage storage = storages.get(parameter.name());
+            if (storage == null) {
+                throw new AssertionError("missing inline parameter: " + parameter.name());
+            }
+            BindingValue value;
+            if (parameter.rest()) {
+                value = BindingValue.synchronous(() -> {
+                    builder.beginInlineRestArguments();
+                    builder.endInlineRestArguments();
+                });
+            } else if (parameter.defaultValue().isPresent()) {
+                value = expressionBindingValue(
+                        builder, parameter.defaultValue().orElseThrow(), false,
+                        scratch, childResult, resumeValue);
+            } else {
+                value = BindingValue.synchronous(
+                        () -> builder.emitLoadConstant(ProtosNullValue.INSTANCE));
+            }
+            emitBindingWrite(builder, storage, value, null);
+        }
+    }
+
     private void emitInlineClosureBodyContent(
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalClosure closure,
@@ -7636,30 +7536,23 @@ final class CanonicalToBytecodeLowerer {
         CanonicalLexicalScope scope =
                 analysis.scopeOf(closure).orElseThrow();
 
-        java.util.Map<String, BindingStorage> savedLocals =
-                currentInlineBindingStorages;
-        CanonicalBindingAnalysis savedAnalysis =
-                currentNormalCallbackScalarAnalysis;
-        CanonicalLexicalScope savedScope =
-                currentNormalCallbackScalarScope;
+        CanonicalLexicalScope savedRegionScope = currentInlineRegionScope;
         boolean savedInlineBody = currentInlineClosureCallBody;
         BytecodeLocal savedContextCache = currentInlineContextCache;
         BytecodeLocal[] savedContextParameters = currentInlineContextParameters;
         BytecodeLocal[] savedContextOwnLocals = currentInlineContextOwnLocals;
         ProtosBytecodeRootNode.LexicalFrameLayout savedContextLayout = currentInlineContextLayout;
-        ProtosSelectedCallbackPlan savedContextCallback = currentInlineContextCallback;
+        DeclaredCallback savedContextCallback = currentInlineContextCallback;
 
         // Stable ordering matters for Bytecode DSL reparses.
         CanonicalLexicalScope regionScope =
                 currentRootAnalysis == null
                         ? null
                         : currentRootAnalysis.scopeOf(closure).orElse(null);
-        java.util.Set<CanonicalBindingIdentity> promoted =
-                regionScope == null
-                        ? java.util.Set.of()
-                        : CanonicalInlineStoragePlan.promotedCells(
-                                closure.body(), closure, regionScope,
-                                currentRootAnalysis, inlineStoragePolicy);
+        if (regionScope == null) {
+            // I218: region bindings are resolved through the root's analysis only.
+            throw new AssertionError("inline region outside its root analysis");
+        }
         java.util.Map<String, BindingStorage> storages = new java.util.LinkedHashMap<>();
         java.util.Map<String, BytecodeLocal> locals = new java.util.LinkedHashMap<>();
         java.util.List<String> names =
@@ -7668,8 +7561,7 @@ final class CanonicalToBytecodeLowerer {
         // remains contiguous. Preserve stable ordering within each class.
         names.sort(java.util.Comparator
                 .comparing((String name) -> regionScope != null
-                        && regionScope.needsCell(name)
-                        && !promoted.contains(regionScope.identity(name)))
+                        && regionScope.needsCell(name))
                 .thenComparing(java.util.Comparator.naturalOrder()));
         java.util.List<BytecodeLocal> freshLocals = new java.util.ArrayList<>();
         /*
@@ -7695,7 +7587,7 @@ final class CanonicalToBytecodeLowerer {
         for (String name : names) {
             boolean cell = regionScope != null
                     && regionScope.needsCell(name)
-                    && !promoted.contains(regionScope.identity(name));
+;
             BytecodeLocal bound = boundParameters.get(name);
             if (bound != null) {
                 locals.put(name, bound);
@@ -7764,7 +7656,8 @@ final class CanonicalToBytecodeLowerer {
          * a cache for the activation its first observation creates; the
          * activation's bindings are the live view of these region locals.
          */
-        if (scope.observesContext()) {
+        RegionActivation savedRegionActivation = currentRegionActivation;
+        if (regionNeedsActivation(closure, scope)) {
             BytecodeLocal cache = pendingInlineContextCache;
             pendingInlineContextCache = null;
             builder.emitResetInlineCallbackLocal(cache);
@@ -7780,7 +7673,15 @@ final class CanonicalToBytecodeLowerer {
             currentInlineContextOwnLocals = freshLocals.toArray(BytecodeLocal[]::new);
             currentInlineContextLayout = inlineRegionLayout(
                     locals, parameters, freshLocals, storages);
-            currentInlineContextCallback = selectedCallbackPlan(closure);
+            currentInlineContextCallback =
+                    new DeclaredCallback(closure, bytecodeClosurePlan(builder, closure));
+            currentRegionActivation = new RegionActivation(
+                    cache,
+                    currentInlineContextParameters,
+                    currentInlineContextOwnLocals,
+                    currentInlineContextLayout,
+                    currentInlineContextCallback,
+                    savedRegionActivation);
         } else {
             currentInlineContextCache = null;
             currentInlineContextParameters = null;
@@ -7796,11 +7697,12 @@ final class CanonicalToBytecodeLowerer {
             regions.put(regionScope, java.util.Map.copyOf(storages));
             enclosingInlineRegionStorages = regions;
         }
-        currentInlineBindingStorages = java.util.Map.copyOf(storages);
-        currentNormalCallbackScalarAnalysis = analysis;
-        currentNormalCallbackScalarScope = scope;
+        currentInlineRegionScope = regionScope;
         currentInlineClosureCallBody = true;
         try {
+            emitUnsuppliedInlineParameters(
+                    builder, closure, boundParameters, storages,
+                    scratch, childResult, resumeValue);
             java.util.List<CanonicalExpression> expressions =
                     closure.body().expressions();
             if (expressions.isEmpty()) {
@@ -7856,16 +7758,15 @@ final class CanonicalToBytecodeLowerer {
             }
         } finally {
             currentCaptureScopeLocal = savedCaptureScopeLocal;
-            currentInlineBindingStorages = savedLocals;
             enclosingInlineRegionStorages = savedRegions;
-            currentNormalCallbackScalarAnalysis = savedAnalysis;
-            currentNormalCallbackScalarScope = savedScope;
+            currentInlineRegionScope = savedRegionScope;
             currentInlineClosureCallBody = savedInlineBody;
             currentInlineContextCache = savedContextCache;
             currentInlineContextParameters = savedContextParameters;
             currentInlineContextOwnLocals = savedContextOwnLocals;
             currentInlineContextLayout = savedContextLayout;
             currentInlineContextCallback = savedContextCallback;
+            currentRegionActivation = savedRegionActivation;
         }
     }
 
@@ -7996,8 +7897,8 @@ final class CanonicalToBytecodeLowerer {
          * A conditional whose receiver may be any object selects natively only
          * for canonical true or false; any other receiver performs the
          * ordinary send, whose method receives genuine callbacks. Those are
-         * created by MaterializeSelectedCallback over the live frame, so the
-         * inline callbacks keep their captures in plain locals.
+         * created by MaterializeDeclaredCallback over the materialized frame,
+         * so the inline callbacks keep their bindings in plain locals.
          */
         boolean selectsCustomBehavior =
                 !control.loop()
@@ -8165,8 +8066,8 @@ final class CanonicalToBytecodeLowerer {
      * keeps only the standard Boolean selection.
      */
     private boolean admitsSelectedCallbacks(java.util.List<CanonicalExpression> arguments) {
-        return admitsSelectedCallbacksByName(arguments)
-                || admitsSelectedCallbacksWithCells(arguments);
+        // I218: the slow path always declares the literals over the materialized frame.
+        return true;
     }
 
     /*
@@ -8177,65 +8078,7 @@ final class CanonicalToBytecodeLowerer {
      */
     private boolean transportsSelectedCallbackCells(
             java.util.List<CanonicalExpression> arguments) {
-        return !admitsSelectedCallbacksByName(arguments)
-                && admitsSelectedCallbacksWithCells(arguments);
-    }
-
-    /*
-     * The cell-transport route: under the root's full analysis, every free
-     * cell of each literal callback is a CELL owned by this root or a free
-     * cell this root itself transports, so the ordinary creation captures the
-     * scope frames holding them. Every other free name must remain selectable
-     * by name.
-     */
-    private boolean admitsSelectedCallbacksWithCells(
-            java.util.List<CanonicalExpression> arguments) {
-        if (currentRootTopScope == null || currentRootAnalysis == null) {
-            return false;
-        }
-        for (CanonicalExpression argument : arguments) {
-            if (!(argument instanceof CanonicalClosure closure)) {
-                continue;
-            }
-            CanonicalLexicalScope scope =
-                    currentRootAnalysis.scopeOf(closure).orElse(null);
-            if (scope == null) {
-                return false;
-            }
-            java.util.List<CanonicalBindingIdentity> cells =
-                    CanonicalBindingAnalysis.freeCellsOf(scope);
-            for (CanonicalBindingIdentity cell : cells) {
-                if (!transportableFromCurrentRoot(closure, cell)) {
-                    return false;
-                }
-            }
-            if (!compilationFacts.isolatedClosureAnalysis(closure)
-                    .freeNamesReachableWithTransportedCells(
-                            currentRootAnalysis, currentRootTopScope, cells)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private boolean transportableFromCurrentRoot(
-            CanonicalClosure closure,
-            CanonicalBindingIdentity cell) {
-        if (CanonicalBindingAnalysis.storageOf(cell)
-                != CanonicalLexicalScope.Storage.CELL) {
-            return false;
-        }
-        if (cell.owner() == currentRootTopScope) {
-            return true;
-        }
-        if (currentRootTopScope.kind() == CanonicalLexicalScope.Kind.CLOSURE
-                && currentRootTopScope.freeCellIndex(cell) >= 0) {
-            return true;
-        }
-        return !cell.owner().observesContext()
-                && !cell.owner().requiresLexicalView()
-                && enclosingInlineRegions(closure, currentControlSiteContext())
-                        .contains(cell.owner());
+        return false;
     }
 
     /*
@@ -8245,16 +8088,6 @@ final class CanonicalToBytecodeLowerer {
      */
     private boolean admitsSelectedCallbacksByName(
             java.util.List<CanonicalExpression> arguments) {
-        if (currentRootTopScope == null || currentRootAnalysis == null) {
-            return false;
-        }
-        for (CanonicalExpression argument : arguments) {
-            if (argument instanceof CanonicalClosure closure
-                    && !compilationFacts.isolatedClosureAnalysis(closure)
-                            .freeNamesSelectableFrom(currentRootAnalysis, currentRootTopScope)) {
-                return false;
-            }
-        }
         return true;
     }
 
@@ -8309,24 +8142,8 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal value = builder.createLocal("conditionalArgument", null);
             createdArguments.add(value);
             if (argument instanceof CanonicalClosure closure
-                    && transportsSelectedCallbackCells(arguments)) {
-                /*
-                 * An ordinary nested Closure capturing the creator's scope
-                 * frame, whose bindings the storage plan kept captured for
-                 * this site.
-                 */
-                ProtosClosureExecutionPlanCell plan = bytecodeClosurePlan(builder, closure);
-                builder.beginStoreLocal(value);
-                emitClosureCapture(builder, closure, plan);
-                builder.endStoreLocal();
-            } else if (argument instanceof CanonicalClosure closure
-                    && admitsSelectedCallbacksByName(arguments)) {
-                builder.beginStoreLocal(value);
-                builder.beginMaterializeSelectedCallback();
-                emitCurrentActivation(builder);
-                builder.emitLoadConstant(selectedCallbackPlan(closure));
-                builder.endMaterializeSelectedCallback();
-                builder.endStoreLocal();
+                    && inlineRegionLiteral(closure)) {
+                emitDeclaredCallbackToLocal(builder, closure, value);
             } else {
                 stageOperand(builder, argument, value, scratch, childResult, resumeValue, stager);
             }
@@ -9835,13 +9652,6 @@ final class CanonicalToBytecodeLowerer {
         if (cells.isEmpty()) {
             builder.emitNoScope();
         } else {
-            for (CanonicalBindingIdentity cell : cells) {
-                if (currentRootPromotedCells.contains(cell)) {
-                    throw new AssertionError(
-                            "I115 promoted inline capture reached a materialized Closure: "
-                                    + cell.name());
-                }
-            }
             if (currentCaptureScopeLocal == null) {
                 throw new AssertionError(
                         "captured binding is not reachable from its creator: "
@@ -9888,12 +9698,15 @@ final class CanonicalToBytecodeLowerer {
             }
             if (intrinsic.kind() == CanonicalIntrinsic.Kind.CONTEXT
                     && currentInlineContextCache != null) {
-                builder.emitPublishInlineCallbackContext(
+                builder.beginPublishInlineCallbackContext(
                         currentInlineContextCache,
                         currentInlineContextParameters,
                         currentInlineContextOwnLocals,
                         currentInlineContextLayout,
-                        currentInlineContextCallback);
+                        currentInlineContextCallback.definition(),
+                        currentInlineContextCallback.plan());
+                emitRegionCreatorActivation(builder, currentRegionActivation);
+                builder.endPublishInlineCallbackContext();
                 return;
             }
             if (intrinsic.kind() == CanonicalIntrinsic.Kind.CONTEXT
@@ -9992,25 +9805,6 @@ final class CanonicalToBytecodeLowerer {
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalLookup lookup,
             boolean carrierOperand) {
-        if (!currentInlineBindingStorages.isEmpty()
-                && currentInlineBindingStorages.containsKey(lookup.name())) {
-            CanonicalBindingResolution resolution =
-                    currentNormalCallbackScalarAnalysis.resolutionOf(lookup)
-                            .orElse(null);
-            BindingStorage own = currentInlineBindingStorages.get(lookup.name());
-            if (own == null
-                    || !(resolution instanceof CanonicalBindingResolution.Resolved resolved)
-                    || resolved.identity().owner() != currentNormalCallbackScalarScope) {
-                throw new AssertionError(
-                        "I095-B6a unproven callback lookup: " + lookup.name());
-            }
-            if (own.scoped() != null) {
-                emitLoadScoped(builder, own.scoped());
-            } else {
-                builder.emitLoadLocal(own.local());
-            }
-            return;
-        }
 
         CanonicalBindingResolution resolution =
                 currentRootAnalysis == null
@@ -10021,14 +9815,28 @@ final class CanonicalToBytecodeLowerer {
             CanonicalBindingAnalysis.LexicalAccess access = currentRootAnalysis.accessOf(lookup);
             BindingStorage region = enclosingRegionStorageOrNull(identity);
             if (region != null) {
-                if (access != CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
-                    throw new AssertionError("unproven inline region lookup: " + lookup.name());
-                }
-                if (region.scoped() != null) {
-                    emitLoadScoped(builder, region.scoped());
-                } else {
+                boolean direct = access == CanonicalBindingAnalysis.LexicalAccess.DIRECT;
+                ScopedAccess scoped = region.scoped();
+                if (scoped != null) {
+                    if (direct) {
+                        emitLoadScoped(builder, scoped);
+                    } else {
+                        builder.emitLoadLexicalScoped(
+                                lookup.name(), scoped.base(), scoped.depth(), scoped.slot());
+                    }
+                } else if (direct) {
                     builder.emitLoadLocal(region.local());
+                } else {
+                    // An ABSENT region binding continues with live lexical selection.
+                    builder.emitLoadLexicalLocal(lookup.name(), region.local());
                 }
+                return;
+            }
+            MaterializedAccess materialized = materializedAccessOrNull(identity);
+            if (materialized != null
+                    && access == CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
+                // A provably PRESENT binding of the declaration frame.
+                emitLoadMaterialized(builder, materialized);
                 return;
             }
             ScopedAccess scoped = scopedAccessOrNull(identity);
@@ -10100,8 +9908,7 @@ final class CanonicalToBytecodeLowerer {
         return currentRootTopScope != null
                 && currentRootTopScope.kind() == CanonicalLexicalScope.Kind.CLOSURE
                 && currentActivationLocal == null
-                && !currentInlineClosureCallBody
-                && currentInlineBindingStorages.isEmpty();
+                && !currentInlineClosureCallBody;
     }
 
     /**
@@ -10559,8 +10366,7 @@ final class CanonicalToBytecodeLowerer {
     private boolean admitsTerminalNumericSend(CanonicalSend send) {
         return !isComparisonSelector(send.message())
                 && currentActivationLocal == null
-                && !currentInlineClosureCallBody
-                && currentInlineBindingStorages.isEmpty();
+                && !currentInlineClosureCallBody;
     }
 
     private static void beginNumericOperation(
@@ -10798,54 +10604,6 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * A callback created by a Closure activation captures that activation's
-     * return home, so a return in the callback targets the very home a
-     * return written in the creating root targets. Inline, the callback's
-     * return is lowered exactly as one written in that root and reaches the
-     * same home through the root's own activation, as a block inlined into
-     * its home method returns locally. A callback created outside any
-     * Closure activation (by a module) owns its own return home; one that
-     * may observe it keeps its genuine activation.
-     */
-    private boolean ownsItsReturnHome(CanonicalClosure closure, ControlSiteContext context) {
-        return compilationFacts.mayObserveReturnHome(closure)
-                && (context.topScope() == null
-                        || context.topScope().kind() != CanonicalLexicalScope.Kind.CLOSURE);
-    }
-
-    /*
-     * The scopes of the Closures strictly between {@code closure} and the
-     * physical root of {@code context}. A callback is only ever decided in
-     * that root when each of them is itself emitted there as an inline
-     * region, so their bindings are BytecodeLocals of the same frame. Any
-     * other enclosing scope kind, or a callback outside the root, yields no
-     * region.
-     */
-    private static java.util.Set<CanonicalLexicalScope> enclosingInlineRegions(
-            CanonicalClosure closure, ControlSiteContext context) {
-        if (context.analysis() == null || context.topScope() == null) {
-            return java.util.Set.of();
-        }
-        CanonicalLexicalScope own = context.analysis().scopeOf(closure).orElse(null);
-        if (own == null) {
-            return java.util.Set.of();
-        }
-        java.util.Set<CanonicalLexicalScope> regions = new java.util.LinkedHashSet<>();
-        for (CanonicalLexicalScope current = own.lexicalParent();
-                current != null;
-                current = current.lexicalParent()) {
-            if (current == context.topScope()) {
-                return java.util.Collections.unmodifiableSet(regions);
-            }
-            if (current.kind() != CanonicalLexicalScope.Kind.CLOSURE) {
-                return java.util.Set.of();
-            }
-            regions.add(current);
-        }
-        return java.util.Set.of();
-    }
-
-    /*
      * I095-B1: admission belongs to the entire callback activation,
      * not to individual expression categories. A selected literal
      * Closure is admitted when its own lexical scope, return home and
@@ -10856,321 +10614,22 @@ final class CanonicalToBytecodeLowerer {
      *
      * A failed proof retains the established B-prime path.
      */
+    /*
+     * I218 (PLAT087-C): the single inline decision. Every callback literal
+     * of a standard construct is an inline region of its root.
+     */
+    private static boolean inlineRegionUnder(
+            CanonicalClosure closure, ControlSiteContext context) {
+        return context.analysis() != null
+                && context.analysis().scopeOf(closure)
+                        .map(CanonicalLexicalScope::inlineRegion)
+                        .orElse(false);
+    }
+
     private boolean admitsNormalInlineControlBody(
             CanonicalClosure closure, ControlSiteContext context) {
-        if (!closure.parameters().isEmpty()
-                || ownsItsReturnHome(closure, context)) {
-            return false;
-        }
-
-        /*
-         * Inline regions own both ordinary locals and captured cells.
-         * Eliminating a physical invocation must not eliminate a lexical
-         * authority that can be observed or selected by name.
-         */
-        CanonicalLexicalScope wholeTreeScope =
-                context.analysis() == null
-                        ? null
-                        : context.analysis().scopeOf(closure).orElse(null);
-        if (wholeTreeScope != null && wholeTreeScope.requiresLexicalView()) {
-            return false;
-        }
-
-        // Deliberately isolated: the own-binding and direct-parent-capture
-        // proofs below compare it against the current root's analysis.
-        CanonicalBindingAnalysis analysis =
-                compilationFacts.isolatedClosureAnalysis(closure);
-        CanonicalLexicalScope scope =
-                analysis.scopeOf(closure).orElseThrow();
-
-        java.util.Set<CanonicalLexicalScope> regions = enclosingInlineRegions(closure, context);
-        if (scope.observesContext()
-                && analysis.reachesBindingOwnedByAnyOf(context.analysis(), regions)) {
-            // Its context would not expose the enclosing region's bindings.
-            return false;
-        }
-
-        java.util.Set<String> scalarNames = scalarLocalNamesForRoot(
-                closure.body(), closure, analysis, scope);
-        boolean ownScalarBindings =
-                !scope.declaredNames().isEmpty()
-                        && scalarNames.equals(scope.declaredNames());
-        boolean noOwnBindingsAndProvenCaptures =
-                scope.declaredNames().isEmpty()
-                        && analysis.admitsDirectParentCaptures(
-                                context.analysis(),
-                                context.topScope(),
-                                context.frameNames(),
-                                context.hasFrameLayout(),
-                                regions);
-
-        CanonicalInlineStoragePlan.InlinePolicy policy = inlinePolicyUnder(context);
-        boolean mixedOwnBindingsAndParentCaptures =
-                !scope.declaredNames().isEmpty()
-                        && admitsNormalMixedCallbackOwnCreations(
-                                closure.body(), analysis, scope, policy)
-                        && analysis.admitsOwnBindingsAndDirectParentCaptures(
-                                context.analysis(),
-                                scope,
-                                wholeTreeScope,
-                                context.topScope(),
-                                context.frameNames(),
-                                context.hasFrameLayout(),
-                                regions);
-
-        CanonicalBindingAnalysis authorityAnalysis =
-                wholeTreeScope == null ? analysis : context.analysis();
-        CanonicalLexicalScope authorityScope =
-                wholeTreeScope == null ? scope : wholeTreeScope;
-        boolean requiresPersistentAuthority =
-                CanonicalCompilationFacts.inlineBodyRequiresPersistentFrameAuthority(
-                        closure, authorityAnalysis, authorityScope, policy);
-        boolean admitted = (ownScalarBindings
-                        || noOwnBindingsAndProvenCaptures
-                        || mixedOwnBindingsAndParentCaptures)
-                && !requiresPersistentAuthority;
-        return admitted;
-    }
-
-    /**
-     * I095-B6b: prove that every own binding is created once, at top level,
-     * before any admitted own read or write. The isolated binding analysis
-     * supplies presence proof for reads/writes; the exact create-site count
-     * excludes hidden creations inside an operand. Direct owner creation and
-     * assignment deliberately remain scalar-value-shaped in this slice.
-     * All other statements can use the existing general body lowering.
-     */
-    private static boolean admitsNormalMixedCallbackOwnCreations(
-            CanonicalSequence body,
-            CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope,
-            CanonicalInlineStoragePlan.InlinePolicy policy) {
-        return admitsNormalMixedCallbackOwnCreations(
-                body, analysis, scope, java.util.Set.of(), policy);
-    }
-
-    /**
-     * The same proof for a callback whose {@code boundParameters} are
-     * already PRESENT on entry: they count as established before the first
-     * statement and are never created by the body.
-     */
-    private static boolean admitsNormalMixedCallbackOwnCreations(
-            CanonicalSequence body,
-            CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope,
-            java.util.Set<String> boundParameters,
-            CanonicalInlineStoragePlan.InlinePolicy policy) {
-        java.util.LinkedHashSet<String> established =
-                new java.util.LinkedHashSet<>(boundParameters);
-        int createSites = 0;
-        for (CanonicalExpression expression : body.expressions()) {
-            if (expression instanceof CanonicalCreate create) {
-                if (create.target().isPresent()
-                        || !admittedInlineCreationValue(create.value(), policy)
-                        || analysis.identityOf(create)
-                                .map(identity -> identity.owner() != scope
-                                        || !identity.name().equals(create.name()))
-                                .orElse(true)
-                        || !established.add(create.name())) {
-                    return false;
-                }
-                createSites++;
-                continue;
-            }
-            if (expression instanceof CanonicalMultipleCreate create) {
-                java.util.List<CanonicalBindingIdentity> identities =
-                        analysis.identitiesOf(create).orElse(null);
-                if (scope.observesContext()
-                        || identities == null
-                        || identities.size() != create.names().size()
-                        || !admittedInlineCreationValue(create.value(), policy)) {
-                    return false;
-                }
-                for (int index = 0; index < identities.size(); index++) {
-                    CanonicalBindingIdentity identity = identities.get(index);
-                    if (identity.owner() != scope
-                            || !identity.name().equals(create.names().get(index))
-                            || !established.add(identity.name())) {
-                        return false;
-                    }
-                }
-                continue;
-            }
-            if (expression instanceof CanonicalAssign assign) {
-                if (assign.target().isPresent()
-                        || containsMutationInMixedInlineOperand(assign.value(), policy)) {
-                    return false;
-                }
-                if (scope.declaresName(assign.name())) {
-                    if (!assignsEstablishedScalar(
-                            assign, analysis, scope, established)) {
-                        return false;
-                    }
-                    if (scope.observesContext()
-                            && !(assign.value() instanceof CanonicalLiteral
-                                    || (assign.value() instanceof CanonicalLookup read
-                                            && readsEstablishedScalar(
-                                                    read, analysis, scope, established)))) {
-                        return false;
-                    }
-                }
-                continue;
-            }
-            if (expression instanceof CanonicalIndexedAssign indexed) {
-                if (containsMutationInMixedInlineOperand(indexed.receiver(), policy)
-                        || containsMutationInMixedInlineOperand(indexed.index(), policy)
-                        || containsMutationInMixedInlineOperand(indexed.value(), policy)) {
-                    return false;
-                }
-                continue;
-            }
-            if (containsMutationInMixedInlineOperand(expression, policy)) {
-                return false;
-            }
-        }
-        return !established.isEmpty()
-                && established.equals(scope.declaredNames())
-                && analysis.lexicalCreateSiteCount(scope) == createSites;
-    }
-
-    /**
-     * Values using existing local, identity, numeric and indexed-read
-     * operations without nested binding mutations. A Closure initializer
-     * retains its ordinary construction and capture semantics.
-     * A non-loop contextual control uses the existing selection policy;
-     * its capture requirements are proved independently.
-     */
-    private static boolean admittedInlineCreationValue(
-            CanonicalExpression expression, CanonicalInlineStoragePlan.InlinePolicy policy) {
-        return switch (expression) {
-            case CanonicalLiteral ignored -> true;
-            case CanonicalClosure ignored -> true;
-            case CanonicalLookup ignored -> true;
-            case CanonicalIntrinsic intrinsic -> intrinsic.kind() == CanonicalIntrinsic.Kind.THIS;
-            case CanonicalIdentity identity -> admittedInlineCreationValue(identity.left(), policy)
-                    && admittedInlineCreationValue(identity.right(), policy);
-            case CanonicalNotIdentity identity -> admittedInlineCreationValue(identity.left(), policy)
-                    && admittedInlineCreationValue(identity.right(), policy);
-            case CanonicalSend send -> {
-                if (caseOfSend(send)) {
-                    yield send.arguments().get(0) instanceof CanonicalMapConstruction table
-                            && admittedInlineCreationValue(send.receiver(), policy)
-                            && admittedInlineCreationValue(table.factory(), policy)
-                            && table.entries().stream().allMatch(entry ->
-                                    admittedInlineCreationValue(entry.key(), policy)
-                                    && entry.value() instanceof CanonicalClosure action
-                                    && action.parameters().isEmpty()
-                                    && action.body().expressions().size() == 1
-                                    && action.body().expressions().get(0) instanceof CanonicalLiteral);
-                }
-                if (send.contextual()) {
-                    ControlSelector control = !hasNamedArgument(send.arguments())
-                            ? ControlSelector.of(send.message(), send.arguments())
-                            : null;
-                    yield control != null
-                            && !control.loop()
-                            && send.arguments().stream()
-                                    .allMatch(CanonicalClosure.class::isInstance)
-                            && admittedInlineCreationValue(send.receiver(), policy)
-                            && !containsMutationInMixedInlineSend(send, policy);
-                }
-                yield send.arguments().size() == 1
-                        && !hasVectorArgument(send.arguments())
-                        && (primitiveNumericSelector(send.message())
-                                || (indexedProtocolSend(send) && "at".equals(send.message())))
-                        && admittedInlineCreationValue(send.receiver(), policy)
-                        && admittedInlineCreationValue(send.arguments().get(0), policy);
-            }
-            default -> false;
-        };
-    }
-
-    /**
-     * Reject nested binding mutations; ordinary side-effectful sends stay
-     * allowed. A Closure is rejected unless it occupies an inline callback
-     * position of a recognized control send and {@code policy} admits it to
-     * execute inside the same physical root without transporting it as a
-     * genuine Closure; that callback's own recursive admission validates its
-     * body, bindings, captures, ReturnHome and frame authority.
-     */
-    private static boolean containsMutationInMixedInlineOperand(
-            CanonicalExpression expression,
-            CanonicalInlineStoragePlan.InlinePolicy policy) {
-        java.util.function.Predicate<CanonicalExpression> mutates =
-                operand -> containsMutationInMixedInlineOperand(operand, policy);
-        return switch (expression) {
-            case CanonicalCreate ignored -> true;
-            case CanonicalMultipleCreate ignored -> true;
-            case CanonicalAssign ignored -> true;
-            case CanonicalIndexedAssign ignored -> true;
-            case CanonicalClosure ignored -> true;
-            case CanonicalObject ignored -> true;
-            case CanonicalCompose ignored -> true;
-            case CanonicalSequence sequence ->
-                    sequence.expressions().stream().anyMatch(mutates);
-            case CanonicalCall call ->
-                    mutates.test(call.receiver())
-                            || call.arguments().stream().anyMatch(mutates);
-            case CanonicalSend send ->
-                    containsMutationInMixedInlineSend(send, policy);
-            case CanonicalSuperSend send ->
-                    send.arguments().stream().anyMatch(mutates);
-            case CanonicalMember member ->
-                    mutates.test(member.receiver());
-            case CanonicalIdentity identity ->
-                    mutates.test(identity.left())
-                            || mutates.test(identity.right());
-            case CanonicalNotIdentity identity ->
-                    mutates.test(identity.left())
-                            || mutates.test(identity.right());
-            case CanonicalDerivedInequality inequality ->
-                    mutates.test(inequality.left())
-                            || mutates.test(inequality.right());
-            case CanonicalMapConstruction map ->
-                    mutates.test(map.factory())
-                            || map.entries().stream().anyMatch(entry ->
-                                    mutates.test(entry.key())
-                                            || mutates.test(entry.value()));
-            case CanonicalReturn result ->
-                    mutates.test(result.value());
-            case CanonicalSpread spread ->
-                    mutates.test(spread.expression());
-            case CanonicalNamedArgument ignored -> true;
-            case CanonicalIntrinsic ignored -> false;
-            case CanonicalLiteral ignored -> false;
-            case CanonicalLookup ignored -> false;
-        };
-    }
-
-    /*
-     * Recognized control operands use the existing callback admission
-     * policy. Any genuine callback materialization is subject to the
-     * separate lexical authority proof. Other operands retain their
-     * ordinary mutation checks.
-     */
-    private static boolean containsMutationInMixedInlineSend(
-            CanonicalSend send, CanonicalInlineStoragePlan.InlinePolicy policy) {
-        ControlSelector control =
-                send.contextual() && !hasNamedArgument(send.arguments())
-                        ? ControlSelector.of(send.message(), send.arguments())
-                        : null;
-        java.util.List<CanonicalExpression> operands =
-                new java.util.ArrayList<>(send.arguments().size() + 1);
-        operands.add(send.receiver());
-        operands.addAll(send.arguments());
-        for (int position = 0; position < operands.size(); position++) {
-            CanonicalExpression operand = operands.get(position);
-            if (control != null
-                    && operand instanceof CanonicalClosure callback
-                    && control.callbackPosition(position)
-                    && policy.admitsInlineCallback(send, position, callback)) {
-                continue;
-            }
-            if (containsMutationInMixedInlineOperand(operand, policy)) {
-                return true;
-            }
-        }
-        return false;
+        // I218: parameters are bound inline; every literal runs inline.
+        return inlineRegionUnder(closure, context);
     }
 
     /**
@@ -11374,8 +10833,7 @@ final class CanonicalToBytecodeLowerer {
      */
     private boolean admitsEachInlineCallback(
             CanonicalClosure closure, ControlSiteContext context, int arity) {
-        if (closure.parameters().size() != arity
-                || ownsItsReturnHome(closure, context)) {
+        if (closure.parameters().size() != arity) {
             return false;
         }
         for (CanonicalParameter parameter : closure.parameters()) {
@@ -11383,34 +10841,7 @@ final class CanonicalToBytecodeLowerer {
                 return false;
             }
         }
-        CanonicalBindingAnalysis analysis =
-                compilationFacts.isolatedClosureAnalysis(closure);
-        CanonicalLexicalScope scope = analysis.scopeOf(closure).orElse(null);
-        if (scope == null) {
-            return false;
-        }
-        // A captured parameter lives in the invocation's scope frame (A1).
-        java.util.Set<String> parameterNames = new java.util.LinkedHashSet<>();
-        for (CanonicalParameter parameter : closure.parameters()) {
-            CanonicalBindingIdentity identity =
-                    analysis.identityOf(parameter).orElse(null);
-            if (identity == null || identity.owner() != scope) {
-                return false;
-            }
-            parameterNames.add(identity.name());
-        }
-        return admitsNormalMixedCallbackOwnCreations(
-                        closure.body(), analysis, scope, parameterNames,
-                        inlinePolicyUnder(context))
-                && analysis.admitsParameterBindingsAndDirectParentCaptures(
-                        context.analysis(),
-                        scope,
-                        context.topScope(),
-                        context.frameNames(),
-                        context.hasFrameLayout(),
-                        enclosingInlineRegions(closure, context))
-                && !CanonicalCompilationFacts.inlineBodyRequiresPersistentFrameAuthority(
-                        closure, analysis, scope, inlinePolicyUnder(context));
+        return inlineRegionUnder(closure, context);
     }
 
     /**
@@ -11963,29 +11394,7 @@ final class CanonicalToBytecodeLowerer {
     private boolean admitsInlineCaseAction(
             CanonicalExpression action, ControlSiteContext context) {
         if (!(action instanceof CanonicalClosure closure)
-                || closure.parameters().size() > MAX_FIXED_CASE_ACTION_CAPTURES
-                || compilationFacts.mayObserveReturnHome(closure)) {
-            return false;
-        }
-        CanonicalBindingAnalysis analysis = compilationFacts.isolatedClosureAnalysis(closure);
-        CanonicalLexicalScope scope = analysis.scopeOf(closure).orElse(null);
-        if (scope == null
-                || scope.observesContext()
-                || !scope.freeCells().isEmpty()
-                || !scope.cellNamesInDeclarationOrder().isEmpty()
-                || CanonicalCompilationFacts.capturesCreatorContext(closure, analysis)
-                || CanonicalCompilationFacts.requiresInheritedLexicalEnvironment(
-                        closure, analysis)) {
-            return false;
-        }
-        CanonicalLexicalScope wholeTreeScope =
-                context.analysis() == null
-                        ? null
-                        : context.analysis().scopeOf(closure).orElse(null);
-        if (wholeTreeScope != null
-                && (wholeTreeScope.observesContext()
-                        || !wholeTreeScope.freeCells().isEmpty()
-                        || !wholeTreeScope.cellNamesInDeclarationOrder().isEmpty())) {
+                || closure.parameters().size() > MAX_FIXED_CASE_ACTION_CAPTURES) {
             return false;
         }
         return closure.parameters().isEmpty()
@@ -12386,12 +11795,9 @@ final class CanonicalToBytecodeLowerer {
 
     /*
      * The genuine Closure of an inline iteration callback, for the execution
-     * in which ordinary dispatch selects another behavior. When its free
-     * names are selectable by name from this root, it is created over the
-     * live frame (MaterializeSelectedCallback), so its reads and writes reach
-     * the same locals as the inline execution and the storage plan keeps
-     * those captures as plain locals. Otherwise it is the ordinary Closure,
-     * transporting the cells the storage plan kept for this site.
+     * in which ordinary dispatch selects another behavior: declared over this
+     * root's materialized frame (MaterializeDeclaredCallback), so its reads
+     * and writes reach the same locals as the inline execution.
      */
     private void emitPendingIterationCallback(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -12400,13 +11806,8 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal scratch,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-        if (iterationCallbackOverLiveFrame(callback)) {
-            builder.beginStoreLocal(target);
-            builder.beginMaterializeSelectedCallback();
-            emitCurrentActivation(builder);
-            builder.emitLoadConstant(selectedCallbackPlan(callback));
-            builder.endMaterializeSelectedCallback();
-            builder.endStoreLocal();
+        if (inlineRegionLiteral(callback)) {
+            emitDeclaredCallbackToLocal(builder, callback, target);
             return;
         }
         stageOperand(builder, callback, target,
@@ -12414,20 +11815,29 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * Whether the genuine Closure of an inline iteration callback is created
-     * over the live frame: only a callback that captures bindings of this
-     * root needs it, so that those captures stay plain locals; a callback
-     * without captured cells keeps the ordinary Closure, which transports
-     * nothing. The storage plan and the emission site both use this one
-     * decision.
+     * I218 (option 2): the slow path of a standard construct. The callback
+     * literal, which this root otherwise runs as an inline region, becomes a
+     * genuine Closure declared over this root's materialized frame; its
+     * nested root reaches this root's bindings through that frame.
      */
-    private boolean iterationCallbackOverLiveFrame(CanonicalClosure callback) {
-        CanonicalLexicalScope scope = currentRootAnalysis == null
-                ? null
-                : currentRootAnalysis.scopeOf(callback).orElse(null);
-        return scope != null
-                && !CanonicalBindingAnalysis.freeCellsOf(scope).isEmpty()
-                && admitsSelectedCallbacksByName(java.util.List.of(callback));
+    private void emitDeclaredCallbackToLocal(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            CanonicalClosure callback,
+            BytecodeLocal target) {
+        ProtosClosureExecutionPlanCell plan = bytecodeClosurePlan(builder, callback);
+        builder.beginStoreLocal(target);
+        builder.beginMaterializeDeclaredCallback(callback, plan);
+        emitCurrentActivation(builder);
+        builder.endMaterializeDeclaredCallback();
+        builder.endStoreLocal();
+    }
+
+    /* Whether {@code closure} is the callback literal of a standard construct of this root. */
+    private boolean inlineRegionLiteral(CanonicalClosure closure) {
+        return currentRootAnalysis != null
+                && currentRootAnalysis.scopeOf(closure)
+                        .map(CanonicalLexicalScope::inlineRegion)
+                        .orElse(false);
     }
 
     /*

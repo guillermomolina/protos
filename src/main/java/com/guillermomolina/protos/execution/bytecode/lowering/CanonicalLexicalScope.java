@@ -102,6 +102,8 @@ final class CanonicalLexicalScope {
     private boolean observesContext;
     private boolean requiresLexicalView;
     private boolean requiresEnclosingFrameView;
+    private boolean inlineRegion;
+    private boolean requiresInlineActivation;
 
     CanonicalLexicalScope(Kind kind, CanonicalLexicalScope lexicalParent) {
         this.kind = Objects.requireNonNull(kind, "kind");
@@ -110,6 +112,43 @@ final class CanonicalLexicalScope {
 
     Kind kind() {
         return kind;
+    }
+
+    /*
+     * I218 (A2): a CLOSURE scope that is the callback literal of a standard
+     * construct, always run as an inline region of its enclosing root. It
+     * is not a capture boundary: references through it never create cells.
+     */
+    void markInlineRegion() {
+        if (kind != Kind.CLOSURE) {
+            throw new IllegalStateException("only a Closure scope can be an inline region");
+        }
+        inlineRegion = true;
+    }
+
+    boolean inlineRegion() {
+        return inlineRegion;
+    }
+
+    /*
+     * I218: an inline region whose bindings an object construction inside it
+     * may select by name: each inline invocation gets its genuine activation
+     * over the region locals, as when the region observes its context.
+     */
+    void markRequiresInlineActivation() {
+        if (!inlineRegion) {
+            throw new IllegalStateException("only an inline region has an inline activation");
+        }
+        requiresInlineActivation = true;
+    }
+
+    boolean requiresInlineActivation() {
+        return requiresInlineActivation;
+    }
+
+    /** A CLOSURE scope that owns a genuine activation (not an inline region). */
+    boolean captureBoundary() {
+        return kind == Kind.CLOSURE && !inlineRegion;
     }
 
     /**

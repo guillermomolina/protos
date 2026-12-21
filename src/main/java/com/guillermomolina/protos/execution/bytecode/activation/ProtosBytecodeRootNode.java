@@ -719,7 +719,26 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * happened, and a postpublication root can never run before publication.
      */
     final boolean admissibleForCurrentStandardPublication() {
-        return loweredAfterStandardPublication == ProtosObjectValue.rootObject().isFrozen();
+        return declaredOverMaterializedFrame
+                || loweredAfterStandardPublication == ProtosObjectValue.rootObject().isFrozen();
+    }
+
+    /*
+     * I218 (option 2): the root of a callback literal declared over the
+     * materialized frame of its declaring root. It reads that root's locals
+     * through LoadLocalMaterialized, so it exists only in the declaring
+     * root's group and is never lowered again in isolation from its
+     * template. Its prepublication lowering keeps the ordinary sends, which
+     * remain correct after publication.
+     */
+    @CompilationFinal private transient boolean declaredOverMaterializedFrame;
+
+    final void markDeclaredOverMaterializedFrame() {
+        declaredOverMaterializedFrame = true;
+    }
+
+    final boolean declaredOverMaterializedFrame() {
+        return declaredOverMaterializedFrame;
     }
 
     final void recordReturnHomeProvenUnobservable(boolean proven) {
@@ -1082,6 +1101,32 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
+    /**
+     * I218: the rest parameter of a callback that runs inline: the frozen
+     * Array of the values the construct supplies beyond the positional
+     * parameters, exactly as {@link LoadRestArguments} builds it for a
+     * genuine invocation.
+     */
+    @Operation(storeBytecodeIndex = false)
+    public static final class InlineRestArguments {
+        @Specialization
+        public static Object perform(@Variadic Object[] values, @Bind VirtualFrame frame) {
+            return build(values, ProtosFrameArguments.preludeOrNull(frame.getArguments()));
+        }
+
+        @TruffleBoundary
+        static Object build(Object[] values, ProtosPrelude prelude) {
+            java.util.ArrayList<Object> rest = new java.util.ArrayList<>(values.length);
+            for (Object value : values) {
+                rest.add(ProtosNumericValueSupport.guestValue(value));
+            }
+            if (prelude == null) {
+                throw new IllegalStateException("parameter binding requires an owning Core prelude");
+            }
+            return prelude.newFrozenArray(rest);
+        }
+    }
+
     // ---- captured bindings in scope frames -------------------------------------
 
     /*
@@ -1418,7 +1463,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = LocalRangeAccessor.class, name = "parameters")
     @ConstantOperand(type = LocalRangeAccessor.class, name = "ownLocals")
     @ConstantOperand(type = LexicalFrameLayout.class, name = "layout")
-    @ConstantOperand(type = ProtosSelectedCallbackPlan.class, name = "callback")
+    @ConstantOperand(type = CanonicalClosure.class, name = "definition")
+    @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
     public static final class PublishInlineCallbackContext {
         @Specialization
         public static ProtosObjectValue perform(
@@ -1426,23 +1472,66 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 LocalRangeAccessor parameters,
                 LocalRangeAccessor ownLocals,
                 LexicalFrameLayout layout,
-                ProtosSelectedCallbackPlan callback,
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosActivation creator,
+                @Bind VirtualFrame frame,
+                @Bind ProtosBytecodeRootNode root,
+                @Bind BytecodeNode bytecode,
+                @Bind("$bytecodeIndex") int bytecodeIndex) {
+            return PublishInlineCallbackActivation.perform(
+                    activationCache, parameters, ownLocals, layout, definition,
+                    executionPlanCell, creator, frame, root, bytecode, bytecodeIndex).context();
+        }
+    }
+
+    /**
+     * I218: the genuine activation of the current inline invocation of a
+     * callback region, as {@link PublishInlineCallbackContext} creates it,
+     * for an object construction inside the region whose body may select the
+     * region bindings by name. {@code creator} is the activation the region
+     * is declared in: the enclosing region's inline activation, or this
+     * root's.
+     */
+    @Operation(storeBytecodeIndex = true)
+    @ConstantOperand(type = LocalAccessor.class, name = "activationCache")
+    @ConstantOperand(type = LocalRangeAccessor.class, name = "parameters")
+    @ConstantOperand(type = LocalRangeAccessor.class, name = "ownLocals")
+    @ConstantOperand(type = LexicalFrameLayout.class, name = "layout")
+    @ConstantOperand(type = CanonicalClosure.class, name = "definition")
+    @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
+    public static final class PublishInlineCallbackActivation {
+        @Specialization
+        public static ProtosActivation perform(
+                LocalAccessor activationCache,
+                LocalRangeAccessor parameters,
+                LocalRangeAccessor ownLocals,
+                LexicalFrameLayout layout,
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosActivation creator,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
                 @Bind BytecodeNode bytecode,
                 @Bind("$bytecodeIndex") int bytecodeIndex) {
             if (!activationCache.isCleared(bytecode, frame)
                     && activationCache.getObject(bytecode, frame) instanceof ProtosActivation inline) {
-                return inline.context();
+                return inline;
             }
-            ProtosActivation creator = lexicalActivation(frame, root);
-            root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, creator);
-            ProtosActivation inline = materialize(
-                    frame.materialize(), bytecode.getBytecodeLocation(bytecodeIndex),
-                    layout, parameters, ownLocals, callback, creator);
+            root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, lexicalActivation(frame, root));
+            MaterializedFrame declaration = frame.materialize();
+            ProtosActivation inline = PublishInlineCallbackContextSupport.materialize(
+                    declaration, bytecode.getBytecodeLocation(bytecodeIndex),
+                    layout, parameters, ownLocals,
+                    MaterializeClosure.create(definition, executionPlanCell, creator, declaration),
+                    creator);
             activationCache.setObject(bytecode, frame, inline);
-            return inline.context();
+            return inline;
         }
+    }
+
+    static final class PublishInlineCallbackContextSupport {
+        private PublishInlineCallbackContextSupport() {}
 
         @TruffleBoundary
         static ProtosActivation materialize(
@@ -1451,9 +1540,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 LexicalFrameLayout layout,
                 LocalRangeAccessor parameters,
                 LocalRangeAccessor ownLocals,
-                ProtosSelectedCallbackPlan callback,
+                ProtosClosureValue closure,
                 ProtosActivation creator) {
-            ProtosClosureValue closure = callback.materialize(creator);
             ProtosActivation inline = ProtosActivation.forClosureInvocation(
                     closure,
                     java.util.List.of(),
@@ -6773,26 +6861,55 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     // ---- Closure literals and inline Object construction ---------------------------
 
     /**
-     * The genuine Closure of a callback literal that this root normally runs
-     * inline, created only when a conditional receiver is not a canonical
-     * Boolean and ordinary dispatch must receive the callback. The frame is
-     * first bound to its live frame-backed view, so the Closure, which selects
-     * the creating root's bindings by name, reads and writes the very frame
-     * locals the inline execution uses. Never executed while the receiver is
-     * true or false.
+     * I218 (PLAT087-C, option 2): the genuine Closure of a callback literal
+     * that this root runs as an inline region, created only on the slow path,
+     * when the receiver of the standard construct selects another behavior.
+     * Its declaration frame is this root's own frame, materialized here
+     * (TruffleRuby {@code declarationFrame} with {@code
+     * InlinedOperationNode.rewriteAndCall}); the Closure's root reads and
+     * writes this root's locals and inline-region locals through it with
+     * {@code LoadLocalMaterialized}/{@code StoreLocalMaterialized}. The
+     * frame is first bound to its frame-backed view so sites that select a
+     * binding by name reach the same locals. Never executed while the
+     * standard behavior is selected.
      */
     @Operation(storeBytecodeIndex = true)
-    public static final class MaterializeSelectedCallback {
+    @ConstantOperand(type = CanonicalClosure.class, name = "definition")
+    @ConstantOperand(type = ProtosClosureExecutionPlanCell.class, name = "executionPlanCell")
+    public static final class MaterializeDeclaredCallback {
         @Specialization
         public static ProtosClosureValue perform(
+                CanonicalClosure definition,
+                ProtosClosureExecutionPlanCell executionPlanCell,
                 ProtosActivation activation,
-                ProtosSelectedCallbackPlan callback,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
                 @Bind BytecodeNode bytecode,
                 @Bind("$bytecodeIndex") int bytecodeIndex) {
             root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, activation);
-            return callback.materialize(activation);
+            return MaterializeClosure.create(
+                    definition, executionPlanCell, activation, frame.materialize());
+        }
+    }
+
+    /**
+     * I218: the declaration frame {@code depth} links out of this activation
+     * (depth 1 is the frame the invoked Closure was declared in). Each link
+     * follows argument 0 of the frame reached so far to its Closure's
+     * declaration frame.
+     */
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = int.class, name = "depth")
+    public static final class LoadDeclarationFrame {
+        @Specialization
+        @ExplodeLoop
+        public static MaterializedFrame perform(int depth, @Bind VirtualFrame frame) {
+            MaterializedFrame declaration =
+                    ProtosFrameArguments.declarationFrame(frame.getArguments());
+            for (int link = 1; link < depth; link++) {
+                declaration = ProtosFrameArguments.declarationFrame(declaration.getArguments());
+            }
+            return declaration;
         }
     }
 

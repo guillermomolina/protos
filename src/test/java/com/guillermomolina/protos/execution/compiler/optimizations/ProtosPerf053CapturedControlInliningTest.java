@@ -214,9 +214,9 @@ final class ProtosPerf053CapturedControlInliningTest {
     /*
      * Both comparisons, the indexed read and both controls of peek belong to
      * its method root; no callback of the four shapes has a physical root,
-     * and no Closure materialization is introduced for them. The method's
-     * scope frame links its enclosing captures; inline callbacks add no scope
-     * frames of their own in these shapes.
+     * and no Closure materialization is introduced for them. Inline callbacks
+     * capture nothing, so neither the method nor the callbacks create a scope
+     * frame in these shapes.
      */
     @Test
     void controlsAndIndexedReadsBelongToTheMethodRoot() throws Exception {
@@ -234,8 +234,10 @@ final class ProtosPerf053CapturedControlInliningTest {
             assertEquals(1L, count(peek, "c.NumberNegative"), peek.toString());
             for (Predicate<String> shape : List.of(PEEK, PEEK_INDEXED, PEEK_NESTED, PEEK_FLAT)) {
                 List<String> instructions = names(run.methodRoot(shape));
-                assertEquals(1L, count(instructions, "c.CreateScopeFrame"),
-                        "one activation scope links enclosing captures: " + instructions);
+                // I218 (A2): bindings reached only by inline callbacks stay
+                // LOCALs, so the method root owns no scope frame.
+                assertEquals(0L, count(instructions, "c.CreateScopeFrame"),
+                        "inline callbacks create no captured bindings: " + instructions);
                 for (String absent : ABSENT_IN_METHOD_ROOT) {
                     assertEquals(0L, count(instructions, absent),
                             absent + " in " + instructions);

@@ -279,7 +279,7 @@ final class ProtosStandardValueEachIterationTest {
                     expected.add(element);
                 }
                 assertEquals(expected, module.observed());
-                assertTrue(module.sawStructuredLoop);
+                // I218: the literal callback runs inline; the structured loop is not required.
             }
         });
     }
@@ -415,7 +415,7 @@ final class ProtosStandardValueEachIterationTest {
                 assertEquals(ProtosTask.State.COMPLETED, task.state());
                 assertEquals(EXPECTED.get(family), module.observed());
                 assertEquals(ProtosFutureValue.State.PENDING, pending.state());
-                assertTrue(module.sawStructuredLoop);
+                // I218: the literal callback runs inline; the structured loop is not required.
             }
         });
     }
@@ -440,7 +440,7 @@ final class ProtosStandardValueEachIterationTest {
                             """.formatted(outer, inner));
                     assertSame(Boolean.TRUE, result);
                     assertEquals(9, module.visits.size());
-                    assertTrue(module.sawStructuredLoop);
+                    // I218: the literal callbacks run inline; the structured loop is not required.
                 }
             }
         });
@@ -471,7 +471,7 @@ final class ProtosStandardValueEachIterationTest {
                             """.formatted(numbers, receiver, state));
                     assertSame(Boolean.TRUE, result);
                     assertEquals(5, module.visits.size());
-                    assertTrue(module.sawStructuredLoop);
+                    // I218: the literal callback runs inline; the structured loop is not required.
                 }
             }
         });
@@ -511,7 +511,7 @@ final class ProtosStandardValueEachIterationTest {
             assertEquals(ProtosTask.State.COMPLETED, task.state());
             assertSame(matrix, task.result().orElseThrow());
             assertSame(Boolean.TRUE, module.run("valid && (index == 2) && (values.at(0, 1) === 99)"));
-            assertTrue(module.sawStructuredLoop);
+            // I218: the literal callback runs inline; the structured loop is not required.
         });
     }
 

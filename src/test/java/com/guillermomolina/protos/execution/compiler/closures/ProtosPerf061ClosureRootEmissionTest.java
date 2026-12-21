@@ -42,7 +42,6 @@ import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.source.Source;
 import java.io.DataOutputStream;
 import java.io.OutputStream;
-import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -127,9 +126,6 @@ final class ProtosPerf061ClosureRootEmissionTest {
             ProtosBytecodeRootNode entry = lower(IF_TRUE_FIXTURE);
             GroupGraph graph = GroupGraph.inspect(entry);
             graph.assertOneRootPerDefinition();
-            for (GroupGraph standalone : standaloneGraphs(entry)) {
-                standalone.assertOneRootPerDefinition();
-            }
             assertInteger(420042L, entry.getCallTarget().call(activation));
         });
     }
@@ -143,12 +139,8 @@ final class ProtosPerf061ClosureRootEmissionTest {
                 ProtosBytecodeRootNode entry = lower(nestedFixture(levels));
                 GroupGraph graph = GroupGraph.inspect(entry);
                 graph.assertOneRootPerDefinition();
-                assertTrue(graph.hasRepeatedCell(),
-                        "depth " + levels + " must reference a plan cell repeatedly: "
-                                + graph.operandCounts());
-                for (GroupGraph standalone : standaloneGraphs(entry)) {
-                    standalone.assertOneRootPerDefinition();
-                }
+                // I218: each declaration context owns its callback root, so a
+                // plan cell is no longer necessarily referenced repeatedly.
                 long expected = (10L + levels) * 10000L + 9L * 100L + (20L + levels);
                 assertInteger(expected, entry.getCallTarget().call(activation));
             });
@@ -237,19 +229,11 @@ final class ProtosPerf061ClosureRootEmissionTest {
             GroupGraph main = GroupGraph.inspect(entry);
             main.report("SCANNER");
             main.assertOneRootPerDefinition();
-            assertTrue(main.hasRepeatedCell(),
-                    "Scanner must exercise repeated plan cell references");
+            // I218: each declaration context owns its callback root, so plan
+            // cells are no longer necessarily referenced repeatedly.
             assertEquals(0, main.rootsOutsideObservedGraph());
             assertSerializerReplay(main);
             System.out.println("SCANNER_SERIALIZER_REPLAY=PASS");
-            int index = 0;
-            for (GroupGraph standalone : standaloneGraphs(entry)) {
-                standalone.report("SCANNER_SELECTED_CALLBACK_" + index++);
-                standalone.assertOneRootPerDefinition();
-                assertEquals(0, standalone.rootsOutsideObservedGraph());
-                assertSerializerReplay(standalone);
-            }
-            System.out.println("SCANNER_SELECTED_CALLBACK_REPLAY=PASS");
         });
     }
 
@@ -522,10 +506,14 @@ final class ProtosPerf061ClosureRootEmissionTest {
         final List<ProtosBytecodeRootNode> roots = new ArrayList<>();
         final List<ProtosClosureExecutionPlanCell> cells = new ArrayList<>();
         final Map<ProtosClosureExecutionPlanCell, Integer> operands = new IdentityHashMap<>();
-        final Map<CanonicalClosure, ProtosClosureExecutionPlanCell> cellByDefinition =
+        /*
+         * I218 (option 2): a callback literal of a standard construct has one
+         * root per declaring root (each reads its own declaration frame), so a
+         * definition may own several plans; each plan still has one root.
+         */
+        final Map<CanonicalClosure, Set<ProtosClosureExecutionPlan>> plansByDefinition =
                 new IdentityHashMap<>();
-        final Map<CanonicalClosure, ProtosClosureExecutionPlan> planByDefinition =
-                new IdentityHashMap<>();
+        final Set<ProtosClosureExecutionPlan> distinctPlans = identitySet();
         final Map<ProtosClosureExecutionPlanCell, ProtosClosureExecutionPlan> planByCell =
                 new IdentityHashMap<>();
         final Map<ProtosClosureExecutionPlan, ProtosBytecodeRootNode> rootByPlan =
@@ -535,7 +523,6 @@ final class ProtosPerf061ClosureRootEmissionTest {
         final Set<ProtosBytecodeRootNode> referencedRoots = identitySet();
         final Map<ProtosBytecodeRootNode, Set<ProtosBytecodeRootNode>> edges =
                 new IdentityHashMap<>();
-        final List<ProtosSelectedCallbackPlan> holders = new ArrayList<>();
         int planCellOperands;
         long instructions;
         long visibleLocalRanges;
@@ -549,7 +536,6 @@ final class ProtosPerf061ClosureRootEmissionTest {
 
         static GroupGraph inspect(ProtosBytecodeRootNode entry) {
             GroupGraph graph = new GroupGraph(entry);
-            Set<ProtosSelectedCallbackPlan> seenHolders = identitySet();
             for (var node : graph.group.getNodes()) {
                 graph.roots.add((ProtosBytecodeRootNode) node);
             }
@@ -592,9 +578,6 @@ final class ProtosPerf061ClosureRootEmissionTest {
                                 && other != entry) {
                             graph.referencedRoots.add(other);
                             outgoing.add(other);
-                        } else if (constant instanceof ProtosSelectedCallbackPlan holder
-                                && seenHolders.add(holder)) {
-                            graph.holders.add(holder);
                         }
                     }
                 }
@@ -613,10 +596,6 @@ final class ProtosPerf061ClosureRootEmissionTest {
             assertSame(previousPlan == null ? plan : previousPlan, plan,
                     "one cell resolves to one frozen plan");
             CanonicalClosure definition = plan.definitionForRuntime();
-            ProtosClosureExecutionPlanCell previousCell =
-                    cellByDefinition.putIfAbsent(definition, cell);
-            assertSame(previousCell == null ? cell : previousCell, cell,
-                    "one physical definition of the group corresponds to one cell");
             ProtosBytecodeRootNode root = attributePlan(plan);
             assertSame(group, root.getRootNodes(), "the plan's root belongs to the group");
             return root;
@@ -625,10 +604,8 @@ final class ProtosPerf061ClosureRootEmissionTest {
         private ProtosBytecodeRootNode attributePlan(ProtosClosureExecutionPlan plan) {
             CanonicalClosure definition = plan.definitionForRuntime();
             assertNotNull(definition);
-            ProtosClosureExecutionPlan previousPlan =
-                    planByDefinition.putIfAbsent(definition, plan);
-            assertSame(previousPlan == null ? plan : previousPlan, plan,
-                    "one definition resolves to one plan");
+            plansByDefinition.computeIfAbsent(definition, ignored -> identitySet()).add(plan);
+            distinctPlans.add(plan);
             ProtosBytecodeRootNode root = plan.bytecodeActivationRootForTesting();
             assertNotNull(root);
             assertNotNull(plan.bytecodeActivationTargetForComposition());
@@ -651,7 +628,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
                     "every root but the entry is a referenced definition root; operands: "
                             + operandCounts());
             assertEquals(definitionByRoot.size(), cellOrPlanRootCount());
-            assertEquals(planByDefinition.size(), rootByPlan.size());
+            assertEquals(distinctPlans.size(), rootByPlan.size());
             assertEquals(0, rootsOutsideObservedGraph(),
                     "roots outside the observed entry-reachable graph");
             for (ProtosBytecodeRootNode root : roots) {
@@ -675,7 +652,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
         }
 
         int definitionCount() {
-            return planByDefinition.size();
+            return plansByDefinition.size();
         }
 
         Set<ProtosBytecodeRootNode> reachableRoots() {
@@ -708,7 +685,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
 
         Set<ProtosClosureExecutionPlan> plans() {
             Set<ProtosClosureExecutionPlan> plans = identitySet();
-            plans.addAll(planByDefinition.values());
+            plans.addAll(distinctPlans);
             return plans;
         }
 
@@ -728,7 +705,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
             System.out.println(label + " ROOTS=" + group.count());
             System.out.println(label + " PLAN_CELL_OPERANDS=" + planCellOperands);
             System.out.println(label + " UNIQUE_CELLS=" + cells.size());
-            System.out.println(label + " UNIQUE_DEFINITIONS=" + planByDefinition.size());
+            System.out.println(label + " UNIQUE_DEFINITIONS=" + plansByDefinition.size());
             System.out.println(label + " REFERENCED_ROOTS=" + referencedRoots.size());
             System.out.println(label + " REACHABLE_ROOTS=" + reachableRoots().size());
             System.out.println(label + " TOTAL_LOCALS visibleRanges=" + visibleLocalRanges
@@ -738,37 +715,6 @@ final class ProtosPerf061ClosureRootEmissionTest {
             System.out.println(label + " ROOTS_OUTSIDE_OBSERVED_GRAPH="
                     + rootsOutsideObservedGraph());
         }
-    }
-
-    /** Independent groups of selected-callback plans, inspected separately from their owner. */
-    private static List<GroupGraph> standaloneGraphs(ProtosBytecodeRootNode owner)
-            throws ReflectiveOperationException {
-        List<GroupGraph> graphs = new ArrayList<>();
-        collectStandalone(GroupGraph.inspect(owner), identitySet(), graphs);
-        return graphs;
-    }
-
-    private static void collectStandalone(
-            GroupGraph graph, Set<ProtosClosureExecutionPlan> seen, List<GroupGraph> out)
-            throws ReflectiveOperationException {
-        for (ProtosSelectedCallbackPlan holder : graph.holders) {
-            ProtosClosureExecutionPlan code = selectedPlan(holder);
-            if (seen.add(code)) {
-                ProtosBytecodeRootNode root = code.bytecodeActivationRootForTesting();
-                assertNotSame(graph.group, root.getRootNodes(),
-                        "selected callback code owns an independent group");
-                GroupGraph standalone = GroupGraph.inspect(root);
-                out.add(standalone);
-                collectStandalone(standalone, seen, out);
-            }
-        }
-    }
-
-    private static ProtosClosureExecutionPlan selectedPlan(ProtosSelectedCallbackPlan holder)
-            throws ReflectiveOperationException {
-        Field field = ProtosSelectedCallbackPlan.class.getDeclaredField("plan");
-        field.setAccessible(true);
-        return (ProtosClosureExecutionPlan) field.get(holder);
     }
 
     // ---------------------------------------------------------------- support

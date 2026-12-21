@@ -656,11 +656,11 @@ final class ProtosFunctionCallDispatchers {
                     "closure == cachedClosure",
                     "methodInvocation == cachedMethodInvocation",
                     "cachedTarget != null",
-                    "phaseAdmissible(cachedCallee)"
+                    "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
                 assumptions = {
                     "cachedClosure.codeStableAssumptionForRuntime()",
-                    "cachedCallee.callerNeedsStability()"
+                    "calleeRootOrNull(cachedTarget).callerNeedsStability()"
                 },
                 limit = "3")
         static Object callFunctionCached(
@@ -679,9 +679,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached("functionCallTarget(cachedClosure, enteredContext)")
                         RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
-                @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
+                @Bind("calleeRootOrNull(cachedTarget)")
                         ProtosBytecodeRootNode cachedCallee,
-                @Cached("classifyReturnHome(cachedClosure, cachedCallee, cachedMethodInvocation)")
+                @Cached("classifyReturnHome(cachedClosure, calleeRootOrNull(cachedTarget), cachedMethodInvocation)")
                         ReturnHomeMode cachedHomeMode,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
@@ -727,9 +727,9 @@ final class ProtosFunctionCallDispatchers {
                 guards = {
                     "effectiveTarget != null",
                     "effectiveTarget == cachedTarget",
-                    "phaseAdmissible(cachedCallee)"
+                    "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
-                assumptions = "cachedCallee.callerNeedsStability()",
+                assumptions = "calleeRootOrNull(cachedTarget).callerNeedsStability()",
                 limit = "3",
                 replaces = "callFunctionCached")
         static Object callFunctionCachedCt(
@@ -745,7 +745,7 @@ final class ProtosFunctionCallDispatchers {
                         RootCallTarget effectiveTarget,
                 @Cached("effectiveTarget") RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
-                @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
+                @Bind("calleeRootOrNull(cachedTarget)")
                         ProtosBytecodeRootNode cachedCallee,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
@@ -769,9 +769,9 @@ final class ProtosFunctionCallDispatchers {
                     "template == cachedTemplate",
                     "enteredContext.languageForRuntime() == cachedLanguage",
                     "cachedTarget != null",
-                    "phaseAdmissible(cachedCallee)"
+                    "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
-                assumptions = "cachedCallee.callerNeedsStability()",
+                assumptions = "calleeRootOrNull(cachedTarget).callerNeedsStability()",
                 limit = "3",
                 replaces = "callFunctionCached")
         static Object callFunctionCachedTemplate(
@@ -789,7 +789,7 @@ final class ProtosFunctionCallDispatchers {
                 @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
                 @Cached("templateTarget(cachedTemplate, cachedLanguage)") RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
-                @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
+                @Bind("calleeRootOrNull(cachedTarget)")
                         ProtosBytecodeRootNode cachedCallee,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,

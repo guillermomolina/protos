@@ -651,8 +651,9 @@ final class ProtosI092CompactBooleanTest {
         System.out.println("I095_B6A_MULTIPLE_CALLBACK_SCOPES=PASS");
     }
 
+    /** I218 (PLAT087-C): an unproven presence no longer prevents inlining. */
     @Test
-    void i095B6aUnprovenPresenceKeepsBPrime() throws Exception {
+    void i095B6aUnprovenPresenceRunsInline() throws Exception {
         for (String body : List.of(
                 "item\nitem: 7\nitem",
                 "item: 1\nitem: 2\nitem")) {
@@ -669,9 +670,9 @@ final class ProtosI092CompactBooleanTest {
             root.getRootNodes().ensureComplete();
             var names = root.getBytecodeNode().getInstructionsAsList()
                     .stream().map(ProtosInstructionNames::of).toList();
-            assertTrue(!normalControlAdmitted(names), names.toString());
+            assertTrue(normalControlAdmitted(names), names.toString());
         }
-        System.out.println("I095_B6A_UNPROVEN_PRESENCE=B_PRIME");
+        System.out.println("I095_B6A_UNPROVEN_PRESENCE=INLINE");
     }
 
     @Test
@@ -1218,7 +1219,7 @@ final class ProtosI092CompactBooleanTest {
                 "IsCanonicalBooleanOperand")).count(), names.toString());
         int classification = position(names, "IsCanonicalBooleanOperand");
         int decision = position(names, "CanonicalControlCondition");
-        int materialization = position(names, "MaterializeSelectedCallback");
+        int materialization = position(names, "MaterializeDeclaredCallback");
         assertTrue(materialization > decision, names.toString());
         int selectedSend = position(names.subList(materialization + 1, names.size()), "GetMethod");
         assertTrue(selectedSend >= 0, names.toString());

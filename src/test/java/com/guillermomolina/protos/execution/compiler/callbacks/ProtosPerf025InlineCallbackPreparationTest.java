@@ -408,7 +408,7 @@ final class ProtosPerf025InlineCallbackPreparationTest {
                         "c.GetArrayEachSnapshot",
                         "c.IterationNext",
                         "c.ResetInlineCallbackLocal",
-                        "c.MaterializeCurrentClosure",
+                        "c.MaterializeDeclaredCallback",
                         "c.GetMethod",
                         "c.CallUnaryMethod");
 

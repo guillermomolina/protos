@@ -677,7 +677,7 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
     }
 
     @Test
-    void ownedReturnHomeLiteralRetainsStructuredEach() throws Exception {
+    void ownedReturnHomeLiteralRunsInline() throws Exception {
         try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
@@ -694,13 +694,14 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
                         root.getCallTarget().call(probe.module()));
                 assertEquals(1, probe.calls.get());
                 List<RootNode> stack = probe.stacks.get(0);
-                assertPhysicalProbeCallback(stack);
-                assertSame(root, stack.get(stack.size() - 1));
+                // I218: a module-level callback literal runs inline in its root.
+                assertEquals(2, stack.size(), () -> "stack=" + stack);
+                assertSame(root, stack.get(1));
             } finally {
                 context.leave();
             }
         }
-        System.out.println("PERF026_D1_OWNED_RETURN_HOME_FALLBACK=YES");
+        System.out.println("PERF026_D1_OWNED_RETURN_HOME_INLINE=YES");
     }
 
     /**

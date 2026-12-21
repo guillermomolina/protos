@@ -1767,11 +1767,9 @@ final class ProtosPerf045RangeEachInlineTest {
             assertEquals("9223372036854775808", ProtosNumericValueSupport.integerDecimalText(returned));
             assertEquals(List.of("9223372036854775806", "9223372036854775807", "9223372036854775808"),
                     returning.visitTexts());
-            // A callback whose nested literal returns non-locally is not
-            // admitted inline; it keeps its physical root while the Range
-            // advancement stays internal.
-            // Its root holds its own RootTag and the inline ifTrue block.
-            assertInternalDynamicFrames(returning, 3, 2);
+            // I218: a callback whose nested literal returns non-locally is
+            // an inline region too; the Range advancement stays internal.
+            assertInternalLiteralFrames(returning, 3);
 
             Module failing = new Module();
             Object failed = failing.run(
@@ -2966,7 +2964,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 assertNoCaptureTransport(names);
                 assertFalse(names.stream().anyMatch(name -> isOperation(name, "MaterializeClosure")),
                         () -> spelling + ": the inline callback is never a transported Closure: " + names);
-                assertTrue(count(names, "c.MaterializeSelectedCallback") <= 1,
+                assertTrue(count(names, "c.MaterializeDeclaredCallback") <= 1,
                         () -> spelling + ": only the ordinary-dispatch branch creates the callback: " + names);
                 assertEquals(1, count(names, "c.IterationNext"), () -> spelling + ": " + names);
             });
@@ -3033,7 +3031,7 @@ final class ProtosPerf045RangeEachInlineTest {
                 assertEquals("6", ProtosNumericValueSupport.integerDecimalText(outcome), spelling);
                 assertEquals(entry.getValue(), module.visitTexts(), spelling);
                 List<String> names = module.instructions();
-                assertEquals(1, count(names, "c.MaterializeSelectedCallback"), () -> names.toString());
+                assertEquals(1, count(names, "c.MaterializeDeclaredCallback"), () -> names.toString());
                 assertNoCaptureTransport(names);
             });
         }
@@ -3069,7 +3067,7 @@ final class ProtosPerf045RangeEachInlineTest {
             assertEquals("23", ProtosNumericValueSupport.integerDecimalText(outcome));
             assertEquals(List.of("11", "16", "23"), module.visitTexts());
             List<String> names = module.instructions();
-            assertEquals(1, count(names, "c.MaterializeSelectedCallback"), () -> names.toString());
+            assertEquals(1, count(names, "c.MaterializeDeclaredCallback"), () -> names.toString());
             assertNoCaptureTransport(names);
         });
     }

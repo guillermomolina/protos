@@ -657,7 +657,7 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
     }
 
     @Test
-    void ownedReturnHomeLiteralRetainsStructuredEach() throws Exception {
+    void ownedReturnHomeLiteralRunsInline() throws Exception {
         try (Context context = Context.newBuilder(ProtosLanguage.ID).allowCreateThread(true).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
@@ -669,19 +669,15 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
 
                 root.getCallTarget().call(probe.module(prelude, standardEnvironment(prelude, ONE)));
                 // callback, structured helper, the native each, module.
-                assertEquals(List.of(4), probe.depths(), () -> "stacks=" + probe.stacks);
+                assertEquals(List.of(1), probe.depths(), () -> "stacks=" + probe.stacks);
                 List<RootNode> stack = probe.stacks.get(0);
-                assertInstanceOf(ProtosBytecodeRootNode.class, stack.get(0));
-                assertFalse(
-                        assertInstanceOf(ProtosBytecodeRootNode.class, stack.get(1))
-                                .isSemanticActivationRoot());
-                assertEquals("ProtosBuiltinCallRootNode", stack.get(2).getClass().getSimpleName());
-                assertSame(root, stack.get(3));
+                // I218: a module-level callback literal runs inline in its root.
+                assertSame(root, stack.get(0));
             } finally {
                 context.leave();
             }
         }
-        System.out.println("PERF026_D3_OWNED_RETURN_HOME_FALLBACK=YES");
+        System.out.println("PERF026_D3_OWNED_RETURN_HOME_INLINE=YES");
     }
 
     /**
