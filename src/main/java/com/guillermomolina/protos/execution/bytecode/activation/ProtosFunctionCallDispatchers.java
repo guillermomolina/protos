@@ -1319,17 +1319,26 @@ final class ProtosFunctionCallDispatchers {
      * Only a prepared plan belonging to the caller root's language can enter
      * a single-context direct cache. A deferred, foreign or published-template
      * plan takes the language-aware dispatcher.
+     *
+     * A same-language plan lowered in the other standard publication phase
+     * enters with its effective projection for the current phase, resolved
+     * once here, when the cache entry is created. The projection is the
+     * language's shared executable for the plan's template and phase, the
+     * same target every invocation of this Closure runs, so the entry is
+     * stable; the callee phase guard of the cache still applies to it.
      */
     static RootCallTarget singleContextTargetOrNull(
             ProtosClosureValue callable,
             ProtosBytecodeRootNode callerRoot) {
         ProtosClosureExecutionPlan plan =
                 callable.preparedExecutionPlanOrNullForRuntime();
+        ProtosLanguage language = callerRoot.getLanguage(ProtosLanguage.class);
 
-        if (plan == null
-                || plan.languageForRuntime() != callerRoot.getLanguage(ProtosLanguage.class)
-                || !plan.admissibleForCurrentStandardPublication()) {
+        if (plan == null || plan.languageForRuntime() != language) {
             return null;
+        }
+        if (!plan.admissibleForCurrentStandardPublication()) {
+            return language.effectiveExecutionPlan(plan).bytecodeActivationTargetForComposition();
         }
 
         return plan.bytecodeActivationTargetForComposition();
