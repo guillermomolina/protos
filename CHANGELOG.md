@@ -16,6 +16,28 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.307
+
+- I218 (PLAT087 candidate C, amendments A1/A2): captured bindings now live in a per-activation scope frame instead of `ProtosLexicalCell` cells. A Closure captures only the innermost scope frame of its creator, and the root frame stays virtual. `ProtosLexicalCell` and the cell operations are replaced by `CreateScopeFrame`, `LoadScoped`, `StoreScoped` and their lexical variants.
+- I218: each inline callback invocation creates its own scope frame (A1). Parameters and creations of an inline callback that a nested Closure captures are now inlined, and an inline callback that observes `context` exposes those captured bindings through its scope frame.
+- I218: removed `invokeSharedTarget` and the `CallSelectedClosureBody` operation. Shared-target calls reuse the cached Closure invocation, and selected-body calls specialize `CallRequest`.
+- I218: enabled Bytecode DSL materialized local accesses, which the slow path of redefined standard callbacks will use to read the root frame.
+- I218: refreshed the LocalAccessor, Bytecode API and generated BCI partial-evaluation guard baselines. All new sites are proven, or are cut by a boundary in the case of the Bytecode API guard, and the stale entries came from renamed or shifted sites.
+
+- I218 (PLAT087-C): every callback literal of a standard construct (control selectors, `and`/`or`, `each`/`eachStep`, `caseOf` actions and immediately invoked parameterless literals) is lowered as an inline region of its root. Inline regions are not capture boundaries, so only genuine Closures create captured bindings. Parameters the construct does not supply are bound inline (defaults, `null`, rest Array).
+- I218: when the receiver of a standard construct selects another behavior, the callback literal becomes a genuine Closure declared over the materialized root frame (`MaterializeDeclaredCallback`), whose root reads and writes the declaring root's locals through `LoadLocalMaterialized`/`StoreLocalMaterialized` and `LoadDeclarationFrame`. Each distinct declaration context gets its own callback root, and such roots are never relowered from their template.
+- I218: an object construction inside an inline region that may select region bindings by name, and `context` observed in a region, use the region's inline activation (`PublishInlineCallbackActivation`, `PublishInlineCallbackContext`).
+- I218: standard loops over Closure receivers are guarded by per-selector "not overridden" Assumptions held by the language instance; creating a loop-selector slot on a Closure invalidates them and deoptimizes the guarded sites.
+- I218: `MaterializeCurrentClosure` is replaced by `CreateClosure`, which reads the creator's facts from the frame header and keeps the lightweight representation for Closures that capture nothing of their creator; the compact-capture mode and the creator identity cache are removed.
+- I218: removed the callback admission machinery (`admits*` predicates, `CanonicalInlineStoragePlan`, promoted cells, `scalarLocalNamesForRoot`, `ProtosSelectedCallbackPlan`, `MaterializeSelectedCallback` and the isolated inline-analysis path).
+- I218: cached callee roots of call-site caches are derived from the cached `DirectCallNode`/`CallTarget` instead of being cached as nodes, which the generated cache removal could adopt into a cyclic parent chain.
+- I218: updated tests pinned to the removed admission shapes, added semantic tests for guarded regions and refreshed the LocalAccessor and generated BCI partial-evaluation guard baselines (all new sites proven; stale entries came from removed or renamed operations).
+
+- I218: standard String traversal runs literal callbacks inline, visiting Unicode scalars with an independent cursor while preserving ordinary behavior selection, receiver identity, captures and control transfer.
+- I218: published lexical frame views reuse immutable local coordinates within each layout instead of rescanning bytecode metadata for every activation. Invocation values remain in their own frames, and retained views continue to follow bytecode tier transitions and reparsing.
+- I218: creating a member in an object body writes through cached property nodes under a name canonicalized when the bytecode is built, and the frozen prelude's String and Number prototypes are resolved once per prelude, so neither re-resolves its key on every execution.
+- I218: a Closure created inside an inline callback region reads module bindings at the correct captured depth, so a module binding that shadows a prelude name (such as `fail`) is no longer resolved to the prelude.
+
 ## 0.4.306
 
 - PERF084: Method sends in a program evaluated from the host keep their direct call cache. Such a program is lowered before the standard Object is published and runs its current-phase projection; the direct cache now enters that projection instead of rejecting the method and routing every send through the generic dispatcher. No observable change.
