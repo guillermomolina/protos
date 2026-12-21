@@ -50,7 +50,7 @@ import org.junit.jupiter.api.Test;
  * those bindings, runs inline in its method's physical root. The motivating
  * method is the unchanged source cursor {@code peek}; three reduced shapes
  * isolate indexed initialization and nested control. Escaping Closures
- * retain their captured cells without requiring a physical control callback
+ * retain their captured scope without requiring a physical control callback
  * root, and every shape keeps its observable behavior.
  */
 final class ProtosPerf053CapturedControlInliningTest {
@@ -60,7 +60,6 @@ final class ProtosPerf053CapturedControlInliningTest {
 
     private static final String METHOD_START = "result: -1";
     private static final List<String> ABSENT_IN_METHOD_ROOT = List.of(
-            "c.CreateCell",
             "c.CaptureClosureCells",
             "c.MaterializeCurrentClosure",
             "c.CallNilaryMethod");
@@ -215,7 +214,9 @@ final class ProtosPerf053CapturedControlInliningTest {
     /*
      * Both comparisons, the indexed read and both controls of peek belong to
      * its method root; no callback of the four shapes has a physical root,
-     * and no cell or Closure materialization is introduced for them.
+     * and no Closure materialization is introduced for them. The method's
+     * scope frame links its enclosing captures; inline callbacks add no scope
+     * frames of their own in these shapes.
      */
     @Test
     void controlsAndIndexedReadsBelongToTheMethodRoot() throws Exception {
@@ -233,6 +234,8 @@ final class ProtosPerf053CapturedControlInliningTest {
             assertEquals(1L, count(peek, "c.NumberNegative"), peek.toString());
             for (Predicate<String> shape : List.of(PEEK, PEEK_INDEXED, PEEK_NESTED, PEEK_FLAT)) {
                 List<String> instructions = names(run.methodRoot(shape));
+                assertEquals(1L, count(instructions, "c.CreateScopeFrame"),
+                        "one activation scope links enclosing captures: " + instructions);
                 for (String absent : ABSENT_IN_METHOD_ROOT) {
                     assertEquals(0L, count(instructions, absent),
                             absent + " in " + instructions);
@@ -362,14 +365,16 @@ final class ProtosPerf053CapturedControlInliningTest {
                     && !text.contains("f: () => { 0 }")).size());
 
             List<String> instructions = names(owner);
-            assertTrue(count(instructions, "c.CreateCell") >= 1);
-            assertTrue(count(instructions, "c.CaptureClosureCells") >= 1);
+            assertTrue(count(instructions, "c.CreateScopeFrame") >= 1);
+            assertTrue(count(instructions, "c.MaterializeCurrentClosure")
+                            + count(instructions, "c.MaterializeClosure") >= 1,
+                    "the escaping Closure captures the invocation's scope: " + instructions);
 
             assertTrue(run.rootsMatching(text -> text.contains("lead")
                             && !text.contains("lead: x")
                             && !text.contains("f ="))
                     .stream()
-                    .anyMatch(root -> count(names(root), "c.LoadCell") >= 1));
+                    .anyMatch(root -> count(names(root), "c.LoadScoped") >= 1));
         });
 
         System.out.println("PERF080_CAPTURED_CONTROL_INLINE=YES");

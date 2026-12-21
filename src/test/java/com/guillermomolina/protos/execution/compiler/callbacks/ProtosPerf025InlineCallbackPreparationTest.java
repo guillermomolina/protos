@@ -136,7 +136,7 @@ final class ProtosPerf025InlineCallbackPreparationTest {
                                         || name.contains("GetMethod")
                                         || name.contains("MaterializeClosure")
                                         || name.contains("MaterializeCurrentClosure")
-                                        || name.contains("CaptureClosureCells")
+                                        || name.contains("CreateScopeFrame")
                                         || name.contains("Activation")),
                         () -> "an admitted callback must not create a Closure or "
                                 + "activation nor dispatch per element: " + perElement);

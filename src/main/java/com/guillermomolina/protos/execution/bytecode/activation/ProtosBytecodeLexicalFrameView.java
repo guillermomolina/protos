@@ -19,7 +19,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosLexicalBindingAuthority;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.BytecodeLocation;
@@ -42,9 +41,9 @@ import java.util.Optional;
  *
  * <p>It is a live view of the original frame, never a mirror of it. A LOCAL
  * binding is read and written in the original Bytecode DSL local of the
- * retained {@link MaterializedFrame}; a CELL binding in the original {@link
- * ProtosLexicalCell}, which every capturing Closure shares. The cleared
- * state of a LOCAL local and the absent value of a cell are the binding's
+ * retained {@link MaterializedFrame}; a captured binding in its slot of the
+ * activation's scope frame, which every capturing Closure shares. The cleared
+ * state of a LOCAL local and the null slot of a captured binding are the binding's
  * only presence state, so removal through the Context and reads by the
  * Bytecode root observe the same physical membership. Only names outside the
  * root's compiled {@link ProtosBytecodeRootNode.LexicalFrameLayout} allocate
@@ -63,7 +62,7 @@ import java.util.Optional;
  * absent assignment or removal) are enforced by the owning
  * {@code ProtosObjectValue} before it calls this authority; the direct
  * Bytecode creation and assignment operations apply the same rules. Removal
- * changes only this activation's own local or cell: the presence-aware
+ * changes only this activation's own local or scope slot: the presence-aware
  * Bytecode operations test exactly that physical state, so no other
  * activation and no compiled specialization is invalidated.
  *
@@ -127,28 +126,37 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
     static int[] resolveLocalOffsets(
             BytecodeNode bytecode, ProtosBytecodeRootNode.LexicalFrameLayout layout) {
         boolean inline = layout.region() >= 0;
-        Map<String, Integer> bindings = new HashMap<>();
+        Object info = inline ? Integer.valueOf(layout.region()) : Boolean.TRUE;
+        Map<String, Integer> localOffsets = new HashMap<>();
+        for (LocalVariable local : bytecode.getLocals()) {
+            Object localInfo = local.getInfo();
+            // The scope frame of an inline region carries its region identity.
+            if (inline
+                    && localInfo instanceof ProtosBytecodeRootNode.InlineScopeFrameInfo scopeInfo
+                    && scopeInfo.region() == layout.region()) {
+                localInfo = info;
+            }
+            if (info.equals(localInfo)) {
+                // A repeated name is ambiguous; it fails only if a layout entry needs it.
+                localOffsets.merge(String.valueOf(local.getName()), local.getLocalOffset(), (a, b) -> -2);
+            }
+        }
         int[] offsets = new int[layout.size()];
         Arrays.fill(offsets, -1);
         for (int index = 0; index < layout.size(); index++) {
-            String name = inline
-                    ? CanonicalToBytecodeLowerer.NORMAL_INLINE_CALLBACK_BINDING_LOCAL_PREFIX + layout.name(index)
-                    : layout.name(index);
-            if (bindings.put(name, index) != null) {
-                throw new IllegalStateException("ambiguous lexical binding: " + layout.name(index));
+            // A captured binding is reached through the scope-frame local of its owner.
+            String name = layout.scopeSlot(index) >= 0
+                    ? CanonicalToBytecodeLowerer.SCOPE_FRAME_LOCAL_NAME
+                    : inline
+                            ? CanonicalToBytecodeLowerer.NORMAL_INLINE_CALLBACK_BINDING_LOCAL_PREFIX
+                                    + layout.name(index)
+                            : layout.name(index);
+            Integer offset = localOffsets.get(name);
+            if (offset != null && offset == -2) {
+                throw new IllegalStateException("ambiguous lexical local: " + layout.name(index));
             }
-        }
-        for (LocalVariable local : bytecode.getLocals()) {
-            Integer index = bindings.get(local.getName());
-            if (index == null) {
-                continue;
-            }
-            Object info = inline ? Integer.valueOf(layout.region()) : Boolean.TRUE;
-            if (info.equals(local.getInfo())) {
-                if (offsets[index] >= 0) {
-                    throw new IllegalStateException("ambiguous lexical local: " + layout.name(index));
-                }
-                offsets[index] = local.getLocalOffset();
+            if (offset != null) {
+                offsets[index] = offset;
             }
         }
         for (int index = 0; index < offsets.length; index++) {
@@ -157,21 +165,6 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
             }
         }
         return offsets;
-    }
-
-    /**
-     * Attaches the owning activation to every cell of the layout, so direct
-     * mutations of a cell by capturing Closures observe the owner's Context
-     * state.
-     */
-    @TruffleBoundary
-    void attachCellOwners(ProtosActivation owner) {
-        BytecodeNode bytecode = currentBytecode();
-        for (int index = 0; index < layout.size(); index++) {
-            if (layout.isCell(index) && stored(index, bytecode) instanceof ProtosLexicalCell cell) {
-                cell.attachOwnerForRuntime(owner);
-            }
-        }
     }
 
     /**
@@ -211,16 +204,30 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
         return bytecode.getLocalValue(location.getBytecodeIndex(), frame, localOffsets[index]);
     }
 
-    private ProtosLexicalCell cellOrNull(int index, BytecodeNode bytecode) {
-        return stored(index, bytecode) instanceof ProtosLexicalCell cell ? cell : null;
+    /*
+     * The scope frame holding a captured binding: the value of the scope
+     * local this layout entry names. Every scope is created at its owner's
+     * entry, before the frame can escape.
+     */
+    private MaterializedFrame scopeOf(int index, BytecodeNode bytecode) {
+        if (!(stored(index, bytecode) instanceof MaterializedFrame scope)) {
+            throw new IllegalStateException(
+                    "a captured binding has no scope frame: " + layout.name(index));
+        }
+        return scope;
     }
 
     /* The guest value of a declared binding, or null when it is ABSENT. */
     private Object valueOrNull(int index, BytecodeNode bytecode) {
         Object value;
-        if (layout.isCell(index)) {
-            ProtosLexicalCell cell = cellOrNull(index, bytecode);
-            value = cell == null ? null : cell.valueOrNullForRuntime();
+        int slot = layout.scopeSlot(index);
+        if (slot >= 0) {
+            // RootTag can observe this activation before its scope prologue.
+            // No captured binding is established until the scope exists.
+            if (stored(index, bytecode) == null) {
+                return null;
+            }
+            value = scopeOf(index, bytecode).getObject(slot);
         } else {
             value = stored(index, bytecode);
         }
@@ -228,11 +235,7 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
     }
 
     private boolean present(int index, BytecodeNode bytecode) {
-        if (layout.isCell(index)) {
-            ProtosLexicalCell cell = cellOrNull(index, bytecode);
-            return cell != null && cell.isPresentForRuntime();
-        }
-        return stored(index, bytecode) != null;
+        return valueOrNull(index, bytecode) != null;
     }
 
     @Override
@@ -338,9 +341,9 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
 
     /**
      * Establishes or assigns a binding in its one physical owner: the
-     * original local, the original cell, or the overflow store for a name
+     * original local, its scope slot, or the overflow store for a name
      * outside the compiled layout. A legal recreation of a removed declared
-     * binding reuses the same local or cell.
+     * binding reuses the same local or scope slot.
      */
     @Override
     @TruffleBoundary
@@ -355,13 +358,9 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
             return;
         }
         BytecodeNode bytecode = currentBytecode();
-        if (layout.isCell(index)) {
-            ProtosLexicalCell cell = cellOrNull(index, bytecode);
-            if (cell == null) {
-                // The cell prologue precedes every escape of the frame.
-                throw new IllegalStateException("a CELL binding has no physical cell: " + name);
-            }
-            cell.setForRuntime(value);
+        int slot = layout.scopeSlot(index);
+        if (slot >= 0) {
+            scopeOf(index, bytecode).setObject(slot, value);
         } else {
             bytecode.setLocalValue(
                     location.getBytecodeIndex(), frame, localOffsets[index], value);
@@ -370,8 +369,8 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
 
     /**
      * Makes a binding ABSENT in its physical owner and returns its previous
-     * guest value, or {@code null} when it was already ABSENT. A cell keeps
-     * its identity.
+     * guest value, or {@code null} when it was already ABSENT. A scope frame
+     * keeps its identity.
      */
     @Override
     @TruffleBoundary
@@ -385,8 +384,9 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
         if (previous == null) {
             return null;
         }
-        if (layout.isCell(index)) {
-            cellOrNull(index, bytecode).clearForRuntime();
+        int slot = layout.scopeSlot(index);
+        if (slot >= 0) {
+            scopeOf(index, bytecode).setObject(slot, null);
         } else {
             // RootTag tooling is read-only. Guest mutation starts after entry has
             // published the root range; an early-installed view consults it here.

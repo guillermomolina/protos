@@ -183,7 +183,8 @@ final class ProtosI115IndexedOperationTest {
             }
             assertEquals(BytecodeTier.CACHED, root.getBytecodeNode().getTier());
             assertEquals(1L, names(root).stream()
-                    .filter(name -> name.startsWith("c.BinarySubscriptCellLocal")).count());
+                    .filter(name -> name.startsWith("c.BinarySubscript")).count());
+            assertTrue(names(root).stream().anyMatch(name -> name.startsWith("c.LoadScoped")));
             if (compile) {
                 String output = trace.toString(StandardCharsets.UTF_8);
                 assertTrue(output.lines().anyMatch(line ->
@@ -244,7 +245,9 @@ final class ProtosI115IndexedOperationTest {
             assertEquals("\u0301", session.prepareTopLevel("readCombining").executable().execute().asString());
             assertEquals(6L, session.prepareTopLevel("length").executable().execute().asLong());
             assertTrue(names(root(session, "read")).stream()
-                    .anyMatch(name -> name.startsWith("c.BinarySubscriptCellLocal")));
+                    .anyMatch(name -> name.startsWith("c.BinarySubscript")));
+            assertTrue(names(root(session, "read")).stream()
+                    .anyMatch(name -> name.startsWith("c.LoadScoped")));
             assertTrue(names(root(session, "length")).stream().anyMatch(name -> name.startsWith("c.GetLen")));
         }
     }
@@ -3105,10 +3108,10 @@ final class ProtosI115IndexedOperationTest {
     }
 
     /*
-     * A captured receiver (a cell shared with keep) indexed by a callback
+     * A captured receiver (a scope slot shared with keep) indexed by a callback
      * formal (viaFormal), a plain LOCAL (viaLocal) or a while-loop LOCAL
-     * (sumLocal) uses the cell/local indexed form, which reads both bindings
-     * itself. Its results equal the ordinary at protocol over every Array
+     * (sumLocal) is loaded from its scope before the indexed operation.
+     * Its results equal the ordinary at protocol over every Array
      * storage and Bytes; out-of-range and invalid indexes signal the
      * standard Error; an exact large Integer index reaches a selected at
      * unchanged; an override installed between invocations is selected by
@@ -3206,12 +3209,10 @@ final class ProtosI115IndexedOperationTest {
                         subscript = i;
                     }
                 }
-                assertTrue(subscript >= 2
-                                && names.get(subscript).startsWith("c.BinarySubscriptCellLocal"),
-                        function + " reads its cell receiver and local index itself: " + names);
-                assertTrue(!(names.get(subscript - 2).startsWith("c.LoadCell")
-                                && names.get(subscript - 1).startsWith("load.local")),
-                        function + " keeps a separate operand pair: " + names);
+                assertTrue(subscript >= 2, function + " has an indexed operation: " + names);
+                assertTrue(names.get(subscript - 2).startsWith("c.LoadScoped")
+                                && names.get(subscript - 1).startsWith("load.local"),
+                        function + " reads its captured receiver followed by its local index: " + names);
                 assertTrue(names.stream().noneMatch(name -> name.startsWith("c.IsStandardIndexedSelection")),
                         function + " adds an external selector: " + names);
             }

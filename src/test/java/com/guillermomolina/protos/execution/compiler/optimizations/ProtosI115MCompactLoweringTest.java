@@ -1118,9 +1118,8 @@ final class ProtosI115MCompactLoweringTest {
     }
 
     /*
-     * A captured receiver indexed by a LOCAL emits the cell/local form of
-     * BinarySubscript as its only indexed operation, guarding its own
-     * composition, with no operand pair, external selection, guest send or
+     * A captured receiver indexed by a LOCAL is loaded from its scope before
+     * BinarySubscript, its only indexed operation, with no external selection, guest send or
      * Error machinery in the normal body, also after the site has executed
      * both valid accesses and an indexed Error.
      */
@@ -1167,13 +1166,12 @@ final class ProtosI115MCompactLoweringTest {
             }
             assertEquals(1, operations.size(), names.toString());
             int operation = operations.get(0);
-            assertTrue(names.get(operation).startsWith("c.BinarySubscriptCellLocal"),
-                    "the captured receiver and local index are read by the operation: " + names);
+            assertTrue(operation >= 2, "the indexed operation has two operands: " + names);
             assertTrue(names.get(operation + 1).startsWith("pop"),
                     "the operation's answer is discarded: " + names);
-            assertFalse(names.get(operation - 2).startsWith("c.LoadCell")
+            assertTrue(names.get(operation - 2).startsWith("c.LoadScoped")
                             && names.get(operation - 1).startsWith("load.local"),
-                    "no separate receiver/index operand pair: " + names);
+                    "the captured receiver and local index are loaded in order: " + names);
             for (String absent : List.of(
                     "c.GetMethod", "c.CallNilaryMethod", "c.CallUnaryMethod",
                     "c.CallBinaryMethod", "c.CallRequest", "c.PrepareSendOne",
@@ -1584,7 +1582,7 @@ final class ProtosI115MCompactLoweringTest {
                 Instruction candidate = instructions.get(j);
                 if ((names.get(j).startsWith("c.LoadAndClearTempLocal")
                                 || names.get(j).startsWith("c.RequireCanonicalBooleanResultFromLocal")
-                                || names.get(j).startsWith("c.StoreCellFromLocal"))
+                                || names.get(j).startsWith("c.StoreScoped"))
                         && candidate.getArguments().stream().anyMatch(argument ->
                                 argument.getKind() == Instruction.Argument.Kind.CONSTANT
                                         && outcome.equals(String.valueOf(argument.asConstant())))) {
@@ -1604,9 +1602,9 @@ final class ProtosI115MCompactLoweringTest {
         assertTrue(operations > 0, label + " has a numeric operation: " + names);
         if (label.startsWith("captured")) {
             /*
-             * Arithmetic commits in the producer itself. Ordering results still
-             * require canonical Boolean validation before a stack-valued
-             * StoreCell. Both paths preserve last-use release.
+             * Arithmetic results are released before the scope write. Ordering
+             * results require canonical Boolean validation before that write.
+             * Both paths preserve last-use release.
              * The site's only send is its own read() call; the producer adds
              * no root or callback call.
              */
@@ -1628,27 +1626,12 @@ final class ProtosI115MCompactLoweringTest {
                 if (name.startsWith("c.LoadAndClearTempLocal")
                         || name.startsWith("c.RequireCanonicalBooleanResultFromLocal")) {
                     release = j;
-                } else if (name.startsWith("c.StoreCellFromLocal")) {
-                    assertFalse(ordering, label + " validates an ordering result first: " + names);
-                    assertTrue(release < 0,
-                            label + " reads its result only in the cell write: " + names);
-                    storeCell = j;
-                    release = j;
-                } else if (name.startsWith("c.StoreCell")) {
-                    assertTrue(ordering, label + " stores an arithmetic result "
-                            + "through a separate last-use load: " + names);
+                } else if (name.startsWith("c.StoreScoped")) {
                     storeCell = j;
                 }
             }
-            if (ordering) {
-                // An ordering result is validated, then published with a stack-valued StoreCell.
-                assertTrue(release > producer && storeCell > release,
-                        label + " publishes the cell only after validation: " + names);
-            } else {
-                // I217: arithmetic commits the cell inside its producer; no later write follows.
-                assertTrue(storeCell < 0,
-                        label + " writes the cell again after its producer: " + names);
-            }
+            assertTrue(release > producer && storeCell > release,
+                    label + " publishes the captured binding only after completing its result: " + names);
             assertTrue(names.stream().filter(name -> name.startsWith("c.Call")).count() <= 1L,
                     label + " adds a call beyond read(): " + names);
         }

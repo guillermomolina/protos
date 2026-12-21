@@ -32,7 +32,6 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosExecutionContextValue;
 import com.guillermomolina.protos.runtime.ProtosLexicalBindingAuthority;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -120,7 +119,7 @@ final class ProtosI115PublishedLexicalContextTest {
             ProtosObjectValue context = assertInstanceOf(ProtosObjectValue.class, execute(f, closure));
             assertEquals(7L, local(context, "x"));
             assertTrue(operations(activationNode(closure)).contains("AssignLexicalLocal"));
-            assertFalse(operations(activationNode(closure)).contains("StoreCell"));
+            assertFalse(operations(activationNode(closure)).contains("StoreScoped"));
         });
     }
 
@@ -141,7 +140,7 @@ final class ProtosI115PublishedLexicalContextTest {
             ProtosObjectValue context = observed(f, "(() => { x: 3\n reader: (() => x)\n context })");
             ProtosClosureValue reader = callable(context, "reader");
             assertEquals(3L, local(context, "x"));
-            assertSame(reader.capturedCellsForRuntime()[0].valueOrNullForRuntime(), local(context, "x"));
+            assertEquals(ProtosCapturedBindingTestSupport.capturedBinding(reader, 0).valueOrNull(), local(context, "x"));
         });
     }
 
@@ -166,13 +165,13 @@ final class ProtosI115PublishedLexicalContextTest {
                     "(() => { x: 1\n first: (() => x)\n second: (() => x)\n context })");
             ProtosClosureValue first = callable(context, "first");
             ProtosClosureValue second = callable(context, "second");
-            ProtosLexicalCell cell = first.capturedCellsForRuntime()[0];
-            assertSame(cell, second.capturedCellsForRuntime()[0]);
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(first, 0);
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(second, 0));
             Object replacement = newObject();
             context.assignLocalSlot("x", replacement);
             assertSame(replacement, execute(f, first));
             assertSame(replacement, execute(f, second));
-            assertSame(cell, first.capturedCellsForRuntime()[0]);
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(first, 0));
         });
     }
 
@@ -255,14 +254,14 @@ final class ProtosI115PublishedLexicalContextTest {
                     "(() => { x: {}\n y: {}\n reader: (() => y)\n context })");
             Object x = local(context, "x");
             Object y = local(context, "y");
-            ProtosLexicalCell cell = callable(context, "reader").capturedCellsForRuntime()[0];
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(callable(context, "reader"), 0);
             assertSame(x, context.removeLocalSlot("x"));
             assertSame(y, context.removeLocalSlot("y"));
             assertFalse(context.hasLocalSlot("x"));
             assertFalse(context.hasLocalSlot("y"));
-            assertSame(null, cell.valueOrNullForRuntime());
+            assertSame(null, cell.valueOrNull());
             context.createLocalSlot("y", x);
-            assertSame(x, cell.valueOrNullForRuntime());
+            assertSame(x, cell.valueOrNull());
         });
     }
 
@@ -591,7 +590,7 @@ final class ProtosI115PublishedLexicalContextTest {
                     make.executionPlan().orElseThrow().executeBytecodeActivationForTesting(activation));
             ProtosLexicalBindingAuthority authority = retained.lexicalBindingAuthorityForRuntime();
             ProtosClosureValue reader = callable(retained, "reader");
-            ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(reader, 0);
 
             assertEquals(1L, retained.removeLocalSlot("ordinary"));
             assertFalse(authority.containsBinding("ordinary"));
@@ -620,8 +619,8 @@ final class ProtosI115PublishedLexicalContextTest {
             assertEquals(4L, retained.removeLocalSlot("captured"));
             assertFalse(authority.containsBinding("captured"));
             retained.createLocalSlot("captured", 4L);
-            assertSame(cell, reader.capturedCellsForRuntime()[0]);
-            assertEquals(4L, cell.valueOrNullForRuntime());
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(reader, 0));
+            assertEquals(4L, cell.valueOrNull());
             assertEquals(4L, execute(f, reader));
             assertSame(authority, retained.lexicalBindingAuthorityForRuntime());
             assertSame(retained, activation.context());
@@ -654,10 +653,10 @@ final class ProtosI115PublishedLexicalContextTest {
             ProtosObjectValue context = observed(f,
                     "(() => { x: 1\n y: 2\n reader: (() => y)\n saved: context\n"
                             + " saved.createSlot(\"additional\", 7)\n context })");
-            ProtosLexicalCell cell = callable(context, "reader").capturedCellsForRuntime()[0];
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(callable(context, "reader"), 0);
             assertEquals(1L, local(context, "x"));
             assertEquals(2L, local(context, "y"));
-            assertEquals(2L, cell.valueOrNullForRuntime());
+            assertEquals(2L, cell.valueOrNull());
             assertEquals(2L, execute(f, callable(context, "reader")));
             assertEquals(7L, local(context, "additional"));
         });
@@ -683,12 +682,12 @@ final class ProtosI115PublishedLexicalContextTest {
                             + " update: ((v) => saved.updateSlot(\"x\", v))\n context })");
             ProtosClosureValue first = callable(context, "first");
             ProtosClosureValue second = callable(context, "second");
-            ProtosLexicalCell cell = first.capturedCellsForRuntime()[0];
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(first, 0);
             Object replacement = newObject();
             assertSame(replacement, execute(f, callable(context, "update"), replacement));
-            assertSame(cell, first.capturedCellsForRuntime()[0]);
-            assertSame(cell, second.capturedCellsForRuntime()[0]);
-            assertSame(replacement, cell.valueOrNullForRuntime());
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(first, 0));
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(second, 0));
+            assertSame(replacement, cell.valueOrNull());
             assertSame(replacement, execute(f, first));
             assertSame(replacement, execute(f, second));
             assertSame(replacement, local(context, "x"));
@@ -703,11 +702,11 @@ final class ProtosI115PublishedLexicalContextTest {
                             + " recreate: ((v) => { saved.removeSlot(\"y\")\n"
                             + " saved.createSlot(\"y\", v) })\n context })");
             ProtosClosureValue reader = callable(context, "reader");
-            ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(reader, 0);
             Object replacement = newObject();
             assertSame(replacement, execute(f, callable(context, "recreate"), replacement));
-            assertSame(cell, reader.capturedCellsForRuntime()[0]);
-            assertSame(replacement, cell.valueOrNullForRuntime());
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(reader, 0));
+            assertSame(replacement, cell.valueOrNull());
             assertSame(replacement, local(context, "y"));
             assertSame(replacement, execute(f, reader));
         });
@@ -772,9 +771,9 @@ final class ProtosI115PublishedLexicalContextTest {
                             .executeBytecodeActivationForTesting(activation));
 
             ProtosClosureValue reader = callable(holder, "saved");
-            ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(reader, 0);
             assertSame(value, execute(f, reader));
-            assertSame(value, cell.valueOrNullForRuntime());
+            assertSame(value, cell.valueOrNull());
             assertSame(observed, activation.context());
             assertTrue(observed.hasLocalSlot("x"));
             assertSame(value, local(observed, "x"));
@@ -782,7 +781,7 @@ final class ProtosI115PublishedLexicalContextTest {
             assertFalse(observed.hasLocalSlot("later"));
             Object replacement = newObject();
             observed.assignLocalSlot("x", replacement);
-            assertSame(cell, reader.capturedCellsForRuntime()[0]);
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(reader, 0));
             assertSame(replacement, execute(f, reader));
         });
     }

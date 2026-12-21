@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -27,7 +28,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
@@ -80,7 +80,7 @@ final class ProtosPerf006B5ABytecodeDebuggerScopeTest {
                             ProtosBuiltinDeclaration.class,
                             java.util.function.Supplier.class,
                             ProtosModuleKey.class,
-                            ProtosLexicalCell[].class);
+                            com.oracle.truffle.api.frame.MaterializedFrame.class);
                     constructor.setAccessible(true);
                     java.util.function.Supplier<ProtosClosureExecutionPlan> rematerializer = () -> {
                         attempts.incrementAndGet();
@@ -90,17 +90,18 @@ final class ProtosPerf006B5ABytecodeDebuggerScopeTest {
                             original.definition(), List.of(), original.capturedReceiver(), null, null,
                             owner.numericFactoryPreludeForRuntime(), original.executionPlan().orElseThrow(),
                             null, null, rematerializer, null,
-                            original.capturedCellsForRuntime());
-                    assertSame(original.capturedCellsForRuntime(),
-                            deferred.capturedCellsForRuntime());
+                            original.declarationFrameOrNullForRuntime());
+                    assertEquals(ProtosCapturedBindingTestSupport.capturedBindings(original),
+                            ProtosCapturedBindingTestSupport.capturedBindings(deferred));
                     deferred.detachExecutionPlanForGlobalPublicationForRuntime();
                     var template = deferred.executionTemplateOrNullForRuntime();
-                    assertEquals(List.of("value"), template.capturedCellNamesForTooling());
+                    assertEquals(List.of("value"), template.capturedBindingsForTooling().stream()
+                            .map(ProtosClosureExecutionPlan.CapturedBindingForTooling::name).toList());
                     var activation = ProtosActivation.forClosureInvocation(deferred, List.of());
-                    var cell = activation.capturedCellsForRuntime()[0];
-                    assertSame(original.capturedCellsForRuntime()[0], cell);
+                    var cell = ProtosCapturedBindingTestSupport.capturedBinding(deferred, 0);
+                    assertEquals(ProtosCapturedBindingTestSupport.capturedBinding(original, 0), cell);
                     if (previousCell != null) {
-                        assertNotSame(previousCell, cell);
+                        assertNotEquals(previousCell, cell);
                     }
                     previousCell = cell;
                     activation.context().createLocalSlot("deferred", deferred);
@@ -109,7 +110,7 @@ final class ProtosPerf006B5ABytecodeDebuggerScopeTest {
                     assertTrue(memberNames(scope).contains("value"));
                     assertEquals(17L, interop.readMember(scope, "value"));
                     ProtosStringValue changed = new ProtosStringValue(context == first ? "first" : "second");
-                    cell.setForRuntime(changed);
+                    cell.set(changed);
                     assertSame(changed, interop.readMember(scope, "value"));
                     assertNull(ProtosBytecodeTagTreeNodeExports.lexicalCreatorForTooling(activation));
                     assertSame(template, deferred.executionTemplateOrNullForRuntime());

@@ -270,8 +270,8 @@ final class ProtosPerf045RangeEachInlineTest {
                         current -> ProtosBytecodeTaskExecution.execute(current, root.getCallTarget(), activation));
                 assertTrue(domain.dispatchOne());
                 assertEquals(ProtosTask.State.SUSPENDED, task.state());
-                var cell = reader[0].capturedCellsForRuntime()[0];
-                assertEquals("5", ProtosNumericValueSupport.integerDecimalText(cell.valueOrNullForRuntime()));
+                var cell = ProtosCapturedBindingTestSupport.capturedBinding(reader[0], 0);
+                assertEquals("5", ProtosNumericValueSupport.integerDecimalText(cell.valueOrNull()));
                 if (cancel) {
                     assertTrue(task.requestCancellation());
                     for (int turn = 0; turn < 8 && task.state() != ProtosTask.State.CANCELLED; turn++) {
@@ -284,9 +284,9 @@ final class ProtosPerf045RangeEachInlineTest {
                     // A queued wakeup must not revive an abandoned producer.
                 }
                 assertEquals(cancel ? ProtosTask.State.CANCELLED : ProtosTask.State.COMPLETED, task.state());
-                assertSame(cell, reader[0].capturedCellsForRuntime()[0]);
+                assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(reader[0], 0));
                 assertEquals(cancel ? "5" : "42",
-                        ProtosNumericValueSupport.integerDecimalText(cell.valueOrNullForRuntime()));
+                        ProtosNumericValueSupport.integerDecimalText(cell.valueOrNull()));
             }
         });
     }
@@ -2514,8 +2514,8 @@ final class ProtosPerf045RangeEachInlineTest {
      */
     private static void assertNoCaptureTransport(List<String> names) {
         for (String operation : List.of(
-                "LoadCell", "StoreCell", "StoreCellFromLocal",
-                "BinarySubscriptCellLocal", "CaptureClosureCells")) {
+                "LoadScoped", "StoreScoped", "StoreScoped",
+                "BinarySubscriptCellLocal", "CreateScopeFrame")) {
             assertFalse(names.stream().anyMatch(name -> isOperation(name, operation)),
                     () -> operation + " transports a promotable capture: " + names);
         }
@@ -2996,7 +2996,7 @@ final class ProtosPerf045RangeEachInlineTest {
             assertEquals("79004", ProtosNumericValueSupport.integerDecimalText(result));
             assertSingleSharedLoop(module);
             List<Instruction> listed = module.runRoot().getBytecodeNode().getInstructionsAsList();
-            assertCellLocalSubscriptReadsItsOwnOperands(listed);
+            assertScopedSubscriptOperands(listed);
             assertProducerCommitsCapturedCell(listed, "NumberAdd");
         });
     }
@@ -3266,11 +3266,9 @@ final class ProtosPerf045RangeEachInlineTest {
         assertTrue(producer >= 0, () -> names.toString());
         assertFalse(names.get(producer + 1).startsWith("c.StoreAndTestContinuation"),
                 () -> operation + " stores its own result without a separate store: " + names);
-        // The outcome is first; arithmetic also carries its commit cell,
-        // and the cell/local indexed form carries receiver and index locals.
+        // The outcome is first; arithmetic also carries its commit destination.
         List<LocalAccessor> outcomes = localAccessors(instructions.get(producer));
-        assertEquals(isOperation(names.get(producer), CELL_LOCAL_SUBSCRIPT) ? 3
-                        : names.get(producer).startsWith("c.Number") ? 2 : 1,
+        assertEquals(names.get(producer).startsWith("c.Number") ? 2 : 1,
                 outcomes.size(),
                 () -> names.get(producer) + " constant LocalAccessors: " + outcomes);
         LocalAccessor outcome = outcomes.get(0);
@@ -3287,65 +3285,60 @@ final class ProtosPerf045RangeEachInlineTest {
         return new GuardedComposition(instructions, names, producer, outcome, completion);
     }
 
-    /* The indexed form reading a cell receiver and a local index itself. */
-    private static final String CELL_LOCAL_SUBSCRIPT = "BinarySubscriptCellLocal";
-
     /*
-     * values[i] is the one BinarySubscript-family producer, in its cell/local
-     * form: its receiver is the captured values cell (a creation StoreCell's
-     * cell, not the total cell written by StoreCellFromLocal), its index is
-     * the formal IterationNext writes, and no separate LoadCell of that cell,
-     * no load.local of that formal and no generic send lies between the
-     * advance and the producer.
+     * values[i] loads its receiver from the established scope slot and its
+     * index from the formal IterationNext writes. The total assignment uses
+     * a different binding, even when both bindings share a scope frame.
+     * No generic send lies between the advance and the indexed operation.
      */
-    private static void assertCellLocalSubscriptReadsItsOwnOperands(List<Instruction> listed) {
+    private static void assertScopedSubscriptOperands(List<Instruction> listed) {
         List<Instruction> instructions = logicalInstructions(listed);
         List<String> names = instructions.stream().map(ProtosInstructionNames::of).toList();
-        assertEquals(0L, names.stream().filter(name -> isOperation(name, "BinarySubscript")).count(),
-                () -> "no stack-operand BinarySubscript remains for values[i]: " + names);
         int producer = -1;
         for (int index = 0; index < names.size(); index++) {
-            if (isOperation(names.get(index), CELL_LOCAL_SUBSCRIPT)) {
+            if (isOperation(names.get(index), "BinarySubscript")) {
                 assertEquals(-1, producer, () -> "one indexed producer: " + names);
                 producer = index;
             }
         }
         int subscript = producer;
-        assertTrue(subscript > 0, () -> "values[i] uses the cell/local form: " + names);
-        List<LocalAccessor> operands = localAccessors(instructions.get(subscript));
-        LocalAccessor receiver = operands.get(1);
-        LocalAccessor index = operands.get(2);
+        assertTrue(subscript >= 2, () -> "values[i] has one indexed operation: " + names);
+        assertTrue(isOperation(names.get(subscript - 2), "LoadScoped"),
+                () -> "the receiver is loaded from its scope: " + names);
+        assertTrue(names.get(subscript - 1).startsWith("load.local"),
+                () -> "the local index follows the receiver: " + names);
+        List<String> receiver = scopeCoordinates(instructions.get(subscript - 2));
         int next = indexAfter(names, "c.IterationNext", -1);
         assertTrue(next >= 0 && next < subscript, () -> names.toString());
-        assertTrue(sameLocal(index, localAccessors(instructions.get(next)).get(0)),
+        LocalAccessor index = localAccessors(instructions.get(next)).get(0);
+        assertTrue(readsOffset(instructions.get(subscript - 1), localOffset(index)),
                 () -> "the index is the formal written by IterationNext: " + names);
-        boolean createdCell = false;
-        for (int position = 0; position < names.size(); position++) {
-            if (isOperation(names.get(position), "StoreCell")
-                    && sameLocal(receiver, localAccessors(instructions.get(position)).get(0))) {
-                createdCell = true;
-            }
-            if (isOperation(names.get(position), "StoreCellFromLocal")) {
-                assertFalse(sameLocal(receiver, localAccessors(instructions.get(position)).get(0)),
-                        () -> "the receiver is not the total cell: " + names);
+        boolean established = false;
+        for (int position = 0; position < subscript; position++) {
+            if (isOperation(names.get(position), "StoreScoped")
+                    && receiver.equals(scopeCoordinates(instructions.get(position)))) {
+                established = true;
             }
         }
-        assertTrue(createdCell, () -> "the receiver is the created values cell: " + names);
-        int indexOffset = localOffset(index);
+        assertTrue(established, () -> "the receiver uses the established values binding: " + names);
+        for (int position = subscript + 1; position < names.size(); position++) {
+            if (isOperation(names.get(position), "StoreScoped")) {
+                assertFalse(receiver.equals(scopeCoordinates(instructions.get(position))),
+                        () -> "the total assignment does not overwrite values: " + names);
+            }
+        }
         for (int position = next + 1; position < subscript; position++) {
             String name = names.get(position);
-            Instruction instruction = instructions.get(position);
-            assertFalse(isOperation(name, "LoadCell")
-                            && sameLocal(receiver, localAccessors(instruction).get(0)),
-                    () -> "the receiver cell is not loaded separately: " + names);
-            assertFalse(name.startsWith("load.local") && readsOffset(instruction, indexOffset),
-                    () -> "the index formal is not loaded separately: " + names);
             assertFalse(name.startsWith("c.GetMethod") || name.startsWith("c.Call"),
                     () -> "the standard indexed path adds no generic send: " + names);
         }
-        assertFalse(isOperation(names.get(subscript - 2), "LoadCell")
-                        && names.get(subscript - 1).startsWith("load.local"),
-                () -> "no LoadCell/load.local operand pair precedes the producer: " + names);
+    }
+
+    private static List<String> scopeCoordinates(Instruction instruction) {
+        return instruction.getArguments().stream()
+                .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT)
+                .map(argument -> String.valueOf(argument.asConstant()))
+                .toList();
     }
 
     /* Original instructions, without trace.* and tag.* rows. */
@@ -3421,7 +3414,7 @@ final class ProtosPerf045RangeEachInlineTest {
                         + " without an intermediate copy: " + names);
     }
 
-    /** The producer commits normally; only its suspended branch contains a cell store. */
+    /** A captured assignment stores the completed numeric result in its scope frame. */
     public static void assertProducerCommitsCapturedCell(
             List<Instruction> listed, String operation) {
         GuardedComposition guarded = guardedComposition(listed, operation);
@@ -3429,30 +3422,36 @@ final class ProtosPerf045RangeEachInlineTest {
         List<String> names = guarded.names();
         int producer = guarded.producer();
         List<LocalAccessor> operands = localAccessors(instructions.get(producer));
-        assertEquals(2, operands.size(), "outcome and captured commit destination");
-        LocalAccessor cell = operands.get(1);
-        assertFalse(sameLocal(cell, guarded.outcome()), "the real cell is not the result temporary");
+        assertEquals(2, operands.size(), "outcome and completed result destination");
+        assertTrue(sameLocal(operands.get(1), guarded.outcome()),
+                "the numeric producer completes into its result temporary");
         List<Object> booleans = instructions.get(producer).getArguments().stream()
                 .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT)
                 .map(Instruction.Argument::asConstant).filter(Boolean.class::isInstance).toList();
-        assertEquals(List.of(false, true), booleans, "nonterminal producer owns its commit");
-        List<SourceSection> provenance = instructions.get(producer).getArguments().stream()
-                .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT)
-                .map(Instruction.Argument::asConstant).filter(SourceSection.class::isInstance)
-                .map(SourceSection.class::cast).toList();
-        assertEquals(1, provenance.size(), "assignment provenance is one lowering-time constant");
-        SourceSection assignment = provenance.get(0);
+        assertEquals(List.of(false), booleans, "the numeric producer is nonterminal");
+        int completion = guarded.completion();
+        assertTrue(isOperation(names.get(completion), "LoadAndClearTempLocal"),
+                () -> "completion releases the numeric result: " + names);
+        List<LocalAccessor> completed = localAccessors(instructions.get(completion));
+        assertEquals(1, completed.size());
+        assertTrue(sameLocal(completed.get(0), guarded.outcome()));
+        int store = completion + 1;
+        assertTrue(isOperation(names.get(store), "StoreScoped"),
+                () -> "the completed result is stored in the captured binding: " + names);
+        List<LocalAccessor> scopes = localAccessors(instructions.get(store));
+        assertEquals(1, scopes.size(), "one scope-frame base");
+        assertFalse(sameLocal(scopes.get(0), guarded.outcome()),
+                "the scope frame is distinct from the numeric result");
+        SourceSection assignment = instructions.get(store).getSourceSection();
+        assertTrue(assignment != null, "the scope store retains assignment provenance");
         assertTrue(assignment.getCharacters().toString().contains("="), "whole assignment span");
         SourceSection numeric = instructions.get(producer).getSourceSection();
         assertTrue(numeric != null && numeric.getCharIndex() > assignment.getCharIndex(),
                 "the producer keeps the distinct RHS source section");
-        // I217: the producer commits the cell itself; no separate cell store follows it.
-        assertFalse(isOperation(names.get(guarded.completion()), "StoreCellFromLocal"),
-                "normal completion skips the independent cell store");
         assertTrue(instructions.subList(0, producer).stream().anyMatch(instruction ->
-                isOperation(ProtosInstructionNames.of(instruction), "StoreCell")
-                        && sameLocal(cell, localAccessors(instruction).get(0))),
-                "commit destination is an actual captured binding cell");
+                isOperation(ProtosInstructionNames.of(instruction), "StoreScoped")
+                        && sameLocal(scopes.get(0), localAccessors(instruction).get(0))),
+                "the assignment uses the scope frame where the binding was established");
     }
 
     /* Whether a listed name is exactly the operation, possibly quickened. */

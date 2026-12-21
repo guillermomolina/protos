@@ -81,29 +81,27 @@ public final class ProtosClosureExecutionPlan {
             return !mayObserveReturnHome;
         }
 
-        /** Names in the same order as the Closure's shared captured-cell array. */
-        java.util.List<String> capturedCellNamesForTooling() {
+        /**
+         * The captured bindings this Closure reaches, each with its depth from
+         * the Closure's declaration scope frame and its slot there.
+         */
+        java.util.List<CapturedBindingForTooling> capturedBindingsForTooling() {
             return bindingAnalysis.scopeOf(definition)
                     .map(scope -> scope.freeCells().stream()
-                            .map(CanonicalBindingIdentity::name).toList())
+                            .map(binding -> new CapturedBindingForTooling(
+                                    binding.name(),
+                                    scope.declarationScopeDepth(binding),
+                                    binding.owner().scopeSlotOf(binding.name())))
+                            .toList())
                     .orElse(java.util.List.of());
         }
 
-        /** Cell positions whose canonical owner is the immediate lexical creator. */
-        java.util.List<Integer> creatorCellIndicesForTooling() {
+        /** Whether the Closure's declaration scope frame is owned by its immediate lexical creator. */
+        boolean declaredInCreatorScopeForTooling() {
             var scope = bindingAnalysis.scopeOf(definition).orElse(null);
-            if (scope == null || scope.lexicalParent() == null) {
-                return java.util.List.of();
-            }
-            java.util.ArrayList<Integer> indices = new java.util.ArrayList<>();
-            int index = 0;
-            for (var binding : scope.freeCells()) {
-                if (binding.owner() == scope.lexicalParent()) {
-                    indices.add(index);
-                }
-                index++;
-            }
-            return java.util.List.copyOf(indices);
+            return scope != null
+                    && scope.lexicalParent() != null
+                    && scope.enclosingScopeFrameOwner() == scope.lexicalParent();
         }
     }
 
@@ -196,13 +194,8 @@ public final class ProtosClosureExecutionPlan {
         return bytecodePlan.bindingAnalysisForTesting();
     }
 
-    java.util.List<String> capturedCellNamesForTooling() {
-        return bytecodePlan.template().capturedCellNamesForTooling();
-    }
-
-    java.util.List<Integer> creatorCellIndicesForTooling() {
-        return bytecodePlan.template().creatorCellIndicesForTooling();
-    }
+    /** One captured binding of a Closure, as tooling reads it live from its scope frame. */
+    record CapturedBindingForTooling(String name, int depth, int slot) {}
 
     /** The inert definition information of this plan; identical across language rebuilds. */
     public Template templateForRuntime() {

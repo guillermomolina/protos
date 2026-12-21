@@ -161,8 +161,8 @@ final class ProtosBug018CapturedMaterializedReadAfterOwnerTierTransitionTest {
                         .map(ProtosInstructionNames::of)
                         .toList();
         assertTrue(
-                readerInstructions.stream().anyMatch(name -> name.contains("LoadCapturedCell"))
-                        && readerInstructions.stream().anyMatch(name -> name.contains("LoadCell")),
+                readerInstructions.stream().anyMatch(name -> name.contains("DeclarationScope"))
+                        && readerInstructions.stream().anyMatch(name -> name.contains("LoadScoped")),
                 () -> "captured read did not take the captured cell path: " + readerInstructions);
         assertTrue(
                 readerInstructions.stream().noneMatch(name -> name.contains("AccessNamedLexical")),

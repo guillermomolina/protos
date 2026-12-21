@@ -32,7 +32,6 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.source.SourceSection;
 
 /**
  * The standard binary Integer bitwise and shift operations {@code bitAnd},
@@ -60,8 +59,6 @@ import com.oracle.truffle.api.source.SourceSection;
 @ConstantOperand(type = boolean.class, name = "terminal")
 @ConstantOperand(type = LocalAccessor.class, name = "outcome")
 @ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
-@ConstantOperand(type = boolean.class, name = "commitToCell")
-@ConstantOperand(type = SourceSection.class, name = "assignmentSection")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosIntegerBitwiseNode extends Node {
     static final String AND = "bitAnd";
@@ -71,25 +68,17 @@ abstract class ProtosIntegerBitwiseNode extends Node {
     static final String SHIFT_RIGHT = "shiftRight";
 
     abstract boolean execute(VirtualFrame frame, String selector, boolean terminal,
-            LocalAccessor outcome, LocalAccessor commitDestination, boolean commitToCell,
-            SourceSection assignmentSection, Object left, Object right);
+            LocalAccessor outcome, LocalAccessor commitDestination, Object left, Object right);
 
     @Specialization(guards = {"selection.execute(frame, selector, left)",
             "isPrimitiveResult(selector, left, right)"})
     @StoreBytecodeIndex
     static boolean doLL(VirtualFrame frame, String selector, boolean terminal,
-            LocalAccessor outcome, LocalAccessor commitDestination, boolean commitToCell,
-            SourceSection assignmentSection, long left, long right,
+            LocalAccessor outcome, LocalAccessor commitDestination, long left, long right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         long result = primitiveResult(selector, left, right);
-        if (commitToCell) {
-            outcome.setLong(bytecode, frame, result);
-            ProtosBytecodeRootNode.StoreAndTestContinuation.commitCompletedCell(
-                    commitDestination, outcome, assignmentSection, frame, bytecode);
-        } else {
-            commitDestination.setLong(bytecode, frame, result);
-        }
+        commitDestination.setLong(bytecode, frame, result);
         return false;
     }
 
@@ -97,21 +86,18 @@ abstract class ProtosIntegerBitwiseNode extends Node {
     @StoreBytecodeIndex
     @InliningCutoff
     static boolean doGeneric(VirtualFrame frame, String selector, boolean terminal,
-            LocalAccessor outcome, LocalAccessor commitDestination, boolean commitToCell,
-            SourceSection assignmentSection, Object left, Object right,
+            LocalAccessor outcome, LocalAccessor commitDestination, Object left, Object right,
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Cached ProtosNumericOverloadNode overload,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         if (!selection.execute(frame, selector, left)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                    outcome, commitDestination, commitToCell, assignmentSection,
+            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                     overload.execute(frame, terminal, selector, left, right,
                     root, bytecode, bytecode.getBytecodeIndex(frame)), frame, bytecode);
         }
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection,
+        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                 ProtosNumericOperationSupport.bitwise(root, frame, left, selector, right),
                 frame, bytecode);
     }

@@ -922,14 +922,14 @@ final class ProtosI092CompactBooleanTest {
 
     private static boolean hasLexicalRead(List<String> names) {
         return names.stream().anyMatch(name -> name.toLowerCase().contains("load.local")
-                || name.contains("LoadLexicalLocal") || name.contains("LoadLexicalCell")
-                || name.contains("LoadCell"));
+                || name.contains("LoadLexicalLocal") || name.contains("LoadLexicalScoped")
+                || name.contains("LoadScoped"));
     }
 
     private static boolean hasLexicalWrite(List<String> names) {
         return names.stream().anyMatch(name -> name.toLowerCase().contains("store.local")
-                || name.contains("AssignLexicalLocal") || name.contains("AssignLexicalCell")
-                || name.contains("StoreCell"));
+                || name.contains("AssignLexicalLocal") || name.contains("AssignLexicalScoped")
+                || name.contains("StoreScoped"));
     }
 
     private static int position(List<String> names, String operation) {

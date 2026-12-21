@@ -182,17 +182,4 @@ class ProtosLexicalBindingAuthoritySeamTest {
                 () -> context.installFrameLexicalBindingAuthority(
                         ProtosLexicalBindingAuthority.newMapBackedForRuntime()));
     }
-
-    @Test
-    void cellRemovalAndRecreationKeepTheCellIdentityAndPresenceState() {
-        ProtosLexicalCell cell = new ProtosLexicalCell();
-        assertFalse(cell.isPresentForRuntime());
-        cell.setForRuntime(ProtosNullValue.INSTANCE);
-        assertTrue(cell.isPresentForRuntime());
-        cell.clearForRuntime();
-        assertFalse(cell.isPresentForRuntime());
-        assertSame(null, cell.valueOrNullForRuntime());
-        cell.setForRuntime("recreated");
-        assertSame("recreated", cell.valueOrNullForRuntime());
-    }
 }

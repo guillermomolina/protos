@@ -21,7 +21,6 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosDynamicControlState;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
@@ -36,6 +35,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.frame.Frame;
+import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import java.util.List;
@@ -1030,14 +1030,14 @@ final class ProtosFrameArguments {
             boolean capturesCreatorContext,
             boolean requiresInheritedLexicalEnvironment,
             boolean mayObserveReturnHome,
-            ProtosLexicalCell[] capturedCells) {
+            MaterializedFrame declarationFrame) {
         if (!capturesCreatorContext && !requiresInheritedLexicalEnvironment && !mayObserveReturnHome) {
             return ProtosClosureValue.experimentalNonCapturing(
                     definition,
                     executionPlanCell.plan(),
                     definingModuleKeyForClosureCreation(arguments),
                     creatorPreludeForClosureCreation(arguments),
-                    capturedCells);
+                    declarationFrame);
         }
         if (hasPublishedActivation(arguments)) {
             ProtosActivation owner = publishedActivation(arguments);
@@ -1052,7 +1052,7 @@ final class ProtosFrameArguments {
                     owner.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
                     owner.currentModuleKey().orElse(null),
-                    capturedCells);
+                    declarationFrame);
         }
         ProtosClosureValue currentClosure = compactClosure(arguments);
         boolean direct = isDirectClosureCall(arguments);
@@ -1076,7 +1076,7 @@ final class ProtosFrameArguments {
                 preludeOrNull(arguments),
                 executionPlanCell.plan(),
                 currentClosure.definingModuleKeyOrNullForRuntime(),
-                capturedCells);
+                declarationFrame);
     }
 
     /** The lexical module origin of a Closure created in this invocation. */
@@ -1460,23 +1460,37 @@ final class ProtosFrameArguments {
 
     /** The callee Closure of a compact source call that is still unmaterialized. */
     /**
-     * the captured cells of the invoked Closure, read once at root
-     * entry from argument 0: the invoked Closure of a compact call, or the
-     * published activation, which
-     * refers to the same array. Called only by
-     * roots whose scope declares free cells; each such root copies the cells
-     * into its own Bytecode locals, so no later access reads this header.
+     * The declaration frame of the invoked Closure, read from argument 0:
+     * the invoked Closure of a compact call, or the published activation,
+     * which refers to the same frame. Null when the invocation has none to
+     * read (a P projection). An outer binding at depth {@code n} is reached
+     * by following this link {@code n} times, each time through the
+     * arguments of the frame reached so far.
      */
-    static ProtosLexicalCell[] capturedCells(Object[] arguments) {
+    static MaterializedFrame declarationFrame(Object[] arguments) {
         Object invocation = arguments[CLOSURE_INDEX];
         if (invocation instanceof ProtosClosureValue closure) {
-            return closure.capturedCellsForRuntime();
+            return closure.declarationFrameOrNullForRuntime();
         }
         if (invocation instanceof ProtosActivation activation) {
-            return activation.capturedCellsForRuntime();
+            return activation.declarationFrameOrNullForRuntime();
         }
         throw CompilerDirectives.shouldNotReachHere(
-                "I115 cell-capturing root entered without its Closure");
+                "outer binding accessed by a root entered without its Closure");
+    }
+
+    /**
+     * The value of the captured binding {@code depth} parent links out of
+     * {@code scope}, in {@code slot}, or null when it is ABSENT or out of
+     * reach. A cold reflective read for tooling.
+     */
+    static Object capturedValueOrNullForTooling(MaterializedFrame scope, int depth, int slot) {
+        MaterializedFrame current = scope;
+        for (int level = 0; level < depth && current != null; level++) {
+            current = current.getObject(ProtosBytecodeRootNode.PARENT_SCOPE_SLOT)
+                    instanceof MaterializedFrame parent ? parent : null;
+        }
+        return current == null ? null : current.getObject(slot);
     }
 
     static ProtosClosureValue compactClosure(Object[] arguments) {

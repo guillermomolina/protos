@@ -34,7 +34,6 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.source.SourceSection;
 
 /**
  * The addition operation. Primitive specializations, exact overflow
@@ -58,33 +57,29 @@ import com.oracle.truffle.api.source.SourceSection;
 @ConstantOperand(type = boolean.class, name = "terminal")
 @ConstantOperand(type = LocalAccessor.class, name = "outcome")
 @ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
-@ConstantOperand(type = boolean.class, name = "commitToCell")
-@ConstantOperand(type = SourceSection.class, name = "assignmentSection")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosNumberAddNode extends ProtosNumberAddFastPathsBase {
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)", replaces = "doLL")
     @StoreBytecodeIndex
     static boolean doLLOvf(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             long left, long right,
             @Bind Node node,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection, addOrPromote(frame, node, left, right), frame, bytecode);
+        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination, addOrPromote(frame, node, left, right), frame, bytecode);
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     @StoreBytecodeIndex
     static boolean doStrings(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             ProtosStringValue left, ProtosStringValue right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Shared("concat") @Cached TruffleString.ConcatNode concat,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection,
+        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                 ProtosStringValue.concatenateForRuntime(left, right, concat), frame, bytecode);
     }
 
@@ -95,7 +90,7 @@ abstract class ProtosNumberAddNode extends ProtosNumberAddFastPathsBase {
             VirtualFrame frame,
             boolean terminal,
             LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             Object left,
             Object right,
             @Bind Node node,
@@ -107,16 +102,13 @@ abstract class ProtosNumberAddNode extends ProtosNumberAddFastPathsBase {
         if (selection.execute(frame, SELECTOR, left)) {
             if (left instanceof ProtosStringValue stringLeft
                     && right instanceof ProtosStringValue stringRight) {
-                return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                        outcome, commitDestination, commitToCell, assignmentSection,
+                return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                         ProtosStringValue.concatenateForRuntime(stringLeft, stringRight, concat), frame, bytecode);
             }
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                    outcome, commitDestination, commitToCell, assignmentSection,
+            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                     genericAdd(root, frame, node, left, right), frame, bytecode);
         }
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection, overload.execute(frame, terminal, SELECTOR, left, right,
+        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination, overload.execute(frame, terminal, SELECTOR, left, right,
                 root, bytecode, bytecode.getBytecodeIndex(frame)), frame, bytecode);
     }
 }

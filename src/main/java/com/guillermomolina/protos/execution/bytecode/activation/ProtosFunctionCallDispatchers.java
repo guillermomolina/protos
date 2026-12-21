@@ -750,8 +750,10 @@ final class ProtosFunctionCallDispatchers {
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
                 @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
-            return invokeSharedTarget(
-                    frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
+            return invokeCachedClosure(
+                    frame, inliningTarget,
+                    classifyReturnHome(closure, cachedCallee, !ProtosFrameArguments.isFunctionCall(arguments)),
+                    prepareTask, suspensionPresence, invoke, callNode,
                     cachedCallee, closure, arguments, callerReference);
         }
 
@@ -792,8 +794,10 @@ final class ProtosFunctionCallDispatchers {
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
                 @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
-            return invokeSharedTarget(
-                    frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
+            return invokeCachedClosure(
+                    frame, inliningTarget,
+                    classifyReturnHome(closure, cachedCallee, !ProtosFrameArguments.isFunctionCall(arguments)),
+                    prepareTask, suspensionPresence, invoke, callNode,
                     cachedCallee, closure, arguments, callerReference);
         }
 
@@ -1263,9 +1267,9 @@ final class ProtosFunctionCallDispatchers {
     }
 
     /**
-     * Shared entry of every identity-keyed direct-call cache. The mode is a
-     * per-entry constant of the cache, so partial evaluation keeps exactly
-     * one of the three routes.
+     * Shared entry of the direct-call caches. Identity-keyed entries supply
+     * a constant mode; target-keyed entries classify the current Closure on
+     * every call, since Closures sharing a target may capture different homes.
      */
     static Object invokeCachedClosure(
             VirtualFrame frame,
@@ -1398,45 +1402,6 @@ final class ProtosFunctionCallDispatchers {
         prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         Object outcome = callNode.call(arguments);
         return outcome;
-    }
-
-    /**
-     * Invocation through a cached executable shared by several Closures. The
-     * ReturnHome route is selected from the current Closure on every call,
-     * because Closures sharing one target may capture different homes: an
-     * ordinary invocation's captured home travels with its exact identity;
-     * an immediate method invocation never uses the captured home; a source
-     * invocation whose effective root proves its home unobservable uses the
-     * shared marker, and every other case owns a fresh physical home.
-     */
-    static Object invokeSharedTarget(
-            VirtualFrame frame,
-            Node inliningTarget,
-            PrepareInvocationTaskNode prepareTask,
-            InlinedConditionProfile suspensionPresence,
-            FunctionDirectInvokeNode invoke,
-            DirectCallNode callNode,
-            ProtosBytecodeRootNode callee,
-            ProtosClosureValue closure,
-            Object[] arguments,
-            Object explicitCaller) {
-        if (ProtosFrameArguments.isFunctionCall(arguments)
-                && closure.capturedReturnHomeOrNullForRuntime() != null) {
-            return invokeCapturedHome(
-                    frame, inliningTarget, prepareTask, suspensionPresence,
-                    callNode, callee, closure, arguments, explicitCaller);
-        }
-        if (!closure.hasNativeBody()
-                && closure.definition() != null
-                && callee != null
-                && callee.returnHomeProvenUnobservable()) {
-            return invokeUnobservableHome(
-                    frame, inliningTarget, prepareTask, suspensionPresence,
-                    callNode, callee, closure, arguments, explicitCaller);
-        }
-        return invoke.execute(
-                frame, inliningTarget, callNode, callee,
-                closure, arguments, explicitCaller);
     }
 
     /*

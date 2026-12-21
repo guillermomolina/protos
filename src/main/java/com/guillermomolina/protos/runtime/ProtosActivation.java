@@ -19,6 +19,7 @@ package com.guillermomolina.protos.runtime;
 
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
+import com.oracle.truffle.api.frame.MaterializedFrame;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -52,8 +53,7 @@ public final class ProtosActivation {
     private ProtosIoOperation deferredCPrimeOperation;
     private ProtosIoReleaseExecution deferredCPrimeRelease;
     private ProtosDynamicControlState directDynamicControlState;
-    private static final ProtosLexicalCell[] NO_CAPTURED_CELLS = new ProtosLexicalCell[0];
-    private ProtosLexicalCell[] capturedCells = NO_CAPTURED_CELLS;
+    private MaterializedFrame declarationFrame;
     private ProtosClosureValue invokedClosure;
 
     /*
@@ -291,7 +291,7 @@ public final class ProtosActivation {
         boolean ownsReturnHome = closure.ownsInvocationReturnHomeForRuntime(false);
         ProtosReturnHome invocationHome = richInvocationReturnHome(closure, false);
 
-        return withCapturedCells(
+        return withDeclarationFrame(
                 new ProtosActivation(
                         prelude.newExecutionContext(),
                         closure.capturedLexicalEnvironmentForRuntime(),
@@ -355,7 +355,7 @@ public final class ProtosActivation {
         boolean ownsReturnHome = closure.ownsInvocationReturnHomeForRuntime(true);
         ProtosReturnHome invocationHome = richInvocationReturnHome(closure, true);
 
-        return withCapturedCells(
+        return withDeclarationFrame(
                 new ProtosActivation(
                         prelude.newExecutionContext(),
                         closure.capturedLexicalEnvironmentForRuntime(),
@@ -472,7 +472,7 @@ public final class ProtosActivation {
                     "compact invocation return home does not match the Closure capture");
         }
 
-        return withCapturedCells(
+        return withDeclarationFrame(
                 new ProtosActivation(
                         null,
                         closure.capturedLexicalEnvironmentForRuntime(),
@@ -584,24 +584,24 @@ public final class ProtosActivation {
     }
 
     /*
-     * I115: the activation of a Closure invocation refers to the invoked
-     * Closure's captured-cell array (the same array, never a copy), so a root
-     * entered with a published activation loads its free cells exactly as a
-     * compact entry loads them from the Closure.
+     * The activation of a Closure invocation refers to the invoked Closure's
+     * declaration frame (the same frame, never a copy), so a root entered
+     * with a published activation reaches its outer bindings exactly as a
+     * compact entry reaches them through the Closure.
      */
-    private static ProtosActivation withCapturedCells(
+    private static ProtosActivation withDeclarationFrame(
             ProtosActivation activation, ProtosClosureValue closure) {
-        activation.capturedCells = closure.capturedCellsForRuntime();
+        activation.declarationFrame = closure.declarationFrameOrNullForRuntime();
         activation.invokedClosure = closure;
         return activation;
     }
 
-    /** I115: the invoked Closure's captured cells; empty for other activations. */
-    public ProtosLexicalCell[] capturedCellsForRuntime() {
-        return capturedCells;
+    /** The invoked Closure's declaration frame; null for other activations. */
+    public MaterializedFrame declarationFrameOrNullForRuntime() {
+        return declarationFrame;
     }
 
-    /** Source of the captured-cell layout; null for non-invocation activations. */
+    /** The invoked Closure; null for non-invocation activations. */
     public ProtosClosureValue invokedClosureOrNullForRuntime() {
         return invokedClosure;
     }

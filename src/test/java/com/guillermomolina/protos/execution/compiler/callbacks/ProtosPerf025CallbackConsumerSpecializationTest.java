@@ -26,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.Instruction;
 import com.oracle.truffle.api.bytecode.TagTreeNode;
@@ -87,7 +86,7 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         assertInteger(4, stop.binding("result"));
         // I115: the captured limit is read through its cell, never by name,
         // and the sum is the per-selector NumberAdd operation.
-        stop.assertInstruction(stop.inlined() ? "load.local" : "LoadCell");
+        stop.assertInstruction(stop.inlined() ? "load.local" : "LoadScoped");
         stop.assertNoInstruction("AccessNamedLexical");
         stop.assertInstruction("NumberAdd");
         stop.assertNoRetired();
@@ -117,8 +116,8 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         for (Stop stop : run.stops) {
             stop.assertLazy();
             // I115: the captured accumulator is read and written through its cell.
-            stop.assertInstruction(stop.inlined() ? "load.local" : "LoadCell");
-            stop.assertInstruction(stop.inlined() ? "store.local" : "StoreCell");
+            stop.assertInstruction(stop.inlined() ? "load.local" : "LoadScoped");
+            stop.assertInstruction(stop.inlined() ? "store.local" : "StoreScoped");
             stop.assertNoInstruction("AccessNamedLexical");
             stop.assertNoRetired();
         }
@@ -161,7 +160,7 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
             // Materialization keeps the frame bindings exact.
             assertInteger(index + 1, stop.binding("element"));
             // The destination is the captured cell, selected and written directly.
-            stop.assertInstruction(stop.inlined() ? "store.local" : "StoreCell");
+            stop.assertInstruction(stop.inlined() ? "store.local" : "StoreScoped");
             stop.assertNoRetired();
         }
         System.out.println("PERF028_A_DESTINATION_SELECTED_BEFORE_RHS=YES");
@@ -218,7 +217,7 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         stop.assertLazy();
         assertInteger(2, stop.binding("result"));
         // I115: the callee is the captured next, loaded from its cell.
-        stop.assertInstruction(stop.inlined() ? "load.local" : "LoadCell");
+        stop.assertInstruction(stop.inlined() ? "load.local" : "LoadScoped");
         stop.assertNoInstruction("AccessNamedLexical");
         stop.assertNoRetired();
         System.out.println("PERF025_S3_DIRECT_SOURCE_CLOSURE_CALL_WITHOUT_ACTIVATION=YES");
@@ -269,7 +268,7 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         stop.assertLazy();
         assertSame(Boolean.TRUE, stop.binding("same"));
         // I115: the captured me is read through its cell; this needs no activation.
-        stop.assertInstruction(stop.inlined() ? "load.local" : "LoadCell");
+        stop.assertInstruction(stop.inlined() ? "load.local" : "LoadScoped");
         assertEquals(stop.inlined() ? 2L : 1L, stop.instructions().stream()
                 .filter(name -> name.contains("LoadCurrentReceiver")).count());
         if (!stop.inlined()) {
@@ -349,7 +348,7 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         // I115: the root-level member read (ReadMemberAtRoot or its
         // GetAttribute form) of the captured box.
         stop.assertAnyInstruction("ReadMemberAtRoot", "GetAttribute");
-        stop.assertInstruction(stop.inlined() ? "load.local" : "LoadCell");
+        stop.assertInstruction(stop.inlined() ? "load.local" : "LoadScoped");
         stop.assertNoRetired();
         System.out.println("PERF025_S3_MEMBER_READ_WITHOUT_ACTIVATION=YES");
     }
@@ -476,8 +475,8 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
             assertSame(outerRoot.physicalRoot(), outer.physicalRoot());
             assertInteger(iteration, outer.binding("a"));
             outer.assertLazy();
-            outer.assertInstruction("CreateCell");
-            outer.assertInstruction("CaptureClosureCells");
+            outer.assertInstruction("CreateScopeFrame");
+            outer.assertInstruction("CreateScopeFrame");
             outer.assertNoRetired();
         }
 
@@ -507,9 +506,9 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
             first.assertLazy();
             second.assertLazy();
 
-            first.assertInstruction("LoadCell");
+            first.assertInstruction("LoadScoped");
             // I217: the arithmetic commits the captured cell itself.
-            first.assertAnyInstruction("StoreCell", "NumberAdd");
+            first.assertAnyInstruction("StoreScoped", "NumberAdd");
             first.assertNoRetired();
             second.assertNoRetired();
         }
@@ -730,12 +729,11 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         Object[] names = bytecode.getLocalNames(bytecodeIndex);
         Object[] call = frame.getArguments();
         /*
-         * I115: a LOCAL binding is the value of its Bytecode DSL local; a CELL
-         * binding's local holds its ProtosLexicalCell, whose value is the
-         * binding (Java null: not yet established, so absent). A free cell
-         * the invocation carries is copied into a prefixed root local and is
-         * the captured binding of that name. Nothing is materialized or
-         * published to read them.
+         * A LOCAL binding is the value of its Bytecode DSL local; a captured
+         * binding is a slot of its owner's scope frame (Java null: not yet
+         * established, so absent). A free binding the invocation reaches is
+         * read through the invoked Closure's declaration scope. Nothing is
+         * materialized or published to read them.
          */
         Map<String, Object> bindings = new HashMap<>();
         Map<String, Object> freeCells = new HashMap<>();
@@ -743,36 +741,64 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         String inlinePrefix = CanonicalToBytecodeLowerer.NORMAL_INLINE_CALLBACK_BINDING_LOCAL_PREFIX;
         boolean inlined = false;
         boolean inlineMaterialized = false;
-        String freeCellPrefix = CanonicalToBytecodeLowerer.FREE_CELL_LOCAL_PREFIX;
+        var layout = bytecode.getBytecodeRootNode() instanceof ProtosBytecodeRootNode protosRoot
+                ? protosRoot.lexicalFrameLayoutOrNull()
+                : null;
         for (int offset = 0; offset < names.length; offset++) {
             if (names[offset] == null) {
                 continue;
             }
             String name = String.valueOf(names[offset]);
             Object value = bytecode.getLocalValue(bytecodeIndex, frame, offset);
+            Object info = bytecode.getLocalInfo(bytecodeIndex, offset);
             if (name.equals("inlineCallbackActivation") && value instanceof ProtosActivation) {
                 inlineMaterialized = true;
             }
+            if (name.equals(CanonicalToBytecodeLowerer.SCOPE_FRAME_LOCAL_NAME)) {
+                if (!(value instanceof com.oracle.truffle.api.frame.MaterializedFrame scope)) {
+                    continue;
+                }
+                if (info instanceof ProtosBytecodeRootNode.InlineScopeFrameInfo inlineScope) {
+                    inlined = true;
+                    for (int slot = 1; slot <= inlineScope.names().size(); slot++) {
+                        if (scope.getObject(slot) != null) {
+                            inlineBindings.put(inlineScope.names().get(slot - 1), scope.getObject(slot));
+                        }
+                    }
+                } else if (layout != null) {
+                    for (int binding = 0; binding < layout.size(); binding++) {
+                        int slot = layout.scopeSlot(binding);
+                        if (slot >= 0 && scope.getArguments() == call && scope.getObject(slot) != null) {
+                            bindings.put(layout.name(binding), scope.getObject(slot));
+                        }
+                    }
+                }
+                continue;
+            }
             if (name.startsWith(inlinePrefix)) {
                 inlined = true;
-                if (value instanceof ProtosLexicalCell cell) {
-                    value = cell.valueOrNullForRuntime();
-                }
                 if (value != null) {
                     inlineBindings.put(name.substring(inlinePrefix.length()), value);
                 }
                 continue;
             }
-            if (value instanceof ProtosLexicalCell cell) {
-                value = cell.valueOrNullForRuntime();
-                if (value == null) {
-                    continue;
-                }
-            }
-            if (name.startsWith(freeCellPrefix)) {
-                freeCells.put(name.substring(freeCellPrefix.length()), value);
-            } else {
+            if (value != null && !(value instanceof com.oracle.truffle.api.frame.MaterializedFrame)) {
                 bindings.put(name, value);
+            }
+        }
+        ProtosClosureValue invoked = call[0] instanceof ProtosClosureValue closure
+                ? closure
+                : call[0] instanceof ProtosActivation activation
+                        ? activation.invokedClosureOrNullForRuntime()
+                        : null;
+        if (invoked != null && invoked.executionTemplateOrNullForRuntime() != null) {
+            var captured = ProtosCapturedBindingTestSupport.capturedBindings(invoked);
+            var definitions = invoked.executionTemplateOrNullForRuntime().capturedBindingsForTooling();
+            for (int index = 0; index < captured.size(); index++) {
+                Object value = captured.get(index).scope() == null ? null : captured.get(index).valueOrNull();
+                if (value != null) {
+                    freeCells.put(definitions.get(index).name(), value);
+                }
             }
         }
         freeCells.forEach(bindings::putIfAbsent);

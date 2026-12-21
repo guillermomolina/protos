@@ -79,10 +79,11 @@ final class CanonicalLexicalScope {
     }
 
     /**
-     * I115: the single storage of one declared binding, fixed at lowering
-     * time. {@code NAME} is the module context, {@code MEMBER} the object
-     * under construction, {@code LOCAL} a Bytecode DSL local and {@code CELL}
-     * a shared {@code ProtosLexicalCell} held in a Bytecode DSL local.
+     * The single storage of one declared binding, fixed at lowering time.
+     * {@code NAME} is the module context, {@code MEMBER} the object under
+     * construction, {@code LOCAL} a Bytecode DSL local and {@code CELL} a
+     * slot of the owning activation's scope frame, shared by every Closure
+     * that captures it.
      */
     enum Storage {
         NAME,
@@ -97,6 +98,7 @@ final class CanonicalLexicalScope {
     private final Set<String> establishedSoFar = new HashSet<>();
     private final Set<String> cellNames = new HashSet<>();
     private final Set<CanonicalBindingIdentity> freeCells = new LinkedHashSet<>();
+    private final Map<CanonicalBindingIdentity, Integer> declarationScopeDepths = new java.util.HashMap<>();
     private boolean observesContext;
     private boolean requiresLexicalView;
     private boolean requiresEnclosingFrameView;
@@ -294,6 +296,112 @@ final class CanonicalLexicalScope {
 
     List<CanonicalBindingIdentity> freeCells() {
         return List.copyOf(freeCells);
+    }
+
+    /**
+     * Whether an activation of this scope (a Closure root, or one invocation
+     * of a callback emitted inline) owns a scope frame: exactly when a
+     * nested Closure captures one of its bindings.
+     */
+    boolean ownsScopeFrame() {
+        return kind == Kind.CLOSURE && !cellNames.isEmpty();
+    }
+
+    /** The scope-frame slot of a captured binding of this scope; slot 0 is the parent scope. */
+    int scopeSlotOf(String name) {
+        int slot = 1;
+        for (String candidate : declared.keySet()) {
+            if (cellNames.contains(candidate)) {
+                if (candidate.equals(name)) {
+                    return slot;
+                }
+                slot++;
+            }
+        }
+        throw new IllegalStateException("not a captured binding of this scope: " + name);
+    }
+
+    /** The number of scope-frame slots, the parent slot included. */
+    int scopeFrameSize() {
+        return 1 + cellNames.size();
+    }
+
+    /**
+     * The innermost scope owning a scope frame that encloses this one,
+     * excluding this scope itself, or null. This is the scope a Closure of
+     * this scope is declared in, and the parent of this scope's own frame.
+     */
+    CanonicalLexicalScope enclosingScopeFrameOwner() {
+        for (CanonicalLexicalScope current = lexicalParent;
+                current != null;
+                current = current.lexicalParent) {
+            if (current.ownsScopeFrame()) {
+                return current;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The innermost scope owning a scope frame visible from this scope: this
+     * scope itself when it owns one, else {@link #enclosingScopeFrameOwner()}.
+     */
+    CanonicalLexicalScope innermostScopeFrameOwner() {
+        return ownsScopeFrame() ? this : enclosingScopeFrameOwner();
+    }
+
+    /**
+     * The number of parent links from the innermost scope frame visible at
+     * {@code site} to the scope frame owning {@code identity}. When the walk
+     * leaves the analyzed tree through a Closure scope analyzed without its
+     * enclosing scopes (a reparsed Closure), the remaining depth is the one
+     * recorded for that Closure's declaration scope.
+     */
+    static int scopeDepth(CanonicalLexicalScope site, CanonicalBindingIdentity identity) {
+        int depth = 0;
+        for (CanonicalLexicalScope current = site; current != null; current = current.lexicalParent) {
+            if (current.ownsScopeFrame()) {
+                if (current == identity.owner()) {
+                    return depth;
+                }
+                depth++;
+            }
+            if (current.lexicalParent == null) {
+                Integer recorded = current.declarationScopeDepths.get(identity);
+                if (recorded != null) {
+                    return depth + recorded;
+                }
+            }
+        }
+        throw new IllegalStateException(
+                "captured binding is not reachable through scope frames: " + identity.name());
+    }
+
+    /**
+     * The depth of {@code identity}'s owner from the scope this Closure scope
+     * is declared in: the number of parent links from that declaration scope
+     * frame. Defined for every free cell of a Closure scope.
+     */
+    int declarationScopeDepth(CanonicalBindingIdentity identity) {
+        Integer recorded = declarationScopeDepths.get(identity);
+        if (recorded != null) {
+            return recorded;
+        }
+        CanonicalLexicalScope declaration = enclosingScopeFrameOwner();
+        if (declaration == null) {
+            throw new IllegalStateException(
+                    "free cell without a declaration scope: " + identity.name());
+        }
+        return scopeDepth(declaration, identity);
+    }
+
+    /**
+     * Records the declaration-scope depth of a free cell of a Closure scope
+     * analyzed without its enclosing scopes, as the original whole-tree
+     * analysis computed it.
+     */
+    void recordDeclarationScopeDepth(CanonicalBindingIdentity identity, int depth) {
+        declarationScopeDepths.put(Objects.requireNonNull(identity, "identity"), depth);
     }
 
     /** The constant captured-cell index of {@code identity}, or {@code -1}. */

@@ -279,7 +279,7 @@ final class ProtosI115StructuredControlSmokeTest {
             List<String> names = root.getBytecodeNode().getInstructionsAsList().stream()
                     .map(Instruction::getName)
                     .toList();
-            assertTrue(names.stream().noneMatch(name -> isInstruction(name, "c.CreateCell")),
+            assertTrue(names.stream().noneMatch(name -> isInstruction(name, "c.CreateScopeFrame")),
                     names::toString);
             assertTrue(names.stream().anyMatch(
                     name -> isInstruction(name, "c.MaterializeSelectedCallback")), names::toString);

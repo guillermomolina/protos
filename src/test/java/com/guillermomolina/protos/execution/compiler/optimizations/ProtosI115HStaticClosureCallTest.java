@@ -746,7 +746,7 @@ final class ProtosI115HStaticClosureCallTest {
         assertEquals(1, plain.indexOf("c.BindLexicalFrameRange"),
                 plain::toString);
         assertTrue(plain.indexOf("c.CopySuppliedArguments") == 2
-                        || (load >= 0 && plain.get(load + 1).equals("c.StoreCell")),
+                        || (load >= 0 && plain.get(load + 1).equals("c.StoreScoped")),
                 plain::toString);
         int compare = plain.indexOf(comparison);
         int condition = plain.indexOf("c.RequireCanonicalBooleanResultFromLocal");

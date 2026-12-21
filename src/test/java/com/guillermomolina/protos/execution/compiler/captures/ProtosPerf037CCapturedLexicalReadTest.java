@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -29,7 +30,6 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -92,7 +92,7 @@ final class ProtosPerf037CCapturedLexicalReadTest {
                     run, "IsCapturedOwnerFrameSelected").isEmpty());
             assertTrue(instructionsOf(
                     run, "ReadCapturedFallbackAtRoot").isEmpty());
-            assertTrue(instructionsOf(run, "LoadCell").isEmpty());
+            assertTrue(instructionsOf(run, "LoadScoped").isEmpty());
             assertFalse(
                     names(run).contains("load.local.mat"),
                     "a module-global read uses no materialized local read");
@@ -174,17 +174,17 @@ final class ProtosPerf037CCapturedLexicalReadTest {
                     bytecodeNode(first).getBytecodeRootNode(),
                     bytecodeNode(second).getBytecodeRootNode(),
                     "both readers are activations of one lowered root");
-            assertFalse(instructionsOf(first, "LoadCell").isEmpty(),
+            assertFalse(instructionsOf(first, "LoadScoped").isEmpty(),
                     () -> "the captured read must be a cell read: " + names(first));
             assertTrue(instructionsOf(first, "AccessNamedLexical").isEmpty(),
                     () -> "the captured read takes no name fallback: " + names(first));
 
             // Binding identity: each activation owns one cell, shared across nesting levels.
-            ProtosLexicalCell firstCell = onlyCell(first);
-            ProtosLexicalCell secondCell = onlyCell(second);
-            assertSame(firstCell, onlyCell(firstMaker));
-            assertSame(secondCell, onlyCell(secondMaker));
-            assertNotSame(firstCell, secondCell);
+            var firstCell = onlyCell(first);
+            var secondCell = onlyCell(second);
+            assertEquals(firstCell, onlyCell(firstMaker));
+            assertEquals(secondCell, onlyCell(secondMaker));
+            assertNotEquals(firstCell, secondCell);
 
             for (int call = 0; call < WARM_UP_CALLS; call++) {
                 assertEquals("10", integerValue(call(first, module)));
@@ -197,7 +197,7 @@ final class ProtosPerf037CCapturedLexicalReadTest {
 
             // The current owner value is read, not a specialized copy.
             evaluate("other.value = 3", module);
-            firstCell.setForRuntime(evaluate("other", module));
+            firstCell.set(evaluate("other", module));
             assertEquals("3", integerValue(call(first, module)));
             assertEquals("10", integerValue(call(second, module)),
                     "another activation of the same root keeps its own binding");
@@ -317,9 +317,9 @@ final class ProtosPerf037CCapturedLexicalReadTest {
             assertEquals("1", integerValue(call(readerA, module)));
             assertEquals("2", integerValue(call(readerB, module)));
 
-            ProtosLexicalCell cellA = onlyCell(readerA);
-            assertNotSame(cellA, onlyCell(readerB));
-            cellA.setForRuntime(ProtosNullValue.INSTANCE);
+            var cellA = onlyCell(readerA);
+            assertNotEquals(cellA, onlyCell(readerB));
+            cellA.set(ProtosNullValue.INSTANCE);
             assertSame(ProtosNullValue.INSTANCE, call(readerA, module));
             for (int call = 0; call < WARM_UP_CALLS; call++) {
                 assertSame(ProtosNullValue.INSTANCE, call(readerA, module));
@@ -328,9 +328,9 @@ final class ProtosPerf037CCapturedLexicalReadTest {
             }
 
             for (int round = 0; round < 3; round++) {
-                cellA.setForRuntime(evaluate(Integer.toString(round + 5), module));
+                cellA.set(evaluate(Integer.toString(round + 5), module));
                 assertEquals(Integer.toString(round + 5), integerValue(call(readerA, module)));
-                cellA.setForRuntime(ProtosNullValue.INSTANCE);
+                cellA.set(ProtosNullValue.INSTANCE);
                 assertSame(ProtosNullValue.INSTANCE, call(readerA, module));
                 assertEquals("2", integerValue(call(readerB, module)));
             }
@@ -394,11 +394,11 @@ final class ProtosPerf037CCapturedLexicalReadTest {
                 assertEquals("1", integerValue(call(readerA, module)));
                 assertEquals("2", integerValue(call(readerB, module)));
             }
-            ProtosLexicalCell cellA = onlyCell(readerA);
-            assertSame(cellA, onlyCell(factoryA));
-            assertNotSame(cellA, onlyCell(readerB));
+            var cellA = onlyCell(readerA);
+            assertEquals(cellA, onlyCell(factoryA));
+            assertNotEquals(cellA, onlyCell(readerB));
 
-            cellA.setForRuntime(ProtosNullValue.INSTANCE);
+            cellA.set(ProtosNullValue.INSTANCE);
             assertSame(ProtosNullValue.INSTANCE, call(readerA, module));
             assertSame(ProtosNullValue.INSTANCE,
                     call(assertInstanceOf(ProtosClosureValue.class, call(factoryA, module)), module),
@@ -430,7 +430,7 @@ final class ProtosPerf037CCapturedLexicalReadTest {
             }
             assertTrue(instructionsOf(reader, "ReadGlobal").isEmpty(),
                     () -> "the owner is the Closure binding: " + names(reader));
-            onlyCell(reader).setForRuntime(ProtosNullValue.INSTANCE);
+            onlyCell(reader).set(ProtosNullValue.INSTANCE);
             for (int call = 0; call < WARM_UP_CALLS; call++) {
                 assertSame(ProtosNullValue.INSTANCE, call(reader, module));
             }
@@ -490,10 +490,11 @@ final class ProtosPerf037CCapturedLexicalReadTest {
                 module.executionDomain());
     }
 
-    private static ProtosLexicalCell onlyCell(ProtosClosureValue closure) {
-        ProtosLexicalCell[] cells = closure.capturedCellsForRuntime();
-        assertEquals(1, cells.length, () -> "expected one captured cell");
-        return cells[0];
+    private static ProtosCapturedBindingTestSupport.CapturedBinding onlyCell(
+            ProtosClosureValue closure) {
+        assertEquals(1, ProtosCapturedBindingTestSupport.capturedBindingCount(closure),
+                () -> "expected one captured binding");
+        return ProtosCapturedBindingTestSupport.capturedBinding(closure, 0);
     }
 
     private static BytecodeNode bytecodeNode(ProtosClosureValue closure) {

@@ -20,7 +20,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosActivation;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.TagTreeNode;
@@ -92,26 +91,25 @@ final class ProtosBytecodeTagTreeNodeExports {
     }
 
     /**
-     * Resolve a live lexical creator only through an identical owned cell whose
-     * canonical binding metadata proves immediate lexical ownership. Stack order
-     * and the dynamic caller are not evidence of a lexical relationship.
+     * Resolve a live lexical creator only through the identical frame
+     * arguments of the creator's scope frame, when canonical binding metadata
+     * proves that the Closure's declaration scope is owned by its immediate
+     * lexical creator. Stack order and the dynamic caller are not evidence of
+     * a lexical relationship.
      */
     @TruffleBoundary
     static ProtosActivation lexicalCreatorForTooling(ProtosActivation activation) {
         var closure = activation.invokedClosureOrNullForRuntime();
-        if (closure == null || activation.capturedCellsForRuntime().length == 0) {
+        var scope = activation.declarationFrameOrNullForRuntime();
+        if (closure == null || scope == null) {
             return null;
         }
         // Observation must never prepare or rematerialize executable code.
         var template = closure.executionTemplateOrNullForRuntime();
-        if (template == null) {
+        if (template == null || !template.declaredInCreatorScopeForTooling()) {
             return null;
         }
-        var indices = template.creatorCellIndicesForTooling();
-        if (indices.isEmpty()) {
-            return null;
-        }
-        var captured = activation.capturedCellsForRuntime();
+        Object[] creatorArguments = scope.getArguments();
         return com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(instance -> {
             if (!(instance.getCallTarget() instanceof com.oracle.truffle.api.RootCallTarget target)) {
                 return null;
@@ -128,36 +126,20 @@ final class ProtosBytecodeTagTreeNodeExports {
                 }
                 original = saved;
             }
-            if (!(source instanceof ProtosBytecodeRootNode root) || !root.isSemanticActivationRoot()) {
-                return null;
-            }
-            var layout = root.lexicalFrameLayoutOrNull();
-            if (layout == null) {
+            if (!(source instanceof ProtosBytecodeRootNode root)
+                    || !root.isSemanticActivationRoot()
+                    || original.getArguments() != creatorArguments) {
                 return null;
             }
             BytecodeNode bytecode = root.getBytecodeNode();
-            int bytecodeIndex = bytecode.getBytecodeIndex(original);
-            int[] localOffsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(bytecode, layout);
-            for (int local = 0; local < layout.size(); local++) {
-                if (!layout.isCell(local)) {
-                    continue;
-                }
-                // The tooling API accepts Frame and returns null for a cleared local.
-                Object ownedCell = bytecode.getLocalValue(bytecodeIndex, original, localOffsets[local]);
-                for (int index : indices) {
-                    if (index < captured.length && ownedCell == captured[index]) {
-                        MaterializedFrame materialized = resumed ? original.materialize()
-                                : instance.getFrame(
-                                        com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_WRITE)
-                                        .materialize();
-                        ProtosActivation creator = ProtosFrameArguments.activation(materialized);
-                        root.ensureToolingLexicalFrameView(materialized, bytecode,
-                                bytecode.getBytecodeIndex(materialized), creator);
-                        return creator;
-                    }
-                }
-            }
-            return null;
+            MaterializedFrame materialized = resumed ? original.materialize()
+                    : instance.getFrame(
+                            com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_WRITE)
+                            .materialize();
+            ProtosActivation creator = ProtosFrameArguments.activation(materialized);
+            root.ensureToolingLexicalFrameView(materialized, bytecode,
+                    bytecode.getBytecodeIndex(materialized), creator);
+            return creator;
         });
     }
 
@@ -206,13 +188,22 @@ final class ProtosBytecodeTagTreeNodeExports {
                 if (names[offset] instanceof String name && name.startsWith(prefix)
                         && bytecode.getLocalInfo(index, offset) instanceof Integer ownerRegion
                         && ownerRegion == region) {
-                    Object stored = bytecode.getLocalValue(index, frame, offset);
                     Object value = ProtosNumericValueSupport.guestValue(
-                            stored instanceof ProtosLexicalCell cell
-                                    ? cell.valueOrNullForRuntime()
-                                    : stored);
+                            bytecode.getLocalValue(index, frame, offset));
                     if (value != null) {
                         bindings.put(name.substring(prefix.length()), value);
+                    }
+                } else if (bytecode.getLocalInfo(index, offset)
+                                instanceof ProtosBytecodeRootNode.InlineScopeFrameInfo scopeInfo
+                        && scopeInfo.region() == region
+                        && bytecode.getLocalValue(index, frame, offset) instanceof MaterializedFrame scope) {
+                    // Captured bindings of this inline invocation live in its scope frame.
+                    for (int slot = 1; slot <= scopeInfo.names().size(); slot++) {
+                        Object value = scope.getObject(slot);
+                        if (value != null) {
+                            bindings.put(scopeInfo.names().get(slot - 1),
+                                    ProtosNumericValueSupport.guestValue(value));
+                        }
                     }
                 }
             }

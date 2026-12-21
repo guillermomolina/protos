@@ -17,7 +17,6 @@
 
 package com.guillermomolina.protos.execution;
 
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.numeric.ProtosNumberLiteral;
@@ -53,6 +52,8 @@ import com.oracle.truffle.api.bytecode.BytecodeConfig;
 import com.oracle.truffle.api.bytecode.BytecodeLabel;
 import com.oracle.truffle.api.bytecode.BytecodeLocal;
 import com.oracle.truffle.api.bytecode.BytecodeRootNodes;
+import com.oracle.truffle.api.frame.FrameDescriptor;
+import com.oracle.truffle.api.frame.FrameSlotKind;
 import com.oracle.truffle.api.bytecode.StackValue;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.source.Source;
@@ -225,13 +226,19 @@ final class CanonicalToBytecodeLowerer {
             java.util.Map.of();
 
     /*
-     * the cell references reachable from the root being lowered, keyed
-     * by binding identity: the root's own CELL bindings and the free cells
-     * its Closure carries, each copied once at entry into a root-scoped
-     * Bytecode DSL local. Saved and restored with the other per-root state.
+     * The root-scoped local holding the innermost scope frame of the root
+     * being lowered: its own scope frame when it owns one, else the scope it
+     * was declared in; null for a root that reaches no captured binding.
+     * Saved and restored with the other per-root state.
      */
-    private java.util.Map<CanonicalBindingIdentity, BytecodeLocal> currentRootCellLocals =
-            java.util.Map.of();
+    private BytecodeLocal currentRootScopeLocal;
+
+    /*
+     * The local holding the innermost scope frame at the emission point: the
+     * scope frame of the innermost enclosing inline invocation that owns one,
+     * else {@link #currentRootScopeLocal}. A Closure created here captures it.
+     */
+    private BytecodeLocal currentCaptureScopeLocal;
 
     /*
      * the root's own lexical CELL identities that InlineStoragePlan
@@ -412,11 +419,8 @@ final class CanonicalToBytecodeLowerer {
     // Tooling uses this prefix to project a virtual callback scope on demand.
     /* root-level Closure creation never materializes its creator (see beginClosureCapture). */
     private static final boolean COMPACT_ROOT_CLOSURE_CAPTURE = true;
-    private static final ProtosLexicalCell[] EMPTY_CAPTURED_CELLS =
-            new ProtosLexicalCell[0];
-
-    /* the name prefix of the root local holding one free cell. */
-    static final String FREE_CELL_LOCAL_PREFIX = "freeCell:";
+    /* the name of the root local holding the root's innermost scope frame. */
+    static final String SCOPE_FRAME_LOCAL_NAME = "scope:";
     static final String NORMAL_INLINE_CALLBACK_BINDING_LOCAL_PREFIX =
             "inlineCallbackScalar:";
     // Preorder identities of semantic inline RootTags within the current physical root.
@@ -617,11 +621,6 @@ final class CanonicalToBytecodeLowerer {
     private ControlSiteContext currentControlSiteContext() {
         java.util.Set<String> names =
                 new java.util.LinkedHashSet<>(currentRootFrameLocals.keySet());
-        for (CanonicalBindingIdentity identity : currentRootCellLocals.keySet()) {
-            if (identity.owner() == currentRootTopScope) {
-                names.add(identity.name());
-            }
-        }
         return new ControlSiteContext(
                 currentRootAnalysis,
                 currentRootTopScope,
@@ -1008,8 +1007,8 @@ final class CanonicalToBytecodeLowerer {
         java.util.Map<String, BytecodeLocal> savedFrameLocals =
                 currentRootFrameLocals;
         BytecodeLocal savedActivationLocal = currentActivationLocal;
-        java.util.Map<CanonicalBindingIdentity, BytecodeLocal> savedCellLocals =
-                currentRootCellLocals;
+        BytecodeLocal savedRootScopeLocal = currentRootScopeLocal;
+        BytecodeLocal savedCaptureScopeLocal = currentCaptureScopeLocal;
         java.util.Set<CanonicalBindingIdentity> savedPromotedCells =
                 currentRootPromotedCells;
         java.util.Set<String> savedScalarLocals = currentRootScalarLocals;
@@ -1067,7 +1066,8 @@ final class CanonicalToBytecodeLowerer {
             currentRootAnalysis = analysisForThisRoot;
             currentRootTopScope = scopeForThisRoot;
             currentRootFrameLocals = java.util.Map.of();
-            currentRootCellLocals = java.util.Map.of();
+            currentRootScopeLocal = null;
+            currentCaptureScopeLocal = null;
             currentRootPromotedCells = java.util.Set.of();
             currentActivationLocal = null;
             currentRootScalarLocals = java.util.Set.of();
@@ -1085,7 +1085,8 @@ final class CanonicalToBytecodeLowerer {
             currentRootAnalysis = savedAnalysis;
             currentRootTopScope = savedTopScope;
             currentRootFrameLocals = savedFrameLocals;
-            currentRootCellLocals = savedCellLocals;
+            currentRootScopeLocal = savedRootScopeLocal;
+            currentCaptureScopeLocal = savedCaptureScopeLocal;
             currentRootPromotedCells = savedPromotedCells;
             currentActivationLocal = savedActivationLocal;
             currentRootScalarLocals = savedScalarLocals;
@@ -1168,8 +1169,6 @@ final class CanonicalToBytecodeLowerer {
          */
         java.util.Map<String, BytecodeLocal> frameLocals =
                 new java.util.LinkedHashMap<>();
-        java.util.Map<CanonicalBindingIdentity, BytecodeLocal> cellLocals =
-                new java.util.LinkedHashMap<>();
         if (scopeForThisRoot.kind() == CanonicalLexicalScope.Kind.CLOSURE) {
             /*
              * allocate positional parameter locals first, in
@@ -1200,21 +1199,21 @@ final class CanonicalToBytecodeLowerer {
             currentRootPromotedCells = CanonicalInlineStoragePlan.promotedCells(
                     sequence, activationDefinition, scopeForThisRoot,
                     currentRootAnalysis, inlineStoragePolicy);
-            for (String name : scopeForThisRoot.declaredNames()) {
-                CanonicalBindingIdentity identity = scopeForThisRoot.identity(name);
-                if (scopeForThisRoot.needsCell(name)
-                        && !currentRootPromotedCells.contains(identity)) {
-                    cellLocals.put(identity, frameLocals.get(name));
-                }
-            }
-            for (CanonicalBindingIdentity free : scopeForThisRoot.freeCells()) {
-                cellLocals.put(
-                        free,
-                        builder.createLocal(FREE_CELL_LOCAL_PREFIX + free.name(), null));
+            /*
+             * A root whose captures all became ordinary locals and which
+             * reaches no enclosing captured binding needs no scope frame.
+             * When an enclosing binding is reachable, keep the analyzed
+             * parent chain intact for captured accesses in nested Closures.
+             * The scope local follows the contiguous binding range.
+             */
+            boolean ownsScopedBindings = scopeForThisRoot.cellNamesInDeclarationOrder().stream()
+                    .anyMatch(name -> !currentRootPromotedCells.contains(scopeForThisRoot.identity(name)));
+            if (ownsScopedBindings || !scopeForThisRoot.freeCells().isEmpty()) {
+                currentRootScopeLocal = builder.createLocal(SCOPE_FRAME_LOCAL_NAME, Boolean.TRUE);
             }
         }
         currentRootFrameLocals = java.util.Collections.unmodifiableMap(frameLocals);
-        currentRootCellLocals = java.util.Collections.unmodifiableMap(cellLocals);
+        currentCaptureScopeLocal = currentRootScopeLocal;
 
         /*
          * This physical root is a genuine semantic source activation.
@@ -1232,7 +1231,7 @@ final class CanonicalToBytecodeLowerer {
         if (scopeForThisRoot.kind() == CanonicalLexicalScope.Kind.CLOSURE && !frameLocals.isEmpty()) {
             builder.emitBindLexicalFrameRange(frameLocals.values().toArray(BytecodeLocal[]::new));
         }
-        emitCellPrologue(builder, scopeForThisRoot);
+        emitScopePrologue(builder, scopeForThisRoot);
 
         currentRootScalarLocals =
                 currentRootFrameLocals.isEmpty()
@@ -1651,11 +1650,19 @@ final class CanonicalToBytecodeLowerer {
     private ProtosBytecodeRootNode.LexicalFrameLayout inlineRegionLayout(
             java.util.Map<String, BytecodeLocal> locals,
             java.util.List<BytecodeLocal> parameters,
-            java.util.List<BytecodeLocal> ownLocals) {
+            java.util.List<BytecodeLocal> ownLocals,
+            java.util.Map<String, BindingStorage> storages) {
         String[] names = locals.keySet().toArray(String[]::new);
         boolean[] parameterBindings = new boolean[names.length];
         int[] ordinals = new int[names.length];
+        int[] scopeSlots = filledScopeSlots(names.length);
         for (int index = 0; index < names.length; index++) {
+            ScopedAccess scoped = storages.get(names[index]).scoped();
+            if (scoped != null) {
+                // A captured binding lives in the invocation's scope frame.
+                scopeSlots[index] = scoped.slot();
+                continue;
+            }
             BytecodeLocal local = locals.get(names[index]);
             int parameter = parameters.indexOf(local);
             parameterBindings[index] = parameter >= 0;
@@ -1665,7 +1672,7 @@ final class CanonicalToBytecodeLowerer {
             }
         }
         return new ProtosBytecodeRootNode.LexicalFrameLayout(
-                names, new boolean[names.length], currentInlineCallbackRegion,
+                names, scopeSlots, currentInlineCallbackRegion,
                 parameterBindings, ordinals);
     }
 
@@ -1676,12 +1683,14 @@ final class CanonicalToBytecodeLowerer {
             return;
         }
         String[] names = currentRootFrameLocals.keySet().toArray(String[]::new);
-        boolean[] cells = new boolean[names.length];
+        int[] scopeSlots = new int[names.length];
         for (int index = 0; index < names.length; index++) {
-            cells[index] = scope.needsCell(names[index])
-                    && !currentRootPromotedCells.contains(scope.identity(names[index]));
+            scopeSlots[index] = scope.needsCell(names[index])
+                            && !currentRootPromotedCells.contains(scope.identity(names[index]))
+                    ? scope.scopeSlotOf(names[index])
+                    : -1;
         }
-        root.recordLexicalFrameLayout(new ProtosBytecodeRootNode.LexicalFrameLayout(names, cells));
+        root.recordLexicalFrameLayout(new ProtosBytecodeRootNode.LexicalFrameLayout(names, scopeSlots));
     }
 
     /**
@@ -2736,19 +2745,18 @@ final class CanonicalToBytecodeLowerer {
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalParameter parameter,
             boolean checkCreation) {
-        BytecodeLocal cell = parameterCellLocalOrNull(parameter);
+        ScopedAccess scoped = parameterScopedAccessOrNull(parameter);
         if (checkCreation) {
             builder.beginDiscardValue();
-            if (cell != null) {
-                builder.beginCreateLexicalCell(parameter.name());
-                builder.emitLoadLocal(cell);
+            if (scoped != null) {
+                builder.beginCreateLexicalScoped(parameter.name(), scoped.base(), scoped.slot());
             } else {
                 builder.beginCreateLexicalLocal(parameter.name(), parameterLocal(parameter));
             }
             return;
         }
-        if (cell != null) {
-            builder.beginStoreCell(cell);
+        if (scoped != null) {
+            builder.beginStoreScoped(scoped.base(), scoped.depth(), scoped.slot());
             return;
         }
         builder.beginStoreLocal(parameterLocal(parameter));
@@ -2759,26 +2767,23 @@ final class CanonicalToBytecodeLowerer {
             CanonicalParameter parameter,
             boolean checkCreation) {
         if (checkCreation) {
-            if (parameterCellLocalOrNull(parameter) != null) {
-                builder.endCreateLexicalCell();
+            if (parameterScopedAccessOrNull(parameter) != null) {
+                builder.endCreateLexicalScoped();
             } else {
                 builder.endCreateLexicalLocal();
             }
             builder.endDiscardValue();
             return;
         }
-        if (parameterCellLocalOrNull(parameter) != null) {
-            builder.endStoreCell();
+        if (parameterScopedAccessOrNull(parameter) != null) {
+            builder.endStoreScoped();
         } else {
             builder.endStoreLocal();
         }
     }
 
-    private BytecodeLocal parameterCellLocalOrNull(CanonicalParameter parameter) {
-        return physicalStorageOf(parameterIdentity(parameter))
-                        == CanonicalLexicalScope.Storage.CELL
-                ? currentRootCellLocals.get(parameterIdentity(parameter))
-                : null;
+    private ScopedAccess parameterScopedAccessOrNull(CanonicalParameter parameter) {
+        return scopedAccessOrNull(parameterIdentity(parameter));
     }
 
     private BytecodeLocal parameterLocal(CanonicalParameter parameter) {
@@ -2803,32 +2808,40 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * the root-scoped locals of the cells visible to a CLOSURE root are
-     * established once at entry: a fresh cell for each own CELL binding
-     * (uninitialized until its binding point) and the Closure's captured
-     * cell for each free cell, at its constant captured-cell index.
+     * The scope-frame local of a CLOSURE root is established once at entry:
+     * a fresh scope frame whose parent is the scope the invoked Closure was
+     * declared in, when this root owns captured bindings, else that
+     * declaration scope itself.
      */
-    private void emitCellPrologue(
+    private void emitScopePrologue(
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalLexicalScope scope) {
-        if (scope.kind() != CanonicalLexicalScope.Kind.CLOSURE) {
+        if (currentRootScopeLocal == null) {
             return;
         }
-        for (String name : scope.cellNamesInDeclarationOrder()) {
-            if (currentRootPromotedCells.contains(scope.identity(name))) {
-                // an inline-only capture is a plain local; no cell.
-                continue;
-            }
-            builder.beginStoreLocal(currentRootCellLocals.get(scope.identity(name)));
-            builder.emitCreateCell();
-            builder.endStoreLocal();
+        builder.beginStoreLocal(currentRootScopeLocal);
+        if (scope.ownsScopeFrame()) {
+            builder.beginCreateScopeFrame(scopeFrameDescriptor(scope));
+            builder.emitDeclarationScope();
+            builder.endCreateScopeFrame();
+        } else {
+            builder.emitDeclarationScope();
         }
-        java.util.List<CanonicalBindingIdentity> free = scope.freeCells();
-        for (int index = 0; index < free.size(); index++) {
-            builder.beginStoreLocal(currentRootCellLocals.get(free.get(index)));
-            builder.emitLoadCapturedCell(index);
-            builder.endStoreLocal();
-        }
+        builder.endStoreLocal();
+    }
+
+    /* The frame layout of a scope frame: the parent scope, then one slot per captured binding. */
+    private static FrameDescriptor scopeFrameDescriptor(CanonicalLexicalScope scope) {
+        FrameDescriptor.Builder descriptor = FrameDescriptor.newBuilder();
+        descriptor.addSlots(scope.scopeFrameSize(), FrameSlotKind.Object);
+        return descriptor.build();
+    }
+
+    /* No captured binding of an inline region layout: every entry is an ordinary local. */
+    private static int[] filledScopeSlots(int length) {
+        int[] slots = new int[length];
+        java.util.Arrays.fill(slots, -1);
+        return slots;
     }
 
     /**
@@ -2841,24 +2854,28 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /**
-     * the cell local of {@code identity} when its storage is CELL, else
-     * {@code null}. A cell binding is always reachable from the root being
-     * lowered (its owner, or a root carrying it as a free cell); anything
-     * else is a lowering defect, never a reason to choose another storage.
+     * The scope-frame access of {@code identity} when its storage is CELL,
+     * else {@code null}: an enclosing inline invocation's own scope frame, or
+     * the root's scope-frame local and the parent links from it to the
+     * owner's scope frame. A captured binding is always reachable from the
+     * root being lowered; anything else is a lowering defect, never a reason
+     * to choose another storage.
      */
-    private BytecodeLocal cellLocalOrNull(CanonicalBindingIdentity identity) {
+    private ScopedAccess scopedAccessOrNull(CanonicalBindingIdentity identity) {
         BindingStorage region = enclosingRegionStorageOrNull(identity);
         if (region != null) {
-            return region.cell();
+            return region.scoped();
         }
         if (physicalStorageOf(identity) != CanonicalLexicalScope.Storage.CELL) {
             return null;
         }
-        BytecodeLocal local = currentRootCellLocals.get(identity);
-        if (local == null) {
-            throw new AssertionError("I115 cell is not reachable from this root: " + identity.name());
+        if (currentRootScopeLocal == null) {
+            throw new AssertionError("captured binding is not reachable from this root: " + identity.name());
         }
-        return local;
+        return new ScopedAccess(
+                currentRootScopeLocal,
+                CanonicalLexicalScope.scopeDepth(currentRootTopScope, identity),
+                identity.owner().scopeSlotOf(identity.name()));
     }
 
     /**
@@ -2896,7 +2913,7 @@ final class CanonicalToBytecodeLowerer {
     private CanonicalLexicalScope.Storage physicalStorageOf(CanonicalBindingIdentity identity) {
         BindingStorage region = enclosingRegionStorageOrNull(identity);
         if (region != null) {
-            return region.cell() != null
+            return region.scoped() != null
                     ? CanonicalLexicalScope.Storage.CELL
                     : CanonicalLexicalScope.Storage.LOCAL;
         }
@@ -3264,7 +3281,7 @@ final class CanonicalToBytecodeLowerer {
      * nested root and its plan cell are registered before the Return opens;
      * the Closure is created at the statement and stored once into the
      * binding's classified storage, which then yields the returned value:
-     * {@code StoreCell}/{@code StoreLocal} for a CELL/LOCAL binding, and the
+     * {@code StoreScoped}/{@code StoreLocal} for a CELL/LOCAL binding, and the
      * {@code CreateCurrentLocalSlot} name operation for a module (NAME) or
      * dynamic binding, exactly as {@link #emitCreateCurrentBinding}.
      */
@@ -3279,15 +3296,15 @@ final class CanonicalToBytecodeLowerer {
                         ? null
                         : currentRootAnalysis.identityOf(create).orElse(null);
         BindingStorage storage = identity == null ? null : bindingStorageOrNull(identity);
-        BytecodeLocal cell = storage == null ? null : storage.cell();
+        ScopedAccess scoped = storage == null ? null : storage.scoped();
         BytecodeLocal local = storage == null ? null : storage.local();
         builder.beginReturn();
-        if (cell != null) {
+        if (scoped != null) {
             builder.beginBlock();
-            builder.beginStoreCell(cell);
+            builder.beginStoreScoped(scoped.base(), scoped.depth(), scoped.slot());
             emitClosureCapture(builder, closure, plan);
-            builder.endStoreCell();
-            builder.emitLoadCell(cell);
+            builder.endStoreScoped();
+            builder.emitLoadScoped(scoped.base(), scoped.depth(), scoped.slot());
             builder.endBlock();
         } else if (local != null) {
             builder.beginBlock();
@@ -3601,7 +3618,7 @@ final class CanonicalToBytecodeLowerer {
                     && currentRootFrameLocals.containsKey(identity.name());
         }
         if (storage == CanonicalLexicalScope.Storage.CELL) {
-            return currentRootCellLocals.containsKey(identity);
+            return currentRootScopeLocal != null;
         }
         return isStaticModuleBinding(resolution, identity);
     }
@@ -3771,23 +3788,6 @@ final class CanonicalToBytecodeLowerer {
         builder.beginSourceSection(
                 send.span().startOffset(), send.span().length());
         builder.beginBlock();
-        BytecodeLocal receiverCell = "at".equals(send.message())
-                ? directCellOperandOrNull(send.receiver())
-                : null;
-        BytecodeLocal indexLocal = receiverCell != null
-                ? directLocalOperandOrNull(send.arguments().get(0))
-                : null;
-        if (indexLocal != null) {
-            // The operation reads both bindings itself, receiver first.
-            emitComposedIndexedOperation(builder,
-                    () -> builder.emitBinarySubscriptCellLocal(
-                            childResult, receiverCell, indexLocal),
-                    result, childResult, resumeValue, primitiveCarrierResult, stackResult);
-            noteIndexedOutcomeReleased(send, childResult);
-            builder.endBlock();
-            builder.endSourceSection();
-            return;
-        }
         if (stackStagedIndexedOperands(send.receiver(), send.arguments())) {
             // Each operand is emitted once, in Protos order, as an operand of the operation.
             emitIndexedOperation(builder, send.message(), () -> {
@@ -3827,38 +3827,6 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * The cell local of an indexed receiver that emitLookup lowers to
-     * exactly one LoadCell: a lookup statically resolved to a reachable CELL
-     * binding with DIRECT access. Null for every other operand, which keeps
-     * the ordinary indexed path.
-     */
-    private BytecodeLocal directCellOperandOrNull(CanonicalExpression expression) {
-        if (!(expression instanceof CanonicalLookup lookup)) {
-            return null;
-        }
-        BindingStorage own = currentInlineBindingStorages.get(lookup.name());
-        if (own != null) {
-            CanonicalBindingResolution resolution =
-                    currentNormalCallbackScalarAnalysis.resolutionOf(lookup).orElse(null);
-            return resolution instanceof CanonicalBindingResolution.Resolved resolved
-                            && resolved.identity().owner() == currentNormalCallbackScalarScope
-                    ? own.cell()
-                    : null;
-        }
-        if (currentRootAnalysis == null) {
-            return null;
-        }
-        CanonicalBindingIdentity identity = staticIdentityOrNull(
-                currentRootAnalysis.resolutionOf(lookup).orElse(null));
-        if (identity == null
-                || currentRootAnalysis.accessOf(lookup)
-                        != CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
-            return null;
-        }
-        return cellLocalOrNull(identity);
-    }
-
-    /*
      * The local of an indexed argument that emitLookup lowers to exactly one
      * load.local: the inline callback's own LOCAL binding, an enclosing
      * inline region's LOCAL binding with DIRECT access, or a LOCAL binding of
@@ -3891,7 +3859,7 @@ final class CanonicalToBytecodeLowerer {
         if (region != null) {
             return region.local();
         }
-        if (cellLocalOrNull(identity) != null) {
+        if (scopedAccessOrNull(identity) != null) {
             return null;
         }
         return ownLocalOrNull(identity);
@@ -5659,7 +5627,7 @@ final class CanonicalToBytecodeLowerer {
      * <p>a LOCAL/CELL creation whose binding may already be
      * PRESENT, or whose Context may be CLOSED/FROZEN, applies the ordinary
      * {@code :} rules through {@code CreateLexicalLocal}/{@code
-     * CreateLexicalCell}; every other one is the direct store.
+     * CreateLexicalScoped}; every other one is the direct store.
      */
 
     /**
@@ -6120,24 +6088,23 @@ final class CanonicalToBytecodeLowerer {
             CanonicalBindingAnalysis.LexicalAccess access,
             BytecodeLocal result,
             java.util.function.Consumer<BytecodeLocal> rhsToLocal) {
-        BytecodeLocal cell = cellLocalOrNull(identity);
-        if (cell != null) {
+        ScopedAccess scoped = scopedAccessOrNull(identity);
+        if (scoped != null) {
             if (access == CanonicalBindingAnalysis.LexicalAccess.SELECTED) {
                 return false;
             }
-            BytecodeLocal destination = builder.createLocal("assignCellTarget", null);
+            BytecodeLocal destination = builder.createLocal("assignScopedTarget", null);
             builder.beginStoreLocal(destination);
-            builder.beginSelectLexicalCellWrite(assign.name());
-            builder.emitLoadLocal(cell);
-            builder.endSelectLexicalCellWrite();
+            builder.emitSelectLexicalScopedWrite(
+                    assign.name(), scoped.base(), scoped.depth(), scoped.slot());
             builder.endStoreLocal();
             BytecodeLocal value = builder.createLocal("assignValue", null);
             rhsToLocal.accept(value);
             beginMutationResult(builder, result);
-            builder.beginAssignLexicalCell(assign.name());
+            builder.beginAssignLexicalScoped(assign.name(), scoped.slot());
             builder.emitLoadLocal(destination);
             builder.emitLoadLocal(value);
-            builder.endAssignLexicalCell();
+            builder.endAssignLexicalScoped();
             endMutationResult(builder, result);
             return true;
         }
@@ -6192,11 +6159,14 @@ final class CanonicalToBytecodeLowerer {
             String name,
             BindingStorage storage,
             Runnable value) {
-        if (storage.cell() != null) {
-            builder.beginCreateLexicalCell(name);
-            builder.emitLoadLocal(storage.cell());
+        if (storage.scoped() != null) {
+            ScopedAccess scoped = storage.scoped();
+            if (scoped.depth() != 0) {
+                throw new AssertionError("a binding is created only in its own scope frame: " + name);
+            }
+            builder.beginCreateLexicalScoped(name, scoped.base(), scoped.slot());
             value.run();
-            builder.endCreateLexicalCell();
+            builder.endCreateLexicalScoped();
         } else {
             builder.beginCreateLexicalLocal(name, storage.local());
             value.run();
@@ -6220,10 +6190,10 @@ final class CanonicalToBytecodeLowerer {
 
     /**
      * the physical storage of a lexical binding write: exactly one of
-     * {@code cell} (a CELL binding's cell reference) and {@code local} (a
-     * LOCAL binding's frame local) is non-null.
+     * {@code scoped} (a CELL binding's scope-frame access) and {@code local}
+     * (a LOCAL binding's frame local) is non-null.
      */
-    private record BindingStorage(BytecodeLocal cell, BytecodeLocal local) {
+    private record BindingStorage(ScopedAccess scoped, BytecodeLocal local) {
         static BindingStorage ofLocal(BytecodeLocal local) {
             return new BindingStorage(null, Objects.requireNonNull(local, "local"));
         }
@@ -6233,6 +6203,16 @@ final class CanonicalToBytecodeLowerer {
      * The local of a binding owned by an enclosing inline region of the
      * current root, or {@code null} for every other owner.
      */
+    /*
+     * One captured binding access: the local holding the scope frame it
+     * starts from, the parent links from that frame, and the binding's slot.
+     */
+    private record ScopedAccess(BytecodeLocal base, int depth, int slot) {}
+
+    private static void emitLoadScoped(ProtosBytecodeRootNodeGen.Builder builder, ScopedAccess scoped) {
+        builder.emitLoadScoped(scoped.base(), scoped.depth(), scoped.slot());
+    }
+
     private BindingStorage enclosingRegionStorageOrNull(CanonicalBindingIdentity identity) {
         if (identity == null) {
             return null;
@@ -6267,9 +6247,9 @@ final class CanonicalToBytecodeLowerer {
         if (region != null) {
             return region;
         }
-        BytecodeLocal cell = cellLocalOrNull(identity);
-        if (cell != null) {
-            return new BindingStorage(cell, null);
+        ScopedAccess scoped = scopedAccessOrNull(identity);
+        if (scoped != null) {
+            return new BindingStorage(scoped, null);
         }
         BytecodeLocal local = ownLocalOrNull(identity);
         return local == null ? null : BindingStorage.ofLocal(local);
@@ -6349,44 +6329,23 @@ final class CanonicalToBytecodeLowerer {
         if (storage == null) {
             return false;
         }
-        if (storage.cell() != null
-                && result == null
-                && value instanceof CanonicalSend numeric
-                && directNumericWriteValue(numeric)
-                && !isComparisonSelector(numeric.message())) {
-            /*
-             * The producer commits and releases a synchronous result itself.
-             * Only a suspended selection reaches the deferred cell write in
-             * its existing composition branch. The constant cell destination
-             * never leaves a cell reference pending on the operand stack.
-             */
-            builder.beginBlock();
-            builder.beginSourceSection(
-                    numeric.span().startOffset(), numeric.span().length());
-            emitCompletedNumericResult(
-                    builder, numeric, preparedCall, childResult, resumeValue, storage.cell(),
-                    source.createSection(destinationSpan.startOffset(), destinationSpan.length()));
-            builder.endSourceSection();
-            builder.endBlock();
-            return true;
-        }
-        if (storage.cell() != null
+        if (storage.scoped() != null
                 && result == null
                 && value instanceof CanonicalSend numeric
                 && directNumericWriteValue(numeric)) {
             /*
-             * An ordering result is validated as a canonical Boolean first.
-             * The cell is a constant operand of StoreCell, so no cell
-             * reference is pending while the numeric operation may suspend;
-             * StoreCell executes only after that operation has completed.
+             * The scope-frame access is a constant operand of StoreScoped, so
+             * nothing is pending while the numeric operation may suspend;
+             * StoreScoped executes only after that operation has completed.
              */
-            builder.beginStoreCell(storage.cell());
+            ScopedAccess scoped = storage.scoped();
+            builder.beginStoreScoped(scoped.base(), scoped.depth(), scoped.slot());
             builder.beginSourceSection(
                     numeric.span().startOffset(), numeric.span().length());
             emitDirectNumericOperation(
                     builder, numeric, preparedCall, childResult, resumeValue);
             builder.endSourceSection();
-            builder.endStoreCell();
+            builder.endStoreScoped();
             return true;
         }
         boolean carrier =
@@ -6427,30 +6386,29 @@ final class CanonicalToBytecodeLowerer {
      * when it may be a carrier.
      *
      * <p>CELL: a synchronous RHS with no consumer is the direct operand of
-     * {@code StoreCell}. Otherwise the RHS completes first, into the
+     * {@code StoreScoped}. Otherwise the RHS completes first, into the
      * consumer's {@code result} or, when discarded, into the one local its
-     * continuation needs, and only then is {@code StoreCell} opened, so no
-     * cell reference is pending on the operand stack across a suspension.
+     * continuation needs, and only then is {@code StoreScoped} opened.
      */
     private static void emitBindingWrite(
             ProtosBytecodeRootNodeGen.Builder builder,
             BindingStorage storage,
             BindingValue value,
             BytecodeLocal result) {
-        BytecodeLocal cell = storage.cell();
-        if (cell != null) {
+        ScopedAccess scoped = storage.scoped();
+        if (scoped != null) {
             if (!value.suspendable() && result == null) {
-                builder.beginStoreCell(cell);
+                builder.beginStoreScoped(scoped.base(), scoped.depth(), scoped.slot());
                 value.direct().run();
-                builder.endStoreCell();
+                builder.endStoreScoped();
                 return;
             }
             BytecodeLocal completed =
-                    result != null ? result : builder.createLocal("cellStoreValue", null);
+                    result != null ? result : builder.createLocal("scopedStoreValue", null);
             emitBindingValueToLocal(builder, value, completed);
-            builder.beginStoreCell(cell);
+            builder.beginStoreScoped(scoped.base(), scoped.depth(), scoped.slot());
             builder.emitLoadLocal(completed);
-            builder.endStoreCell();
+            builder.endStoreScoped();
             if (result == null) {
                 builder.emitClearLocal(completed);
             }
@@ -6733,7 +6691,7 @@ final class CanonicalToBytecodeLowerer {
      * a parameter default RHS as a binding value. It keeps the
      * default-expression lowering, which completes into a local, so it is
      * staged: it completes straight into the LOCAL binding, or into the
-     * consumer's result or the cell-store local before {@code StoreCell}.
+     * consumer's result or the scoped-store local before {@code StoreScoped}.
      */
     private BindingValue defaultBindingValue(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -7714,26 +7672,52 @@ final class CanonicalToBytecodeLowerer {
                         && !promoted.contains(regionScope.identity(name)))
                 .thenComparing(java.util.Comparator.naturalOrder()));
         java.util.List<BytecodeLocal> freshLocals = new java.util.ArrayList<>();
-        java.util.List<BytecodeLocal> freshCells = new java.util.ArrayList<>();
+        /*
+         * Every inline invocation of a scope that owns a scope frame gets a
+         * fresh one, so a Closure created in one invocation never shares the
+         * captured bindings of another.
+         */
+        BytecodeLocal regionScopeLocal =
+                regionScope != null && regionScope.ownsScopeFrame()
+                        ? builder.createLocal(
+                                SCOPE_FRAME_LOCAL_NAME,
+                                new ProtosBytecodeRootNode.InlineScopeFrameInfo(
+                                        currentInlineCallbackRegion,
+                                        regionScope.cellNamesInDeclarationOrder()))
+                        : null;
+        boolean scopedBindings = false;
+        /*
+         * A captured parameter lives in the invocation's scope frame: its
+         * staged argument is copied there once the frame exists (A1).
+         */
+        java.util.Map<BytecodeLocal, Integer> capturedParameters =
+                new java.util.LinkedHashMap<>();
         for (String name : names) {
             boolean cell = regionScope != null
                     && regionScope.needsCell(name)
                     && !promoted.contains(regionScope.identity(name));
             BytecodeLocal bound = boundParameters.get(name);
             if (bound != null) {
-                if (cell) {
-                    throw new AssertionError("inline parameter requires a cell");
-                }
                 locals.put(name, bound);
-                storages.put(name, BindingStorage.ofLocal(bound));
+                if (cell) {
+                    scopedBindings = true;
+                    int slot = regionScope.scopeSlotOf(name);
+                    capturedParameters.put(bound, slot);
+                    storages.put(name, new BindingStorage(
+                            new ScopedAccess(regionScopeLocal, 0, slot), null));
+                } else {
+                    storages.put(name, BindingStorage.ofLocal(bound));
+                }
             } else {
                 BytecodeLocal local = builder.createLocal(
                         NORMAL_INLINE_CALLBACK_BINDING_LOCAL_PREFIX + name,
                         currentInlineCallbackRegion);
                 locals.put(name, local);
                 if (cell) {
-                    storages.put(name, new BindingStorage(local, null));
-                    freshCells.add(local);
+                    scopedBindings = true;
+                    storages.put(name, new BindingStorage(
+                            new ScopedAccess(regionScopeLocal, 0, regionScope.scopeSlotOf(name)),
+                            null));
                 } else {
                     storages.put(name, BindingStorage.ofLocal(local));
                     freshLocals.add(local);
@@ -7756,10 +7740,24 @@ final class CanonicalToBytecodeLowerer {
             builder.emitResetInlineCallbackLocals(
                     freshLocals.toArray(BytecodeLocal[]::new));
         }
-        for (BytecodeLocal cell : freshCells) {
-            builder.beginStoreLocal(cell);
-            builder.emitCreateCell();
+        BytecodeLocal savedCaptureScopeLocal = currentCaptureScopeLocal;
+        if (regionScopeLocal != null) {
+            builder.beginStoreLocal(regionScopeLocal);
+            builder.beginCreateScopeFrame(scopeFrameDescriptor(regionScope));
+            if (currentCaptureScopeLocal != null) {
+                builder.emitLoadLocal(currentCaptureScopeLocal);
+            } else {
+                builder.emitNoScope();
+            }
+            builder.endCreateScopeFrame();
             builder.endStoreLocal();
+            currentCaptureScopeLocal = regionScopeLocal;
+            for (java.util.Map.Entry<BytecodeLocal, Integer> parameter
+                    : capturedParameters.entrySet()) {
+                builder.beginStoreScoped(regionScopeLocal, 0, parameter.getValue());
+                builder.emitLoadLocal(parameter.getKey());
+                builder.endStoreScoped();
+            }
         }
         /*
          * A callback that observes its context gets, per inline invocation,
@@ -7767,9 +7765,6 @@ final class CanonicalToBytecodeLowerer {
          * activation's bindings are the live view of these region locals.
          */
         if (scope.observesContext()) {
-            if (!freshCells.isEmpty()) {
-                throw new AssertionError("observable inline context requires scalar storage");
-            }
             BytecodeLocal cache = pendingInlineContextCache;
             pendingInlineContextCache = null;
             builder.emitResetInlineCallbackLocal(cache);
@@ -7783,7 +7778,8 @@ final class CanonicalToBytecodeLowerer {
             }
             currentInlineContextParameters = parameters.toArray(BytecodeLocal[]::new);
             currentInlineContextOwnLocals = freshLocals.toArray(BytecodeLocal[]::new);
-            currentInlineContextLayout = inlineRegionLayout(locals, parameters, freshLocals);
+            currentInlineContextLayout = inlineRegionLayout(
+                    locals, parameters, freshLocals, storages);
             currentInlineContextCallback = selectedCallbackPlan(closure);
         } else {
             currentInlineContextCache = null;
@@ -7859,6 +7855,7 @@ final class CanonicalToBytecodeLowerer {
                 builder.endBlock();
             }
         } finally {
+            currentCaptureScopeLocal = savedCaptureScopeLocal;
             currentInlineBindingStorages = savedLocals;
             enclosingInlineRegionStorages = savedRegions;
             currentNormalCallbackScalarAnalysis = savedAnalysis;
@@ -8187,9 +8184,9 @@ final class CanonicalToBytecodeLowerer {
     /*
      * The cell-transport route: under the root's full analysis, every free
      * cell of each literal callback is a CELL owned by this root or a free
-     * cell this root itself transports, so the ordinary creation installs the
-     * same ProtosLexicalCell references, in the callback scope's constant
-     * order. Every other free name must remain selectable by name.
+     * cell this root itself transports, so the ordinary creation captures the
+     * scope frames holding them. Every other free name must remain selectable
+     * by name.
      */
     private boolean admitsSelectedCallbacksWithCells(
             java.util.List<CanonicalExpression> arguments) {
@@ -8314,9 +8311,9 @@ final class CanonicalToBytecodeLowerer {
             if (argument instanceof CanonicalClosure closure
                     && transportsSelectedCallbackCells(arguments)) {
                 /*
-                 * An ordinary nested Closure: CaptureClosureCells installs
-                 * the creator's ProtosLexicalCell references, which the
-                 * storage plan kept as cells for this site.
+                 * An ordinary nested Closure capturing the creator's scope
+                 * frame, whose bindings the storage plan kept captured for
+                 * this site.
                  */
                 ProtosClosureExecutionPlanCell plan = bytecodeClosurePlan(builder, closure);
                 builder.beginStoreLocal(value);
@@ -9036,9 +9033,9 @@ final class CanonicalToBytecodeLowerer {
                     throw new IllegalStateException(
                             "a selected Closure body is activated without supplied arguments");
                 }
-                builder.beginCallSelectedClosureBody();
+                builder.beginCallRequest(false);
                 builder.emitLoadLocal(callable);
-                builder.endCallSelectedClosureBody();
+                builder.endCallRequest();
             } else {
                 emitCallOperation(builder, false, callable, argumentValues, suppliedVector);
             }
@@ -9778,10 +9775,9 @@ final class CanonicalToBytecodeLowerer {
      * Closure that does not capture its creator is created from the
      * creator's own environment, without free cell bindings.
      *
-     * A Closure whose scope
-     * carries free cells is wrapped by CaptureClosureCells, which installs
-     * the creator's cell references, in the Closure scope's constant order,
-     * before the Closure escapes. Returns those cells for endClosureCapture.
+     * A Closure whose scope carries free cells captures the innermost scope
+     * frame of its creator, before the Closure escapes. Returns those cells
+     * for endClosureCapture.
      */
     private java.util.List<CanonicalBindingIdentity> beginClosureCapture(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -9798,8 +9794,8 @@ final class CanonicalToBytecodeLowerer {
              * invariant of the compactCapture operand: it answers whether
              * capturing the creator may keep its guest Context deferred.
              * Under the storage model a captured context never needs
-             * a copy of the creator's frame: CELL bindings are transported
-             * explicitly by CaptureClosureCells, NAME bindings already live
+             * a copy of the creator's frame: CELL bindings are reached
+             * through the captured scope frame, NAME bindings already live
              * in the creator's context object, and a creator whose LOCAL/CELL
              * bindings may be selected by name has already bound its frame to
              * a frame-backed view (, emitClosureCapture). A captured
@@ -9831,25 +9827,27 @@ final class CanonicalToBytecodeLowerer {
     private void endClosureCapture(
             ProtosBytecodeRootNodeGen.Builder builder,
             java.util.List<CanonicalBindingIdentity> cells) {
+        /*
+         * A Closure that reaches a captured binding captures the innermost
+         * scope frame at its creation; every other Closure captures none, so
+         * it retains no enclosing binding.
+         */
         if (cells.isEmpty()) {
-            builder.emitLoadConstant(EMPTY_CAPTURED_CELLS);
+            builder.emitNoScope();
         } else {
-            builder.beginCaptureClosureCells();
             for (CanonicalBindingIdentity cell : cells) {
                 if (currentRootPromotedCells.contains(cell)) {
                     throw new AssertionError(
                             "I115 promoted inline capture reached a materialized Closure: "
                                     + cell.name());
                 }
-                BytecodeLocal local = cellLocalOrNull(cell);
-                if (local == null) {
-                    throw new AssertionError(
-                            "I115 captured cell is not reachable from its creator: "
-                                    + cell.name());
-                }
-                builder.emitLoadLocal(local);
             }
-            builder.endCaptureClosureCells();
+            if (currentCaptureScopeLocal == null) {
+                throw new AssertionError(
+                        "captured binding is not reachable from its creator: "
+                                + cells.getFirst().name());
+            }
+            builder.emitLoadLocal(currentCaptureScopeLocal);
         }
         if (currentActivationLocal == null) {
             builder.endMaterializeCurrentClosure();
@@ -9972,10 +9970,10 @@ final class CanonicalToBytecodeLowerer {
      * ({@link CanonicalBindingAnalysis.LexicalAccess}):
      * <ul>
      *   <li>{@code DIRECT}: {@code LoadLocal} for a LOCAL binding of this
-     *       root, {@code LoadCell} for a CELL binding (owned or carried as a
+     *       root, {@code LoadScoped} for a CELL binding (owned or reached as a
      *       free cell), {@code ReadGlobal} for a module binding;</li>
      *   <li>{@code PRESENCE_CHECKED}: {@code LoadLexicalLocal} or {@code
-     *       LoadLexicalCell}, the same physical read while the binding is
+     *       LoadLexicalScoped}, the same physical read while the binding is
      *       PRESENT and live lexical selection when it is ABSENT, or {@code
      *       ReadGlobal}, which validates module membership itself;</li>
      *   <li>{@code SELECTED} (and every {@code Dynamic} name): one {@code
@@ -10006,8 +10004,8 @@ final class CanonicalToBytecodeLowerer {
                 throw new AssertionError(
                         "I095-B6a unproven callback lookup: " + lookup.name());
             }
-            if (own.cell() != null) {
-                builder.emitLoadCell(own.cell());
+            if (own.scoped() != null) {
+                emitLoadScoped(builder, own.scoped());
             } else {
                 builder.emitLoadLocal(own.local());
             }
@@ -10026,24 +10024,23 @@ final class CanonicalToBytecodeLowerer {
                 if (access != CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
                     throw new AssertionError("unproven inline region lookup: " + lookup.name());
                 }
-                if (region.cell() != null) {
-                    builder.emitLoadCell(region.cell());
+                if (region.scoped() != null) {
+                    emitLoadScoped(builder, region.scoped());
                 } else {
                     builder.emitLoadLocal(region.local());
                 }
                 return;
             }
-            BytecodeLocal cell = cellLocalOrNull(identity);
-            if (cell != null) {
+            ScopedAccess scoped = scopedAccessOrNull(identity);
+            if (scoped != null) {
                 if (access == CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
-                    // load.deref of a provably PRESENT binding.
-                    builder.emitLoadCell(cell);
+                    // A provably PRESENT captured binding.
+                    emitLoadScoped(builder, scoped);
                     return;
                 }
                 if (access == CanonicalBindingAnalysis.LexicalAccess.PRESENCE_CHECKED) {
-                    builder.beginLoadLexicalCell(lookup.name());
-                    builder.emitLoadLocal(cell);
-                    builder.endLoadLexicalCell();
+                    builder.emitLoadLexicalScoped(
+                            lookup.name(), scoped.base(), scoped.depth(), scoped.slot());
                     return;
                 }
             } else {
@@ -10453,8 +10450,7 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
         return emitCompletedNumericResult(
-                builder, send, preparedCall, childResult, resumeValue, null,
-                source.createSection(send.span().startOffset(), send.span().length()));
+                builder, send, preparedCall, childResult, resumeValue, null);
     }
 
     private BytecodeLocal emitCompletedNumericResult(
@@ -10463,32 +10459,15 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal preparedCall,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue,
-            BytecodeLocal commitCell,
-            SourceSection assignmentSection) {
-        return emitCompletedNumericResult(
-                builder, send, preparedCall, childResult, resumeValue,
-                commitCell, null, assignmentSection);
-    }
-
-    private BytecodeLocal emitCompletedNumericResult(
-            ProtosBytecodeRootNodeGen.Builder builder,
-            CanonicalSend send,
-            BytecodeLocal preparedCall,
-            BytecodeLocal childResult,
-            BytecodeLocal resumeValue,
-            BytecodeLocal commitCell,
-            BytecodeLocal commitLocal,
-            SourceSection assignmentSection) {
+            BytecodeLocal commitLocal) {
         // A direct local destination is the operation's own result local; no temporary is left.
-        BytecodeLocal numericResult = commitCell == null && commitLocal != null
+        BytecodeLocal numericResult = commitLocal != null
                 ? commitLocal
                 : builder.createLocal("numericResult", null);
-        // The operation stores, and commits, its complete result; its answer is discarded.
+        // The operation stores its complete result; its answer is discarded.
         currentRootEmittedContinuationPath = true;
         builder.beginBlock();
-        BytecodeLocal destination = commitCell != null ? commitCell : numericResult;
-        beginNumericOperation(builder, send.message(), false, numericResult,
-                destination, commitCell != null, assignmentSection);
+        beginNumericOperation(builder, send.message(), false, numericResult, numericResult);
         emitPrimitiveNumericOperandValue(
                 builder, send.receiver(), preparedCall, childResult, resumeValue);
         emitPrimitiveNumericOperandValue(
@@ -10543,8 +10522,7 @@ final class CanonicalToBytecodeLowerer {
         currentRootEmittedTerminalInvocation = true;
         BytecodeLocal terminalResult = builder.createLocal("terminalNumericResult", null);
         builder.beginBlock();
-        beginNumericOperation(builder, send.message(), true, terminalResult, terminalResult, false,
-                source.createSection(send.span().startOffset(), send.span().length()));
+        beginNumericOperation(builder, send.message(), true, terminalResult, terminalResult);
         emitPrimitiveNumericOperandValue(
                 builder, send.receiver(), null, null, null);
         emitPrimitiveNumericOperandValue(
@@ -10587,17 +10565,16 @@ final class CanonicalToBytecodeLowerer {
 
     private static void beginNumericOperation(
             ProtosBytecodeRootNodeGen.Builder builder, String selector, boolean terminal,
-            BytecodeLocal outcome, BytecodeLocal commitCell, boolean commitToCell,
-            SourceSection assignmentSection) {
+            BytecodeLocal outcome, BytecodeLocal commitDestination) {
         switch (selector) {
-            case "+" -> builder.beginNumberAdd(terminal, outcome, commitCell, commitToCell, assignmentSection);
-            case "-" -> builder.beginNumberSubtract(terminal, outcome, commitCell, commitToCell, assignmentSection);
-            case "*" -> builder.beginNumberMultiply(terminal, outcome, commitCell, commitToCell, assignmentSection);
-            case "/" -> builder.beginNumberDivide(terminal, outcome, commitCell, commitToCell, assignmentSection);
-            case "div" -> builder.beginNumberQuotient(terminal, outcome, commitCell, commitToCell, assignmentSection);
-            case "mod", "%" -> builder.beginNumberRemainder(selector, terminal, outcome, commitCell, commitToCell, assignmentSection);
+            case "+" -> builder.beginNumberAdd(terminal, outcome, commitDestination);
+            case "-" -> builder.beginNumberSubtract(terminal, outcome, commitDestination);
+            case "*" -> builder.beginNumberMultiply(terminal, outcome, commitDestination);
+            case "/" -> builder.beginNumberDivide(terminal, outcome, commitDestination);
+            case "div" -> builder.beginNumberQuotient(terminal, outcome, commitDestination);
+            case "mod", "%" -> builder.beginNumberRemainder(selector, terminal, outcome, commitDestination);
             case "bitAnd", "bitOr", "bitXor", "shiftLeft", "shiftRight" ->
-                    builder.beginIntegerBitwise(selector, terminal, outcome, commitCell, commitToCell, assignmentSection);
+                    builder.beginIntegerBitwise(selector, terminal, outcome, commitDestination);
             case "<" -> builder.beginRichCompareLt(outcome);
             case "<=" -> builder.beginRichCompareLe(outcome);
             case ">" -> builder.beginRichCompareGt(outcome);
@@ -10895,10 +10872,7 @@ final class CanonicalToBytecodeLowerer {
                 context.analysis() == null
                         ? null
                         : context.analysis().scopeOf(closure).orElse(null);
-        if (wholeTreeScope != null
-                && (wholeTreeScope.requiresLexicalView()
-                        || (wholeTreeScope.observesContext()
-                                && !wholeTreeScope.cellNamesInDeclarationOrder().isEmpty()))) {
+        if (wholeTreeScope != null && wholeTreeScope.requiresLexicalView()) {
             return false;
         }
 
@@ -11213,9 +11187,7 @@ final class CanonicalToBytecodeLowerer {
         if (!isComparisonSelector(send.message())) {
             builder.beginBlock();
             emitCompletedNumericResult(
-                    builder, send, scratch, childResult, resumeValue,
-                    null, result,
-                    source.createSection(send.span().startOffset(), send.span().length()));
+                    builder, send, scratch, childResult, resumeValue, result);
             builder.endBlock();
             return;
         }
@@ -11411,29 +11383,18 @@ final class CanonicalToBytecodeLowerer {
                 return false;
             }
         }
-        CanonicalLexicalScope wholeTreeScope =
-                context.analysis() == null
-                        ? null
-                        : context.analysis().scopeOf(closure).orElse(null);
-        if (wholeTreeScope != null
-                && !wholeTreeScope.cellNamesInDeclarationOrder().isEmpty()) {
-            return false;
-        }
-
         CanonicalBindingAnalysis analysis =
                 compilationFacts.isolatedClosureAnalysis(closure);
         CanonicalLexicalScope scope = analysis.scopeOf(closure).orElse(null);
         if (scope == null) {
             return false;
         }
+        // A captured parameter lives in the invocation's scope frame (A1).
         java.util.Set<String> parameterNames = new java.util.LinkedHashSet<>();
         for (CanonicalParameter parameter : closure.parameters()) {
             CanonicalBindingIdentity identity =
                     analysis.identityOf(parameter).orElse(null);
-            if (identity == null
-                    || identity.owner() != scope
-                    || CanonicalBindingAnalysis.storageOf(identity)
-                            != CanonicalLexicalScope.Storage.LOCAL) {
+            if (identity == null || identity.owner() != scope) {
                 return false;
             }
             parameterNames.add(identity.name());

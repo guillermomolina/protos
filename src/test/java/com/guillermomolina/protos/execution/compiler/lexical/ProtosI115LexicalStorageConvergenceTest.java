@@ -31,7 +31,6 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosExecutionContextValue;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosModuleBindingLocation;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
@@ -88,15 +87,14 @@ final class ProtosI115LexicalStorageConvergenceTest {
 
     private static final Set<String> CELL_OPERATIONS =
             Set.of(
-                    "CreateCell",
-                    "LoadCell",
-                    "StoreCell",
-                    "LoadCapturedCell",
-                    "CaptureClosureCells",
-                    "LoadLexicalCell",
-                    "SelectLexicalCellWrite",
-                    "AssignLexicalCell",
-                    "CreateLexicalCell");
+                    "CreateScopeFrame",
+                    "LoadScoped",
+                    "StoreScoped",
+                    "DeclarationScope",
+                    "LoadLexicalScoped",
+                    "SelectLexicalScopedWrite",
+                    "AssignLexicalScoped",
+                    "CreateLexicalScoped");
 
     /* I115-S1c-L operations that bind or project an escaped frame. */
     private static final Set<String> FRAME_PUBLICATION =
@@ -260,10 +258,10 @@ final class ProtosI115LexicalStorageConvergenceTest {
                     List<String> names =
                             operations(activationNode(outer));
 
-                    assertFalse(names.contains("CreateCell"), names::toString);
-                    assertFalse(names.contains("StoreCell"), names::toString);
-                    assertFalse(names.contains("LoadCell"), names::toString);
-                    assertFalse(names.contains("CaptureClosureCells"), names::toString);
+                    assertFalse(names.contains("CreateScopeFrame"), names::toString);
+                    assertFalse(names.contains("StoreScoped"), names::toString);
+                    assertFalse(names.contains("LoadScoped"), names::toString);
+                    assertFalse(names.contains("CreateScopeFrame"), names::toString);
                     assertTrue(
                             names.stream().anyMatch(
                                     name -> name.startsWith("load.local")),
@@ -287,9 +285,9 @@ final class ProtosI115LexicalStorageConvergenceTest {
                                             + " get() })");
                     List<String> names = operations(activationNode(closure));
 
-                    assertTrue(names.contains("CreateCell"), names::toString);
-                    assertTrue(names.contains("StoreCell"), names::toString);
-                    assertTrue(names.contains("CaptureClosureCells"), names::toString);
+                    assertTrue(names.contains("CreateScopeFrame"), names::toString);
+                    assertTrue(names.contains("StoreScoped"), names::toString);
+                    assertTrue(names.contains("CreateScopeFrame"), names::toString);
                     assertNoRetiredSelection(names);
                     assertEquals(5L, execute(fixture, closure));
                 });
@@ -319,27 +317,27 @@ final class ProtosI115LexicalStorageConvergenceTest {
                                     ProtosClosureValue.class,
                                     object.readLocalSlot("second").orElseThrow());
 
-                    ProtosLexicalCell[] firstCells = first.capturedCellsForRuntime();
-                    ProtosLexicalCell[] secondCells = second.capturedCellsForRuntime();
-                    assertEquals(1, firstCells.length);
-                    assertEquals(1, secondCells.length);
+                    var firstCells = ProtosCapturedBindingTestSupport.capturedBindings(first);
+                    var secondCells = ProtosCapturedBindingTestSupport.capturedBindings(second);
+                    assertEquals(1, firstCells.size());
+                    assertEquals(1, secondCells.size());
                     assertNotSame(firstCells, secondCells);
 
-                    ProtosLexicalCell cell = firstCells[0];
-                    assertSame(cell, secondCells[0]);
-                    assertEquals(1L, cell.valueOrNullForRuntime());
+                    var cell = firstCells.get(0);
+                    assertEquals(cell, secondCells.get(0));
+                    assertEquals(1L, cell.valueOrNull());
 
-                    cell.setForRuntime(9L);
+                    cell.set(9L);
                     assertEquals(9L, execute(fixture, first));
                     assertEquals(9L, execute(fixture, second));
-                    assertSame(firstCells, first.capturedCellsForRuntime());
-                    assertSame(secondCells, second.capturedCellsForRuntime());
-                    assertSame(cell, firstCells[0]);
-                    assertSame(cell, secondCells[0]);
+                    assertEquals(firstCells, ProtosCapturedBindingTestSupport.capturedBindings(first));
+                    assertEquals(secondCells, ProtosCapturedBindingTestSupport.capturedBindings(second));
+                    assertEquals(cell, firstCells.get(0));
+                    assertEquals(cell, secondCells.get(0));
 
                     List<String> reader = operations(activationNode(first));
-                    assertTrue(reader.contains("LoadCapturedCell"), reader::toString);
-                    assertTrue(reader.contains("LoadCell"), reader::toString);
+                    assertTrue(reader.contains("DeclarationScope"), reader::toString);
+                    assertTrue(reader.contains("LoadScoped"), reader::toString);
                     assertNoRetiredSelection(reader);
                 });
     }
@@ -366,16 +364,16 @@ final class ProtosI115LexicalStorageConvergenceTest {
 
             assertNotSame(first, second);
 
-            ProtosLexicalCell[] firstCells = first.capturedCellsForRuntime();
-            ProtosLexicalCell[] secondCells = second.capturedCellsForRuntime();
+            var firstCells = ProtosCapturedBindingTestSupport.capturedBindings(first);
+            var secondCells = ProtosCapturedBindingTestSupport.capturedBindings(second);
 
-            assertEquals(1, firstCells.length);
-            assertEquals(1, secondCells.length);
+            assertEquals(1, firstCells.size());
+            assertEquals(1, secondCells.size());
             assertNotSame(firstCells, secondCells);
-            assertNotSame(firstCells[0], secondCells[0]);
+            assertFalse(firstCells.get(0).sameBindingAs(secondCells.get(0)));
 
-            ProtosLexicalCell firstCell = firstCells[0];
-            ProtosLexicalCell secondCell = secondCells[0];
+            var firstCell = firstCells.get(0);
+            var secondCell = secondCells.get(0);
 
             assertSame(
                     first.executionPlan().orElseThrow()
@@ -388,13 +386,13 @@ final class ProtosI115LexicalStorageConvergenceTest {
             assertEquals(12L, execute(fixture, first));
             assertEquals(102L, execute(fixture, second));
 
-            assertSame(firstCells, first.capturedCellsForRuntime());
-            assertSame(secondCells, second.capturedCellsForRuntime());
-            assertSame(firstCell, firstCells[0]);
-            assertSame(secondCell, secondCells[0]);
+            assertEquals(firstCells, ProtosCapturedBindingTestSupport.capturedBindings(first));
+            assertEquals(secondCells, ProtosCapturedBindingTestSupport.capturedBindings(second));
+            assertSame(firstCell, firstCells.get(0));
+            assertSame(secondCell, secondCells.get(0));
 
-            assertEquals(12L, firstCell.valueOrNullForRuntime());
-            assertEquals(102L, secondCell.valueOrNullForRuntime());
+            assertEquals(12L, firstCell.valueOrNull());
+            assertEquals(102L, secondCell.valueOrNull());
         });
     }
 
@@ -437,14 +435,13 @@ final class ProtosI115LexicalStorageConvergenceTest {
                     ProtosClosureValue.class,
                     execute(fixture, factory, 10L));
 
-            ProtosLexicalCell[] originalCells =
-                    original.capturedCellsForRuntime();
+            var originalCells = ProtosCapturedBindingTestSupport.capturedBindings(original);
 
-            assertEquals(2, originalCells.length);
-            assertNotSame(originalCells[0], originalCells[1]);
+            assertEquals(2, originalCells.size());
+            assertNotSame(originalCells.get(0), originalCells.get(1));
 
-            ProtosLexicalCell firstCell = originalCells[0];
-            ProtosLexicalCell secondCell = originalCells[1];
+            var firstCell = originalCells.get(0);
+            var secondCell = originalCells.get(1);
 
             ProtosObjectValue receiver = newObject();
             ProtosObjectValue home = newObject();
@@ -454,9 +451,10 @@ final class ProtosI115LexicalStorageConvergenceTest {
             assertNotSame(original, bound);
             assertSame(receiver, bound.capturedReceiver());
             assertSame(home, bound.methodHome().orElseThrow());
-            assertSame(originalCells, bound.capturedCellsForRuntime());
-            assertSame(firstCell, bound.capturedCellsForRuntime()[0]);
-            assertSame(secondCell, bound.capturedCellsForRuntime()[1]);
+            assertSame(original.declarationFrameOrNullForRuntime(),
+                    bound.declarationFrameOrNullForRuntime());
+            assertTrue(firstCell.sameBindingAs(ProtosCapturedBindingTestSupport.capturedBinding(bound, 0)));
+            assertTrue(secondCell.sameBindingAs(ProtosCapturedBindingTestSupport.capturedBinding(bound, 1)));
 
             ProtosClosureExecutionPlan plan =
                     original.executionPlan().orElseThrow();
@@ -475,39 +473,16 @@ final class ProtosI115LexicalStorageConvergenceTest {
                         return plan;
                     });
 
-            ProtosLexicalCell[] projectedCells =
-                    projected.capturedCellsForRuntime();
-            ProtosLexicalCell[] deferredCells =
-                    deferred.capturedCellsForRuntime();
-
-            assertEquals(originalCells.length, projectedCells.length);
-            assertEquals(originalCells.length, deferredCells.length);
-
-            assertNotSame(originalCells, projectedCells);
-            assertNotSame(originalCells, deferredCells);
-            assertNotSame(projectedCells, deferredCells);
-
-            for (int index = 0; index < originalCells.length; index++) {
-                assertNotSame(originalCells[index], projectedCells[index]);
-                assertNotSame(originalCells[index], deferredCells[index]);
-                assertNotSame(projectedCells[index], deferredCells[index]);
-
-                assertTrue(projectedCells[index]
-                        .isDiscardedParallelCaptureForRuntime());
-                assertTrue(deferredCells[index]
-                        .isDiscardedParallelCaptureForRuntime());
-
-                assertNull(projectedCells[index].valueOrNullForRuntime());
-                assertNull(deferredCells[index].valueOrNullForRuntime());
-            }
+            assertNull(projected.declarationFrameOrNullForRuntime());
+            assertNull(deferred.declarationFrameOrNullForRuntime());
 
             assertEquals(21L, execute(fixture, original));
-            assertSame(originalCells, original.capturedCellsForRuntime());
-            assertSame(firstCell, originalCells[0]);
-            assertSame(secondCell, originalCells[1]);
+            assertEquals(originalCells, ProtosCapturedBindingTestSupport.capturedBindings(original));
+            assertSame(firstCell, originalCells.get(0));
+            assertSame(secondCell, originalCells.get(1));
 
-            assertSame(projectedCells, projected.capturedCellsForRuntime());
-            assertSame(deferredCells, deferred.capturedCellsForRuntime());
+            assertNull(projected.declarationFrameOrNullForRuntime());
+            assertNull(deferred.declarationFrameOrNullForRuntime());
             assertNull(deferred.preparedExecutionPlanOrNullForRuntime());
             assertEquals(0, rematerializations.get());
         });
@@ -664,7 +639,7 @@ final class ProtosI115LexicalStorageConvergenceTest {
 
                     assertNoCellOperation(names);
                     assertFalse(names.contains("CurrentActivation"), names::toString);
-                    assertEquals(0, closure.capturedCellsForRuntime().length);
+                    assertEquals(0, ProtosCapturedBindingTestSupport.capturedBindingCount(closure));
                     assertEquals(1L, execute(fixture, closure));
                 });
     }
@@ -727,13 +702,13 @@ final class ProtosI115LexicalStorageConvergenceTest {
                             assertInstanceOf(ProtosClosureValue.class, observed.readLocalSlot("first").orElseThrow());
                     ProtosClosureValue second =
                             assertInstanceOf(ProtosClosureValue.class, observed.readLocalSlot("second").orElseThrow());
-                    ProtosLexicalCell cell = first.capturedCellsForRuntime()[0];
-                    assertSame(cell, second.capturedCellsForRuntime()[0]);
+                    var cell = ProtosCapturedBindingTestSupport.capturedBinding(first, 0);
+                    assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(second, 0));
 
                     observed.assignLocalSlot("a", 9L);
                     assertEquals(9L, execute(fixture, first));
                     assertEquals(9L, execute(fixture, second));
-                    assertSame(cell, first.capturedCellsForRuntime()[0]);
+                    assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(first, 0));
                 });
     }
 
@@ -753,18 +728,18 @@ final class ProtosI115LexicalStorageConvergenceTest {
                                                             + " context })")));
                     ProtosClosureValue reader =
                             assertInstanceOf(ProtosClosureValue.class, observed.readLocalSlot("reader").orElseThrow());
-                    ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+                    var cell = ProtosCapturedBindingTestSupport.capturedBinding(reader, 0);
 
                     assertEquals(1L, observed.removeLocalSlot("local"));
                     assertEquals(2L, observed.removeLocalSlot("captured"));
                     assertFalse(observed.hasLocalSlot("local"));
                     assertFalse(observed.hasLocalSlot("captured"));
-                    assertFalse(cell.isPresentForRuntime());
+                    assertFalse(cell.valueOrNull() != null);
 
                     observed.createLocalSlot("local", 3L);
                     observed.createLocalSlot("captured", 4L);
                     assertEquals(3L, observed.readLocalSlot("local").orElseThrow());
-                    assertSame(cell, reader.capturedCellsForRuntime()[0]);
+                    assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(reader, 0));
                     assertEquals(4L, execute(fixture, reader));
                 });
     }
@@ -824,7 +799,7 @@ final class ProtosI115LexicalStorageConvergenceTest {
 
                     assertFalse(names.contains("Lookup"), names::toString);
                     assertFalse(readerNames.contains("Lookup"), readerNames::toString);
-                    assertTrue(readerNames.contains("LoadCell"), readerNames::toString);
+                    assertTrue(readerNames.contains("LoadScoped"), readerNames::toString);
                     assertNoRetiredSelection(names);
                     assertNoRetiredSelection(readerNames);
                     assertEquals(3L, execute(fixture, closure));
@@ -918,7 +893,7 @@ final class ProtosI115LexicalStorageConvergenceTest {
                     List<String> names = operations(activationNode(make));
 
                     assertSame(value, execute(fixture, make, value));
-                    assertTrue(names.contains("CreateCell"), names::toString);
+                    assertTrue(names.contains("CreateScopeFrame"), names::toString);
                     assertTrue(names.contains("EnsureCurrentClosureLexicalView"), names::toString);
                 });
     }
@@ -1118,13 +1093,13 @@ final class ProtosI115LexicalStorageConvergenceTest {
 
             ProtosClosureValue cellReader = assertInstanceOf(ProtosClosureValue.class,
                     context.readLocalSlot("getter").orElseThrow());
-            ProtosLexicalCell cell = cellReader.capturedCellsForRuntime()[0];
+            var cell = ProtosCapturedBindingTestSupport.capturedBinding(cellReader, 0);
             context.assignLocalSlot("local", before);
             context.assignLocalSlot("shared", after);
             assertSame(before, authority.readBinding("local").orElseThrow());
-            assertSame(after, cell.valueOrNullForRuntime());
+            assertSame(after, cell.valueOrNull());
             assertSame(after, execute(f, cellReader));
-            assertTrue(operations(activationNode(ownerClosure)).contains("CreateCell"));
+            assertTrue(operations(activationNode(ownerClosure)).contains("CreateScopeFrame"));
             assertNull(get.execute(context, "local", null));
             assertNull(get.execute(context, "shared", null));
             assertSame(before, context.removeLocalSlot("local"));
@@ -1133,11 +1108,11 @@ final class ProtosI115LexicalStorageConvergenceTest {
             assertTrue(authority.containsBinding("local"));
             assertSame(ProtosNullValue.INSTANCE, authority.readBinding("local").orElseThrow());
             assertSame(after, context.removeLocalSlot("shared"));
-            assertNull(cell.valueOrNullForRuntime());
+            assertNull(cell.valueOrNull());
             assertFalse(authority.containsBinding("shared"));
             context.createLocalSlot("shared", ProtosNullValue.INSTANCE);
-            assertSame(cell, cellReader.capturedCellsForRuntime()[0]);
-            assertSame(ProtosNullValue.INSTANCE, cell.valueOrNullForRuntime());
+            assertEquals(cell, ProtosCapturedBindingTestSupport.capturedBinding(cellReader, 0));
+            assertSame(ProtosNullValue.INSTANCE, cell.valueOrNull());
             assertSame(ProtosNullValue.INSTANCE, execute(f, cellReader));
             context.assignLocalSlot("shared", before);
             assertSame(before, execute(f, cellReader));

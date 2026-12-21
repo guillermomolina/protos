@@ -19,6 +19,7 @@ package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -29,7 +30,6 @@ import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosExecutionContextValue;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -113,7 +113,7 @@ final class ProtosPerf012FrameLexicalLayoutTest {
                     root.getBytecodeNode(), layout);
             List<String> shape = localShape(root);
             int slots = root.getFrameDescriptor().getNumberOfSlots();
-            assertTrue(layout.isCell(layout.indexOf("own")));
+            assertTrue(layout.scopeSlot(layout.indexOf("own")) >= 0);
             assertEquals(List.of("receiver", "a", "b", "own", "reader"),
                     declaredLocalNames(root, List.of("receiver", "a", "b", "own", "reader")));
             root.getBytecodeNode().ensureSourceInformation();
@@ -124,7 +124,7 @@ final class ProtosPerf012FrameLexicalLayoutTest {
             assertEquals(slots, root.getFrameDescriptor().getNumberOfSlots());
             for (int binding = 0; binding < layout.size(); binding++) {
                 assertEquals(layout.name(binding), reparsed.name(binding));
-                assertEquals(layout.isCell(binding), reparsed.isCell(binding));
+                assertEquals(layout.scopeSlot(binding), reparsed.scopeSlot(binding));
                 assertEquals(layout.ordinal(binding), reparsed.ordinal(binding));
             }
         });
@@ -166,17 +166,24 @@ final class ProtosPerf012FrameLexicalLayoutTest {
                     List<String> before = localShape(root);
                     var layout = root.lexicalFrameLayoutOrNull();
                     assertEquals(3, layout.size());
+                    int scopeOffset = root.getBytecodeNode().getLocals().stream()
+                            .filter(local -> CanonicalToBytecodeLowerer.SCOPE_FRAME_LOCAL_NAME.equals(local.getName())
+                                    && Boolean.TRUE.equals(local.getInfo()))
+                            .findFirst().orElseThrow().getLocalOffset();
                     int[] offsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(root.getBytecodeNode(), layout);
                     for (int binding = 0; binding < layout.size(); binding++) {
                         int index = binding;
                         int offset = offsets[index];
                         var metadata = root.getBytecodeNode().getLocals().stream()
                                 .filter(local -> local.getLocalOffset() == offset).findFirst().orElseThrow();
-                        assertEquals(layout.name(index), metadata.getName());
+                        assertEquals(index == 2 ? 1 : -1, layout.scopeSlot(index));
+                        assertEquals(layout.scopeSlot(index) >= 0
+                                        ? CanonicalToBytecodeLowerer.SCOPE_FRAME_LOCAL_NAME : layout.name(index),
+                                metadata.getName());
                         assertEquals(Boolean.TRUE, metadata.getInfo());
                     }
-                    assertArrayEquals(new int[] {0, 1, 2}, offsets);
-                    assertEquals(layout.size(), root.getBytecodeNode().getLocals().stream()
+                    assertArrayEquals(new int[] {0, 1, scopeOffset}, offsets);
+                    assertEquals(layout.size() + 1, root.getBytecodeNode().getLocals().stream()
                             .filter(local -> local.getInfo() instanceof Boolean).count());
                     for (LocalVariable local : root.getBytecodeNode().getLocals()) {
                         if (local.getInfo() == null) {
@@ -194,7 +201,7 @@ final class ProtosPerf012FrameLexicalLayoutTest {
                     assertEquals(layout.size(), reparsedLayout.size());
                     for (int binding = 0; binding < layout.size(); binding++) {
                         assertEquals(layout.name(binding), reparsedLayout.name(binding));
-                        assertEquals(layout.isCell(binding), reparsedLayout.isCell(binding));
+                        assertEquals(layout.scopeSlot(binding), reparsedLayout.scopeSlot(binding));
                         assertEquals(layout.ordinal(binding), reparsedLayout.ordinal(binding));
                     }
 
@@ -256,13 +263,13 @@ final class ProtosPerf012FrameLexicalLayoutTest {
                     ProtosClosureValue second = closureOf(call(factory, module, 999L));
 
                     assertSame(rootOf(first), rootOf(second));
-                    ProtosLexicalCell firstCell = onlyCell(first);
-                    ProtosLexicalCell secondCell = onlyCell(second);
-                    assertNotSame(firstCell, secondCell);
+                    var firstCell = onlyCell(first);
+                    var secondCell = onlyCell(second);
+                    assertNotEquals(firstCell, secondCell);
                     assertEquals(41L, unwrapNumber(call(first, module)));
                     assertEquals(999L, unwrapNumber(call(second, module)));
-                    assertEquals(41L, unwrapNumber(firstCell.valueOrNullForRuntime()));
-                    assertEquals(999L, unwrapNumber(secondCell.valueOrNullForRuntime()));
+                    assertEquals(41L, unwrapNumber(firstCell.valueOrNull()));
+                    assertEquals(999L, unwrapNumber(secondCell.valueOrNull()));
                 });
     }
 
@@ -296,7 +303,7 @@ final class ProtosPerf012FrameLexicalLayoutTest {
                             run(language, module, "() => {\n    x: null\n    () => x\n}"));
                     ProtosClosureValue reader = closureOf(call(factory, module));
 
-                    assertSame(ProtosNullValue.INSTANCE, onlyCell(reader).valueOrNullForRuntime());
+                    assertSame(ProtosNullValue.INSTANCE, onlyCell(reader).valueOrNull());
                     assertSame(ProtosNullValue.INSTANCE, call(reader, module));
                 });
     }
@@ -350,10 +357,10 @@ final class ProtosPerf012FrameLexicalLayoutTest {
         return shape;
     }
 
-    private static ProtosLexicalCell onlyCell(ProtosClosureValue closure) {
-        ProtosLexicalCell[] cells = closure.capturedCellsForRuntime();
-        assertEquals(1, cells.length);
-        return cells[0];
+    private static ProtosCapturedBindingTestSupport.CapturedBinding onlyCell(
+            ProtosClosureValue closure) {
+        assertEquals(1, ProtosCapturedBindingTestSupport.capturedBindingCount(closure));
+        return ProtosCapturedBindingTestSupport.capturedBinding(closure, 0);
     }
 
     private static ProtosClosureValue closureOf(Object value) {

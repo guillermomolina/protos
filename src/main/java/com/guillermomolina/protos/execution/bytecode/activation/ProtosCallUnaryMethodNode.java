@@ -211,8 +211,9 @@ abstract class ProtosCallUnaryMethodNode extends Node {
         Object[] arguments = ProtosFrameArguments.dispatchedCall1(
                 null, ProtosFrameArguments.functionCallMarker(),
                 null, null, null, a0);
-        Object outcome = ProtosFunctionCallDispatchers.invokeSharedTarget(
-                frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
+        Object outcome = ProtosFunctionCallDispatchers.invokeCachedClosure(
+                frame, inliningTarget, classifyReturnHome(callable, cachedCallee),
+                prepareTask, suspensionPresence, invoke, callNode,
                 cachedCallee, callable, arguments, null);
         // Compilation-final proof of the shared effective root.
         if (cachedCallee.provablyNonSuspendingBody()) {

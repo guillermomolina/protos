@@ -32,7 +32,6 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.source.SourceSection;
 
 /**
  * The subtraction operation with exact overflow promotion, executed
@@ -55,21 +54,18 @@ import com.oracle.truffle.api.source.SourceSection;
 @ConstantOperand(type = boolean.class, name = "terminal")
 @ConstantOperand(type = LocalAccessor.class, name = "outcome")
 @ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
-@ConstantOperand(type = boolean.class, name = "commitToCell")
-@ConstantOperand(type = SourceSection.class, name = "assignmentSection")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosNumberSubtractNode extends ProtosNumberSubtractFastPathsBase {
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)", replaces = "doLL")
     @StoreBytecodeIndex
     static boolean doLLOvf(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             long left, long right,
             @Bind Node node,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection,
+        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                 subtractOrPromote(frame, node, left, right), frame, bytecode);
     }
 
@@ -80,7 +76,7 @@ abstract class ProtosNumberSubtractNode extends ProtosNumberSubtractFastPathsBas
             VirtualFrame frame,
             boolean terminal,
             LocalAccessor outcome,
-            LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
+            LocalAccessor commitDestination,
             Object left,
             Object right,
             @Bind Node node,
@@ -89,12 +85,10 @@ abstract class ProtosNumberSubtractNode extends ProtosNumberSubtractFastPathsBas
             @Cached ProtosNumericOverloadNode overload,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         if (selection.execute(frame, SELECTOR, left)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                    outcome, commitDestination, commitToCell, assignmentSection,
+            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
                     genericSubtract(root, frame, node, left, right), frame, bytecode);
         }
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection, overload.execute(frame, terminal, SELECTOR, left, right,
+        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination, overload.execute(frame, terminal, SELECTOR, left, right,
                 root, bytecode, bytecode.getBytecodeIndex(frame)), frame, bytecode);
     }
 }

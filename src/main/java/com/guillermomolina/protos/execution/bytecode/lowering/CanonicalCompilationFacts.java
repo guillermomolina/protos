@@ -957,6 +957,11 @@ final class CanonicalCompilationFacts {
             return false;
         }
         if (expression instanceof CanonicalClosure closure) {
+            // PLAT087 A2: a Closure created in an inline region captures only
+            // the region's scope frame; the root frame stays virtual.
+            if (inline != null) {
+                return false;
+            }
             // I115 lazy context: a capture is a promotion point, not a demand.
             return !promotable && capturesCreatorContext(closure, analysis);
         }
@@ -1124,9 +1129,9 @@ final class CanonicalCompilationFacts {
 
     /*
      * A reference to an enclosing CELL binding that this Closure's scope
-     * carries among its free cells: the Closure receives that cell by
-     * reference when it is created (CaptureClosureCells), so reading or
-     * assigning it never needs the creator's execution context.
+     * carries among its free cells: the Closure captures the scope frame
+     * holding it when it is created, so reading or assigning it never needs
+     * the creator's execution context.
      */
     private static boolean transportedFreeCell(
             Optional<CanonicalBindingResolution> resolution,

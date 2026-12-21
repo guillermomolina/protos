@@ -104,8 +104,8 @@ final class ProtosI115H7MethodCallConvergenceTest {
      */
     private static void assertRunArchitecture(List<String> names) {
         assertTrue(names.get(0).equals("c.EnterRoot"), names.toString());
-        assertEquals(0, count(names, "c.CreateCell"), "i and sink are frame locals: " + names);
-        assertFalse(names.contains("c.LoadCell") || names.contains("c.StoreCell"),
+        assertEquals(0, count(names, "c.CreateScopeFrame"), "i and sink are frame locals: " + names);
+        assertFalse(names.contains("c.LoadScoped") || names.contains("c.StoreScoped"),
                 names.toString());
         assertEquals(1, count(names, "c.RichCompareLt"), names.toString());
         assertEquals(1, count(names, "c.ReadGlobal"), names.toString());
@@ -430,7 +430,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
             assertEquals(List.of("c.EpilogForReturn", "return"),
                     runNames.subList(runNames.size() - 2, runNames.size()), runNames.toString());
             String returned = runNames.get(runNames.size() - 3);
-            assertTrue(returned.equals("c.LoadCell") || returned.equals("load.local"),
+            assertTrue(returned.equals("c.LoadScoped") || returned.equals("load.local"),
                     runNames.toString());
 
             for (int call = 0; call < WARM; call++) {
@@ -703,7 +703,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
          */
         assertThrows(ArithmeticException.class,
                 () -> ProtosNumberMultiplyFastPathsBase.doLL(
-                        null, false, null, null, false, null, Long.MIN_VALUE, -1L, null, null));
+                        null, false, null, null, Long.MIN_VALUE, -1L, null, null));
         try (ProtosStandaloneHostedSession session = open("integer-operations", """
                 addWide: () => {
                     a: 2147483647
@@ -1944,7 +1944,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
             ProtosBytecodeRootNode keep = methodRoot(session, "capturedValue", "holder", "keep");
             List<String> keepNames = unquickened(names(keep));
             assertEquals(List.of(0), suppliedPositions(keep), keepNames.toString());
-            assertTrue(keepNames.contains("c.CreateCell") && keepNames.contains("c.StoreCell"),
+            assertTrue(keepNames.contains("c.CreateScopeFrame") && keepNames.contains("c.StoreScoped"),
                     "a captured parameter is stored into its cell: " + keepNames);
             assertReplacedAbsent("keep", keepNames);
 

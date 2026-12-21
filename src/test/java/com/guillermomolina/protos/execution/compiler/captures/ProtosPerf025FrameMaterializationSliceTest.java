@@ -27,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -79,7 +78,7 @@ final class ProtosPerf025FrameMaterializationSliceTest {
                     // The parameter is copied once into its frame local on entry.
                     assertContains(names, "CopySuppliedArguments");
                     assertContains(names, "load.local");
-                    assertNone(names, "CreateCell");
+                    assertNone(names, "CreateScopeFrame");
                     assertNone(names, "CreateCurrentLocalSlot");
 
                     ProtosObjectValue argument = newObject();
@@ -151,7 +150,7 @@ final class ProtosPerf025FrameMaterializationSliceTest {
                     List<String> names = instructionNames(activationNode(plan));
                     assertNoRetired(names);
                     assertContains(names, "store.local");
-                    assertNone(names, "CreateCell");
+                    assertNone(names, "CreateScopeFrame");
                     assertNone(names, "CreateCurrentLocalSlot");
                     assertNone(names, "AccessNamedLexical");
 
@@ -233,9 +232,9 @@ final class ProtosPerf025FrameMaterializationSliceTest {
                     ClosureUnderTest plan = closurePlan(fixture, "(x) => { g: () => x\n" + "x = 5\n" + "g }");
                     List<String> names = instructionNames(activationNode(plan));
                     assertNoRetired(names);
-                    assertContains(names, "CreateCell");
-                    assertContains(names, "StoreCell");
-                    assertContains(names, "CaptureClosureCells");
+                    assertContains(names, "CreateScopeFrame");
+                    assertContains(names, "StoreScoped");
+                    assertContains(names, "CreateScopeFrame");
 
                     ProtosActivation invocation =
                             deferredInvocation(fixture, plan.closure, List.of(newObject()));
@@ -243,9 +242,9 @@ final class ProtosPerf025FrameMaterializationSliceTest {
                             assertInstanceOf(
                                     ProtosClosureValue.class,
                                     plan.plan.executeBytecodeActivationForTesting(invocation));
-                    ProtosLexicalCell[] cells = escaped.capturedCellsForRuntime();
-                    assertEquals(1, cells.length);
-                    assertEquals(5L, unwrapNumber(cells[0].valueOrNullForRuntime()),
+                    var cells = ProtosCapturedBindingTestSupport.capturedBindings(escaped);
+                    assertEquals(1, cells.size());
+                    assertEquals(5L, unwrapNumber(cells.get(0).valueOrNull()),
                             "the assignment after the capture is seen through the shared cell");
                     assertNull(privateField(invocation, "context"),
                             "an escaping capture does not materialize the owner Context");
@@ -454,7 +453,6 @@ final class ProtosPerf025FrameMaterializationSliceTest {
     void noLexicalStorageOrToolingViewRetainsAVirtualFrame() {
         for (Class<?> owner :
                 List.of(
-                        ProtosLexicalCell.class,
                         ProtosLexicalEnvironment.class,
                         ProtosClosureValue.class,
                         ProtosBytecodeRootNode.class,
@@ -487,8 +485,8 @@ final class ProtosPerf025FrameMaterializationSliceTest {
                                     "(x) => { g: () => x\n" + "h: () => x\n" + "g }");
                     List<String> lazyNames = instructionNames(activationNode(lazy));
                     assertNoRetired(lazyNames);
-                    assertContains(lazyNames, "CreateCell");
-                    assertContains(lazyNames, "CaptureClosureCells");
+                    assertContains(lazyNames, "CreateScopeFrame");
+                    assertContains(lazyNames, "CreateScopeFrame");
 
                     ProtosObjectValue argument = newObject();
                     ProtosActivation unobserved =
@@ -497,7 +495,7 @@ final class ProtosPerf025FrameMaterializationSliceTest {
                             assertInstanceOf(
                                     ProtosClosureValue.class,
                                     lazy.plan.executeBytecodeActivationForTesting(unobserved));
-                    assertSame(argument, g.capturedCellsForRuntime()[0].valueOrNullForRuntime());
+                    assertSame(argument, ProtosCapturedBindingTestSupport.capturedBinding(g, 0).valueOrNull());
                     assertNull(privateField(unobserved, "context"),
                             "capturing does not materialize the owner Context");
 

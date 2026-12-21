@@ -59,8 +59,8 @@ final class ProtosPerf025H1IndexedParameterEstablishmentTest {
     private static final String SUPPLIED = "LoadSuppliedArgument";
     private static final String HAS_SUPPLIED = "HasSuppliedArgument";
     private static final String REST = "LoadRestArguments";
-    private static final String CREATE_CELL = "CreateCell";
-    private static final String STORE_CELL = "StoreCell";
+    private static final String CREATE_CELL = "CreateScopeFrame";
+    private static final String STORE_CELL = "StoreScoped";
     /* Retired parameter and authority operations; none may reappear. */
     private static final List<String> RETIRED =
             List.of(

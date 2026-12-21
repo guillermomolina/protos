@@ -449,7 +449,7 @@ final class ProtosI115RFactorialCaptureTest {
             assertEquals(1, indexStartingWith(names, "c.BindLexicalFrameRange"),
                     names.toString());
             assertTrue(bind == 2, "Missing parameter binding: " + names);
-            assertTrue(indexStartingWith(names, "c.CreateCell") < 0, names.toString());
+            assertTrue(indexStartingWith(names, "c.CreateScopeFrame") < 0, names.toString());
             for (String required : List.of(
                     "c.RichCompareGt", "c.RequireCanonicalBooleanResult", "c.NumberMultiply")) {
                 assertEquals(1, names.stream().filter(
@@ -1103,7 +1103,7 @@ final class ProtosI115RFactorialCaptureTest {
         assertEquals(1, indexStartingWith(names, "c.BindLexicalFrameRange"),
                 names.toString());
         assertTrue(indexStartingWith(names, "c.CopySuppliedArguments") == 2
-                        || (bind >= 0 && names.get(bind + 1).startsWith("c.StoreCell")),
+                        || (bind >= 0 && names.get(bind + 1).startsWith("c.StoreScoped")),
                 "Missing parameter binding: " + names);
         for (String required : List.of(
                 "c.RichCompareGt", "c.NumberMultiply", "c.NumberSubtract", "c.ReadGlobal")) {
@@ -1204,7 +1204,7 @@ final class ProtosI115RFactorialCaptureTest {
                 "generated lexical range: " + names);
         assertTrue(names.get(2).startsWith("c.CopySuppliedArguments"),
                 "supplied n is bound into its native local: " + names);
-        assertEquals(0, countStartingWith(names, "c.CreateCell"), names.toString());
+        assertEquals(0, countStartingWith(names, "c.CreateScopeFrame"), names.toString());
 
         for (String one : List.of(
                 "c.RichCompareGt", "c.NumberSubtract", "c.NumberMultiply",

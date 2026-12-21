@@ -18,13 +18,13 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
-import com.guillermomolina.protos.runtime.ProtosLexicalCell;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -76,9 +76,9 @@ final class ProtosBug018FrameLexicalAuthorityReadAfterOwnerTierTransitionTest {
                         assertInstanceOf(
                                 ContinuationResult.class,
                                 root.getCallTarget().call(moduleActivation(), Boolean.TRUE, x));
-                ProtosLexicalCell firstX =
-                        assertInstanceOf(ProtosLexicalCell.class, first.getResult());
-                assertSame(x, firstX.valueOrNullForRuntime());
+                var firstX =
+                        ProtosCapturedBindingTestSupport.slotOneOf(first.getResult());
+                assertSame(x, firstX.valueOrNull());
                 assertEquals(
                         BytecodeTier.UNCACHED,
                         root.getBytecodeNode().getTier(),
@@ -96,34 +96,30 @@ final class ProtosBug018FrameLexicalAuthorityReadAfterOwnerTierTransitionTest {
                         BytecodeTier.CACHED,
                         root.getBytecodeNode().getTier(),
                         "A2 must have moved the root to the cached tier");
-                ProtosLexicalCell secondX =
-                        assertInstanceOf(ProtosLexicalCell.class, second.getResult());
-                assertNotSame(firstX, secondX);
-                assertNull(secondX.valueOrNullForRuntime(), "ABSENT remains ABSENT");
+                var secondX =
+                        ProtosCapturedBindingTestSupport.slotOneOf(second.getResult());
+                assertNotEquals(firstX, secondX);
+                assertNull(secondX.valueOrNull(), "ABSENT remains ABSENT");
 
                 // A1 resumes on the cached node: its retained local of y is read exactly.
-                ProtosLexicalCell firstY =
-                        assertInstanceOf(
-                                ProtosLexicalCell.class,
-                                first.continueWith(ProtosNullValue.INSTANCE));
+                var firstY =
+                        ProtosCapturedBindingTestSupport.slotOneOf(first.continueWith(ProtosNullValue.INSTANCE));
                 assertSame(
                         ProtosNullValue.INSTANCE,
-                        firstY.valueOrNullForRuntime(),
+                        firstY.valueOrNull(),
                         "PRESENT(null) is read exactly, distinct from ABSENT");
-                assertSame(x, firstX.valueOrNullForRuntime(), "A2 never touched A1's cell");
+                assertSame(x, firstX.valueOrNull(), "A2 never touched A1's cell");
 
-                ProtosLexicalCell secondY =
-                        assertInstanceOf(
-                                ProtosLexicalCell.class,
-                                second.continueWith(ProtosNullValue.INSTANCE));
-                assertNotSame(firstY, secondY);
-                assertNull(secondY.valueOrNullForRuntime());
+                var secondY =
+                        ProtosCapturedBindingTestSupport.slotOneOf(second.continueWith(ProtosNullValue.INSTANCE));
+                assertNotEquals(firstY, secondY);
+                assertNull(secondY.valueOrNull());
 
                 // A write after the transition through the retained cell is read back exactly.
                 ProtosObjectValue reassigned =
                         new ProtosObjectValue(ProtosObjectValue.rootObject());
-                firstX.setForRuntime(reassigned);
-                assertSame(reassigned, firstX.valueOrNullForRuntime());
+                firstX.set(reassigned);
+                assertSame(reassigned, firstX.valueOrNull());
             } finally {
                 context.leave();
             }
@@ -149,19 +145,21 @@ final class ProtosBug018FrameLexicalAuthorityReadAfterOwnerTierTransitionTest {
                             BytecodeLocal y = builder.createLocal("y", null);
                             for (BytecodeLocal cell : new BytecodeLocal[] {x, y}) {
                                 builder.beginStoreLocal(cell);
-                                builder.emitCreateCell();
+                                builder.beginCreateScopeFrame(ProtosCapturedBindingTestSupport.ONE_BINDING_SCOPE);
+                                builder.emitNoScope();
+                                builder.endCreateScopeFrame();
                                 builder.endStoreLocal();
                             }
 
                             builder.beginIfThen();
                             builder.emitLoadArgument(1);
                             builder.beginBlock();
-                            builder.beginStoreCell(x);
+                            builder.beginStoreScoped(x, 0, 1);
                             builder.emitLoadArgument(2);
-                            builder.endStoreCell();
-                            builder.beginStoreCell(y);
+                            builder.endStoreScoped();
+                            builder.beginStoreScoped(y, 0, 1);
                             builder.emitLoadConstant(ProtosNullValue.INSTANCE);
-                            builder.endStoreCell();
+                            builder.endStoreScoped();
                             builder.endBlock();
                             builder.endIfThen();
 
