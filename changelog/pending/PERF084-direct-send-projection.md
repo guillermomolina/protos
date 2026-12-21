@@ -1,1 +1,0 @@
-- PERF084: Method sends in a program evaluated from the host keep their direct call cache. Such a program is lowered before the standard Object is published and runs its current-phase projection; the direct cache now enters that projection instead of rejecting the method and routing every send through the generic dispatcher. No observable change.

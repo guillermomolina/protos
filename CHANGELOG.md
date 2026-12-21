@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.306
+
+- PERF084: Method sends in a program evaluated from the host keep their direct call cache. Such a program is lowered before the standard Object is published and runs its current-phase projection; the direct cache now enters that projection instead of rejecting the method and routing every send through the generic dispatcher. No observable change.
+
 ## 0.4.305
 
 - I217-A (PLAT086 P3): Tasks of an embedded Process whose Context allows thread creation now run on their own stack-preserving platform Truffle thread. A Task that observes a pending Future parks that thread in place instead of composing a C-prime continuation, and the resumer keeps its carrier admission only while the Task runs. Closing the Context shuts down and joins parked Task threads. Synchronous foreign callbacks, Contexts without thread creation, and the actor bootstrap, host entry and I/O paths keep their existing continuations.
