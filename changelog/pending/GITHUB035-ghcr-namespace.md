@@ -1,1 +1,0 @@
-- Use the `ghcr.io/protoslang` namespace for the CI image lock, CI image publication, CI jobs and Standard Library documentation publication. The image digests are unchanged, and the toolchain verifier now requires the organization namespace.
