@@ -4588,7 +4588,12 @@ final class CanonicalToBytecodeLowerer {
                     resumeValue);
             builder.beginStoreLocal(target);
             builder.beginRaiseNonLocalReturn();
-            emitCurrentActivation(builder);
+            /*
+             * The non-local return reads its home, owning Task and Prelude
+             * from either form of the invocation operand, so an unpublished
+             * root answers its compact arguments instead of materializing.
+             */
+            emitSendCallerOperand(builder);
             builder.emitLoadLocal(target);
             builder.endRaiseNonLocalReturn();
             builder.endStoreLocal();
@@ -4767,7 +4772,11 @@ final class CanonicalToBytecodeLowerer {
                     resumeValue);
             builder.beginStoreLocal(target);
             builder.beginRaiseNonLocalReturn();
-            emitCurrentActivation(builder);
+            /*
+             * As in emitBodyExpressionToLocal: the invocation operand answers
+             * from the compact header, so no activation is materialized.
+             */
+            emitSendCallerOperand(builder);
             builder.emitLoadLocal(target);
             builder.endRaiseNonLocalReturn();
             builder.endStoreLocal();

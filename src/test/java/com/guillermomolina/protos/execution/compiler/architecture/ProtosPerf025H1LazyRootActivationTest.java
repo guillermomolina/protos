@@ -170,8 +170,11 @@ final class ProtosPerf025H1LazyRootActivationTest {
             DirectEntry returned = fastDirect(returning, module, integer(1));
             assertSame(returning, returned.targetArguments()[0]);
             assertEquals("2", integerValue(enter(returned)));
-            ProtosActivation callee = assertInstanceOf(
-                    ProtosActivation.class, returned.targetArguments()[0]);
+            assertSame(returning, returned.targetArguments()[0],
+                    "a non-local return reads its home without publishing an activation");
+            ProtosActivation callee = ProtosFrameArguments.activation(returned.targetArguments());
+            assertSame(callee, returned.targetArguments()[0],
+                    "explicit observation publishes the activation on demand");
             assertSame(callee, ProtosFrameArguments.activation(returned.targetArguments()));
             assertSame(returned.targetArguments()[4], callee.returnHome().orElseThrow());
             assertNull(privateField(callee, "context"));

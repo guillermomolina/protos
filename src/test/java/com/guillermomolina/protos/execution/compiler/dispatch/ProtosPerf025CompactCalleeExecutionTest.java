@@ -2837,7 +2837,10 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                                 com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                                 (ProtosBytecodeRootNode) target.getRootNode(), child, dispatched, null);
                 assertSame(method ? methodHome : task, dispatched[2]);
-                assertSame(method ? published : null, dispatched[3]);
+                assertNull(dispatched[3],
+                        "a method invocation transports no caller without callee demand");
+                assertSame(task, ProtosFrameArguments.admittedCompactTask(dispatched),
+                        "the method invocation's Task is its dynamic-control owner");
                 var dispatchedHome = ProtosFrameArguments.compactReturnHome(dispatched);
                 assertNotSame(home, dispatchedHome);
                 assertSame(dispatchedHome, assertInstanceOf(ProtosClosureValue.class, outcome)

@@ -68,7 +68,7 @@ public final class ProtosInvocation {
         Objects.requireNonNull(caller, "caller");
 
         com.guillermomolina.protos.runtime.ProtosPrelude prelude =
-                caller.prelude().orElse(null);
+                caller.preludeOrNullForRuntime();
         ProtosSlotLookupResult selected;
         try {
             selected =
@@ -98,7 +98,7 @@ public final class ProtosInvocation {
      */
     static Object invokeFromForeignCallbackForRuntime(
             Object receiver, List<?> supplied, ProtosActivation caller) {
-        ProtosTask task = caller.task().orElse(null);
+        ProtosTask task = caller.taskForRuntime();
         if (task == null) {
             return invokeForeignCallbackOutsideTask(receiver, supplied, caller);
         }
@@ -197,7 +197,7 @@ public final class ProtosInvocation {
                     ProtosValueLookup.lookup(
                                     receiver,
                                     selector,
-                                    caller.prelude().orElse(null))
+                                    caller.preludeOrNullForRuntime())
                             .orElseThrow(
                                     () ->
                                             new ProtosSignalException(

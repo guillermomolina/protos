@@ -19,6 +19,9 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.guillermomolina.protos.runtime.numeric.ProtosNumericHashKey;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import com.guillermomolina.protos.runtime.*;  import java.util.*;
 public final class ProtosStandardIdentityMapProtocol {
  private static final class StandardAtIfAbsentBody implements ProtosNativeClosureBody {
@@ -77,11 +80,81 @@ public final class ProtosStandardIdentityMapProtocol {
   p.createLocalSlot("at",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_AT, (a,x)->{var m=map(a);arity(a,x,1);var e=find(m,x.get(0));if(e==null)throw err(a);return e.value();}));
   p.createLocalSlot("containsKey",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_CONTAINS_KEY, (a,x)->{var m=map(a);arity(a,x,1);return find(m,x.get(0))==null?Boolean.FALSE:Boolean.TRUE;}));
   p.createLocalSlot("atIfAbsent", STANDARD_AT_IF_ABSENT);
-  p.createLocalSlot("atPut",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_AT_PUT, (a,x)->{var m=map(a);arity(a,x,2);if(m.isFrozen())throw err(a);Object k=x.get(0),v=x.get(1);ProtosNumericHashKey h=ProtosNumericHashKey.fromIdentity(k);var e=find(m,k,h);if(e!=null){m.replaceValue(e,v);return v;}if(!m.isOpen())throw err(a);m.append(k,h,v);return v;}));
-  p.createLocalSlot("remove",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_REMOVE, (a,x)->{var m=map(a);arity(a,x,1);if(!m.isOpen())throw err(a);var e=find(m,x.get(0));if(e==null)throw err(a);return m.remove(e);}));
+  p.createLocalSlot("atPut",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_AT_PUT, ProtosStandardIdentityMapProtocol::atPut));
+  p.createLocalSlot("remove",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_REMOVE, ProtosStandardIdentityMapProtocol::remove));
   p.createLocalSlot("size",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_SIZE, (a,x)->{var m=map(a);arity(a,x,0);return ProtosNumericValueSupport.integer(m.keyedSize());}));
   p.createLocalSlot("each", STANDARD_EACH);
  }
+ private static Object atPut(ProtosActivation a, List<?> x) {
+  return atPut(a.receiver(), a.preludeOrNullForRuntime(), x.size(),
+          x.size() == 2 ? x.get(0) : null, x.size() == 2 ? x.get(1) : null);
+ }
+
+ /*
+  * The identity-keyed association shared by the activation body and the
+  * kernel: the receiver map, the key and the value alone decide it, so a
+  * correct ordinary execution needs no activation. A closed or malformed
+  * invocation signals the standard Error from the effective Prelude, with
+  * the same handler selection as every other kernel builtin.
+  */
+ private static Object atPut(
+         Object candidate, ProtosPrelude prelude, int suppliedCount, Object key, Object value) {
+  if (!(candidate instanceof ProtosIdentityMapValue m)) throw ProtosBuiltinKernelNode.error(prelude);
+  if (suppliedCount != 2) throw ProtosBuiltinKernelNode.error(prelude);
+  if (m.isFrozen()) throw ProtosBuiltinKernelNode.error(prelude);
+  ProtosNumericHashKey h = ProtosNumericHashKey.fromIdentity(key);
+  var e = find(m, key, h);
+  if (e != null) { m.replaceValue(e, value); return value; }
+  if (!m.isOpen()) throw ProtosBuiltinKernelNode.error(prelude);
+  m.append(key, h, value);
+  return value;
+ }
+
+ private static Object remove(ProtosActivation a, List<?> x) {
+  return remove(a.receiver(), a.preludeOrNullForRuntime(), x.size(),
+          x.size() == 1 ? x.get(0) : null);
+ }
+
+ /*
+  * The identity-keyed removal shared by the activation body and the kernel:
+  * the receiver map and the key alone decide it. A closed map or a missing
+  * entry signals the standard Error from the effective Prelude.
+  */
+ private static Object remove(
+         Object candidate, ProtosPrelude prelude, int suppliedCount, Object key) {
+  if (!(candidate instanceof ProtosIdentityMapValue m)) throw ProtosBuiltinKernelNode.error(prelude);
+  if (suppliedCount != 1) throw ProtosBuiltinKernelNode.error(prelude);
+  if (!m.isOpen()) throw ProtosBuiltinKernelNode.error(prelude);
+  var e = find(m, key);
+  if (e == null) throw ProtosBuiltinKernelNode.error(prelude);
+  return m.remove(e);
+ }
+
+ @GenerateNodeFactory
+ abstract static class AtPutNode extends ProtosBuiltinKernelNode {
+  @Specialization
+  static Object doAtPut(VirtualFrame frame, ProtosNativeClosureBody body) {
+   Object[] arguments = frame.getArguments();
+   int count = argumentCount(arguments);
+   return atPut(ProtosFrameArguments.currentReceiver(arguments),
+           ProtosFrameArguments.preludeOrNull(arguments), count,
+           count == 2 ? argument(arguments, 0) : null,
+           count == 2 ? argument(arguments, 1) : null);
+  }
+ }
+
+ @GenerateNodeFactory
+ abstract static class RemoveNode extends ProtosBuiltinKernelNode {
+  @Specialization
+  static Object doRemove(VirtualFrame frame, ProtosNativeClosureBody body) {
+   Object[] arguments = frame.getArguments();
+   int count = argumentCount(arguments);
+   return remove(ProtosFrameArguments.currentReceiver(arguments),
+           ProtosFrameArguments.preludeOrNull(arguments), count,
+           count == 1 ? argument(arguments, 0) : null);
+  }
+ }
+
  private static Object atIfAbsent(ProtosActivation a, List<?> x) {
   var m = map(a);
   arity(a, x, 2);

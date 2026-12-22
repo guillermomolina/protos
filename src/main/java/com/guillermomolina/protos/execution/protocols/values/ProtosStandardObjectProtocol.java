@@ -28,13 +28,17 @@ import com.guillermomolina.protos.runtime.ProtosMapValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NonIdempotent;
+import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.object.DynamicObject;
 import com.oracle.truffle.api.object.Property;
 import com.oracle.truffle.api.object.Shape;
@@ -461,40 +465,69 @@ public final class ProtosStandardObjectProtocol {
     }
 
     private static Object hasSlot(ProtosActivation activation, List<?> supplied) {
-        if (supplied.size() != 1
-                || !(supplied.get(0) instanceof ProtosStringValue name)) {
-            throw invalid(activation);
-        }
+        return hasSlot(
+                activation.receiver(),
+                activation.preludeOrNullForRuntime(),
+                supplied.size(),
+                supplied.isEmpty() ? null : supplied.get(0));
+    }
 
-        Object receiver = activation.receiver();
-        if (receiver instanceof ProtosObjectValue ordinary && ordinaryReceiver(receiver)) {
-            return Boolean.valueOf(ordinary.hasLocalSlot(name.value()));
+    /**
+     * The slot-presence operation shared by the activation body and the
+     * kernel: the receiver and the slot name alone decide it, so a correct
+     * ordinary execution needs no activation. A malformed invocation
+     * signals the standard Error from the effective Prelude, with the same
+     * handler selection as every other kernel builtin.
+     */
+    private static Object hasSlot(
+            Object candidate, ProtosPrelude prelude, int suppliedCount, Object name) {
+        if (suppliedCount != 1 || !(name instanceof ProtosStringValue slotName)) {
+            throw ProtosBuiltinKernelNode.error(prelude);
+        }
+        if (candidate instanceof ProtosObjectValue ordinary && ordinaryReceiver(candidate)) {
+            return Boolean.valueOf(ordinary.hasLocalSlot(slotName.value()));
         }
         return Boolean.FALSE;
     }
 
     private static Object slotNames(ProtosActivation activation, List<?> supplied) {
-        if (!supplied.isEmpty()) {
-            throw invalid(activation);
-        }
+        return slotNames(
+                activation.receiver(),
+                activation.preludeOrNullForRuntime(),
+                supplied.size());
+    }
 
+    /**
+     * The sorted local-slot-names operation shared by the activation body
+     * and the kernel: the receiver supplies the names and the effective
+     * Prelude owns the resulting Array, so no activation is observed.
+     */
+    private static Object slotNames(
+            Object candidate, ProtosPrelude prelude, int suppliedCount) {
+        if (suppliedCount != 0) {
+            throw ProtosBuiltinKernelNode.error(prelude);
+        }
+        if (prelude == null) {
+            throw new IllegalStateException("Object.slotNames requires Core prelude");
+        }
         ArrayList<String> names = new ArrayList<>();
-        Object receiver = activation.receiver();
-        if (receiver instanceof ProtosObjectValue ordinary && ordinaryReceiver(receiver)) {
+        if (candidate instanceof ProtosObjectValue ordinary && ordinaryReceiver(candidate)) {
             ArrayList<Object> ignoredValues = new ArrayList<>();
             ordinary.appendLocalBindingsTo(names, ignoredValues);
-            names.sort(ProtosStandardObjectProtocol::compareUnicodeScalarStrings);
+            sortSlotNames(names);
         }
 
         List<ProtosStringValue> values = new ArrayList<>(names.size());
         for (String name : names) {
             values.add(new ProtosStringValue(name));
         }
-        return activation
-                .prelude()
-                .orElseThrow(
-                        () -> new IllegalStateException("Object.slotNames requires Core prelude"))
-                .newArray(values);
+        return prelude.newArray(values);
+    }
+
+    /** Keep host collection sorting and its comparator outside guest runtime compilation. */
+    @TruffleBoundary
+    private static void sortSlotNames(ArrayList<String> names) {
+        names.sort(ProtosStandardObjectProtocol::compareUnicodeScalarStrings);
     }
 
     private static int compareUnicodeScalarStrings(String left, String right) {
@@ -516,37 +549,63 @@ public final class ProtosStandardObjectProtocol {
     }
 
     private static Object slotValue(ProtosActivation activation, List<?> supplied) {
-        if (supplied.size() != 1
-                || !(supplied.get(0) instanceof ProtosStringValue name)) {
-            throw invalid(activation);
+        return slotValue(
+                activation.receiver(),
+                activation.preludeOrNullForRuntime(),
+                supplied.size(),
+                supplied.isEmpty() ? null : supplied.get(0));
+    }
+
+    /**
+     * The local-slot read shared by the activation body and the kernel: the
+     * receiver and the slot name alone answer it. A missing slot or a
+     * malformed invocation signals the standard Error from the effective
+     * Prelude.
+     */
+    private static Object slotValue(
+            Object candidate, ProtosPrelude prelude, int suppliedCount, Object name) {
+        if (suppliedCount != 1 || !(name instanceof ProtosStringValue slotName)) {
+            throw ProtosBuiltinKernelNode.error(prelude);
+        }
+        if (!(candidate instanceof ProtosObjectValue ordinary) || !ordinaryReceiver(candidate)) {
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
 
-        Object receiver = activation.receiver();
-        if (!(receiver instanceof ProtosObjectValue ordinary) || !ordinaryReceiver(receiver)) {
-            throw invalid(activation);
-        }
-
-        var value = ordinary.readLocalSlot(name.value());
+        var value = ordinary.readLocalSlot(slotName.value());
         if (value.isEmpty()) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         return value.orElseThrow();
     }
 
     private static Object removeSlot(ProtosActivation activation, List<?> supplied) {
-        if (supplied.size() != 1
-                || !(supplied.get(0) instanceof ProtosStringValue name)) {
-            throw invalid(activation);
+        return removeSlot(
+                activation.receiver(),
+                activation.preludeOrNullForRuntime(),
+                supplied.size(),
+                supplied.isEmpty() ? null : supplied.get(0));
+    }
+
+    /**
+     * The local-slot removal shared by the activation body and the kernel:
+     * the receiver's structural authority admits or rejects the mutation,
+     * and a rejected removal signals the standard Error from the effective
+     * Prelude.
+     */
+    private static Object removeSlot(
+            Object candidate, ProtosPrelude prelude, int suppliedCount, Object name) {
+        if (suppliedCount != 1 || !(name instanceof ProtosStringValue slotName)) {
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
-        if (!(activation.receiver() instanceof ProtosObjectValue receiver)
-                || !ordinaryReceiver(receiver)) {
-            throw invalid(activation);
+        if (!(candidate instanceof ProtosObjectValue receiver)
+                || !ordinaryReceiver(candidate)) {
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
 
         try {
-            return receiver.removeLocalSlot(name.value());
+            return receiver.removeLocalSlot(slotName.value());
         } catch (IllegalStateException invalidRemoval) {
-            throw invalid(activation);
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
     }
 
@@ -642,16 +701,89 @@ public final class ProtosStandardObjectProtocol {
     }
 
     private static Object freeze(ProtosActivation activation, List<?> supplied) {
-        if (!supplied.isEmpty()) {
-            throw invalid(activation);
-        }
-        Object receiver = activation.receiver();
+        return freeze(
+                activation.receiver(),
+                activation.preludeOrNullForRuntime(),
+                supplied.size());
+    }
 
-        if (!(receiver instanceof ProtosObjectValue ordinary)
-                || !ordinaryReceiver(receiver)) {
-            throw invalid(activation);
+    /**
+     * The freeze operation shared by the activation body and the kernel: the
+     * receiver alone is consulted, so a correct ordinary execution needs no
+     * activation. A malformed invocation signals the standard Error from the
+     * effective Prelude; the caller root's error crossing selects its handler,
+     * exactly as for every other kernel-admitting builtin.
+     */
+    private static Object freeze(Object candidate, ProtosPrelude prelude, int suppliedCount) {
+        if (suppliedCount != 0
+                || !(candidate instanceof ProtosObjectValue ordinary)
+                || !ordinaryReceiver(candidate)) {
+            throw ProtosBuiltinKernelNode.error(prelude);
         }
         return ordinary.freeze();
+    }
+
+    @GenerateNodeFactory
+    abstract static class FreezeNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doFreeze(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            return freeze(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    argumentCount(arguments));
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class HasSlotNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doHasSlot(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            int count = argumentCount(arguments);
+            return hasSlot(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    count, count == 1 ? argument(arguments, 0) : null);
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class SlotNamesNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doSlotNames(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            return slotNames(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    argumentCount(arguments));
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class SlotValueNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doSlotValue(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            int count = argumentCount(arguments);
+            return slotValue(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    count, count == 1 ? argument(arguments, 0) : null);
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class RemoveSlotNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doRemoveSlot(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            int count = argumentCount(arguments);
+            return removeSlot(
+                    ProtosFrameArguments.currentReceiver(arguments),
+                    ProtosFrameArguments.preludeOrNull(arguments),
+                    count, count == 1 ? argument(arguments, 0) : null);
+        }
     }
 
     private static Object without(ProtosActivation activation, List<?> supplied) {

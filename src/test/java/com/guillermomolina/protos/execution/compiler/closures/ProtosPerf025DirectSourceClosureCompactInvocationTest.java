@@ -396,11 +396,11 @@ final class ProtosPerf025DirectSourceClosureCompactInvocationTest {
                 assertTrue(home.isActive());
                 assertEquals("5", integerValue(enter(prepared)));
                 assertFalse(home.isActive());
+                assertSame(returning, prepared.targetArguments()[0],
+                        "a non-local return does not publish the compact callee activation");
                 assertSame(
                         home,
-                        ((ProtosActivation) prepared.targetArguments()[0])
-                                .returnHome()
-                                .orElseThrow(),
+                        ProtosFrameArguments.compactReturnHome(prepared.targetArguments()),
                         "the callee observes the caller-established invocation home");
             } finally {
                 context.leave();

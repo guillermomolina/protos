@@ -579,7 +579,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     ProtosPrelude.class,
                     ProtosLanguageContext.class);
         }
-        assertEquals(19, kernels, "String, Encoding, Array, Core recognition and interop member-read kernels");
+        assertEquals(27, kernels, "String, Encoding, Array, Object, IdentityMap, Map, Core recognition and interop member-read kernels");
     }
 
     private static Object invokeCompactKernel(
@@ -836,6 +836,70 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                 var decoded = (com.guillermomolina.protos.runtime.ProtosStringValue)
                         invokeCompactKernel(caller, utf8, "decode", bytes);
                 assertEquals("ab", decoded.value());
+
+                var ordinary = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                assertFalse(ordinary.isFrozen());
+                var frozen = (ProtosObjectValue) invokeCompactKernel(caller, ordinary, "freeze");
+                assertSame(ordinary, frozen);
+                assertTrue(frozen.isFrozen());
+
+                var freezeClosure = (ProtosClosureValue)
+                        ProtosValueLookup.lookup(ordinary, "freeze", prelude)
+                                .orElseThrow().value();
+                var freezeRoot = (ProtosBuiltinCallRootNode)
+                        ProtosLanguageContext.current().builtinCallTarget(freezeClosure)
+                                .getRootNode();
+                assertTrue(freezeRoot.admitsDeferredCaller());
+                assertNotNull(freezeRoot.kernelForTesting());
+
+                var freezeArityError = assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, ordinary, "freeze", 1L));
+                assertSame(prelude.errorPrototype(),
+                        freezeArityError.error().parent().orElseThrow());
+
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, text, "freeze"));
+
+                var slotted = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                slotted.createLocalSlot("slot", 1L);
+                var slotName =
+                        new com.guillermomolina.protos.runtime.ProtosStringValue("slot");
+                assertEquals(Boolean.TRUE,
+                        invokeCompactKernel(caller, slotted, "hasSlot", slotName));
+                assertEquals(1L,
+                        invokeCompactKernel(caller, slotted, "slotValue", slotName));
+                var slotNames =
+                        (com.guillermomolina.protos.runtime.ProtosArrayValue)
+                                invokeCompactKernel(caller, slotted, "slotNames");
+                assertEquals(1, slotNames.indexedSize());
+                assertEquals(1L,
+                        invokeCompactKernel(caller, slotted, "removeSlot", slotName));
+                assertEquals(Boolean.FALSE,
+                        invokeCompactKernel(caller, slotted, "hasSlot", slotName));
+
+                var identityMap =
+                        new com.guillermomolina.protos.runtime.ProtosIdentityMapValue(
+                                prelude.identityMapPrototype());
+                var key = new Object();
+                assertEquals(2L,
+                        invokeCompactKernel(caller, identityMap, "atPut", key, 2L));
+                assertEquals(2L,
+                        invokeCompactKernel(caller, identityMap, "remove", key));
+
+                var mapFactory = (ProtosObjectValue) prelude.bindings()
+                        .readLocalSlot("Map").orElseThrow();
+                var constructedMap =
+                        (com.guillermomolina.protos.runtime.ProtosMapValue)
+                                invokeCompactKernel(caller, mapFactory, "construct");
+                assertSame(mapFactory, constructedMap.parent().orElseThrow());
+
+                var slotArityError = assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, slotted, "slotValue"));
+                assertSame(prelude.errorPrototype(),
+                        slotArityError.error().parent().orElseThrow());
+
+                assertThrows(ProtosSignalException.class,
+                        () -> invokeCompactKernel(caller, identityMap, "atPut", key));
 
                 var firstError = assertThrows(ProtosSignalException.class,
                         () -> invokeCompactKernel(caller, text, "size", 1L));
