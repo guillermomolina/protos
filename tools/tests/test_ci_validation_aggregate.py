@@ -1202,7 +1202,7 @@ class IntegrationIdentityTests(unittest.TestCase):
         identity = self.identity()
         self.assertEqual("protos.ci.integration-identity/v2", identity["schema"])
         self.assertEqual("prospective", identity["mode"])
-        self.assertEqual("guillermomolina/protos", identity["repository"])
+        self.assertEqual("protoslang/protos", identity["repository"])
         self.assertEqual((5, 2), (identity["runId"], identity["runAttempt"]))
         self.assertEqual(self.validated, identity["validatedCommit"])
         self.assertNotEqual(self.candidate, identity["validatedCommit"])

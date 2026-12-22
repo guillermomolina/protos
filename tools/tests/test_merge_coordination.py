@@ -34,15 +34,31 @@ def node(number, head, enabled="2026-12-14T10:00:%02dZ", **changes):
     value = {
         "id": "PR_%d" % number, "number": number, "state": "OPEN", "isDraft": False,
         "isCrossRepository": False, "author": {"login": "guillermomolina"},
-        "authorAssociation": "OWNER", "baseRefName": "main",
+        "authorAssociation": "MEMBER", "baseRefName": "main",
         "headRefName": "branch-%d" % number, "headRefOid": head,
-        "headRepository": {"nameWithOwner": "guillermomolina/protos"},
+        "headRepository": {"nameWithOwner": "protoslang/protos"},
         "mergeable": "MERGEABLE", "viewerCanUpdateBranch": True,
         "autoMergeRequest": {"enabledAt": enabled % number,
                              "enabledBy": {"login": "guillermomolina"}},
     }
     value.update(changes)
     return value
+
+
+class MaintainerEligibilityTests(unittest.TestCase):
+    def test_organization_membership_preserves_the_named_maintainer_boundary(self):
+        head = "a" * 40
+        self.assertTrue(coordinate.eligible(node(1, head)))
+        self.assertFalse(coordinate.eligible(node(
+            1, head, author={"login": "another-member"})))
+        self.assertFalse(coordinate.eligible(node(
+            1, head, authorAssociation="COLLABORATOR")))
+        self.assertFalse(coordinate.eligible(node(
+            1, head, headRepository={"nameWithOwner": "guillermomolina/protos"})))
+        self.assertFalse(coordinate.eligible(node(
+            1, head, autoMergeRequest={
+                "enabledAt": "2026-12-22T10:00:00Z",
+                "enabledBy": {"login": "another-member"}})))
 
 
 class FakeGitHub:
@@ -128,7 +144,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertIn("createCommitOnBranch", query)
         data = variables["input"]
         self.assertEqual("branch-1", data["branch"]["branchName"])
-        self.assertEqual("guillermomolina/protos", data["branch"]["repositoryNameWithOwner"])
+        self.assertEqual("protoslang/protos", data["branch"]["repositoryNameWithOwner"])
         self.assertEqual("Finalize integration metadata for 0.4.289", data["message"]["headline"])
         self.assertEqual({"pom.xml", "CHANGELOG.md", "spec/PROTOS_SPEC_CHANGELOG.md"},
                          {a["path"] for a in data["fileChanges"]["additions"]})
@@ -457,7 +473,7 @@ class CoordinationTests(unittest.TestCase):
                       "github.event.workflow_run.event == 'pull_request'",
                       "github.event.workflow_run.conclusion == 'success'",
                       "github.event.workflow_run.path == '.github/workflows/tests.yml'",
-                      "github.event.workflow_run.head_repository.full_name == 'guillermomolina/protos'",
+                      "github.event.workflow_run.head_repository.full_name == 'protoslang/protos'",
                       "github.ref == 'refs/heads/main'", "ref: refs/heads/main",
                       "persist-credentials: false", "EVIDENCE_TOKEN: ${{ github.token }}",
                       "  actions: read\n", "group: auto-rebase-main",

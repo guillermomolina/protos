@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   sync:
-    if: ${{ github.repository == 'guillermomolina/protos' }}
+    if: ${{ github.repository == 'protoslang/protos' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

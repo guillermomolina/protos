@@ -735,6 +735,10 @@ contributor.
 
 ### Automatic PR rebase and finalization queue
 
+The queue is restricted to `protoslang/protos` Pull Requests authored by
+`guillermomolina` with GitHub's `MEMBER` association in the organization.
+Both the author and the user enabling Auto-merge must match that exact login.
+
 When enabled, `.github/workflows/auto-rebase.yml` runs after every push to
 `main`, on manual dispatch, on `workflow_run` completion of `CI`, and on
 `pull_request_target` Auto-merge enablement or
@@ -803,8 +807,8 @@ local copies of that branch must account for this before further work.
 Initial configuration (no branch-protection bypass or administrative
 permissions are ever granted):
 
-1. Create a private GitHub App.
-2. Install it exclusively in this repository.
+1. Create a private GitHub App owned by `protoslang`.
+2. Install it exclusively in `protoslang/protos`.
 3. Grant it Contents and Pull requests write permissions.
 4. Create the `auto-rebase` environment restricted to `main`.
 5. Configure the `PROTOS_AUTO_REBASE_APP_CLIENT_ID` variable.

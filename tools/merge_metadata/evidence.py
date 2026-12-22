@@ -74,7 +74,7 @@ import finalize  # noqa: E402
 from ci_validation_aggregate import LANES  # noqa: E402
 from ci_protos_test_shards import unique_object  # noqa: E402
 
-REPOSITORY = "guillermomolina/protos"
+REPOSITORY = "protoslang/protos"
 API = "repos/" + REPOSITORY
 WORKFLOW_PATH = ".github/workflows/tests.yml"
 PR_AGGREGATE = "protos-pr-exhaustive"
