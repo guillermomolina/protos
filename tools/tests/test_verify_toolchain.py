@@ -47,12 +47,12 @@ TOOLCHAIN = {
 
 CI_IMAGE_LOCK = {
     "schema": "protos-ci-image-lock-v1",
-    "image": "ghcr.io/guillermomolina/protos-ci@sha256:94c01739a95d6bbcb197180b86ef3aaa8c429483686d29d2b12d50ae35028fc1",
+    "image": "ghcr.io/protoslang/protos-ci@sha256:94c01739a95d6bbcb197180b86ef3aaa8c429483686d29d2b12d50ae35028fc1",
 }
 
 CI_IMAGE = CI_IMAGE_LOCK["image"]
 STALE_CI_IMAGE = (
-    "ghcr.io/guillermomolina/protos-ci@sha256:"
+    "ghcr.io/protoslang/protos-ci@sha256:"
     + ("0" * 64)
 )
 
@@ -2623,7 +2623,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         write(root / "toolchain.json", json.dumps(TOOLCHAIN, indent=2) + "\n")
         malformed_ci_lock = {
             "schema": "protos-ci-image-lock-v1",
-            "image": "ghcr.io/guillermomolina/protos-ci:ci",
+            "image": "ghcr.io/protoslang/protos-ci:ci",
         }
         write(
             root / ".github" / "ci-image-lock.json",

@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.313
+
+- Use the `ghcr.io/protoslang` namespace for the CI image lock, CI image publication, CI jobs and Standard Library documentation publication. The image digests are unchanged, and the toolchain verifier now requires the organization namespace.
+
 ## 0.4.312
 
 - Record `https://github.com/protoslang/protos` as the source repository of new distributions, artifact sets, interoperability artifacts and Standard Library documentation provenance. Release publication now requires the `protoslang/protos` origin.
