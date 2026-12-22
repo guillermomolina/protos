@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.314
+
+- Remove two sources of intermittent failures in the concurrent Java test lanes. The test classes that install the process-wide host-entry suspension hook now run isolated, so the hook can no longer capture or block another test's suspending entry. The shared-engine `each` call-site test evaluates one retained `Source` in both Contexts, so a GC can no longer cause a reparse.
+
 ## 0.4.313
 
 - Use the `ghcr.io/protoslang` namespace for the CI image lock, CI image publication, CI jobs and Standard Library documentation publication. The image digests are unchanged, and the toolchain verifier now requires the organization namespace.
