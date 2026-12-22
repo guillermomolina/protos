@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.312
+
+- Record `https://github.com/protoslang/protos` as the source repository of new distributions, artifact sets, interoperability artifacts and Standard Library documentation provenance. Release publication now requires the `protoslang/protos` origin.
+- The installer downloads releases from `protoslang/protos`. It accepts either the organization identity or the pre-transfer `guillermomolina/protos` identity recorded by existing releases, and still rejects any other source repository.
+- Point maintained benchmark, core library and HTTP client example links to `protoslang`.
+
 ## 0.4.311
 
 - Update maintained project navigation, installation-guide links and agent authority references to the transferred `protoslang` GitHub repositories.

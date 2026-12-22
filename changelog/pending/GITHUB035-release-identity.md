@@ -1,3 +1,0 @@
-- Record `https://github.com/protoslang/protos` as the source repository of new distributions, artifact sets, interoperability artifacts and Standard Library documentation provenance. Release publication now requires the `protoslang/protos` origin.
-- The installer downloads releases from `protoslang/protos`. It accepts either the organization identity or the pre-transfer `guillermomolina/protos` identity recorded by existing releases, and still rejects any other source repository.
-- Point maintained benchmark, core library and HTTP client example links to `protoslang`.
