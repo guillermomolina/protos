@@ -6,3 +6,4 @@
   - The target-keyed function cache no longer repeats the publication-phase check that its target admission already proves.
   - A builtin root completes the return home it owns; the call site no longer repeats that completion for builtins.
   - `std:interop` `readMember` reads its operands and owning Core from the frame instead of materializing an activation.
+  - Call preparation reads the caller's dynamic-control owner with plain reads, without a monitor or a Truffle boundary on every send.

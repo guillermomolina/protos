@@ -677,11 +677,11 @@ final class ProtosI115BytesDirectOperationTest {
                 assertTrue(cachedNode != null, function);
 
                 // Generated DSL state layout:
-                // CallBinaryMethod: callStandardBytesAdd is bit 7.
-                // CallUnaryMethod: callStandardBytesAdd is bit 4.
+                // CallBinaryMethod: callStandardBytesAdd is bit 4.
+                // CallUnaryMethod: callStandardBytesAdd is bit 2.
                 // A primitive specialization can be active even when
                 // its operand producer cannot be quickened.
-                int expectedState = binary ? (1 << 7) : (1 << 4);
+                int expectedState = binary ? (1 << 4) : (1 << 2);
 
                 var stateField = cachedNode.getClass()
                         .getDeclaredField("state_0_");

@@ -1277,7 +1277,7 @@ final class ProtosFrameArguments {
                 : null;
     }
 
-    @TruffleBoundary
+    /* Four write-once field reads of the caller's own activation; inlined into call preparation. */
     private static Object activationControlOwner(ProtosActivation activation) {
         return activation.dynamicControlOwnerForRuntime();
     }
