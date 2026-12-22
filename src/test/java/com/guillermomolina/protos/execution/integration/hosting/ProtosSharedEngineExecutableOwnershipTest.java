@@ -1786,18 +1786,13 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                 }
                 0
                 """;
-        // One retained Source: the engine's parse cache holds Sources weakly, so evaluating
-        // the text twice could reparse after a GC and produce a different root in the second
-        // Context.
-        org.graalvm.polyglot.Source source =
-                org.graalvm.polyglot.Source.newBuilder(ProtosLanguage.ID, program, "each.protos").buildLiteral();
         try (Engine engine = Engine.create();
                 Context first = builder(engine).build();
                 Context second = builder(engine).build()) {
             var declaration = ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH;
             List<Map<Long, BuiltinExecution>> observations = new java.util.ArrayList<>();
             for (Context context : List.of(first, second)) {
-                context.eval(source);
+                context.eval(ProtosLanguage.ID, program);
                 Map<Long, BuiltinExecution> observed = new java.util.HashMap<>();
                 observations.add(observed);
                 context.enter();
