@@ -328,7 +328,7 @@ def load_contract(root):
     if maven_supported_major != 3:
         raise ToolchainError("current Protos Maven contract supports major 3 only")
     if not re.fullmatch(
-        r"ghcr\.io/guillermomolina/protos-ci@sha256:[0-9a-f]{64}",
+        r"ghcr\.io/protoslang/protos-ci@sha256:[0-9a-f]{64}",
         ci_image,
     ):
         raise ToolchainError("CI image must be an exact protos-ci digest")

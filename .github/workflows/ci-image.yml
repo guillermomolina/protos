@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 30
 
     env:
-      IMAGE_NAME: ghcr.io/guillermomolina/protos-ci
+      IMAGE_NAME: ghcr.io/protoslang/protos-ci
 
     steps:
       - name: Check out repository

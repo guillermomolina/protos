@@ -380,7 +380,7 @@ make artifacts-publish-d064   # same, without --expect-revision
 
 | Item | Value |
 |---|---|
-| Package | `ghcr.io/guillermomolina/protos-stdlib-documentation` |
+| Package | `ghcr.io/protoslang/protos-stdlib-documentation` |
 | Discovery alias | `rev-<X>` (full 40-hex source revision; not authority) |
 | Artifact type | `application/vnd.protos.stdlib-documentation.v1` |
 | D064 layer media type | `application/vnd.protos.stdlib-documentation.v1+json` |

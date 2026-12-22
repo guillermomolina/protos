@@ -1,4 +1,4 @@
 {
   "schema": "protos-ci-image-lock-v1",
-  "image": "ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c"
+  "image": "ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c"
 }
