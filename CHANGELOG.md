@@ -16,6 +16,24 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.310
+
+- Ordinary method invocations running inside a Task no longer materialize and publish the caller activation just to transport the owning Task: the Task already travels as the dynamic-control owner of the call header, and the exact caller is now transported only when the callee demands it, through cold recovery, or by the suspension seal.
+- The compact Task accessors of the ordinary-call header now answer a method invocation's owning Task from the dynamic-control owner position, keeping the explicit Task of a function call and the exact-caller fallback unchanged.
+- Removed the eager method-caller transport branch of invocation Task preparation, together with its condition profiles, from the direct, builtin and indirect invoke nodes.
+
+- `Object.freeze` now executes as a specialized builtin kernel: an ordinary correct invocation reads its receiver and effective Core directly from the call header, so it materializes neither its own activation nor its caller's. Malformed invocations still signal the standard Error with the same handler selection as every other kernel builtin.
+
+- `Object.slotValue`, `Object.slotNames`, `Object.hasSlot`, `Object.removeSlot`, `IdentityMap.atPut`, `IdentityMap.remove` and `Map.construct` now execute as specialized builtin kernels: an ordinary correct invocation reads its receiver, operands and effective Core directly from the call header, so it materializes neither its own activation nor its caller's. Malformed invocations keep the standard Error signaling and handler selection of every other kernel builtin.
+- `Map.construct` was examined individually: its installed native body consumes only the receiver and the observing Core prelude (the canonical Map binding check), so it admits the kernel contract without touching the exported-callback semantics of construction orchestration.
+- `Object.slotNames` keeps host-library sorting behind a Truffle boundary so its kernel does not expose Java sorting internals to Native runtime compilation; Unicode scalar-value ordering and fresh snapshot results are preserved.
+
+- A non-local return (`^`) now reads its target home, owning Task, executing Task and Prelude directly from its invocation's own call header, so raising no longer materializes the invocation's activation, publishes it, or registers the exact-caller demand on its root.
+- A super-send (`super.selector`) now selects from the invocation's receiver, method home and effective Prelude in the call header, removing its own activation materialization and exact-caller demand; InvalidSuper, SlotNotFound and selection Errors keep their exact occurrences and handler selection.
+- Roots whose activation consumers only read header-available data no longer trigger the transitive caller materialization chain; genuine Context observation, lexical storage, declared-callback capture and structured dispatch keep their existing materialization contracts unchanged.
+
+- The invocation materialization and closure-creation walks no longer build `java.util.Optional` wrappers on their hot paths: activation provenance reads (prelude, module key, Task, method home) use the allocation-free runtime accessors throughout compact activation materialization, published invocation headers, closure capture from a published owner, inline-callback carrier construction, member reads, structured callback invocation and ensure-cleanup Task checks, all preserving the exact same values.
+
 ## 0.4.309
 
 - Restore Issue intake, Project synchronization and guarded PR integration for `protoslang/protos` after the GitHub organization transfer, preserving the named maintainer and exact-candidate validation requirements.

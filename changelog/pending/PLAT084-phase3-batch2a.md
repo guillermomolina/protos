@@ -1,1 +1,0 @@
-- `Object.freeze` now executes as a specialized builtin kernel: an ordinary correct invocation reads its receiver and effective Core directly from the call header, so it materializes neither its own activation nor its caller's. Malformed invocations still signal the standard Error with the same handler selection as every other kernel builtin.
