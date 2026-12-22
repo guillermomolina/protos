@@ -71,12 +71,16 @@ final class ProtosBuiltinCallRootNode extends RootNode {
 
     private final ProtosBuiltinDeclaration declaration;
     private final ProtosBytecodeRootNode.CallerNeeds callerNeeds;
+    /* Classified once from the declaration; see StructuredNativeInvocation.mayBeStructured. */
+    private final boolean mayBeStructured;
     @Child private ProtosBuiltinKernelNode kernel;
     @Child private StructuredCallNode structuredCall;
 
     ProtosBuiltinCallRootNode(ProtosLanguage language, ProtosBuiltinDeclaration declaration) {
         super(language);
         this.declaration = Objects.requireNonNull(declaration, "declaration");
+        this.mayBeStructured =
+                ProtosPreparedCalls.StructuredNativeInvocation.mayBeStructured(declaration);
         this.callerNeeds = declaration.kernelFactoryOrNull() == null
                 ? null
                 : new ProtosBytecodeRootNode.CallerNeeds();
@@ -174,7 +178,8 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         ProtosNativeClosureBody body = closure.nativeBodyOrNullForRuntime();
 
         if (declaration.kernelFactoryOrNull() != null
-                && !ProtosPreparedCalls.StructuredNativeInvocation.isStructuredBody(closure, body)) {
+                && (!mayBeStructured
+                        || !ProtosPreparedCalls.StructuredNativeInvocation.isStructuredBody(closure, body))) {
             if (kernel == null) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 kernel = insert(initializeKernel());
@@ -183,10 +188,11 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         }
 
         ProtosActivation activation = ProtosFrameArguments.activation(frame);
-        ProtosPreparedCalls.StructuredNativeInvocation structured =
-                ProtosPreparedCalls.StructuredNativeInvocation.forBodyOrNull(
+        ProtosPreparedCalls.StructuredNativeInvocation structured = mayBeStructured
+                ? ProtosPreparedCalls.StructuredNativeInvocation.forBodyOrNull(
                         closure,
-                        activation);
+                        activation)
+                : null;
         if (structured != null) {
             if (structuredCall == null) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();

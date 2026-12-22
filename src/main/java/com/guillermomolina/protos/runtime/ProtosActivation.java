@@ -908,8 +908,14 @@ public final class ProtosActivation {
      * The single owner of this execution's dynamic-control state: its Task,
      * otherwise its deferred I/O operation, deferred release or direct state,
      * or {@code null}. At most one Task-free owner is ever attached.
+     *
+     * <p>Read without a monitor by the thread running this execution, on
+     * every send from it. Each owner field is written once, before the
+     * execution can observe it, and an execution moves between threads only
+     * through its own blocking handoff, so the monitor orders nothing here;
+     * the attaching writers do not take it either.
      */
-    public synchronized Object dynamicControlOwnerForRuntime() {
+    public Object dynamicControlOwnerForRuntime() {
         if (task != null) {
             return task;
         }

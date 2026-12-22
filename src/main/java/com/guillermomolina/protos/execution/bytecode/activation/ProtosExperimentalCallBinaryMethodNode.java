@@ -32,11 +32,11 @@ import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
+import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.dsl.NonIdempotent;
-import com.oracle.truffle.api.dsl.ReportPolymorphism.Megamorphic;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.DirectCallNode;
@@ -52,14 +52,12 @@ import com.oracle.truffle.api.profiles.InlinedConditionProfile;
  * receives an independently transported receiver and one positional
  * argument. Both use the existing B5 frame layout and dispatcher family.
  *
- * <p>SEND1 invokes the callable GetMethod already selected, in three
- * independent families: a raw source Closure ({@link #callDirectSourceSend},
- * then {@link #callRawSourceSend}), a bound method carrying a source Closure
- * ({@link #callBoundSourceSend}), and every other callable
- * ({@link #callGenericSend}). No family's guard admits another family's
- * callable and none replaces another family, so a native or foreign
- * invocation at a site never prevents a later source method from
- * specializing.
+ * <p>SEND1 invokes the callable GetMethod already selected: a raw source
+ * Closure through the identity-keyed {@link #callDirectSourceSend}, then
+ * {@link #callSourceSendOverflow}; every other callable through
+ * {@link #callGenericSend}. Both share one CallNode and neither replaces the
+ * direct PIC, so a native or foreign invocation at a site never prevents a
+ * later source method from specializing.
  */
 @GenerateUncached
 @GenerateInline(false)
@@ -205,82 +203,47 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
         return outcome;
     }
 
+    /*
+     * CALL2 of source Closures past the identity cache whose `call` selection is canonical: the
+     * shared CallNode, which keeps the target-keyed and megamorphic tiers, replacing the
+     * identity entries. A Closure with another `call` behavior takes the generic call and
+     * leaves them installed.
+     */
     @ForceQuickening("callSelection")
     @Specialization(
-            limit = "3",
             guards = {
                     "!methodSend",
                     "isSourceFunction(callable)",
-                    "canonicalCallSelected(callable, rootSelection, cachedShape, cachedLocalCallGetter)"
+                    "hasCanonicalCallSelection(callable, rootSelection)"
             },
             replaces = "callCachedClosure")
-    @Megamorphic
     @InliningCutoff
-    static Object callFunction(
+    static Object callSourceOverflow(
             VirtualFrame frame,
             boolean terminal,
             boolean methodSend,
             ProtosClosureValue callable,
             Object a0,
             Object a1,
-            @Bind Node inliningTarget,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode,
             @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Exclusive @Cached(
-                    value = "rootCallSelection()",
-                    allowUncached = true)
+            @Exclusive @Cached(value = "rootCallSelection()", allowUncached = true)
                     ProtosStandardObjectProtocol.CanonicalRootCallSelection rootSelection,
-            @Exclusive @Cached(value = "callable.getShape()", allowUncached = true)
-                    Shape cachedShape,
-            @Exclusive @Cached(
-                    value = "callSlotGetter(cachedShape)",
-                    allowUncached = true)
-                    PropertyGetter cachedLocalCallGetter,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionCachedCallNode call) {
+            @Shared("callNode") @Cached ProtosFunctionCallDispatchers.CallNode call) {
         Object outcome = call.execute(
-                frame, inliningTarget, terminal, callable,
+                frame, terminal, callable,
                 ProtosFrameArguments.dispatchedCall2(
                         null, ProtosFrameArguments.functionCallMarker(),
                         null, null, null, a0, a1),
-                null, root,
-                ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return outcome;
-    }
-
-    @Specialization(
-            guards = {
-                    "!methodSend",
-                    "isSourceFunction(method.callable())"
-            })
-    static Object callBoundMethod(
-            VirtualFrame frame,
-            boolean terminal,
-            boolean methodSend,
-            ProtosBoundMethod method,
-            Object a0,
-            Object a1,
-            @Bind Node inliningTarget,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode,
-            @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
-            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionCachedCallNode call) {
-        Object[] arguments = ProtosFrameArguments.dispatchedCall2(
-                null, ProtosFrameArguments.functionCallMarker(),
-                null, null, null, a0, a1);
-        ProtosFrameArguments.bindMethod(
-                arguments, method.receiver(), method.methodHome());
-        Object outcome = call.execute(
-                frame, inliningTarget, terminal, method.callable(), arguments,
-                null, root,
-                ProtosFunctionCallDispatchers.currentContext(inliningTarget));
+                null, root);
         return outcome;
     }
 
     /*
-     * Ordinary CALL2 of any callable no earlier specialization admits. It
-     * performs the complete ordinary `call` selection, so it is also correct
-     * for a canonical source Closure past the Shape-keyed caches.
+     * Ordinary CALL2 of any other callable, bound methods included: the same CallNode,
+     * which performs the complete ordinary `call` selection. It leaves the source
+     * identity entries installed.
      */
     @ForceQuickening("callSelection")
     @Specialization(guards = "!methodSend")
@@ -295,90 +258,13 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
             @Bind("bytecodeOf($node)") BytecodeNode bytecode,
             @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.CallNode call) {
+            @Shared("callNode") @Cached ProtosFunctionCallDispatchers.CallNode call) {
         Object outcome = call.execute(
                 frame, terminal, callable,
                 ProtosFrameArguments.dispatchedCall2(
                         null, ProtosFrameArguments.functionCallMarker(),
                         null, null, null, a0, a1),
                 null, root);
-        return outcome;
-    }
-
-    /*
-     * SEND1 of a raw source Closure that the identity-keyed direct PIC does
-     * not admit (past its limit, a multi-Context engine, or a Closure without
-     * a single-Context target). As in the direct PIC, the actual receiver is
-     * its own methodHome. The already selected Closure is invoked through the
-     * cached function dispatcher, which keys the actual Closure, the entered
-     * Context and its effective Context-local target; no callable selection
-     * is repeated. The installed direct PIC entries are not replaced.
-     */
-    @Specialization(
-            guards = {
-                    "methodSend",
-                    "isSourceFunction(callable)"
-            })
-    @InliningCutoff
-    static Object callRawSourceSend(
-            VirtualFrame frame,
-            boolean terminal,
-            boolean methodSend,
-            ProtosClosureValue callable,
-            Object receiver,
-            Object a0,
-            @Bind Node inliningTarget,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode,
-            @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
-            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionCachedCallNode call) {
-        Object[] arguments = ProtosFrameArguments.dispatchedCall1(
-                null, receiver, receiverHomeOrNull(receiver),
-                null, null, a0);
-        Object outcome = call.execute(
-                frame, inliningTarget, terminal, callable, arguments,
-                null, root,
-                ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return outcome;
-    }
-
-    /*
-     * SEND1 of a source method already selected by GetMethod as a bound
-     * method (an inherited selection, or a non-direct own selection). No
-     * further selection is performed: the B5 header carries the one
-     * positional argument, the selection's actual receiver and real
-     * methodHome are written, and the selected Closure is invoked through
-     * the cached function dispatcher, which keys the actual Closure, the
-     * entered Context and its effective Context-local target. Suspension
-     * and terminal completion are those of every source call. The generic
-     * SEND1 never admits its callable.
-     */
-    @Specialization(
-            guards = {
-                    "methodSend",
-                    "isSourceFunction(method.callable())"
-            })
-    static Object callBoundSourceSend(
-            VirtualFrame frame,
-            boolean terminal,
-            boolean methodSend,
-            ProtosBoundMethod method,
-            Object receiver,
-            Object a0,
-            @Bind Node inliningTarget,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode,
-            @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
-            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionCachedCallNode call) {
-        Object[] arguments = ProtosFrameArguments.dispatchedCall1(
-                null, receiver, receiverHomeOrNull(receiver),
-                null, null, a0);
-        ProtosFrameArguments.bindMethod(
-                arguments, method.receiver(), method.methodHome());
-        Object outcome = call.execute(
-                frame, inliningTarget, terminal, method.callable(), arguments,
-                null, root,
-                ProtosFunctionCallDispatchers.currentContext(inliningTarget));
         return outcome;
     }
 
@@ -416,16 +302,41 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
     }
 
     /*
-     * Generic SEND1 covers every selected callable that is neither a source
-     * Closure nor a bound method carrying one: native methods, bound native
-     * methods, foreign callables and any other callable value. Its B5 suffix
-     * still contains exactly one supplied positional argument.
+     * SEND1 of a raw source method the direct PIC does not admit (past its limit, a
+     * multi-Context engine, or a Closure without a single-Context target): the CallNode
+     * shared with the generic SEND1, which invokes the already selected method without
+     * repeating selection. It does not replace the installed direct PIC entries.
      */
-    @Specialization(
-            guards = {
-                    "methodSend",
-                    "!isSourceSelection(callable)"
-            })
+    @Specialization(guards = {"methodSend", "isSourceFunction(callable)"})
+    @InliningCutoff
+    static Object callSourceSendOverflow(
+            VirtualFrame frame,
+            boolean terminal,
+            boolean methodSend,
+            ProtosClosureValue callable,
+            Object receiver,
+            Object a0,
+            @Bind("bytecodeOf($node)") BytecodeNode bytecode,
+            @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Shared("sendNode") @Cached ProtosFunctionCallDispatchers.CallNode call) {
+        Object[] arguments = ProtosFrameArguments.dispatchedCall1(
+                null, receiver, receiverHomeOrNull(receiver),
+                null, null, a0);
+        Object outcome = call.execute(
+                frame, terminal, callable, arguments,
+                null, root);
+        return outcome;
+    }
+
+    /*
+     * Every other SEND1: bound methods (source or native), native methods, foreign
+     * callables and any other callable value, through the same CallNode. Its guard
+     * excludes raw source methods, so a native or bound send at the site never prevents
+     * a later raw source method from installing a direct PIC entry. Its B5 suffix still
+     * contains exactly one supplied positional argument.
+     */
+    @Specialization(guards = {"methodSend", "!isRawSourceMethod(callable)"})
     @InliningCutoff
     static Object callGenericSend(
             VirtualFrame frame,
@@ -437,7 +348,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
             @Bind("bytecodeOf($node)") BytecodeNode bytecode,
             @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.CallNode call) {
+            @Shared("sendNode") @Cached ProtosFunctionCallDispatchers.CallNode call) {
         Object[] arguments = ProtosFrameArguments.dispatchedCall1(
                 null, receiver, receiverHomeOrNull(receiver),
                 null, null, a0);
@@ -511,17 +422,25 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                 callable, selection, cachedShape, cachedLocalCallGetter);
     }
 
-    static boolean isSourceFunction(ProtosClosureValue callable) {
-        return ProtosFunctionCallDispatchers.CallNode.isSourceFunction(callable);
+    /*
+     * The canonical `call` selection without a Shape-keyed cache: past the identity cache a
+     * source Closure leaves it only while ordinary `call` selection would run its own body.
+     * Observes the current selection, so it is evaluated on every execution.
+     */
+    @NonIdempotent
+    static boolean hasCanonicalCallSelection(
+            ProtosClosureValue callable,
+            ProtosStandardObjectProtocol.CanonicalRootCallSelection selection) {
+        return ProtosFunctionCallDispatchers.hasCanonicalCallSelection(callable, selection);
     }
 
-    /* A source Closure, raw or bound: the callables the source SEND1 families own. */
-    static boolean isSourceSelection(Object callable) {
-        if (callable instanceof ProtosClosureValue closure) {
-            return isSourceFunction(closure);
-        }
-        return callable instanceof ProtosBoundMethod method
-                && isSourceFunction(method.callable());
+    /* A raw source Closure: the callables the direct PIC and its overflow own. */
+    static boolean isRawSourceMethod(Object callable) {
+        return callable instanceof ProtosClosureValue closure && isSourceFunction(closure);
+    }
+
+    static boolean isSourceFunction(ProtosClosureValue callable) {
+        return ProtosFunctionCallDispatchers.CallNode.isSourceFunction(callable);
     }
 
     // Proxy nodes bind through their operation node. The interpreter stores

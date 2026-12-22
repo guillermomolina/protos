@@ -442,6 +442,52 @@ final class ProtosPreparedCalls {
             return ProtosForeignProjectedOperations.isEachImplementation(nativeBody);
         }
 
+        /*
+         * Every declaration structuredDeclarationOrNull can select. Each
+         * structured body is a private constant (or, for import execution, a
+         * private class) created only under its own declaration, so a builtin
+         * root whose declaration is outside this set never receives a
+         * structured body and needs no per-invocation classification.
+         */
+        private static final java.util.Set<ProtosBuiltinDeclaration> STRUCTURED_DECLARATIONS =
+                java.util.EnumSet.of(
+                        ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CALL,
+                        ProtosBuiltinDeclaration.IMPORT_BRIDGE_EXECUTE,
+                        ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_ENSURE,
+                        ProtosBuiltinDeclaration.STANDARD_ERROR_PROTOCOL_HANDLE,
+                        ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH,
+                        ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_STANDARD_EACH,
+                        ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_EACH,
+                        ProtosBuiltinDeclaration.VECTOR_EACH,
+                        ProtosBuiltinDeclaration.MATRIX_EACH,
+                        ProtosBuiltinDeclaration.STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH,
+                        ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH,
+                        ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_EACH,
+                        ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT_PUT,
+                        ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_REMOVE,
+                        ProtosBuiltinDeclaration.BOOLEAN_AND,
+                        ProtosBuiltinDeclaration.BOOLEAN_OR,
+                        ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE,
+                        ProtosBuiltinDeclaration.BOOLEAN_IF_FALSE,
+                        ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE_IF_FALSE,
+                        ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_TRUE,
+                        ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_FALSE,
+                        ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_TRUE,
+                        ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_FALSE,
+                        ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT,
+                        ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_CONTAINS_KEY,
+                        ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT,
+                        ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CASE_OF,
+                        ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_MATCH,
+                        ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_MATCH,
+                        ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT,
+                        ProtosBuiltinDeclaration.FOREIGN_PROJECTED_OPERATIONS_EACH);
+
+        /** Whether a builtin root of {@code declaration} can ever execute a structured body. */
+        static boolean mayBeStructured(ProtosBuiltinDeclaration declaration) {
+            return STRUCTURED_DECLARATIONS.contains(declaration);
+        }
+
         private static ProtosBuiltinDeclaration structuredDeclarationOrNull(
                 ProtosNativeClosureBody nativeBody,
                 StructuredCallCapabilities structured) {
