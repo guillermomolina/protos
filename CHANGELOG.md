@@ -16,6 +16,18 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.308
+
+- PLAT084 Phase 3: simplify the ordinary send path without changing behavior. The desktop measurement shows no measurable change in compiled size or speed; the profile now attributes the remaining cost elsewhere (see PLAT084 #1366).
+  - Builtin and source Closures use separate direct invocation shapes, so neither compiles the other's caller preparation.
+  - A bound method goes straight to the cache of its callable's kind instead of a nested call dispatcher.
+  - The `Call*Method` operations keep their identity cache and delegate everything else to the shared call dispatcher, which owns the target-keyed and megamorphic tiers; their duplicate target-keyed, megamorphic and bound-method specializations are removed. A native call at a site still leaves the source identity cache installed.
+  - Builtin roots decide once, from their declaration, whether they can run a structured body, instead of classifying every invocation.
+  - The target-keyed function cache no longer repeats the publication-phase check that its target admission already proves.
+  - A builtin root completes the return home it owns; the call site no longer repeats that completion for builtins.
+  - `std:interop` `readMember` reads its operands and owning Core from the frame instead of materializing an activation.
+  - Call preparation reads the caller's dynamic-control owner with plain reads, without a monitor or a Truffle boundary on every send.
+
 ## 0.4.307
 
 - I218 (PLAT087 candidate C, amendments A1/A2): captured bindings now live in a per-activation scope frame instead of `ProtosLexicalCell` cells. A Closure captures only the innermost scope frame of its creator, and the root frame stays virtual. `ProtosLexicalCell` and the cell operations are replaced by `CreateScopeFrame`, `LoadScoped`, `StoreScoped` and their lexical variants.
