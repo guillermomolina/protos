@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -46,6 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 // I217: these classes share the static host-entry suspension test hook.
+@Isolated("installs the process-wide ProtosHostEntrySuspension hook, which observes and blocks any concurrently suspending host entry")
 @ResourceLock("protos.ProtosHostEntrySuspension.suspendedForTesting")
 final class ProtosActorBootstrapTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
