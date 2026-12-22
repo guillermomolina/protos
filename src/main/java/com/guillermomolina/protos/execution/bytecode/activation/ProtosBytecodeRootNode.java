@@ -1559,9 +1559,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             ProtosActivation inline = ProtosActivation.forClosureInvocation(
                     closure,
                     java.util.List.of(),
-                    creator.prelude().orElse(null),
+                    creator.preludeOrNullForRuntime(),
                     creator.actorModuleState(),
-                    creator.currentModuleKey().orElse(null),
+                    creator.currentModuleKeyOrNullForRuntime(),
                     creator.executionDomain());
             ProtosBytecodeLexicalFrameView view =
                     new ProtosBytecodeLexicalFrameView(frame, location, layout, parameters, ownLocals);
@@ -6816,7 +6816,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 ProtosActivation activation,
                 Object receiver,
                 String name) {
-            ProtosPrelude prelude = activation.prelude().orElse(null);
+            ProtosPrelude prelude = activation.preludeOrNullForRuntime();
             try {
                 Object result = ProtosValueLookup.readMember(
                         receiver, name, prelude).orElse(null);
@@ -6905,22 +6905,42 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * mismatch signals the ordinary guest InvalidReturn here, at the {@code ^}; a match throws
      * the original {@link ProtosNonLocalReturnException}, which unwinds directly through
      * generated frames. A valid return performs no stack inspection and attaches nothing.
+     *
+     * <p>The invocation operand is the exact activation when the lowering
+     * holds one (a published invocation, or a declared-callback region's
+     * carrier), otherwise this invocation's own compact header. The home,
+     * the owning Task, the executing Task and the Prelude are read from
+     * either form without materializing the invocation or registering a
+     * caller need.
      */
     @Operation
     public static final class RaiseNonLocalReturn {
         @Specialization
-        public static Object perform(ProtosActivation activation, Object value) {
-            ProtosReturnHome target =
-                    activation.returnHome().orElse(null);
-            /*
-             * (TruffleSqueak): a finished, unreachable or unobservable
-             * destination is an InvalidReturn Error; the target identity is
-             * never replaced while propagating.
-             */
+        public static Object perform(Object invocation, Object value) {
+            ProtosReturnHome target;
+            ProtosTask task;
+            ProtosPrelude prelude;
+            if (invocation instanceof ProtosActivation activation) {
+                target = activation.returnHome().orElse(null);
+                task = activation.taskForRuntime();
+                prelude = activation.preludeOrNullForRuntime();
+            } else {
+                Object[] arguments = (Object[]) invocation;
+                /*
+                 * (TruffleSqueak): a finished, unreachable or unobservable
+                 * destination is an InvalidReturn Error; the target identity
+                 * is never replaced while propagating.
+                 */
+                target = ProtosFrameArguments.compactReturnHome(arguments);
+                task = ProtosFrameArguments.admittedCompactTask(arguments);
+                prelude = ProtosFrameArguments.preludeOrNull(arguments);
+            }
             if (target == null || !target.isMaterialized() || !target.isActive()
-                    || target.ownerTaskForRuntime() != activation.taskForRuntime()) {
+                    || target.ownerTaskForRuntime() != task) {
                 throw new ProtosSignalException(
-                        ProtosCoreErrors.newInvalidReturn(activation));
+                        ProtosCoreErrors.newOccurrence(
+                                ProtosCoreErrors.requireBootstrappedPrelude(prelude),
+                                ProtosCoreErrors.StandardError.INVALID_RETURN));
             }
             throw new ProtosNonLocalReturnException(target, value);
         }
@@ -7038,11 +7058,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     definition,
                     activation.lexicalEnvironmentForClosureCapture(),
                     activation.receiver(),
-                    activation.methodHome().orElse(null),
-                    activation.returnHome().orElse(null),
-                    activation.prelude().orElse(null),
+                    activation.methodHomeOrNullForRuntime(),
+                    activation.returnHomeOrNullForRuntime(),
+                    activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
+                    activation.currentModuleKeyOrNullForRuntime(),
                     declarationFrame);
         }
     }
@@ -7178,7 +7198,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    activation.currentModuleKey().orElse(null),
+                    activation.currentModuleKeyOrNullForRuntime(),
                     scopeOrNull(declarationScope));
         }
 
@@ -10929,11 +10949,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @Specialization
         public static Object perform(
                 String selector,
-                @Bind VirtualFrame frame,
-                @Bind ProtosBytecodeRootNode root) {
-            root.requestCallerNeed(NEEDS_EXACT_ACTIVATION);
-            return ProtosExperimentalGetMethodNode.selectSuper(
-                    selector, root, ProtosFrameArguments.activation(frame));
+                @Bind VirtualFrame frame) {
+            return ProtosExperimentalGetMethodNode.selectSuperFromHeader(
+                    selector, frame.getArguments());
         }
     }
 
@@ -10954,7 +10972,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class BeginEnsureCleanup {
         @Specialization
         public static boolean perform(ProtosActivation activation) {
-            ProtosTask task = activation.task().orElse(null);
+            ProtosTask task = activation.taskForRuntime();
             if (task == null
                     || task.cancellationPhase()
                             != ProtosTask.CancellationPhase.UNWINDING) {
@@ -10998,7 +11016,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             if (cleanupCompletedNormally || !cancellationWasUnwindingBeforeCleanup) {
                 return;
             }
-            ProtosTask task = activation.task().orElse(null);
+            ProtosTask task = activation.taskForRuntime();
             if (task == null
                     || task.cancellationPhase()
                             != ProtosTask.CancellationPhase.UNWINDING) {

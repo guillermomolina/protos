@@ -17,7 +17,6 @@
 
 package com.guillermomolina.protos.execution;
 
-import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
@@ -934,36 +933,51 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
 
     /**
      * The super-send selection: the lookup
-     * starts at the parent of the caller's methodHome and the selected method
-     * is bound to the caller's receiver.
+     * starts at the parent of the invocation's methodHome and the selected
+     * method is bound to the invocation's receiver. The receiver, methodHome
+     * and effective Prelude are read directly from the invocation's own
+     * header, so the selection materializes nothing: a super-send no longer
+     * publishes its invocation's activation or registers a caller need.
      */
     @TruffleBoundary
-    static Object selectSuper(String selector, ProtosBytecodeRootNode root, Object caller) {
-        ProtosActivation activation = exactCaller(root, caller);
-        ProtosObjectValue methodHome =
-                activation.methodHome()
-                        .orElseThrow(
-                                () -> new ProtosSignalException(
-                                        ProtosCoreErrors.newInvalidSuper(activation)));
+    static Object selectSuperFromHeader(String selector, Object[] arguments) {
+        ProtosPrelude prelude =
+                ProtosCoreErrors.requireBootstrappedPrelude(
+                        ProtosFrameArguments.preludeOrNull(arguments));
+        ProtosObjectValue methodHome = ProtosFrameArguments.compactMethodHome(arguments);
+        if (methodHome == null) {
+            throw new ProtosSignalException(
+                    ProtosCoreErrors.newOccurrence(
+                            prelude, ProtosCoreErrors.StandardError.INVALID_SUPER));
+        }
         Object lookupOrigin =
                 methodHome.parent()
                         .orElseThrow(
                                 () -> new ProtosSignalException(
-                                        ProtosCoreErrors.newSlotNotFound(activation)));
+                                        ProtosCoreErrors.newOccurrence(
+                                                prelude,
+                                                ProtosCoreErrors.StandardError.SLOT_NOT_FOUND)));
         ProtosSlotLookupResult selected;
         try {
             selected =
-                    ProtosValueLookup.lookup(lookupOrigin, selector, activation.preludeOrNullForRuntime())
+                    ProtosValueLookup.lookup(lookupOrigin, selector, prelude)
                             .orElseThrow(
                                     () -> new ProtosSignalException(
-                                            ProtosCoreErrors.newSlotNotFound(activation)));
+                                            ProtosCoreErrors.newOccurrence(
+                                                    prelude,
+                                                    ProtosCoreErrors.StandardError.SLOT_NOT_FOUND)));
         } catch (UnsupportedOperationException unsupportedRepresentation) {
-            throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+            throw new ProtosSignalException(
+                    ProtosCoreErrors.newOccurrence(
+                            prelude, ProtosCoreErrors.StandardError.ERROR));
         }
         if (!(selected.value() instanceof ProtosClosureValue closure)) {
-            throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+            throw new ProtosSignalException(
+                    ProtosCoreErrors.newOccurrence(
+                            prelude, ProtosCoreErrors.StandardError.ERROR));
         }
-        return new ProtosBoundMethod(closure, activation.receiver(), selected.home());
+        return new ProtosBoundMethod(
+                closure, ProtosFrameArguments.currentReceiver(arguments), selected.home());
     }
 
     private static Object bind(
@@ -980,10 +994,6 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
                     ProtosCoreErrors.StandardError.ERROR));
         }
         return new ProtosBoundMethod(closure, receiver, selected.home());
-    }
-
-    private static ProtosActivation exactCaller(ProtosBytecodeRootNode root, Object caller) {
-        return ProtosFunctionCallDispatchers.exactCaller(root, caller);
     }
 
     /*

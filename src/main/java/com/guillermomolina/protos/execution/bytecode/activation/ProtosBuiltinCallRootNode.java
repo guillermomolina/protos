@@ -263,7 +263,7 @@ final class ProtosBuiltinCallRootNode extends RootNode {
 
     @TruffleBoundary
     private static boolean suspendible(ProtosActivation activation) {
-        return activation.task().isPresent()
+        return activation.taskForRuntime() != null
                 || activation.deferredCPrimeOperationForRuntime().isPresent()
                 || activation.deferredCPrimeReleaseForRuntime().isPresent()
                 || ProtosHostEntrySuspension.suspendible(activation)

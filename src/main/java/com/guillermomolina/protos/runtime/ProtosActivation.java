@@ -626,8 +626,9 @@ public final class ProtosActivation {
                 enclosing.currentModuleKey,
                 enclosing.executionDomain,
                 enclosing.deferredSuppliedArguments);
-        if (enclosing.task().isPresent()) {
-            construction.attachTask(enclosing.task().orElseThrow());
+        ProtosTask enclosingTask = enclosing.taskForRuntime();
+        if (enclosingTask != null) {
+            construction.attachTask(enclosingTask);
         } else {
             construction.inheritDynamicControlState(enclosing);
         }
@@ -845,6 +846,9 @@ public final class ProtosActivation {
     public ProtosActorModuleState actorModuleState() { return actorModuleState; }
 
     public Optional<ProtosModuleKey> currentModuleKey() { return Optional.ofNullable(currentModuleKey); }
+
+    /** The current module key, or {@code null}; never allocates an Optional. */
+    public ProtosModuleKey currentModuleKeyOrNullForRuntime() { return currentModuleKey; }
 
     public ProtosActorExecutionDomain executionDomain() { return executionDomain; }
 

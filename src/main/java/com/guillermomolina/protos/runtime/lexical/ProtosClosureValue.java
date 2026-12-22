@@ -445,6 +445,11 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         return java.util.Optional.ofNullable(methodHome);
     }
 
+    /** The captured method home, or {@code null}; never allocates an Optional. */
+    public ProtosObjectValue methodHomeOrNullForRuntime() {
+        return methodHome;
+    }
+
     public java.util.Optional<ProtosReturnHome> returnHome() {
         return java.util.Optional.ofNullable(returnHome);
     }

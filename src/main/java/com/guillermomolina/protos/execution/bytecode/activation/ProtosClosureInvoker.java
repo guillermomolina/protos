@@ -101,9 +101,9 @@ public final class ProtosClosureInvoker {
                 ProtosActivation.forClosureInvocation(
                         closure,
                         supplied,
-                        caller.prelude().orElse(null),
+                        caller.preludeOrNullForRuntime(),
                         caller.actorModuleState(),
-                        caller.currentModuleKey().orElse(null),
+                        caller.currentModuleKeyOrNullForRuntime(),
                         caller.executionDomain());
         return synchronous(
                 caller,
@@ -208,7 +208,7 @@ public final class ProtosClosureInvoker {
     }
 
     private static void requireOutsideTask(ProtosActivation caller, String what) {
-        if (caller.task().isPresent()) {
+        if (caller.taskForRuntime() != null) {
             throw new IllegalStateException(what + " cannot execute inside a Task; use C-prime");
         }
     }

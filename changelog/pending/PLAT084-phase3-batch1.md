@@ -1,0 +1,3 @@
+- Ordinary method invocations running inside a Task no longer materialize and publish the caller activation just to transport the owning Task: the Task already travels as the dynamic-control owner of the call header, and the exact caller is now transported only when the callee demands it, through cold recovery, or by the suspension seal.
+- The compact Task accessors of the ordinary-call header now answer a method invocation's owning Task from the dynamic-control owner position, keeping the explicit Task of a function call and the exact-caller fallback unchanged.
+- Removed the eager method-caller transport branch of invocation Task preparation, together with its condition profiles, from the direct, builtin and indirect invoke nodes.

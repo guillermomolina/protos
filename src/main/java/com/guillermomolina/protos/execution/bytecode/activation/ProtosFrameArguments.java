@@ -46,13 +46,14 @@ final class ProtosFrameArguments {
      * [0] invoked Closure or published activation
      * [1] receiver or direct-call marker
      * [2] method home or explicit Task
-     * [3] null or caller Activation, by callee need, method Task provenance
-     *     or the cold suspension seal (sealSuspendedCaller)
+     * [3] null or caller Activation, by callee need, or the cold suspension
+     *     seal (sealSuspendedCaller)
      * [4] return home
      * [5] effective Prelude, or null
      * [6] dynamic-control owner (Task, deferred I/O operation, deferred
      *     release or direct dynamic-control state), or null; a function
-     *     call's explicit Task in [2] is also its owner here
+     *     call's explicit Task in [2] is also its owner here, and a method
+     *     invocation's owning Task travels only here
      * [7...] supplied positional arguments
      * Slots 5 and 6 are written before the callee is entered: the Prelude
      * from the invoked Closure, otherwise from the caller, and the control
@@ -521,7 +522,8 @@ final class ProtosFrameArguments {
         if (hasPublishedActivation(arguments)) {
             return publishedActivation(arguments).methodHomeOrNullForRuntime();
         }
-        return isFunctionCall(arguments) ? compactClosure(arguments).methodHome().orElse(null)
+        return isFunctionCall(arguments)
+                ? compactClosure(arguments).methodHomeOrNullForRuntime()
                 : (ProtosObjectValue) arguments[METHOD_HOME_INDEX];
     }
 
@@ -533,7 +535,7 @@ final class ProtosFrameArguments {
     /**
      * Carries Task provenance independently of caller publication. A function's
      * explicit Task wins; a method keeps its methodHome and transports its Task
-     * through the exact caller instead. No caller chains are traversed.
+     * as the dynamic-control owner in [6]. No caller chains are traversed.
      */
     static ProtosTask inheritInvocationTask(Object[] arguments, ProtosTask inherited) {
         if (isFunctionCall(arguments)) {
@@ -830,7 +832,7 @@ final class ProtosFrameArguments {
         List<?> supplied = activation.suppliedArgumentsForRuntime();
         Object[] arguments = new Object[SUPPLIED_ARGUMENT_OFFSET + supplied.size()];
         arguments[CLOSURE_INDEX] = activation;
-        ProtosObjectValue methodHome = activation.methodHome().orElse(null);
+        ProtosObjectValue methodHome = activation.methodHomeOrNullForRuntime();
         if (methodHome != null) {
             arguments[RECEIVER_INDEX] = activation.receiver();
             arguments[METHOD_HOME_INDEX] = methodHome;
@@ -956,9 +958,9 @@ final class ProtosFrameArguments {
                     ProtosActivation.forDirectClosureInvocationWithReturnHomeForRuntime(
                             closure,
                             supplied,
-                            caller.prelude().orElse(null),
+                            caller.preludeOrNullForRuntime(),
                             caller.actorModuleState(),
-                            caller.currentModuleKey().orElse(null),
+                            caller.currentModuleKeyOrNullForRuntime(),
                             caller.executionDomain(),
                             returnHome);
         } else {
@@ -968,17 +970,18 @@ final class ProtosFrameArguments {
                             supplied,
                             arguments[RECEIVER_INDEX],
                             (ProtosObjectValue) arguments[METHOD_HOME_INDEX],
-                            caller.prelude().orElse(null),
+                            caller.preludeOrNullForRuntime(),
                             caller.actorModuleState(),
-                            caller.currentModuleKey().orElse(null),
+                            caller.currentModuleKeyOrNullForRuntime(),
                             caller.executionDomain(),
                             returnHome);
         }
 
+        ProtosTask callerTask = caller.taskForRuntime();
         if (explicitTask != null) {
             materialized.attachTask(explicitTask);
-        } else if (caller.task().isPresent()) {
-            materialized.attachTask(caller.task().orElseThrow());
+        } else if (callerTask != null) {
+            materialized.attachTask(callerTask);
         } else {
             materialized.inheritDynamicControlState(caller);
         }
@@ -1051,7 +1054,7 @@ final class ProtosFrameArguments {
                     owner.returnHomeOrNullForRuntime(),
                     owner.preludeOrNullForRuntime(),
                     executionPlanCell.plan(),
-                    owner.currentModuleKey().orElse(null),
+                    owner.currentModuleKeyOrNullForRuntime(),
                     declarationFrame);
         }
         ProtosClosureValue currentClosure = compactClosure(arguments);
@@ -1060,7 +1063,7 @@ final class ProtosFrameArguments {
                 ? currentClosure.capturedReceiver()
                 : arguments[RECEIVER_INDEX];
         ProtosObjectValue methodHome = direct
-                ? currentClosure.methodHome().orElse(null)
+                ? currentClosure.methodHomeOrNullForRuntime()
                 : (ProtosObjectValue) arguments[METHOD_HOME_INDEX];
         ProtosLexicalEnvironment environment = capturesCreatorContext
                 ? ProtosLexicalEnvironment.deferredCompactOwner(
@@ -1084,7 +1087,7 @@ final class ProtosFrameArguments {
             Object[] arguments) {
         if (hasPublishedActivation(arguments)) {
             return publishedActivation(arguments)
-                    .currentModuleKey().orElse(null);
+                    .currentModuleKeyOrNullForRuntime();
         }
         return compactClosure(arguments)
                 .definingModuleKeyOrNullForRuntime();
@@ -1101,7 +1104,7 @@ final class ProtosFrameArguments {
             Object[] arguments) {
         Object first = arguments[CLOSURE_INDEX];
         if (first instanceof ProtosActivation activation) {
-            return activation.currentModuleKey().orElse(null);
+            return activation.currentModuleKeyOrNullForRuntime();
         }
         return ((ProtosClosureValue) first).definingModuleKeyOrNullForRuntime();
     }
@@ -1651,9 +1654,11 @@ final class ProtosFrameArguments {
 
     /**
      * Reads the invocation's Task without materialization. A published
-     * activation answers directly; otherwise an explicit Task in slot 2 wins,
-     * then an exact Activation in slot 3 supplies its Task. A null caller
-     * payload supplies no Task. No ancestral frame arrays are retained
+     * activation answers directly; otherwise an explicit Task in slot 2 wins.
+     * A method call, whose slot 2 holds its methodHome, reads its owning Task
+     * from the dynamic-control owner in slot 6; an exact Activation in slot 3
+     * then supplies its Task for any other header. A null caller payload
+     * supplies no Task. No ancestral frame arrays are retained
      * or traversed.
      */
     static ProtosTask compactTask(Object[] arguments) {
@@ -1664,6 +1669,10 @@ final class ProtosFrameArguments {
         ProtosTask explicit = explicitDirectTask(arguments);
         if (explicit != null) {
             return explicit;
+        }
+        if (!isFunctionCall(arguments)
+                && arguments[CONTROL_INDEX] instanceof ProtosTask task) {
+            return task;
         }
         Object caller = arguments[CALLER_INDEX];
         return caller instanceof ProtosActivation activation
@@ -1676,7 +1685,8 @@ final class ProtosFrameArguments {
     /**
      * Compiled-path form of {@link #compactTask}: a published activation
      * answers its exact Task; an unpublished admitted header answers its
-     * explicit Task, then its exact caller's Task, otherwise {@code null}.
+     * explicit Task, then, for a method call, the dynamic-control owner in
+     * slot 6, then its exact caller's Task, otherwise {@code null}.
      * Any other header leaves compiled code for the general accessor.
      */
     static ProtosTask admittedCompactTask(Object[] arguments) {
@@ -1713,6 +1723,14 @@ final class ProtosFrameArguments {
                         ? explicitTaskPresence.profile(inliningTarget, hasExplicitTask)
                         : hasExplicitTask) {
                     return (ProtosTask) explicit;
+                }
+
+                // Slot 2 holds a ProtosTask only for a function call: a
+                // method call stores its ProtosObjectValue methodHome there,
+                // so its owning Task is the dynamic-control owner in slot 6.
+                if (arguments[RECEIVER_INDEX] != DIRECT_CLOSURE_CALL
+                        && arguments[CONTROL_INDEX] instanceof ProtosTask task) {
+                    return task;
                 }
 
                 Object caller = arguments[CALLER_INDEX];

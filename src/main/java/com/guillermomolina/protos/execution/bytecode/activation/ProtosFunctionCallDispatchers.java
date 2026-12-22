@@ -1489,7 +1489,8 @@ final class ProtosFunctionCallDispatchers {
 
     /**
      * Prepares invocation Task provenance before entering
-     * the callee.
+     * the callee. A method invocation's Task is already the dynamic-control
+     * owner its caller transport wrote, so no caller is materialized for it.
      */
     @GenerateInline
     @GenerateUncached
@@ -1508,14 +1509,13 @@ final class ProtosFunctionCallDispatchers {
                 Node inliningTarget,
                 Object[] arguments,
                 Object explicitCaller,
-                @Cached InlinedConditionProfile taskPresence,
                 @Cached InlinedConditionProfile explicitTaskPresence,
                 @Cached InlinedConditionProfile publishedActivationPresence,
                 @Cached InlinedConditionProfile closureHeaderPresence,
                 @Cached InlinedConditionProfile callerActivationPresence) {
             prepareInvocationTask(
-                    frame, arguments, explicitCaller, true, inliningTarget,
-                    taskPresence, explicitTaskPresence,
+                    frame, arguments, explicitCaller, inliningTarget,
+                    explicitTaskPresence,
                     publishedActivationPresence, closureHeaderPresence,
                     callerActivationPresence);
         }
@@ -1525,12 +1525,15 @@ final class ProtosFunctionCallDispatchers {
      * Preserve the invocation's Task and owning ReturnHome.
      * A kernel with deferred caller transport resolves its exact
      * invocation state before any operation requiring an activation.
+     * A method invocation keeps its methodHome in slot 2 and carries its
+     * Task as the dynamic-control owner in slot 6, written by
+     * {@link #prepareAuthorities} before this runs; its exact caller is
+     * transported only by callee demand, cold recovery or the suspension
+     * seal, never for Task transport alone.
      */
     private static ProtosTask prepareInvocationTask(
             VirtualFrame frame, Object[] arguments, Object explicitCaller,
-            boolean transportMethodCaller,
             Node inliningTarget,
-            InlinedConditionProfile taskPresence,
             InlinedConditionProfile explicitTaskPresence,
             InlinedConditionProfile publishedActivationPresence,
             InlinedConditionProfile closureHeaderPresence,
@@ -1547,23 +1550,7 @@ final class ProtosFunctionCallDispatchers {
                                         closureHeaderPresence,
                                         callerActivationPresence)
                                 : null;
-        ProtosTask task = ProtosFrameArguments.inheritInvocationTask(arguments, inherited);
-        if (transportMethodCaller
-                && taskPresence.profile(inliningTarget, task != null)
-                && !ProtosFrameArguments.isFunctionCall(arguments)) {
-            // Methods use slot 2 for methodHome. An invocation requiring
-            // eager Task provenance retains the exact caller in slot 3.
-            if (!(arguments[3] instanceof ProtosActivation caller)
-                    || caller.taskForRuntime() != task) {
-                arguments[3] =
-                        explicitCaller instanceof ProtosActivation
-                                ? explicitCaller
-                                : frame != null
-                                        ? ProtosFrameArguments.activation(frame)
-                                        : explicitCaller;
-            }
-        }
-        return task;
+        return ProtosFrameArguments.inheritInvocationTask(arguments, inherited);
     }
 
     /**
@@ -1608,7 +1595,6 @@ final class ProtosFunctionCallDispatchers {
                 ProtosClosureValue closure,
                 Object[] arguments,
                 Object explicitCaller,
-                @Cached InlinedConditionProfile taskPresence,
                 @Cached InlinedConditionProfile explicitTaskPresence,
                 @Cached InlinedConditionProfile publishedActivationPresence,
                 @Cached InlinedConditionProfile closureHeaderPresence,
@@ -1620,8 +1606,8 @@ final class ProtosFunctionCallDispatchers {
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
             prepareAuthorities(frame, closure, arguments, explicitCaller);
             ProtosTask task = prepareInvocationTask(
-                    frame, arguments, explicitCaller, true,
-                    inliningTarget, taskPresence, explicitTaskPresence,
+                    frame, arguments, explicitCaller,
+                    inliningTarget, explicitTaskPresence,
                     publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
             ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
 
@@ -1665,7 +1651,6 @@ final class ProtosFunctionCallDispatchers {
                 ProtosClosureValue closure,
                 Object[] arguments,
                 Object explicitCaller,
-                @Cached InlinedConditionProfile taskPresence,
                 @Cached InlinedConditionProfile explicitTaskPresence,
                 @Cached InlinedConditionProfile publishedActivationPresence,
                 @Cached InlinedConditionProfile closureHeaderPresence,
@@ -1685,8 +1670,8 @@ final class ProtosFunctionCallDispatchers {
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
             prepareAuthorities(frame, closure, arguments, explicitCaller);
             ProtosTask task = prepareInvocationTask(
-                    frame, arguments, explicitCaller, !deferredCaller,
-                    inliningTarget, taskPresence, explicitTaskPresence,
+                    frame, arguments, explicitCaller,
+                    inliningTarget, explicitTaskPresence,
                     publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
             ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
             // The builtin root completes the home it owns (ProtosBuiltinCallRootNode.execute);
@@ -1720,7 +1705,6 @@ final class ProtosFunctionCallDispatchers {
                 Object[] arguments,
                 Object explicitCaller,
                 @Cached(inline = false) IndirectCallNode callNode,
-                @Cached InlinedConditionProfile taskPresence,
                 @Cached InlinedConditionProfile explicitTaskPresence,
                 @Cached InlinedConditionProfile publishedActivationPresence,
                 @Cached InlinedConditionProfile closureHeaderPresence,
@@ -1742,8 +1726,8 @@ final class ProtosFunctionCallDispatchers {
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
             prepareAuthorities(frame, closure, arguments, explicitCaller);
             ProtosTask task = prepareInvocationTask(
-                    frame, arguments, explicitCaller, !deferredCaller,
-                    inliningTarget, taskPresence, explicitTaskPresence,
+                    frame, arguments, explicitCaller,
+                    inliningTarget, explicitTaskPresence,
                     publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
             ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
 

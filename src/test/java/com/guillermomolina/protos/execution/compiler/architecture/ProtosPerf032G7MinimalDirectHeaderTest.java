@@ -974,9 +974,10 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
      * methodHome. The compiled Task accessor tells them apart by type alone:
      * a function header keeps its marker and answers its explicit Task before
      * the inherited one; a method header keeps its receiver and methodHome,
-     * never reads the methodHome as a Task and takes the Task from B5[3]; a
-     * published activation answers its own Task; an unadmitted header is
-     * rejected by the general accessor.
+     * never reads the methodHome as a Task and takes its Task from the
+     * dynamic-control owner in B5[6], falling back to B5[3] when no owner was
+     * written; a published activation answers its own Task; an unadmitted
+     * header is rejected by the general accessor.
      */
     @Test
     void sharedTaskAndMethodHomeSlotKeepsBothProvenances() throws Exception {
@@ -1016,7 +1017,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertSame(receiver, methodCall[1]);
             assertSame(methodHome, methodCall[2]);
             assertSame(inherited, ProtosFrameArguments.admittedCompactTask(methodCall),
-                    "a methodHome is never a Task; B5[3] supplies it");
+                    "a methodHome is never a Task; B5[6] supplies it");
             assertSame(inherited, ProtosFrameArguments.compactTask(methodCall));
             assertSame(methodHome, methodCall[2]);
 

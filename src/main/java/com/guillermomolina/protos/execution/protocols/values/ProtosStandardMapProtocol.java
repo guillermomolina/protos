@@ -19,6 +19,9 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.guillermomolina.protos.runtime.numeric.ProtosNumericHashKey;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import com.guillermomolina.protos.runtime.*;  import java.util.*;
 public final class ProtosStandardMapProtocol {
  enum StructuredReadLookupKind { AT, CONTAINS_KEY, AT_IF_ABSENT }
@@ -312,13 +315,33 @@ public final class ProtosStandardMapProtocol {
  }
 
  private static Object construct(ProtosActivation a, List<?> x) {
-  arity(a, x, 0);
-  ProtosMapValue constructed =
-          standardConstructionOrNull(a.receiver(), a.prelude().orElse(null));
+  return construct(a.receiver(), a.preludeOrNullForRuntime(), x.size());
+ }
+
+ /*
+  * The storage construction shared by the activation body and the kernel:
+  * the receiver's delegation to the observing Prelude's canonical Map
+  * binding alone admits it, so a correct ordinary execution needs no
+  * activation. A non-admitted receiver or arity signals the standard Error
+  * from the effective Prelude.
+  */
+ private static Object construct(Object candidate, ProtosPrelude prelude, int suppliedCount) {
+  if (suppliedCount != 0) throw ProtosBuiltinKernelNode.error(prelude);
+  ProtosMapValue constructed = standardConstructionOrNull(candidate, prelude);
   if (constructed == null) {
-   throw err(a);
+   throw ProtosBuiltinKernelNode.error(prelude);
   }
   return constructed;
+ }
+
+ @GenerateNodeFactory
+ abstract static class ConstructNode extends ProtosBuiltinKernelNode {
+  @Specialization
+  static Object doConstruct(VirtualFrame frame, ProtosNativeClosureBody body) {
+   Object[] arguments = frame.getArguments();
+   return construct(ProtosFrameArguments.currentReceiver(arguments),
+           ProtosFrameArguments.preludeOrNull(arguments), argumentCount(arguments));
+  }
  }
 
  /**
