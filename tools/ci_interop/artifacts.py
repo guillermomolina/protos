@@ -653,7 +653,7 @@ def locked_image(root=ROOT):
     require(lock["schema"] == "protos-ci-interop-image-lock-v1",
             "wrong interoperability image lock schema")
     require(type(lock["image"]) is str and re.fullmatch(
-        r"ghcr\.io/guillermomolina/protos-ci-interop@sha256:[0-9a-f]{64}",
+        r"ghcr\.io/protoslang/protos-ci-interop@sha256:[0-9a-f]{64}",
         lock["image"]), "interoperability image must be digest-pinned")
     validate_image_id(lock["imageId"])
     require(hex_value(lock["containerfileSha256"], 64) ==

@@ -504,7 +504,7 @@ def summary(result, dependencies):
     return "\n".join(lines) + "\n"
 
 
-CANONICAL_REPOSITORY = "guillermomolina/protos"
+CANONICAL_REPOSITORY = "protoslang/protos"
 INTEGRATION_SCHEMA = "protos.ci.integration-identity/v2"
 
 

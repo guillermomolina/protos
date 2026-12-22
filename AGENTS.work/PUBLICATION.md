@@ -9,8 +9,8 @@ the complete contract.
 These are exact spellings; copy them from authoritative repository state
 rather than memory:
 
-- GitHub repository: guillermomolina/protos
-- Durable project-record repository: guillermomolina/protos-project-docs
+- GitHub repository: protoslang/protos
+- Durable project-record repository: protoslang/protos-project-docs
 - Maven groupId: com.guillermomolina
 - Java package root: com.guillermomolina.protos
 - Java source/test package path root: com/guillermomolina/protos

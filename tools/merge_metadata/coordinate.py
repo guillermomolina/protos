@@ -63,9 +63,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence  # noqa: E402
 import finalize  # noqa: E402
 
-REPOSITORY = "guillermomolina/protos"
-REMOTE_URL = "https://github.com/guillermomolina/protos.git"
-OWNER = "guillermomolina"
+REPOSITORY = "protoslang/protos"
+REMOTE_URL = "https://github.com/protoslang/protos.git"
+MAINTAINER = "guillermomolina"
 MAIN = "main"
 MERGEABILITY_ATTEMPTS = 13
 MERGEABILITY_DELAY_SECONDS = 5
@@ -73,7 +73,7 @@ DIAGNOSTIC_LIMIT = 300
 
 QUERY = """
 query($endCursor: String) {
-  repository(owner: "guillermomolina", name: "protos") {
+  repository(owner: "protoslang", name: "protos") {
     pullRequests(first: 100, after: $endCursor, states: [OPEN], baseRefName: "main") {
       nodes {
         id number state isDraft isCrossRepository
@@ -131,7 +131,7 @@ def bounded(text: str) -> str:
 
 
 def eligible(node: dict[str, Any]) -> bool:
-    """The existing eligibility contract of the automatic rebase workflow."""
+    """Restrict the organization queue to its named maintainer's own PRs."""
     request = node.get("autoMergeRequest") or None
     return bool(
         node.get("state") == "OPEN"
@@ -140,10 +140,10 @@ def eligible(node: dict[str, Any]) -> bool:
         and node.get("baseRefName") == MAIN
         and node.get("headRefName") not in (None, "", MAIN)
         and (node.get("headRepository") or {}).get("nameWithOwner") == REPOSITORY
-        and (node.get("author") or {}).get("login") == OWNER
-        and node.get("authorAssociation") == "OWNER"
+        and (node.get("author") or {}).get("login") == MAINTAINER
+        and node.get("authorAssociation") == "MEMBER"
         and request is not None
-        and (request.get("enabledBy") or {}).get("login") == OWNER
+        and (request.get("enabledBy") or {}).get("login") == MAINTAINER
         and node.get("id")
         and type(node.get("number")) is int
         and finalize.FULL_SHA_RE.fullmatch(node.get("headRefOid") or "")

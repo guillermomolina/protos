@@ -64,19 +64,19 @@ jobs:
   rebase-next:
     name: Rebase next queued PR
     if: >-
-      github.repository == 'guillermomolina/protos' &&
+      github.repository == 'protoslang/protos' &&
       github.ref == 'refs/heads/main' &&
       vars.PROTOS_AUTO_REBASE_ENABLED == 'true' &&
       (github.event_name != 'pull_request_target' || (
-        github.event.pull_request.head.repo.full_name == 'guillermomolina/protos' &&
+        github.event.pull_request.head.repo.full_name == 'protoslang/protos' &&
         github.event.pull_request.base.ref == 'main' &&
         github.event.pull_request.user.login == 'guillermomolina')) &&
       (github.event_name != 'workflow_run' || (
         github.event.workflow_run.event == 'pull_request' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.path == '.github/workflows/tests.yml' &&
-        github.event.workflow_run.repository.full_name == 'guillermomolina/protos' &&
-        github.event.workflow_run.head_repository.full_name == 'guillermomolina/protos'))
+        github.event.workflow_run.repository.full_name == 'protoslang/protos' &&
+        github.event.workflow_run.head_repository.full_name == 'protoslang/protos'))
     # Job-level, after the eligibility condition: skipped fork or
     # ineligible events never enter or replace the coordinator group.
     concurrency:

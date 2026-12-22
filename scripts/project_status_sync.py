@@ -70,7 +70,7 @@ FULL_RECONCILIATION_CLEAR_UNRESOLVED_PROJECT_PRIORITY = True
 
 WORK_QUEUE_VIEW_NAME = "Work queue"
 WORK_QUEUE_FILTER = (
-    'repo:guillermomolina/protos is:issue is:open '
+    'repo:protoslang/protos is:issue is:open '
     'status:"In progress",Review,Ready'
 )
 
@@ -1371,7 +1371,7 @@ def _fake_issue(
     }
     if parent is not None:
         issue["parent_issue_url"] = (
-            "https://api.github.com/repos/guillermomolina/protos/issues/%d"
+            "https://api.github.com/repos/protoslang/protos/issues/%d"
             % int(parent)
         )
     return issue
@@ -1518,28 +1518,28 @@ def self_test():
         return parents[number]
 
     assert resolve_effective_priority(
-        "guillermomolina/protos",
+        "protoslang/protos",
         _fake_issue(30, parent=20),
         "fake",
         None,
         fetcher=fake_fetcher,
     ) == ("priority:p1", 20)
     assert resolve_effective_priority(
-        "guillermomolina/protos",
+        "protoslang/protos",
         _fake_issue(31, labels=["priority:p3"], parent=20),
         "fake",
         "priority:p3",
         fetcher=fake_fetcher,
     ) == ("priority:p3", None)
     assert resolve_effective_priority(
-        "guillermomolina/protos",
+        "protoslang/protos",
         _fake_issue(32, parent=21),
         "fake",
         None,
         fetcher=fake_fetcher,
     ) == ("priority:p1", 20)
     assert resolve_effective_priority(
-        "guillermomolina/protos",
+        "protoslang/protos",
         _fake_issue(33, parent=23),
         "fake",
         None,
@@ -1642,7 +1642,7 @@ def self_test():
         return list(graph.get(number, []))
 
     assert discover_descendant_numbers(
-        "guillermomolina/protos",
+        "protoslang/protos",
         100,
         "fake",
         child_lister=fake_child_lister,
@@ -1660,7 +1660,7 @@ def self_test():
 
     try:
         discover_descendant_numbers(
-            "guillermomolina/protos",
+            "protoslang/protos",
             200,
             "fake",
             child_lister=cycle_child_lister,

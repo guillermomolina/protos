@@ -1237,7 +1237,7 @@ x
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--repository", default="guillermomolina/protos")
+    parser.add_argument("--repository", default="protoslang/protos")
     parser.add_argument("--issue-number", type=int)
     parser.add_argument("--reconcile-all", action="store_true")
     parser.add_argument("--self-test", action="store_true")
@@ -1247,7 +1247,7 @@ def main(argv=None):
         self_test()
         return 0
 
-    if args.repository != "guillermomolina/protos":
+    if args.repository != "protoslang/protos":
         print(
             "ISSUE_INTAKE: FAIL unexpected repository %r" % args.repository,
             file=sys.stderr,

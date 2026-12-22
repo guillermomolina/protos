@@ -2313,7 +2313,7 @@ class ImageLockTests(unittest.TestCase):
         self.path = self.root / ".github/ci-interop-image-lock.json"
         self.lock = {
             "schema": "protos-ci-interop-image-lock-v1",
-            "image": "ghcr.io/guillermomolina/protos-ci-interop@sha256:" + "a" * 64,
+            "image": "ghcr.io/protoslang/protos-ci-interop@sha256:" + "a" * 64,
             "imageId": "sha256:" + "b" * 64,
             "containerfileSha256": a.sha256(self.containerfile),
             "graalvmBase": a.TOOLCHAIN["graalvm"]["container_image"],
@@ -2336,7 +2336,8 @@ class ImageLockTests(unittest.TestCase):
         original = self.lock.copy()
         for field, value in (
             ("schema", "unknown"),
-            ("image", "ghcr.io/guillermomolina/protos-ci-interop:latest"),
+            ("image", "ghcr.io/protoslang/protos-ci-interop:latest"),
+            ("image", "ghcr.io/guillermomolina/protos-ci-interop@sha256:" + "a" * 64),
             ("imageId", "invalid"),
             ("containerfileSha256", "0" * 64),
             ("graalvmBase", "different"),

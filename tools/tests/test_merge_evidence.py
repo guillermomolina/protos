@@ -32,7 +32,7 @@ from test_merge_metadata import Repository  # noqa: E402
 import evidence  # noqa: E402
 import finalize  # noqa: E402
 
-REPO = "repos/guillermomolina/protos"
+REPO = "repos/protoslang/protos"
 RUN, ATTEMPT, PR = 49099162940, 1, 1506
 MERGED_AT = "2026-12-14T12:00:00Z"
 
@@ -214,11 +214,11 @@ class EvidenceTests(unittest.TestCase):
         responses = {
             REPO + "/pulls/%d" % PR: {
                 "number": PR, "merged": True, "merged_at": MERGED_AT,
-                "base": {"ref": "main", "repo": {"full_name": "guillermomolina/protos"}},
+                "base": {"ref": "main", "repo": {"full_name": "protoslang/protos"}},
                 "head": {"sha": self.head}, "merge_commit_sha": merge or self.integrated},
             REPO + "/actions/runs/%d/attempts/%d" % (RUN, ATTEMPT): {
                 "id": RUN, "run_attempt": ATTEMPT, "path": ".github/workflows/tests.yml",
-                "repository": {"full_name": "guillermomolina/protos"}, "event": event,
+                "repository": {"full_name": "protoslang/protos"}, "event": event,
                 "status": "completed", "conclusion": "success",
                 "head_sha": head or self.head, "pull_requests": []},
             REPO + "/actions/runs/%d/attempts/%d/jobs" % (RUN, ATTEMPT): {"jobs": [
@@ -484,7 +484,7 @@ class ProspectiveEvidenceTests(unittest.TestCase):
                 {"workflow_runs": [listed]},
             REPO + "/actions/runs/%d/attempts/1" % FULL_RUN: {
                 "id": FULL_RUN, "run_attempt": 1, "path": ".github/workflows/tests.yml",
-                "repository": {"full_name": "guillermomolina/protos"}, "event": "pull_request",
+                "repository": {"full_name": "protoslang/protos"}, "event": "pull_request",
                 "status": listed["status"], "conclusion": listed["conclusion"],
                 "head_sha": self.head, "pull_requests": []},
             REPO + "/actions/runs/%d/attempts/1/jobs" % FULL_RUN: {"jobs": jobs or [
@@ -634,11 +634,11 @@ class ProspectiveEvidenceTests(unittest.TestCase):
         github.responses.update({
             REPO + "/pulls/%d" % PR: {
                 "number": PR, "merged": True, "merged_at": MERGED,
-                "base": {"ref": "main", "repo": {"full_name": "guillermomolina/protos"}},
+                "base": {"ref": "main", "repo": {"full_name": "protoslang/protos"}},
                 "head": {"sha": finalized}, "merge_commit_sha": integrated},
             REPO + "/actions/runs/%d/attempts/1" % ACCEPT_RUN: {
                 "id": ACCEPT_RUN, "run_attempt": 1, "path": ".github/workflows/tests.yml",
-                "repository": {"full_name": "guillermomolina/protos"}, "event": "pull_request",
+                "repository": {"full_name": "protoslang/protos"}, "event": "pull_request",
                 "status": "completed", "conclusion": "success", "head_sha": finalized},
             REPO + "/actions/runs/%d/attempts/1/jobs" % ACCEPT_RUN: {"jobs": [
                 {"id": 1, "name": "classify", "status": "completed", "conclusion": "success"},
