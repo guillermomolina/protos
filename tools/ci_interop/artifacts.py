@@ -41,7 +41,7 @@ import verify_portable
 from release_identity import require_snapshot_version
 from native_elf import require_glibc_within_policy
 
-REPOSITORY = "guillermomolina/protos"
+REPOSITORY = "protoslang/protos"
 ARTIFACT_SCHEMA = "protos.ci.interop-artifact/v1"
 RESULT_SCHEMA = "protos.ci.interop-result/v1"
 FOREIGN_RESULT_SCHEMA = "protos.ci.foreign-result/v1"

@@ -151,7 +151,7 @@ def verify(args: argparse.Namespace) -> None:
         source = parse_key_values(archive.read(source_name).decode("utf-8"))
         expected = {
             "implementation_version": version,
-            "source_repository": "https://github.com/guillermomolina/protos",
+            "source_repository": "https://github.com/protoslang/protos",
             "source_path": "/tree/" + source.get("source_revision", ""),
         }
         if args.public_prerelease:

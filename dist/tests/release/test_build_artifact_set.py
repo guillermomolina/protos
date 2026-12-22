@@ -72,7 +72,7 @@ def write_d064(path: Path, revision: str) -> None:
         "format": {"name": "protos-documentation", "major": 1, "minor": 0},
         "provenance": {
             "kind": "repositoryRevision",
-            "repository": "guillermomolina/protos",
+            "repository": "protoslang/protos",
             "revision": revision,
         },
     }
@@ -127,7 +127,7 @@ class ArtifactSetTest(unittest.TestCase):
         manifest = self.built()
         self.assertEqual(manifest["revision"], REVISION)
         self.assertEqual(manifest["version"], VERSION)
-        self.assertEqual(manifest["repository"], "guillermomolina/protos")
+        self.assertEqual(manifest["repository"], "protoslang/protos")
         self.assertIs(manifest["public_release"], False)
         by_kind = {entry["kind"]: entry for entry in manifest["artifacts"]}
         self.assertEqual(

@@ -460,6 +460,25 @@ esac
         self.assertNotEqual(0, result.returncode)
         self.assertEqual("", result.stdout)
 
+    # GITHUB035: the default fixture keeps the pre-transfer identity recorded
+    # by existing releases; the organization identity is equally accepted.
+    def test_organization_source_repository_is_accepted(self):
+        manifest = self._manifest().replace(
+            "source_repository=https://github.com/guillermomolina/protos",
+            "source_repository=https://github.com/protoslang/protos",
+        )
+        result = self._run_inspection(manifest=manifest)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_foreign_source_repository_fails_closed(self):
+        manifest = self._manifest().replace(
+            "source_repository=https://github.com/guillermomolina/protos",
+            "source_repository=https://github.com/someone/protos",
+        )
+        result = self._run_inspection(manifest=manifest)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual("", result.stdout)
+
 
 import hashlib as i131_hashlib
 import stat as i131_stat
@@ -703,6 +722,29 @@ esac
     def test_archive_with_jar_is_rejected(self):
         def mutation(files):
             files[self.ROOT + "/lib/unexpected.jar"] = b"not allowed\n"
+
+        result = self._run_download(mutation=mutation)
+        self.assertNotEqual(0, result.returncode)
+
+    def test_organization_source_repository_is_accepted(self):
+        def mutation(files):
+            key = self.ROOT + "/SOURCE.txt"
+            files[key] = files[key].replace(
+                b"https://github.com/guillermomolina/protos",
+                b"https://github.com/protoslang/protos",
+            )
+
+        result = self._run_download(mutation=mutation)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("NATIVE_LAYOUT_VERIFIED=PASS", result.stdout)
+
+    def test_foreign_source_repository_is_rejected(self):
+        def mutation(files):
+            key = self.ROOT + "/SOURCE.txt"
+            files[key] = files[key].replace(
+                b"https://github.com/guillermomolina/protos",
+                b"https://github.com/someone/protos",
+            )
 
         result = self._run_download(mutation=mutation)
         self.assertNotEqual(0, result.returncode)

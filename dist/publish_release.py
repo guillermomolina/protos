@@ -31,8 +31,8 @@ from validate_release_candidate import require_release_only_lineage
 
 
 AUTHORIZATION_FORMAT = "protos-dist005-publication-authorization-v1"
-CANONICAL_REPOSITORY = "guillermomolina/protos"
-CANONICAL_SOURCE_REPOSITORY = "https://github.com/guillermomolina/protos"
+CANONICAL_REPOSITORY = "protoslang/protos"
+CANONICAL_SOURCE_REPOSITORY = "https://github.com/protoslang/protos"
 MANIFEST_NAME = "RELEASE_MANIFEST.txt"
 NOTES_NAME = "RELEASE_NOTES.md"
 DISTRIBUTION_MODEL = "JVM_PLUS_NATIVE"

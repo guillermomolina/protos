@@ -63,7 +63,7 @@ def candidate_archive(root: Path, *, public_release: str = "true", dirty: str = 
             f"implementation_version={version}",
             "source_revision=" + "b" * 40,
             f"source_dirty={dirty}",
-            "source_repository=https://github.com/guillermomolina/protos",
+            "source_repository=https://github.com/protoslang/protos",
             "source_path=/tree/" + "b" * 40,
             "artifact_kind=public-prerelease",
             f"public_release={public_release}",

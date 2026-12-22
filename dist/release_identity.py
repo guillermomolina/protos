@@ -173,7 +173,7 @@ def build_source_metadata(
         "implementation_version": version,
         "source_revision": source_revision,
         "source_dirty": "true" if source_dirty else "false",
-        "source_repository": "https://github.com/guillermomolina/protos",
+        "source_repository": "https://github.com/protoslang/protos",
         "source_path": "/tree/" + source_revision,
     }
 

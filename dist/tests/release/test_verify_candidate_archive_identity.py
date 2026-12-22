@@ -196,7 +196,7 @@ class CandidateArchiveIdentityVerifierTest(unittest.TestCase):
             "implementation_version": PUBLIC,
             "source_revision": self.candidate,
             "source_dirty": "false",
-            "source_repository": "https://github.com/guillermomolina/protos",
+            "source_repository": "https://github.com/protoslang/protos",
             "source_path": "/tree/" + self.candidate,
             "artifact_kind": "public-prerelease",
             "public_release": "true",

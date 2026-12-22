@@ -367,7 +367,7 @@ def verify(
             "implementation_version": public_version,
             "source_revision": candidate,
             "source_dirty": "false",
-            "source_repository": "https://github.com/guillermomolina/protos",
+            "source_repository": "https://github.com/protoslang/protos",
             "source_path": "/tree/" + candidate,
             "artifact_kind": "public-prerelease",
             "public_release": "true",

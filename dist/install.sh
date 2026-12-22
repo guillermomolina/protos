@@ -263,7 +263,8 @@ protos_install_manifest_native() {
             if (data["release_envelope_format"] != \
                     "protos-public-prerelease-envelope-v2" ||
                 data["distribution_model"] != "JVM_PLUS_NATIVE" ||
-                data["source_repository"] != "https://github.com/guillermomolina/protos" ||
+                (data["source_repository"] != "https://github.com/protoslang/protos" &&
+                 data["source_repository"] != "https://github.com/guillermomolina/protos") ||
                 data["release_tag"] != wanted_tag ||
                 data["release_version"] != version ||
                 version !~ /^[0-9]+[.][0-9]+[.][0-9]+$/ ||
@@ -553,7 +554,7 @@ protos_install_verify_download() {
     vi_min_glibc=$(printf '%s\n' "$vi_selection" |
         awk -F= '$1 == "MIN_GLIBC" {print $2}')
 
-    vi_base="https://github.com/guillermomolina/protos/releases/download/$vi_tag"
+    vi_base="https://github.com/protoslang/protos/releases/download/$vi_tag"
 
     if ! curl -fsSL --connect-timeout 10 --max-time 60 \
         -o "$vi_work/$vi_checksum" "$vi_base/$vi_checksum"; then
@@ -614,7 +615,6 @@ protos_install_verify_download() {
         "artifact_kind=public-prerelease" \
         "public_release=true" \
         "source_dirty=false" \
-        "source_repository=https://github.com/guillermomolina/protos" \
         "source_revision=$vi_revision" \
         "release_version=$vi_version" \
         "release_tag=$vi_tag"; do
@@ -761,8 +761,7 @@ protos_install_validate_local_native() {
     for ln_required in \
         'artifact_kind=development-native-distribution' \
         'public_release=false' \
-        "implementation_version=$ln_version" \
-        'source_repository=https://github.com/guillermomolina/protos'; do
+        "implementation_version=$ln_version"; do
         if ! grep -Fx -- "$ln_required" "$ln_work/source.txt" >/dev/null; then
             protos_install_error "invalid local SNAPSHOT source identity"
             return 1
@@ -1454,8 +1453,7 @@ protos_install_known_source_identity() {
     for ks_required in \
         "artifact_kind=$ks_kind" \
         "public_release=$ks_public" \
-        "$ks_version_key=$ks_version" \
-        'source_repository=https://github.com/guillermomolina/protos'; do
+        "$ks_version_key=$ks_version"; do
         if ! grep -Fx -- "$ks_required" \
             "$ks_dir/SOURCE.txt" >/dev/null; then
             return 1
@@ -1467,16 +1465,24 @@ protos_install_known_source_identity() {
 
 # One channel identity only: identity keys occur exactly once, and a
 # SNAPSHOT never carries published-release keys.
+# GITHUB035: releases published before the organization transfer record the
+# personal repository; later ones record protoslang/protos. Both identify the
+# same repository and exactly one source_repository line is still required.
 protos_install_unambiguous_source() {
     awk -F= -v tag="$2" '
         $1 == "artifact_kind" { kind++ }
         $1 == "public_release" { public++ }
-        $1 == "source_repository" { repository++ }
+        $1 == "source_repository" {
+            repository++
+            if ($0 != "source_repository=https://github.com/protoslang/protos" &&
+                $0 != "source_repository=https://github.com/guillermomolina/protos")
+                foreign++
+        }
         $1 == "release_tag" { release_tag++ }
         $1 == "release_version" { release_version++ }
         $1 == "implementation_version" { implementation++ }
         END {
-            if (kind != 1 || public != 1 || repository != 1) exit 1
+            if (kind != 1 || public != 1 || repository != 1 || foreign) exit 1
             if (tag ~ /-SNAPSHOT([+]|$)/) {
                 if (release_tag || release_version || implementation != 1)
                     exit 1
@@ -2226,7 +2232,7 @@ protos_install_main() {
         return 1
     fi
 
-    releases_url='https://api.github.com/repos/guillermomolina/protos/releases?per_page=100'
+    releases_url='https://api.github.com/repos/protoslang/protos/releases?per_page=100'
 
     if ! curl -fsSL --connect-timeout 10 --max-time 60 \
         -H 'Accept: application/vnd.github+json' \
@@ -2314,7 +2320,7 @@ protos_install_main() {
     # Native installation. Try candidates in descending numeric order.
     # An explicit --tag is a strict pin and never falls back.
     while IFS= read -r candidate_tag; do
-        manifest_url="https://github.com/guillermomolina/protos/releases/download/${candidate_tag}/RELEASE_MANIFEST.txt"
+        manifest_url="https://github.com/protoslang/protos/releases/download/${candidate_tag}/RELEASE_MANIFEST.txt"
 
         if ! curl -fsSL --connect-timeout 10 --max-time 60 \
             -o "$workdir/RELEASE_MANIFEST.txt" "$manifest_url"; then

@@ -38,7 +38,7 @@ request: {
 // connects through Network, authenticates TLS using the original hostname,
 // and buffers the HTTP response before its callback-scoped body retires.
 response: UrlClient.requestOne(
-    "https://api.github.com/repos/guillermomolina/protos",
+    "https://api.github.com/repos/protoslang/protos",
     request,
     null,
     network: network,

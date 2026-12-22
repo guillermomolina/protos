@@ -37,7 +37,7 @@ import zipfile
 
 from release_identity import FULL_SHA_RE, require_snapshot_version
 
-REPOSITORY = "guillermomolina/protos"
+REPOSITORY = "protoslang/protos"
 MANIFEST_NAME = "ARTIFACT-SET.json"
 CHECKSUMS_NAME = "SHA256SUMS"
 MANIFEST_FORMAT = "protos-artifact-set"
