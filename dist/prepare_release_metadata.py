@@ -86,7 +86,7 @@ def require_release_source(source: dict[str, str]) -> None:
 
     if source.get("source_path") != "/tree/" + source["source_revision"]:
         fail("SOURCE.txt source_path mismatch")
-    if source.get("source_repository") != "https://github.com/guillermomolina/protos":
+    if source.get("source_repository") != "https://github.com/protoslang/protos":
         fail("SOURCE.txt source_repository mismatch")
 
 

@@ -72,7 +72,7 @@ import java.util.stream.Stream;
  * additional published symbol.</p>
  */
 public final class ProtosStandardLibraryDocumentationExtractor {
-    private static final String REPOSITORY = "guillermomolina/protos";
+    private static final String REPOSITORY = "protoslang/protos";
     private static final String GENERATOR_NAME = "protos-stdlib-doc-extractor";
     private static final String GENERATOR_VERSION = "1";
     private static final String MODULE_INITIALIZER = "module.protos";

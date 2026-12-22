@@ -172,7 +172,7 @@ class PublishD064Test(unittest.TestCase):
     def other_d064(self, revision: str = REVISION) -> bytes:
         return (json.dumps({"provenance": {
             "kind": "repositoryRevision",
-            "repository": "guillermomolina/protos",
+            "repository": "protoslang/protos",
             "revision": revision,
         }, "other": True}) + "\n").encode()
 
@@ -240,7 +240,7 @@ class PublishD064Test(unittest.TestCase):
 
     def test_wrong_provenance_repository_rejected(self) -> None:
         data = (self.dir / D064).read_bytes().replace(
-            b"guillermomolina/protos", b"someone/protos")
+            b"protoslang/protos", b"someone/protos")
         entry = dict(pub.select_d064(self.manifest()),
                      sha256=hashlib.sha256(data).hexdigest())
         with self.assertRaisesRegex(IdentityConflict, "provenance"):

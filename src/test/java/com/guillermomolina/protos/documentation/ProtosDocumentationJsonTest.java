@@ -76,7 +76,7 @@ class ProtosDocumentationJsonTest {
         SourceProvenance source = source("protos/lib/collections/set/module.protos", 7, 2, 9, 1);
         Artifact artifact = new Artifact(
                 new Generator("protos-doc", "test-version"),
-                new RepositoryRevisionScope("guillermomolina/protos", "abc123"),
+                new RepositoryRevisionScope("protoslang/protos", "abc123"),
                 List.of(new Module(module, "A **set**.", source)),
                 List.of(new Symbol(
                         new SymbolIdentity(module, "contains"),
@@ -93,7 +93,7 @@ class ProtosDocumentationJsonTest {
                 {
                   "format":{"name":"protos-documentation","major":1,"minor":0},
                   "generator":{"name":"protos-doc","version":"test-version"},
-                  "provenance":{"kind":"repositoryRevision","repository":"guillermomolina/protos","revision":"abc123"},
+                  "provenance":{"kind":"repositoryRevision","repository":"protoslang/protos","revision":"abc123"},
                   "modules":[
                     {"kind":"module","identity":{"kind":"std","name":"std:collections/set"},"documentation":"A **set**.","source":{"path":"protos/lib/collections/set/module.protos","range":{"start":{"line":7,"column":2},"end":{"line":9,"column":1}}}}
                   ],
@@ -113,7 +113,7 @@ class ProtosDocumentationJsonTest {
         SourceProvenance source = source("protos/lib/colecciones/Ñ.protos", 1, 1, 1, 2);
         Artifact artifact = new Artifact(
                 new Generator("protos-doc", "test"),
-                new RepositoryRevisionScope("guillermomolina/protos", "abc"),
+                new RepositoryRevisionScope("protoslang/protos", "abc"),
                 List.of(new Module(module, "café 😀", source)),
                 List.of());
 
@@ -129,7 +129,7 @@ class ProtosDocumentationJsonTest {
     private static Artifact artifact(List<Module> modules, List<Symbol> symbols) {
         return new Artifact(
                 new Generator("protos-doc", "test"),
-                new RepositoryRevisionScope("guillermomolina/protos", "abc"),
+                new RepositoryRevisionScope("protoslang/protos", "abc"),
                 modules,
                 symbols);
     }

@@ -74,7 +74,7 @@ creation/start latency is outside the Protos language-startup measurement unless
 a separately labelled container-start metric is intentionally being measured.
 
 The complete PERF001 methodology and cross-repository publication contract are
-recorded in [`PERF001 benchmarking methodology`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/PERF001/PERF001_BENCHMARKING.md).
+recorded in [`PERF001 benchmarking methodology`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/work/PERF001/PERF001_BENCHMARKING.md).
 
 Source-analysis workloads live in `source/`. Run `protos --allow-clock protos/benchmarks/source/Run.protos 5` or `protos --allow-clock protos/benchmarks/source/ParserRun.protos 5 2` from the repository root. See [the source-analysis guide](../../docs/guide/library/source.md).
 

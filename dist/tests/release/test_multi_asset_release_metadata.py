@@ -69,7 +69,7 @@ def source_text(candidate: str) -> str:
             f"implementation_version={VERSION}",
             f"source_revision={candidate}",
             "source_dirty=false",
-            "source_repository=https://github.com/guillermomolina/protos",
+            "source_repository=https://github.com/protoslang/protos",
             f"source_path=/tree/{candidate}",
             "artifact_kind=public-prerelease",
             "public_release=true",

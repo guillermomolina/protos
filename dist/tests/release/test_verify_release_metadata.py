@@ -53,7 +53,7 @@ def write_candidate_archive(path: Path) -> None:
             f"implementation_version={version}",
             "source_revision=" + "b" * 40,
             "source_dirty=false",
-            "source_repository=https://github.com/guillermomolina/protos",
+            "source_repository=https://github.com/protoslang/protos",
             "source_path=/tree/" + "b" * 40,
             "artifact_kind=public-prerelease",
             "public_release=true",

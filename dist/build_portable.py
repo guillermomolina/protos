@@ -461,7 +461,7 @@ def build(args: argparse.Namespace) -> Path:
                 "runtime_authority=pom.xml",
                 "runtime_projection=target/runtime",
                 (
-                    "runtime_evidence=https://github.com/guillermomolina/"
+                    "runtime_evidence=https://github.com/protoslang/"
                     "protos-project-docs/blob/"
                     "ee0da2bfae717299600e369b4f11998f3395f42f/"
                     "docs/project/work/DIST002/DIST002_TOOLCHAIN_ALIGNMENT.md"

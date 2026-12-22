@@ -68,11 +68,11 @@ class ProtosDocumentationModelTest {
                 null);
 
         Artifact first = artifact(
-                new RepositoryRevisionScope("guillermomolina/protos", "abc"),
+                new RepositoryRevisionScope("protoslang/protos", "abc"),
                 List.of(new Module(module, null, symbol.source())),
                 List.of(symbol));
         Artifact second = artifact(
-                new RepositoryRevisionScope("guillermomolina/protos", "def"),
+                new RepositoryRevisionScope("protoslang/protos", "def"),
                 List.of(new Module(module, null, symbol.source())),
                 List.of(symbol));
 
@@ -119,7 +119,7 @@ class ProtosDocumentationModelTest {
         IllegalArgumentException error = assertThrows(
                 IllegalArgumentException.class,
                 () -> artifact(
-                        new RepositoryRevisionScope("guillermomolina/protos", "abc"),
+                        new RepositoryRevisionScope("protoslang/protos", "abc"),
                         List.of(new Module(module, null, source)),
                         List.of(
                                 new Symbol(identity, null, source, null),
@@ -143,7 +143,7 @@ class ProtosDocumentationModelTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> artifact(
-                        new RepositoryRevisionScope("guillermomolina/protos", "abc"),
+                        new RepositoryRevisionScope("protoslang/protos", "abc"),
                         List.of(new Module(declared, null, source)),
                         List.of(new Symbol(
                                 new SymbolIdentity(missing, "contains"),
