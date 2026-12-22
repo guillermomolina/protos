@@ -477,9 +477,9 @@ DOC002-F0 and to normative specification authority:
 
 - `Dxxx` identifies implementation-independent decisions. A Dxxx record may have
   a language/specification role under
-  `guillermomolina/protos-project-docs:docs/project/decisions/language/` or a
+  `protoslang/protos-project-docs:docs/project/decisions/language/` or a
   tooling/package-system role under
-  `guillermomolina/protos-project-docs:docs/project/decisions/tooling/`; the prefix
+  `protoslang/protos-project-docs:docs/project/decisions/tooling/`; the prefix
   alone does not select the role. Observable Protos semantics are normative only
   through the applicable ratified material under `spec/`.
 - `PLATxxx` records durable, non-normative implementation architecture decisions
@@ -544,14 +544,14 @@ determines ordinary Project actionability. Do not invent a separate upstream
 lifecycle state or blanket-exclude the family from Project views.
 
 Durable records follow the DOC002 role-first path policy in
-`guillermomolina/protos-project-docs`: work records primarily owned by the item
+`protoslang/protos-project-docs`: work records primarily owned by the item
 belong under `docs/project/work/UPSTREAMxxx/` in that repository; immutable or
 snapshot-like experimental evidence belongs under
 `docs/project/evidence/UPSTREAMxxx/`. Do not create a parallel
 `docs/project/upstream/` hierarchy merely for classification.
 
 The canonical registry for platform/runtime architecture decisions is
-`guillermomolina/protos-project-docs:docs/project/registries/PLATFORM_ARCHITECTURE_DECISIONS.md`.
+`protoslang/protos-project-docs:docs/project/registries/PLATFORM_ARCHITECTURE_DECISIONS.md`.
 
 ## Truncated repository reads
 

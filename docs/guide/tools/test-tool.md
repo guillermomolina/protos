@@ -10,7 +10,7 @@ in an isolated semantic Process.
 
 For the general Tool/Core/Standard-Library/runtime boundary, start with
 [Bundled Tools](README.md). The durable implementation/work record is
-[`TOOL002`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/TOOL002/TOOL002_TEST_TOOL.md).
+[`TOOL002`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/work/TOOL002/TOOL002_TEST_TOOL.md).
 
 > **Current-surface note:** this chapter documents the executable Test Tool that
 > exists now. The repository suite graph that orders its plans is an internal

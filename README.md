@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/guillermomolina/protos/actions/workflows/tests.yml?query=branch%3Amain">
-    <img src="https://github.com/guillermomolina/protos/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI status" title="CI status on main">
+  <a href="https://github.com/protoslang/protos/actions/workflows/tests.yml?query=branch%3Amain">
+    <img src="https://github.com/protoslang/protos/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI status" title="CI status on main">
   </a>
   <a href="https://www.reddit.com/r/Protos/">
     <img src="https://img.shields.io/badge/Reddit-r%2FProtos-FF4500?logo=reddit&amp;logoColor=white" alt="Reddit: r/Protos" title="Join the Protos community on Reddit">
@@ -26,7 +26,7 @@
 > 25 runtime. Earlier published releases retain their own contracts.
 >
 > **[Try Protos →](docs/guide/00-try-protos.md)** ·
-> **[Published releases →](https://github.com/guillermomolina/protos/releases)**
+> **[Published releases →](https://github.com/protoslang/protos/releases)**
 
 # Protos
 
@@ -50,9 +50,9 @@ The Core v0.1 specification remains a draft, while a working reference
 implementation and command-line interface are under active development. See
 [`pom.xml`](pom.xml) for the current implementation version, the
 [`Protos Development` Project](https://github.com/users/guillermomolina/projects/1)
-and [GitHub Issues](https://github.com/guillermomolina/protos/issues) for live
+and [GitHub Issues](https://github.com/protoslang/protos/issues) for live
 project coordination, and
-[`docs/project/registries/IMPLEMENTATION_STATUS.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md)
+[`docs/project/registries/IMPLEMENTATION_STATUS.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md)
 for durable implementation/closure history.
 
 ## Try Protos
@@ -62,7 +62,7 @@ published Native Image with the stable installer URL. No JDK, GraalVM, Maven,
 or Protos source checkout is required, and an ordinary user does not need root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/guillermomolina/protos/main/dist/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/protoslang/protos/main/dist/install.sh | sh
 "$HOME/.local/bin/protos" --version
 "$HOME/.local/bin/protos" -e 'print("Hello, Protos!")'
 ```
@@ -82,7 +82,7 @@ To review the script before executing it, to pin a release, to list, roll
 back, or remove installed versions, or to install a locally built Native
 SNAPSHOT offline, see the [Try Protos guide](docs/guide/00-try-protos.md).
 Manual Native ZIP extraction and the separate portable JVM distribution remain
-available from [published releases](https://github.com/guillermomolina/protos/releases).
+available from [published releases](https://github.com/protoslang/protos/releases).
 
 ## Why Protos?
 
@@ -106,7 +106,7 @@ programmer must learn, not merely the number of keywords.
     silently modify an ancestor prototype.
 
 For the broader rationale behind these choices, see
-[`docs/design/PROTOS_DESIGN_PHILOSOPHY.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md).
+[`docs/design/PROTOS_DESIGN_PHILOSOPHY.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md).
 
 ## Design goals
 
@@ -522,10 +522,10 @@ arguments after it become `process.args()`.
 
 Bundled developer tools such as the Package Tool and Test Tool are under active
 development. Their live work/status is coordinated through
-[GitHub Issues](https://github.com/guillermomolina/protos/issues) and the
+[GitHub Issues](https://github.com/protoslang/protos/issues) and the
 [`Protos Development` Project](https://github.com/users/guillermomolina/projects/1);
 durable implementation and closure history remains recorded in
-[`docs/project/registries/IMPLEMENTATION_STATUS.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md).
+[`docs/project/registries/IMPLEMENTATION_STATUS.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md).
 
 ## Native Image
 
@@ -612,11 +612,11 @@ provider JAR; see the
     applicable, including [terminal and UI lessons](protos/tutorials/19-terminal-and-ui/README.md)
     with explicit manual invocation requirements.
 -   [Examples](protos/examples/README.md) — task-oriented cookbook programs.
--   [Design philosophy](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md) — the
+-   [Design philosophy](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md) — the
     non-normative principles behind language and architecture choices.
 -   [Protos Development Project](https://github.com/users/guillermomolina/projects/1) —
     derived live status/scheduling dashboard; priority and roadmap are advisory planning metadata.
--   [Implementation registry](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md) — durable
+-   [Implementation registry](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md) — durable
     implementation inventory and closure evidence.
 
 ## Contributing
@@ -630,9 +630,9 @@ expectations, and the project's AI-assisted development policy.
 
 ## Community
 
--   [GitHub Discussions](https://github.com/guillermomolina/protos/discussions) —
+-   [GitHub Discussions](https://github.com/protoslang/protos/discussions) —
     questions, ideas, design exploration, introductions, and show-and-tell.
--   [GitHub Issues](https://github.com/guillermomolina/protos/issues) —
+-   [GitHub Issues](https://github.com/protoslang/protos/issues) —
     reproducible bugs and scoped actionable work.
 -   [Reddit — r/Protos](https://www.reddit.com/r/Protos/) —
     community discussions, questions, examples, experiments, and announcements.
@@ -673,7 +673,7 @@ Independent modules or plugins may use separate licenses when they
 qualify as Independent Modules or Larger Work components under the APL.
 
 For the project goals and alternatives considered when choosing the license, see
-[Why Protos uses APL-1.0](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/governance/LICENSING_RATIONALE.md). This explanation
+[Why Protos uses APL-1.0](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/governance/LICENSING_RATIONALE.md). This explanation
 is non-normative; `LICENSE.TXT` remains the authoritative license text.
 
 ## Specification Status

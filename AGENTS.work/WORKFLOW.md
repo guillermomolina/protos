@@ -7,7 +7,7 @@ The Package System supports ordinary application distribution and dependency
 management, including independently maintained first-party applications.
 
 Official standalone applications may be developed and distributed independently
-of the Protos toolchain, including through `guillermomolina/protos-tools`.
+of the Protos toolchain, including through `protoslang/protos-tools`.
 They consume documented public Protos contracts and receive no privileged
 runtime access or implicit authority. Protos must not depend on these
 applications.
@@ -21,7 +21,7 @@ production dependencies.
 
 ## Contributions
 
-- Durable project records live in guillermomolina/protos-project-docs under
+- Durable project records live in protoslang/protos-project-docs under
   its role-first layout (AGENTS.work/REFERENCE.md). A durable record MUST
   NOT be forced into a product commit: publish the product commit first,
   then the record naming the exact revision.

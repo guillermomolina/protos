@@ -60,10 +60,10 @@ Accessibility reports are welcome, whether they concern an existing feature, a m
 
 Use the reporting destination associated with the affected surface:
 
-- **Protos language, documentation, CLI, REPL, language server, bundled tools, and runtime diagnostics:** [Protos Issues](https://github.com/guillermomolina/protos/issues).
-- **Website navigation, layout, presentation, and website-specific interactions:** [Protos Website Issues](https://github.com/guillermomolina/protos-website/issues).
-- **VS Code extension-specific behavior and editor integration:** [Protos VS Code Extension Issues](https://github.com/guillermomolina/protos-vscode-extension/issues).
-- **Questions, uncertain ownership, or reports that are difficult to formulate as a reproducible issue:** [Protos Discussions](https://github.com/guillermomolina/protos/discussions).
+- **Protos language, documentation, CLI, REPL, language server, bundled tools, and runtime diagnostics:** [Protos Issues](https://github.com/protoslang/protos/issues).
+- **Website navigation, layout, presentation, and website-specific interactions:** [Protos Website Issues](https://github.com/protoslang/protos-website/issues).
+- **VS Code extension-specific behavior and editor integration:** [Protos VS Code Extension Issues](https://github.com/protoslang/protos-vscode-extension/issues).
+- **Questions, uncertain ownership, or reports that are difficult to formulate as a reproducible issue:** [Protos Discussions](https://github.com/protoslang/protos/discussions).
 
 If a problem appears in documentation displayed on the website, use the main Protos repository for problems with the maintained source content, and the website repository for problems caused by its presentation.
 

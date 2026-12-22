@@ -4,7 +4,7 @@ This is a human-facing, non-normative view of project direction.
 
 It is intentionally directional rather than an exact live status view.
 Current work state/readiness lives in the repository's
-[GitHub Issues](https://github.com/guillermomolina/protos/issues); the
+[GitHub Issues](https://github.com/protoslang/protos/issues); the
 [`Protos Development` Project](https://github.com/users/guillermomolina/projects/1)
 is the automatically derived dashboard/scheduling view. Priority and roadmap
 placement remain advisory planning metadata in that Project.
@@ -26,7 +26,7 @@ than as unrelated external systems.
 See the [README](README.md) for the current build/run path, the
 [`Protos Development` Project](https://github.com/users/guillermomolina/projects/1)
 for the derived live scheduling/status dashboard, and the
-[implementation registry](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md) for durable
+[implementation registry](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md) for durable
 historical/closure evidence.
 
 ## Now
@@ -64,7 +64,7 @@ These are directional priorities, not a promise that they will land in this
 exact order.
 
 The selected snapshot-versus-release and publication policy is documented in
-[`docs/project/work/DIST001/DIST001_RELEASE_POLICY.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/DIST001/DIST001_RELEASE_POLICY.md).
+[`docs/project/work/DIST001/DIST001_RELEASE_POLICY.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/work/DIST001/DIST001_RELEASE_POLICY.md).
 
 ## Later
 
@@ -82,10 +82,10 @@ As the language and toolchain mature, likely areas include:
 ## How to influence the roadmap
 
 Questions, use cases, and exploratory proposals belong in
-[GitHub Discussions](https://github.com/guillermomolina/protos/discussions).
+[GitHub Discussions](https://github.com/protoslang/protos/discussions).
 
 Concrete bugs and sufficiently scoped actionable work belong in
-[GitHub Issues](https://github.com/guillermomolina/protos/issues).
+[GitHub Issues](https://github.com/protoslang/protos/issues).
 
 The roadmap should evolve from evidence: what users try, what contributors find
 difficult, what the specification requires, and what real programs expose.

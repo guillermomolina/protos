@@ -22,7 +22,7 @@ external-contributor path is:
    ```sh
    git clone https://github.com/<your-user>/protos.git
    cd protos
-   git remote add upstream https://github.com/guillermomolina/protos.git
+   git remote add upstream https://github.com/protoslang/protos.git
    git fetch upstream
    ```
 
@@ -392,11 +392,11 @@ design question rather than encoding an arbitrary answer in the implementation.
 
 ## Where to discuss a change
 
-Use [GitHub Discussions](https://github.com/guillermomolina/protos/discussions)
+Use [GitHub Discussions](https://github.com/protoslang/protos/discussions)
 for questions, exploratory proposals, design discussion, contributor help, and
 ideas that are not yet concrete work.
 
-Use [GitHub Issues](https://github.com/guillermomolina/protos/issues) for
+Use [GitHub Issues](https://github.com/protoslang/protos/issues) for
 reproducible bugs, concrete documentation problems, and sufficiently scoped
 actionable work. If you are unsure which applies, start in Discussions.
 
@@ -859,7 +859,7 @@ integrations, including a non-executable-only Pull Request.
 
 Protos is distributed under the Adaptive Public License 1.0 (APL-1.0). See
 [`LICENSE.TXT`](LICENSE.TXT) for the authoritative license terms and
-[`docs/project/governance/LICENSING_RATIONALE.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/governance/LICENSING_RATIONALE.md) for
+[`docs/project/governance/LICENSING_RATIONALE.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/governance/LICENSING_RATIONALE.md) for
 the project's non-normative explanation of that choice.
 
 Please make sure you have the right to contribute the material you submit.

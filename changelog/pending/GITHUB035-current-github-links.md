@@ -1,0 +1,1 @@
+- Update maintained project navigation, installation-guide links and agent authority references to the transferred `protoslang` GitHub repositories.

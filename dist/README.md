@@ -5,14 +5,14 @@ prefix-aware Linux Native installer (`dist/install.sh`, I131, DIST019).
 
 For a published first-run installation, prefer the Native installer described
 in [Try Protos](../docs/guide/00-try-protos.md). Its stable URL is
-`https://raw.githubusercontent.com/guillermomolina/protos/main/dist/install.sh`;
+`https://raw.githubusercontent.com/protoslang/protos/main/dist/install.sh`;
 the script selects a compatible published Native prerelease, verifies the
 official manifest and ZIP, and activates a versioned tree under the selected
 installation prefix. Re-running the same script checks for updates without changing
 its URL. It never installs the portable JVM/JAR, Java, GraalVM, or Maven.
 
 The manual published-archive path is still available from
-[GitHub Releases](https://github.com/guillermomolina/protos/releases), with
+[GitHub Releases](https://github.com/protoslang/protos/releases), with
 release-specific source/runtime identity in `RELEASE_MANIFEST.txt` and each
 archive's metadata. The build commands below construct development artifacts;
 they do not create Git tags or publish a GitHub Release. A development archive
@@ -956,7 +956,7 @@ selection.
 for the selected first-pre-release baseline.
 
 Release tooling consumes durable project records from an explicitly chosen
-checkout of `guillermomolina/protos-project-docs`; it does not assume that those
+checkout of `protoslang/protos-project-docs`; it does not assume that those
 records exist inside the Protos checkout or at a fixed sibling path:
 
 ```sh

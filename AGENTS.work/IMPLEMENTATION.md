@@ -22,7 +22,7 @@ specification even during 0.1. Report accidental behavior that contradicts it.
 
 ## Implementation blockers
 
-`guillermomolina/protos-project-docs:docs/project/registries/IMPLEMENTATION_BLOCKERS.md`
+`protoslang/protos-project-docs:docs/project/registries/IMPLEMENTATION_BLOCKERS.md`
 is the durable project-record ledger for implementation work that cannot proceed
 without unresolved normative semantics. It records implementation state only;
 it is not part of the Protos specification.
@@ -46,7 +46,7 @@ of a future specification change.
 
 Before beginning implementation work, inspect the ledger.
 Re-check every relevant `BLOCKED` or `READY` entry against the current normative
-specification on the current `main` branch of `guillermomolina/protos`.
+specification on the current `main` branch of `protoslang/protos`.
 Never rely on the specification state that existed when the blocker was
 recorded.
 

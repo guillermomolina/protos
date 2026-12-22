@@ -249,15 +249,15 @@ Do not introduce Java, JavaScript, Python, Smalltalk, or other host/source-langu
 
 DOC002-B ratified the role-first information architecture for durable project
 documentation. Durable project records now live in
-`guillermomolina/protos-project-docs`; `guillermomolina/protos` remains the
+`protoslang/protos-project-docs`; `protoslang/protos` remains the
 operational control plane for formal identifiers, GitHub Issues, owner
 coordination, approvals, and derived Project scheduling.
 
 The canonical non-normative path contract is
-`guillermomolina/protos-project-docs:docs/project/work/DOC002/DOC002_DOCUMENTATION_PATH_CONTRACT.md`.
+`protoslang/protos-project-docs:docs/project/work/DOC002/DOC002_DOCUMENTATION_PATH_CONTRACT.md`.
 
 Agents creating a **new** durable record under `docs/project/**` MUST create it
-in `guillermomolina/protos-project-docs` and place it in the selected role-first
+in `protoslang/protos-project-docs` and place it in the selected role-first
 destination when the role and owner are unambiguous:
 
 - `docs/project/work/<formal-work-item>/` for records primarily owned by one
@@ -278,13 +278,13 @@ destination when the role and owner are unambiguous:
   evidence with a genuine formal owner; and
 - `docs/project/history/` for retired or superseded historical snapshots.
 
-`guillermomolina/protos-project-docs:docs/project/README.md` is the role-first
+`protoslang/protos-project-docs:docs/project/README.md` is the role-first
 navigation entry point. Repository-root policy/legal/community files and the
 established `docs/guide/`, `docs/design/`, and `spec/` authority boundaries in
-`guillermomolina/protos` are not relocated merely for symmetry.
+`protoslang/protos` are not relocated merely for symmetry.
 
 The DOC002 migration is complete. A new durable record MUST use its canonical
-role-first destination in `guillermomolina/protos-project-docs` when role and
+role-first destination in `protoslang/protos-project-docs` when role and
 owner are unambiguous; creating a new unclassified flat durable record directly
 under `docs/project/` is non-compliant.
 
@@ -296,13 +296,13 @@ compatibility copy merely for symmetry. Historical records may retain old path
 spellings when changing them would falsify the repository state they document.
 
 References to current registries, decisions, architecture and work records MUST
-identify `guillermomolina/protos-project-docs` as their repository. In
+identify `protoslang/protos-project-docs` as their repository. In
 particular, the blocker/unblock-condition ledger is
-`guillermomolina/protos-project-docs:docs/project/registries/IMPLEMENTATION_BLOCKERS.md`,
+`protoslang/protos-project-docs:docs/project/registries/IMPLEMENTATION_BLOCKERS.md`,
 the implementation/closure ledger is
-`guillermomolina/protos-project-docs:docs/project/registries/IMPLEMENTATION_STATUS.md`,
+`protoslang/protos-project-docs:docs/project/registries/IMPLEMENTATION_STATUS.md`,
 and the platform decision registry is
-`guillermomolina/protos-project-docs:docs/project/registries/PLATFORM_ARCHITECTURE_DECISIONS.md`.
+`protoslang/protos-project-docs:docs/project/registries/PLATFORM_ARCHITECTURE_DECISIONS.md`.
 
 If a new durable document does not fit one selected role cleanly, do not invent
 a new directory, identifier family, or classification to force symmetry.
@@ -313,7 +313,7 @@ decision records specifically, classify by the decision's primary domain
 solely by identifier prefix.
 
 DOC002-A remains a historical audit snapshot, not a permanent placement manifest.
-The durable rule is structural: `guillermomolina/protos-project-docs` must keep
+The durable rule is structural: `protoslang/protos-project-docs` must keep
 `docs/project/**` role-first, and later work that discovers a real
 classification ambiguity must resolve it explicitly rather than silently
 weakening the layout.
@@ -378,7 +378,7 @@ Do not change licensing terms or make licensing-policy decisions implicitly as p
   parent from an explicit textual/form declaration, while absence of both is
   unrecoverable legacy structure and MUST NOT be guessed (see
   `AGENTS.work/COORDINATION.md`).
-- GITHUB001-F: `guillermomolina/protos-project-docs:docs/project/history/OPEN_TASKS.md`
+- GITHUB001-F: `protoslang/protos-project-docs:docs/project/history/OPEN_TASKS.md`
   is a retired historical backlog snapshot; do not add actionable work to it
   (see `AGENTS.work/COORDINATION.md`).
 - The DOC002 role-first migration is complete; DOC002-A remains a historical
