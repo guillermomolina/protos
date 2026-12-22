@@ -85,9 +85,10 @@ conflicting existing native parent automatically.
 A contributor cannot allocate formal Protos work merely by typing an
 identifier-shaped title or selecting the tracked-work form. Automatic formal
 reconciliation requires a maintainer-trusted author association (OWNER, MEMBER
-or COLLABORATOR) or an already-applied `family:*` label that demonstrates
-maintainer adoption. Untrusted formal-looking submissions remain ordinary
-triage.
+or COLLABORATOR), the named maintainer as author (a private organization
+membership is reported as CONTRIBUTOR), or an already-applied `family:*`
+label that demonstrates maintainer adoption. Untrusted formal-looking
+submissions remain ordinary triage.
 
 The intake helper does not infer `Ready`, `In progress`, `Needs decision`,
 `Blocked`, `Paused`, `Review`, assignee, or Priority from Issue prose. Existing

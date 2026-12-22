@@ -50,6 +50,9 @@ FORMAL_FAMILIES = (
 
 FAMILY_LABEL_PREFIX = "family:"
 TRUSTED_AUTHOR_ASSOCIATIONS = frozenset(("OWNER", "MEMBER", "COLLABORATOR"))
+# GITHUB035: a private organization membership is reported to the workflow
+# token as CONTRIBUTOR, so the named maintainer is also trusted by login.
+MAINTAINER_LOGIN = "guillermomolina"
 
 # GITHUB015 closed-structure enforcement became active with
 # 6f6794e24dc86a35dc1dc088c145ee18dd4f3c67. Closed work predating this
@@ -376,6 +379,8 @@ def is_legacy_closed_structure(issue):
 def is_authorized_formal(issue):
     association = (issue.get("author_association") or "").upper()
     if association in TRUSTED_AUTHOR_ASSOCIATIONS:
+        return True
+    if (issue.get("user") or {}).get("login") == MAINTAINER_LOGIN:
         return True
     return any(
         name.startswith(FAMILY_LABEL_PREFIX)
@@ -830,6 +835,7 @@ def _mock_issue(
     body="",
     labels=None,
     association="OWNER",
+    login="contributor",
     issue_id=None,
     state="open",
     closed_at=None,
@@ -841,6 +847,7 @@ def _mock_issue(
         "body": body,
         "labels": [{"name": name} for name in (labels or [])],
         "author_association": association,
+        "user": {"login": login},
         "state": state,
         "closed_at": closed_at,
     }
@@ -986,6 +993,12 @@ def self_test():
     )
     assert result["kind"] == "untrusted-formal-candidate"
     assert not untrusted_incubator.added_labels
+    assert is_authorized_formal(_mock_issue(
+        996,
+        "INC003 — Maintainer idea",
+        association="CONTRIBUTOR",
+        login=MAINTAINER_LOGIN,
+    ))
     assert not untrusted_incubator.removed_labels
 
     incubator_duplicate = [
