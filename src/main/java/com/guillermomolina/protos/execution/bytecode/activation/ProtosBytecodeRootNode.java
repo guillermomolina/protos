@@ -6333,22 +6333,76 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class CreateCurrentLocalSlot {
         /*
          * The name is canonicalized when the bytecode is built, so the
-         * cached property nodes see the same key at every execution.
+         * cached property nodes see the same key at every execution. Each
+         * binding storage state has its own specialization, so a site
+         * compiles only the states it has observed.
          */
-        @Specialization
-        public static Object perform(
+        @Specialization(guards = "activation.hasDeferredFrameLexicalAuthorityForRuntime()")
+        public static Object deferredFrameAuthority(
                 ProtosActivation activation,
                 String name,
-                Object value,
-                @Cached DynamicObject.GetNode getNode,
-                @Cached DynamicObject.PutNode putNode) {
+                Object value) {
             try {
-                activation.createCurrentLocalSlotForRuntime(name, value, getNode, putNode);
+                activation.createDeferredFrameLocalSlotForRuntime(name, value);
             } catch (IllegalStateException invalidMutation) {
                 throw new ProtosSignalException(
                         ProtosCoreErrors.newError(activation));
             }
             return value;
+        }
+
+        @Specialization(guards = {
+            "context != null",
+            "context.hasOwnLexicalBindingStorageForRuntime()"
+        })
+        public static Object ownStorage(
+                ProtosActivation activation,
+                String name,
+                Object value,
+                @Bind("activation.materializedContextForRuntime()") ProtosObjectValue context,
+                @Cached DynamicObject.GetNode getNode,
+                @Cached @Shared DynamicObject.PutNode putNode) {
+            try {
+                context.createOwnStorageLocalSlotCanonical(name, value, getNode, putNode);
+            } catch (IllegalStateException invalidMutation) {
+                throw new ProtosSignalException(
+                        ProtosCoreErrors.newError(activation));
+            }
+            return value;
+        }
+
+        @Specialization(guards = {
+            "context != null",
+            "context.hasNoLexicalBindingsForRuntime()"
+        })
+        public static Object firstSlot(
+                ProtosActivation activation,
+                String name,
+                Object value,
+                @Bind("activation.materializedContextForRuntime()") ProtosObjectValue context,
+                @Cached @Shared DynamicObject.PutNode putNode) {
+            try {
+                context.createFirstLocalSlotCanonical(name, value, putNode);
+            } catch (IllegalStateException invalidMutation) {
+                throw new ProtosSignalException(
+                        ProtosCoreErrors.newError(activation));
+            }
+            return value;
+        }
+
+        /**
+         * Context materialization and every other binding authority: the
+         * general creation, outside compiled code.
+         */
+        @Specialization
+        public static Object general(ProtosActivation activation, String name, Object value) {
+            return createGeneralBoundary(activation, name, value);
+        }
+
+        @TruffleBoundary(transferToInterpreterOnException = false)
+        private static Object createGeneralBoundary(
+                ProtosActivation activation, String name, Object value) {
+            return createGeneral(activation, name, value);
         }
 
         /** The general creation, for callers outside this operation. */
