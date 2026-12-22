@@ -1312,7 +1312,7 @@ final class ProtosPerf042DefinitionKeyedDirectCallTest {
                 assertEquals(
                         i <= 4
                                 ? "c.CallUnaryMethod$CallCachedClosure"
-                                : "c.CallUnaryMethod$CallPreparedTarget",
+                                : "c.CallUnaryMethod$CallSourceOverflow",
                         unaryInstructionName("run", module),
                         "run site after call " + i);
             }
@@ -1340,7 +1340,7 @@ final class ProtosPerf042DefinitionKeyedDirectCallTest {
                         "perf042-prepared-b.protos", module));
             }
             assertEquals(
-                    "c.CallUnaryMethod$CallPreparedTarget",
+                    "c.CallUnaryMethod$CallSourceOverflow",
                     unaryInstructionName("callOne", module),
                     "callOne site past the identity cache");
 

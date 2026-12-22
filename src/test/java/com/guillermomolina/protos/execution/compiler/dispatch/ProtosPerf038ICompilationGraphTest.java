@@ -374,7 +374,7 @@ final class ProtosPerf038ICompilationGraphTest {
                     entries++;
                 }
                 for (java.lang.reflect.Field declared : node.getClass().getDeclaredFields()) {
-                    if (declared.getName().startsWith("callGenericSend")) {
+                    if (declared.getName().equals("sendNode")) {
                         declared.setAccessible(true);
                         fallback |= declared.get(node) != null;
                     }

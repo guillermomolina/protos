@@ -28,11 +28,11 @@ import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
+import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.dsl.NonIdempotent;
-import com.oracle.truffle.api.dsl.ReportPolymorphism.Megamorphic;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.DirectCallNode;
@@ -49,8 +49,7 @@ import com.oracle.truffle.api.profiles.InlinedConditionProfile;
  *
  * <p>The B5 frame-argument array is built once here and becomes the callee
  * frame's arguments. A source function uses an identity-keyed direct-call
- * cache before the shared function PIC; a bound source method writes its receiver and methodHome
- * and uses the same PIC; every other callable takes {@link
+ * cache; every other callable, bound methods included, takes {@link
  * ProtosFunctionCallDispatchers.CallNode}. No call is prepared.
  */
 @GenerateUncached
@@ -130,77 +129,44 @@ abstract class ProtosCallTernaryMethodNode extends Node {
     }
 
     /*
-     * Megamorphic transition: the context-aware function dispatcher, which
-     * keeps its own target cache and indirect fallback.
+     * Source Closures past the identity cache whose `call` selection is canonical: the
+     * shared CallNode, which keeps the target-keyed and megamorphic tiers, replacing the
+     * identity entries. A Closure with another `call` behavior takes the generic call and
+     * leaves them installed.
      */
     @ForceQuickening("callSelection")
     @Specialization(
-            limit = "3",
             guards = {
                     "isSourceFunction(callable)",
-                    "canonicalCallSelected(callable, rootSelection, cachedShape, cachedLocalCallGetter)"
+                    "hasCanonicalCallSelection(callable, rootSelection)"
             },
             replaces = "callCachedClosure")
-    @Megamorphic
     @InliningCutoff
-    static Object callFunction(
+    static Object callSourceOverflow(
             VirtualFrame frame,
             boolean terminal,
             ProtosClosureValue callable,
             Object a0,
             Object a1,
             Object a2,
-            @Bind Node inliningTarget,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode,
             @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Exclusive @Cached(
-                    value = "rootCallSelection()",
-                    allowUncached = true)
+            @Exclusive @Cached(value = "rootCallSelection()", allowUncached = true)
                     ProtosStandardObjectProtocol.CanonicalRootCallSelection rootSelection,
-            @Exclusive @Cached(value = "callable.getShape()", allowUncached = true)
-                    Shape cachedShape,
-            @Exclusive @Cached(
-                    value = "callSlotGetter(cachedShape)",
-                    allowUncached = true)
-                    PropertyGetter cachedLocalCallGetter,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionCachedCallNode call) {
+            @Shared("callNode") @Cached ProtosFunctionCallDispatchers.CallNode call) {
         Object outcome = call.execute(
-                frame, inliningTarget, terminal, callable,
+                frame, terminal, callable,
                 ProtosFrameArguments.dispatchedCall3(
                 null, ProtosFrameArguments.functionCallMarker(), null, null, null, a0, a1, a2),
-                null, root,
-                ProtosFunctionCallDispatchers.currentContext(inliningTarget));
+                null, root);
         return outcome;
     }
 
-    @Specialization(guards = "isSourceFunction(method.callable())")
-    static Object callBoundMethod(
-            VirtualFrame frame,
-            boolean terminal,
-            ProtosBoundMethod method,
-            Object a0,
-            Object a1,
-            Object a2,
-            @Bind Node inliningTarget,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode,
-            @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
-            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionCachedCallNode call) {
-        Object[] arguments = ProtosFrameArguments.dispatchedCall3(
-                null, ProtosFrameArguments.functionCallMarker(), null, null, null, a0, a1, a2);
-        ProtosFrameArguments.bindMethod(arguments, method.receiver(), method.methodHome());
-        Object outcome = call.execute(
-                frame, inliningTarget, terminal, method.callable(), arguments,
-                null, root,
-                ProtosFunctionCallDispatchers.currentContext(inliningTarget));
-        return outcome;
-    }
-
-    /* Builtins, bound builtins and generic callables: the shared CallNode. */
-    // Declared last: ordinary `call` selection for every callable no earlier
-    // specialization admits, including canonical Closures past the
-    // Shape-keyed caches.
+    /*
+     * Every other callable, bound methods included: the same CallNode. A native or other
+     * call at this site leaves the source identity entries installed.
+     */
     @ForceQuickening("callSelection")
     @Specialization
     @InliningCutoff
@@ -214,7 +180,7 @@ abstract class ProtosCallTernaryMethodNode extends Node {
             @Bind("bytecodeOf($node)") BytecodeNode bytecode,
             @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Cached ProtosFunctionCallDispatchers.CallNode call) {
+            @Shared("callNode") @Cached ProtosFunctionCallDispatchers.CallNode call) {
         Object outcome = call.execute(
                 frame, terminal, callable,
                 ProtosFrameArguments.dispatchedCall3(
@@ -240,6 +206,18 @@ abstract class ProtosCallTernaryMethodNode extends Node {
             PropertyGetter cachedLocalCallGetter) {
         return ProtosFunctionCallDispatchers.hasCanonicalCallSelectionForShape(
                 callable, selection, cachedShape, cachedLocalCallGetter);
+    }
+
+    /*
+     * The canonical `call` selection without a Shape-keyed cache: past the identity cache a
+     * source Closure leaves it only while ordinary `call` selection would run its own body.
+     * Observes the current selection, so it is evaluated on every execution.
+     */
+    @NonIdempotent
+    static boolean hasCanonicalCallSelection(
+            ProtosClosureValue callable,
+            ProtosStandardObjectProtocol.CanonicalRootCallSelection selection) {
+        return ProtosFunctionCallDispatchers.hasCanonicalCallSelection(callable, selection);
     }
 
     static boolean isSourceFunction(ProtosClosureValue callable) {

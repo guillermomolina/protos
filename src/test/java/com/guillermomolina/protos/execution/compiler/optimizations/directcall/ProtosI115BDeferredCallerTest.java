@@ -1725,7 +1725,7 @@ final class ProtosI115BDeferredCallerTest {
                     .map(com.oracle.truffle.api.bytecode.Instruction::getName)
                     .filter(name -> name.startsWith("c.CallUnaryMethod"))
                     .findFirst().orElseThrow();
-            assertEquals("c.CallUnaryMethod$CallPreparedTarget", site);
+            assertEquals("c.CallUnaryMethod$CallSourceOverflow", site);
         });
     }
 

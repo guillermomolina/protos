@@ -20,7 +20,6 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -1351,7 +1350,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
             for (int i = 0; i < 3; i++) {
                 assertInteger(10, evaluate("run(nativeHolder, 5)\n", "perf044a8r1-send-native.protos", module));
             }
-            assertNotNull(field(operationNode("run", module, "CallBinaryMethod_Node"), "callGenericSend_call_"),
+            assertNotNull(field(operationNode("run", module, "CallBinaryMethod_Node"), "sendNode"),
                     "the native method used the generic SEND1");
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 assertInteger(i + 1, evaluate("run(ownA, " + i + ")\n", "perf044a8r1-send-own.protos", module));
@@ -1500,13 +1499,15 @@ final class ProtosPerf038ITerminalMethodSendTest {
                 """, "perf044a8r1-send-define.protos", module);
     }
 
-    /** The bound-source specialization of the site's SEND1 was installed and its dispatcher specialized. */
+    /**
+     * Bound source methods of the site's SEND1 are invoked through the generic SEND1, whose
+     * shared CallNode dispatches the already selected source method without repeating
+     * selection; the evaluated results of the callers prove receiver and methodHome.
+     */
     private static void assertBoundSourceInstalled(String function, ProtosActivation module)
             throws Exception {
-        Object data = field(operationNode(function, module, "CallBinaryMethod_Node"), "callBoundSourceSend_cache");
-        assertNotNull(data, function + ": the bound-source SEND1 is installed");
-        assertNotEquals(0, field(data, "callBoundSourceSend_state_0_"),
-                function + ": its cached function dispatcher specialized");
+        assertNotNull(field(operationNode(function, module, "CallBinaryMethod_Node"), "sendNode"),
+                function + ": the generic SEND1 dispatcher is installed for bound source methods");
     }
 
     /** Executes the complete selection of a large Integer at a {@code (x, y) => x.match(y)} site. */

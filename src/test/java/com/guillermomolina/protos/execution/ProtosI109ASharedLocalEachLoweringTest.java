@@ -375,11 +375,13 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         assertEquals(1, occurrences(body, "structuredCall.execute("));
         assertTrue(body.contains("StructuredNativeInvocation.forBodyOrNull( closure, activation)"));
 
-        // The kernel guard excludes structured bodies before requesting an activation.
+        // The kernel guard excludes structured bodies before requesting an activation;
+        // a declaration that can never carry a structured body skips classification.
         // Structured and generic native bodies retain their invocation context.
         String kernelBranch =
                 "if (declaration.kernelFactoryOrNull() != null"
-                        + " && !ProtosPreparedCalls.StructuredNativeInvocation.isStructuredBody(closure, body))";
+                        + " && (!mayBeStructured"
+                        + " || !ProtosPreparedCalls.StructuredNativeInvocation.isStructuredBody(closure, body)))";
         String kernelCall = "return kernel.execute(frame, body)";
         String activationRequest =
                 "ProtosActivation activation = ProtosFrameArguments.activation(frame)";

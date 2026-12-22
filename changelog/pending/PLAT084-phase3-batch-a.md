@@ -1,0 +1,6 @@
+- PLAT084 Phase 3, batch A: reduce the compiled size of an ordinary send without changing behavior.
+  - Builtin and source Closures use separate direct invocation shapes, so neither compiles the other's caller preparation.
+  - A bound method goes straight to the cache of its callable's kind instead of a nested call dispatcher.
+  - The `Call*Method` operations keep their identity cache and delegate everything else to the shared call dispatcher, which owns the target-keyed and megamorphic tiers; their duplicate target-keyed, megamorphic and bound-method specializations are removed. A native call at a site still leaves the source identity cache installed.
+  - Builtin roots decide once, from their declaration, whether they can run a structured body, instead of classifying every invocation.
+  - The target-keyed function cache no longer repeats the publication-phase check that its target admission already proves.

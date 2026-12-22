@@ -1001,7 +1001,7 @@ final class ProtosI115UnaryPICConvergenceTest {
 
                     String expected = i <= 4
                             ? "c.CallUnaryMethod$CallCachedClosure"
-                            : "c.CallUnaryMethod$CallPreparedTarget";
+                            : "c.CallUnaryMethod$CallSourceOverflow";
 
                     assertEquals(
                             expected,
@@ -1481,7 +1481,7 @@ final class ProtosI115UnaryPICConvergenceTest {
             assertEquals(com.oracle.truffle.api.bytecode.BytecodeTier.CACHED, sites[0].getBytecodeNode().getTier());
             // This site has seen both prepared Closures and published inert templates.
             assertUnaryInstruction(sites[0],
-                    "c.CallUnaryMethod$CallCachedClosure#CallPreparedTarget#CallSourceMegamorphic#Call");
+                    "c.CallUnaryMethod$CallSourceOverflow");
             first.run(() -> {
                 ProtosActivation module = first.module();
                 for (int i = 0; i < PAST_CACHE_LIMITS; i++) {

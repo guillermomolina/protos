@@ -225,6 +225,26 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosBytecodeRootNode root);
 
+        /*
+         * A source Closure already selected as a method (raw, with its receiver and methodHome
+         * in the arguments): no `call` selection applies, so no Shape-keyed selection cache
+         * can be exhausted and route it to generic selection.
+         */
+        @Specialization(guards = {"isSourceFunction(callable)", "!isFunctionCall(arguments)"})
+        static Object selectedSourceMethodCall(
+                VirtualFrame frame,
+                boolean terminal,
+                ProtosClosureValue callable,
+                Object[] arguments,
+                Object callerReference,
+                ProtosBytecodeRootNode root,
+                @Bind Node inliningTarget,
+                @Exclusive @Cached FunctionCachedCallNode cachedCall) {
+            return cachedCall.execute(
+                    frame, inliningTarget, terminal, callable, arguments,
+                    callerReference, root, currentContext(inliningTarget));
+        }
+
         @Specialization(limit = "3", guards = {
                 "isSourceFunction(callable)",
                 "!isFunctionCall(arguments) || hasCanonicalCallSelectionForShape(callable, rootSelection, cachedShape, cachedLocalCallGetter)"
@@ -245,7 +265,7 @@ final class ProtosFunctionCallDispatchers {
                         value = "callSlotGetter(cachedShape)",
                         allowUncached = true)
                     PropertyGetter cachedLocalCallGetter,
-                @Cached FunctionCachedCallNode cachedCall) {
+                @Exclusive @Cached FunctionCachedCallNode cachedCall) {
             return cachedCall.execute(
                     frame, inliningTarget, terminal, callable, arguments,
                     callerReference, root, currentContext(inliningTarget));
@@ -288,14 +308,54 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosBytecodeRootNode root,
                 @Bind Node inliningTarget,
-                @Cached BuiltinMethodCachedCallNode cachedCall) {
+                @Exclusive @Cached BuiltinMethodCachedCallNode cachedCall) {
             return cachedCall.execute(
                     frame, inliningTarget, terminal, callable, arguments,
                     callerReference,
                     currentContext(inliningTarget));
         }
 
-        @Specialization
+        /*
+         * A selected method goes straight to the dispatcher of its callable's kind, exactly
+         * where a nested selection would arrive: a bound argument array is never a function
+         * call, so selection is not repeated.
+         */
+        @Specialization(guards = "isBuiltin(method.callable())")
+        static Object boundBuiltinMethodCall(
+                VirtualFrame frame,
+                boolean terminal,
+                ProtosBoundMethod method,
+                Object[] arguments,
+                Object callerReference,
+                ProtosBytecodeRootNode root,
+                @Bind Node inliningTarget,
+                @Exclusive @Cached BuiltinMethodCachedCallNode cachedCall) {
+            ProtosFrameArguments.bindMethod(arguments, method.receiver(), method.methodHome());
+            return cachedCall.execute(
+                    frame, inliningTarget, terminal, method.callable(), arguments,
+                    callerReference, currentContext(inliningTarget));
+        }
+
+        @Specialization(guards = "isSourceFunction(method.callable())")
+        static Object boundSourceMethodCall(
+                VirtualFrame frame,
+                boolean terminal,
+                ProtosBoundMethod method,
+                Object[] arguments,
+                Object callerReference,
+                ProtosBytecodeRootNode root,
+                @Bind Node inliningTarget,
+                @Exclusive @Cached FunctionCachedCallNode cachedCall) {
+            ProtosFrameArguments.bindMethod(arguments, method.receiver(), method.methodHome());
+            return cachedCall.execute(
+                    frame, inliningTarget, terminal, method.callable(), arguments,
+                    callerReference, root, currentContext(inliningTarget));
+        }
+
+        @Specialization(guards = {
+                "!isBuiltin(method.callable())",
+                "!isSourceFunction(method.callable())"
+        })
         static Object boundMethodCall(
                 VirtualFrame frame,
                 boolean terminal,
@@ -722,12 +782,15 @@ final class ProtosFunctionCallDispatchers {
          * Closures sharing this target may capture different homes and arrive in either
          * invocation role, so no ReturnHome mode is cached here; the general invocation selects
          * the home per call from the actual Closure and B5 arguments.
+         *
+         * No separate phase guard: effectiveTargetForAdmissionOrNull answers a target only when
+         * the plan's activation root, whose CallTarget it is, is admissible now, so equality
+         * with the cached target already proves the cached root's phase.
          */
         @Specialization(
                 guards = {
                     "effectiveTarget != null",
-                    "effectiveTarget == cachedTarget",
-                    "phaseAdmissible(calleeRootOrNull(cachedTarget))"
+                    "effectiveTarget == cachedTarget"
                 },
                 assumptions = "calleeRootOrNull(cachedTarget).callerNeedsStability()",
                 limit = "3",
@@ -913,9 +976,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached(value = "closure", weak = true) ProtosClosureValue cachedClosure,
                 @Cached("createBuiltinDirectCallNode(builtinCallTarget(cachedClosure, enteredContext))")
                         DirectCallNode callNode,
-                @Exclusive @Cached FunctionDirectInvokeNode invoke) {
+                @Exclusive @Cached BuiltinDirectInvokeNode invoke) {
             return invoke.execute(
-                    frame, inliningTarget, callNode, null,
+                    frame, inliningTarget, callNode,
                     closure, arguments, callerReference);
         }
 
@@ -944,9 +1007,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached("builtinRoot(cachedLanguage, closure)") RootNode cachedRoot,
                 @Cached("createBuiltinDirectCallNode(cachedRoot.getCallTarget())")
                         DirectCallNode callNode,
-                @Exclusive @Cached FunctionDirectInvokeNode invoke) {
+                @Exclusive @Cached BuiltinDirectInvokeNode invoke) {
             return invoke.execute(
-                    frame, inliningTarget, callNode, null,
+                    frame, inliningTarget, callNode,
                     closure, arguments, callerReference);
         }
 
@@ -1025,9 +1088,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached(value = "closure", weak = true) ProtosClosureValue cachedClosure,
                 @Cached("createBuiltinDirectCallNode(builtinCallTarget(cachedClosure, enteredContext))")
                         DirectCallNode callNode,
-                @Exclusive @Cached FunctionDirectInvokeNode invoke) {
+                @Exclusive @Cached BuiltinDirectInvokeNode invoke) {
             return invoke.execute(
-                    frame, inliningTarget, callNode, null,
+                    frame, inliningTarget, callNode,
                     closure, arguments, callerReference);
         }
 
@@ -1056,9 +1119,9 @@ final class ProtosFunctionCallDispatchers {
                 @Cached("builtinRoot(cachedLanguage, closure)") RootNode cachedRoot,
                 @Cached("createBuiltinDirectCallNode(cachedRoot.getCallTarget())")
                         DirectCallNode callNode,
-                @Exclusive @Cached FunctionDirectInvokeNode invoke) {
+                @Exclusive @Cached BuiltinDirectInvokeNode invoke) {
             return invoke.execute(
-                    frame, inliningTarget, callNode, null,
+                    frame, inliningTarget, callNode,
                     closure, arguments, callerReference);
         }
 
@@ -1552,18 +1615,73 @@ final class ProtosFunctionCallDispatchers {
                 @Cached InlinedConditionProfile callerActivationPresence,
                 @Cached InlinedConditionProfile suspensionPresence) {
             boolean methodInvocation = !ProtosFrameArguments.isFunctionCall(arguments);
+            Object caller = prepareCallerForCallee(frame, callee, explicitCaller);
+            ProtosReturnHome home = invocationHome(closure, callee, methodInvocation);
+            ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
+            prepareAuthorities(frame, closure, arguments, explicitCaller);
+            ProtosTask task = prepareInvocationTask(
+                    frame, arguments, explicitCaller, true,
+                    inliningTarget, taskPresence, explicitTaskPresence,
+                    publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
+            ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
+
+            Object outcome;
+            try {
+                outcome = callNode.call(arguments);
+            } catch (ControlFlowException transfer) {
+                if (home.isMaterialized()
+                        && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
+                    return completeOwnedTransfer(home, transfer);
+                }
+                throw transfer;
+            }
+            return outcome;
+        }
+    }
+
+    /**
+     * The direct call of a native Closure's builtin root, with the caller transport its
+     * declaration admits. Source Closures use {@link FunctionDirectInvokeNode}, so neither
+     * shape compiles the other's preparation.
+     */
+    @GenerateInline
+    @GenerateCached(false)
+    @GenerateUncached
+    abstract static class BuiltinDirectInvokeNode extends Node {
+
+        abstract Object execute(
+                VirtualFrame frame,
+                Node inliningTarget,
+                DirectCallNode callNode,
+                ProtosClosureValue closure,
+                Object[] arguments,
+                Object explicitCaller);
+
+        @Specialization
+        static Object invoke(
+                VirtualFrame frame,
+                Node inliningTarget,
+                DirectCallNode callNode,
+                ProtosClosureValue closure,
+                Object[] arguments,
+                Object explicitCaller,
+                @Cached InlinedConditionProfile taskPresence,
+                @Cached InlinedConditionProfile explicitTaskPresence,
+                @Cached InlinedConditionProfile publishedActivationPresence,
+                @Cached InlinedConditionProfile closureHeaderPresence,
+                @Cached InlinedConditionProfile callerActivationPresence) {
+            boolean methodInvocation = !ProtosFrameArguments.isFunctionCall(arguments);
             ProtosBuiltinCallRootNode builtin =
-                    callee == null
-                            && callNode.getCurrentRootNode() instanceof ProtosBuiltinCallRootNode effective
+                    callNode.getCurrentRootNode() instanceof ProtosBuiltinCallRootNode effective
                             ? effective : null;
             boolean deferredCaller =
                     defersBuiltinCaller(frame, inliningTarget, builtin, explicitCaller);
             Object caller = builtin == null
-                    ? prepareCallerForCallee(frame, callee, explicitCaller)
+                    ? explicitCaller
                     : prepareCallerForBuiltin(
                             frame, inliningTarget, closure, explicitCaller,
                             methodInvocation, deferredCaller);
-            ProtosReturnHome home = invocationHome(closure, callee, methodInvocation);
+            ProtosReturnHome home = invocationHome(closure, null, methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
             prepareAuthorities(frame, closure, arguments, explicitCaller);
             ProtosTask task = prepareInvocationTask(
