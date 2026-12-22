@@ -51,7 +51,7 @@ from build_artifact_set import (
 )
 
 REGISTRY = "ghcr.io"
-PACKAGE = "guillermomolina/protos-stdlib-documentation"
+PACKAGE = "protoslang/protos-stdlib-documentation"
 PACKAGE_REFERENCE = f"{REGISTRY}/{PACKAGE}"
 ARTIFACT_TYPE = "application/vnd.protos.stdlib-documentation.v1"
 LAYER_MEDIA_TYPE = "application/vnd.protos.stdlib-documentation.v1+json"
@@ -568,7 +568,7 @@ def main() -> int:
     print("\n".join(result.lines()))
     if result.anonymous != "PASS":
         print(
-            f"Make https://github.com/users/guillermomolina/packages/container/"
+            f"Make https://github.com/orgs/protoslang/packages/container/"
             f"package/{PACKAGE.split('/', 1)[1]} public, then rerun.",
             file=sys.stderr,
         )

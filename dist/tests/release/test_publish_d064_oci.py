@@ -270,7 +270,7 @@ class PublishD064Test(unittest.TestCase):
             f"D064_CONTENT_SHA256={admission.content_sha256}",
             f"OCI_MANIFEST_DIGEST={sha(manifest)}",
             f"DISCOVERY_ALIAS=rev-{REVISION}",
-            "PACKAGE_REFERENCE=ghcr.io/guillermomolina/protos-stdlib-documentation",
+            "PACKAGE_REFERENCE=ghcr.io/protoslang/protos-stdlib-documentation",
             "EXISTING_PUBLICATION=NO",
             "IDEMPOTENT_RETRY=NO",
             "AUTHENTICATED_VERIFICATION=PASS",

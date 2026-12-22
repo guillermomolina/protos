@@ -140,7 +140,7 @@ jobs:
       protos_planning_matrix: ${{ steps.impact.outputs.planning_matrix }}
       foreign_partitions: ${{ steps.foreign-partitions.outputs.partitions }}
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -325,7 +325,7 @@ jobs:
       PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
       PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -427,7 +427,7 @@ jobs:
       JAVA_TEST_SHARD_COUNT: ${{ needs.prepare.outputs.count }}
       JAVA_TEST_SHARD_INDEX: ${{ matrix.shard }}
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -524,7 +524,7 @@ jobs:
       JAVA_TEST_SHARD_INDEX: "1"
       JAVA_SERIAL_REPORTS: target/java-test-reports/serial
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -624,7 +624,7 @@ jobs:
       PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}
       PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -734,7 +734,7 @@ jobs:
       PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}
       PROTOS_TEST_SHARD_INDEX: ${{ matrix.shard }}
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -858,7 +858,7 @@ jobs:
       PROTOS_CI_MANIFEST_SHA256: ${{ needs.prepare.outputs.interop_manifest_sha256 }}
       PROTOS_CI_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.interop_producer_attempt }}
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -953,7 +953,7 @@ jobs:
       PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
       PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1060,7 +1060,7 @@ jobs:
       PROTOS_CI_MANIFEST_SHA256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}
       PROTOS_CI_PRODUCER_ATTEMPT: ${{ needs.native-image.outputs.interop_producer_attempt }}
     container:
-      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      image: ghcr.io/protoslang/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
