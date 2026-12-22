@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.311
+
+- Update maintained project navigation, installation-guide links and agent authority references to the transferred `protoslang` GitHub repositories.
+- Accept the maintainer's Auto-merge PRs in the integration queue regardless of the author association the App token reports, so a private `protoslang` membership no longer stalls finalization.
+- Trust the maintainer's formal issues by login in issue intake, since a private `protoslang` membership is reported as `CONTRIBUTOR`.
+
 ## 0.4.310
 
 - Ordinary method invocations running inside a Task no longer materialize and publish the caller activation just to transport the owning Task: the Task already travels as the dynamic-control owner of the call header, and the exact caller is now transported only when the callee demands it, through cold recovery, or by the suspension seal.

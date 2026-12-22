@@ -85,9 +85,10 @@ conflicting existing native parent automatically.
 A contributor cannot allocate formal Protos work merely by typing an
 identifier-shaped title or selecting the tracked-work form. Automatic formal
 reconciliation requires a maintainer-trusted author association (OWNER, MEMBER
-or COLLABORATOR) or an already-applied `family:*` label that demonstrates
-maintainer adoption. Untrusted formal-looking submissions remain ordinary
-triage.
+or COLLABORATOR), the named maintainer as author (a private organization
+membership is reported as CONTRIBUTOR), or an already-applied `family:*`
+label that demonstrates maintainer adoption. Untrusted formal-looking
+submissions remain ordinary triage.
 
 The intake helper does not infer `Ready`, `In progress`, `Needs decision`,
 `Blocked`, `Paused`, `Review`, assignee, or Priority from Issue prose. Existing
@@ -180,7 +181,7 @@ known conflict or a missing check.
 
 Owner selection and durable ratification are separate postconditions. When an
 approved Dxxx/PLATxxx requires a durable ratification/publication record, that
-record belongs in `guillermomolina/protos-project-docs`, and the Issue MUST remain
+record belongs in `protoslang/protos-project-docs`, and the Issue MUST remain
 open until that publication succeeds. After exact approval,
 `status:in-progress` is appropriate while the bounded ratification publication is
 being prepared or retried; approval alone MUST NOT move the Issue directly to
@@ -202,7 +203,7 @@ exact owner approval
     -> DECISION_APPROVAL_PROVENANCE=PASS
 invariant/delta consistency check
     -> DECISION_INVARIANT_CONSISTENCY=PASS|NOT_APPLICABLE
-bounded publication to guillermomolina/protos-project-docs
+bounded publication to protoslang/protos-project-docs
     -> PROJECT_RECORD_REVISION=<exact SHA>
 re-read exact durable record at PROJECT_RECORD_REVISION
     -> REQUIRED_DURABLE_PUBLICATION=PASS
@@ -405,7 +406,7 @@ implementation child.
 The canonical base saved-filter intent is:
 
 ```text
-repo:guillermomolina/protos is:issue is:open status:"In progress",Review,Ready
+repo:protoslang/protos is:issue is:open status:"In progress",Review,Ready
 ```
 
 `no:parent-issue` MUST NOT be part of the Work queue filter.
@@ -476,11 +477,11 @@ field, reaction, vote, PR, or merge satisfies the explicit project-owner design
 approval gate by itself.
 
 <!-- GITHUB001-F LEGACY-LIVE-LEDGER-RETIREMENT -->
-`guillermomolina/protos-project-docs:docs/project/history/OPEN_TASKS.md` is a
+`protoslang/protos-project-docs:docs/project/history/OPEN_TASKS.md` is a
 retired historical backlog snapshot; do not add actionable work to it, mirror
 GitHub into it, or use it to choose current work.
 
-`guillermomolina/protos-project-docs:docs/project/registries/IMPLEMENTATION_STATUS.md`
+`protoslang/protos-project-docs:docs/project/registries/IMPLEMENTATION_STATUS.md`
 is durable implementation/closure evidence only. It MUST NOT mirror live status,
 assignee, priority, or roadmap state, and it never overrides the owning Issue.
 Preserve both legacy files as historical evidence; do not bulk-delete them.
@@ -506,11 +507,11 @@ and, where validation is cited, the validated revision and run as verified by
 
 When a bounded implementation slice is successfully published, its Protos
 publication commit MUST still record every durable artifact owned by
-`guillermomolina/protos` and required by the owning work item (for example
+`protoslang/protos` and required by the owning work item (for example
 changelog fragments, source, tests, specification changes, or other
 product-repository artifacts where applicable).
 
-A durable project record owned by `guillermomolina/protos-project-docs` MUST NOT
+A durable project record owned by `protoslang/protos-project-docs` MUST NOT
 be forced into that same commit. When such a record is required, first publish
 the product commit and establish `PROTOS_REVISION=<exact SHA>`, then publish the
 durable record in `protos-project-docs` naming that exact revision, establish
@@ -596,9 +597,9 @@ A separate durable project record is conditional:
 - do not create one Markdown record per Issue merely for symmetry.
 
 When required, maintained work-item records belong under
-`guillermomolina/protos-project-docs:docs/project/work/<formal-work-item>/`;
+`protoslang/protos-project-docs:docs/project/work/<formal-work-item>/`;
 snapshot-like evidence belongs under
-`guillermomolina/protos-project-docs:docs/project/evidence/<formal-work-item>/`
+`protoslang/protos-project-docs:docs/project/evidence/<formal-work-item>/`
 only when retaining it is useful. Prefer stable run/artifact/commit/release
 identities over copied raw logs.
 

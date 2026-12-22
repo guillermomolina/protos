@@ -99,7 +99,7 @@ builds or tests; per-integration finalization happens only in the guarded
 Pull Request finalization step, and releases only by explicit authorization.
 
 The complete non-normative release policy and DIST001 slice boundaries are in
-`guillermomolina/protos-project-docs:docs/project/work/DIST001/DIST001_RELEASE_POLICY.md`.
+`protoslang/protos-project-docs:docs/project/work/DIST001/DIST001_RELEASE_POLICY.md`.
 
 ## Public release announcements
 
@@ -113,7 +113,7 @@ public announcements as follows:
    releases.
 3. Prepare the canonical English release announcement for GitHub Discussions —
    Announcements
-   (`https://github.com/guillermomolina/protos/discussions/categories/announcements`).
+   (`https://github.com/protoslang/protos/discussions/categories/announcements`).
 4. Prepare a separate English Reddit publication for `r/Protos`
    (`https://www.reddit.com/r/Protos/`), using the `Release` post flair.
 5. Prepare a concise English X publication for `@ProtosLang`

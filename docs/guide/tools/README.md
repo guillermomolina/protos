@@ -17,7 +17,7 @@ experience into Java, Truffle, a particular operating system, or another current
 implementation detail.
 
 The historical architecture document behind this model is
-[`TOOLCHAIN_TOOL_ARCHITECTURE.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/TOOLCHAIN_TOOL_ARCHITECTURE.md).
+[`TOOLCHAIN_TOOL_ARCHITECTURE.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/TOOLCHAIN_TOOL_ARCHITECTURE.md).
 
 ## The five boundaries to keep separate
 
@@ -41,7 +41,7 @@ manifest, lockfile or package graph.
 
 ## Official standalone applications
 
-[Protos Tools](https://github.com/guillermomolina/protos-tools) is the
+[Protos Tools](https://github.com/protoslang/protos-tools) is the
 repository for independently maintained official applications written in
 Protos.
 
@@ -56,7 +56,7 @@ entry; application arguments follow it.
 
 This is the selected distribution model, not an announcement of an available
 Editor release. Implementation remains tracked by
-[TOOL019](https://github.com/guillermomolina/protos/issues/1465).
+[TOOL019](https://github.com/protoslang/protos/issues/1465).
 
 Protos does not depend on these applications. Their release lifecycle is
 independent of the toolchain, and missing reusable mechanisms belong in
@@ -108,7 +108,7 @@ Private support shared by bundled Tools is an internal toolchain
 mechanism, **not** a separate bundled Tool.
 
 The Package Tool is still evolving under
-[`TOOL001`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/TOOL001/TOOL001_PACKAGE_TOOL.md), so this overview
+[`TOOL001`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/work/TOOL001/TOOL001_PACKAGE_TOOL.md), so this overview
 does not pretend that every future package operation already exists. The
 [Package Tool guide](package-tool.md) lists the commands that work today.
 
@@ -122,7 +122,7 @@ runnable walkthrough; the [Test Tool guide](test-tool.md#testing-an-external-pro
 owns the exact contract.
 
 For implementation architecture and historical work, see
-[`TOOL002`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/TOOL002/TOOL002_TEST_TOOL.md).
+[`TOOL002`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/work/TOOL002/TOOL002_TEST_TOOL.md).
 
 ## What is *not* a bundled Tool
 

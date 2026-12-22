@@ -131,7 +131,13 @@ def bounded(text: str) -> str:
 
 
 def eligible(node: dict[str, Any]) -> bool:
-    """Restrict the organization queue to its named maintainer's own PRs."""
+    """Restrict the organization queue to its named maintainer's own PRs.
+
+    authorAssociation is deliberately not checked: a private organization
+    membership is reported to the integration App token as CONTRIBUTOR, so it
+    cannot identify the maintainer. Identity rests on the author and Auto-merge
+    activator logins plus a same-repository head branch.
+    """
     request = node.get("autoMergeRequest") or None
     return bool(
         node.get("state") == "OPEN"
@@ -141,7 +147,6 @@ def eligible(node: dict[str, Any]) -> bool:
         and node.get("headRefName") not in (None, "", MAIN)
         and (node.get("headRepository") or {}).get("nameWithOwner") == REPOSITORY
         and (node.get("author") or {}).get("login") == MAINTAINER
-        and node.get("authorAssociation") == "MEMBER"
         and request is not None
         and (request.get("enabledBy") or {}).get("login") == MAINTAINER
         and node.get("id")

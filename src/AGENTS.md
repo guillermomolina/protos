@@ -33,7 +33,7 @@ from the spec. Route any observable optimization trade-off through AGENTS.work/D
   mechanisms. Expose host primitives through ordinary protocols wherever
   possible. Mark temporary Java scaffolding and never extend it to new
   standard families for convenience. Architecture reference in
-  guillermomolina/protos-project-docs at
+  protoslang/protos-project-docs at
   docs/project/architecture/CORE_BOOTSTRAP_ARCHITECTURE.md.
 - Keep lexer, tokens, parser, semantic AST, validation, Truffle lowering
   and runtime distinct. Parse exactly the grammar, including significant

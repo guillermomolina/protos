@@ -11,7 +11,7 @@ embedding or dynamically loaded external Java providers.
 
 ## Published releases
 
-Protos publishes prereleases on its [GitHub Releases page](https://github.com/guillermomolina/protos/releases).
+Protos publishes prereleases on its [GitHub Releases page](https://github.com/protoslang/protos/releases).
 The installer uses the published release list, not the GitHub `releases/latest`
 shortcut (which excludes prereleases), and does not hard-code a Protos version.
 For a supported host it selects the newest compatible Native release by numeric
@@ -43,7 +43,7 @@ or modifies shell startup files automatically.
 Run the stable installer URL on the supported host:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/guillermomolina/protos/main/dist/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/protoslang/protos/main/dist/install.sh | sh
 "$HOME/.local/bin/protos" --version
 "$HOME/.local/bin/protos" -e 'print("Hello, Protos!")'
 ```
@@ -106,7 +106,7 @@ current contents. To examine it first, download it as a file, review it, and
 use the same downloaded bytes for every subsequent action:
 
 ```sh
-curl -fsSLo protos-install.sh https://raw.githubusercontent.com/guillermomolina/protos/main/dist/install.sh
+curl -fsSLo protos-install.sh https://raw.githubusercontent.com/protoslang/protos/main/dist/install.sh
 less protos-install.sh
 sh protos-install.sh --list-releases
 sh protos-install.sh --inspect
@@ -220,7 +220,7 @@ in [Modules and Imports](06-modules-and-imports.md#passing-cli-output-to-an-impo
 ### Manual Native archive alternative
 
 You can still install without the script: select a compatible published release
-on [GitHub Releases](https://github.com/guillermomolina/protos/releases),
+on [GitHub Releases](https://github.com/protoslang/protos/releases),
 download its `protos-VERSION-native-linux-x86_64.zip` and adjacent `.sha256`
 asset, run `sha256sum -c` on the checksum file, extract the ZIP, and invoke the
 extracted `bin/protos`. Keep the extracted tree intact: the launcher needs
@@ -262,7 +262,7 @@ You need:
 Clone the Dev Container repository:
 
 ```sh
-git clone https://github.com/guillermomolina/protos-devcontainer.git
+git clone https://github.com/protoslang/protos-devcontainer.git
 cd protos-devcontainer
 code .
 ```
@@ -325,7 +325,7 @@ the optimizing GraalVM runtime, Java embedding, and supported external foreign
 providers. It is **not self-contained** and is **never** installed or chosen as
 a fallback by `dist/install.sh`.
 
-Select the desired release on [GitHub Releases](https://github.com/guillermomolina/protos/releases).
+Select the desired release on [GitHub Releases](https://github.com/protoslang/protos/releases).
 Download its portable ZIP and adjacent `.sha256` file, verify the digest with
 `sha256sum -c`, extract the ZIP, and retain the distribution layout. Obtain the
 exact required GraalVM/JDK identity from that release's manifest and extracted
@@ -363,10 +363,10 @@ Once the first program runs:
 - explore the canonical [tutorials](../../protos/tutorials/README.md);
 - explore the task-oriented [examples](../../protos/examples/README.md);
 - use the
-  [Protos Dev Container](https://github.com/guillermomolina/protos-devcontainer)
+  [Protos Dev Container](https://github.com/protoslang/protos-devcontainer)
   for a preconfigured editor/runtime environment;
 - use the
-  [official Protos VS Code extension](https://github.com/guillermomolina/protos-vscode-extension)
+  [official Protos VS Code extension](https://github.com/protoslang/protos-vscode-extension)
   for language and debugging integration.
 
 The normative language specification remains under [`../../spec/`](../../spec/).

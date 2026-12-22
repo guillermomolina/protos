@@ -44,7 +44,7 @@ only in prompts or chat history.
 
 The first tracked documentation initiative is `DOC001 — Protos Programming
 Documentation`, owned by
-`guillermomolina/protos-project-docs:docs/project/work/DOC001/DOC001_PROGRAMMING_DOCUMENTATION.md`.
+`protoslang/protos-project-docs:docs/project/work/DOC001/DOC001_PROGRAMMING_DOCUMENTATION.md`.
 
 ## Documentation quality
 
@@ -75,7 +75,7 @@ When editing existing documentation:
 Agents preparing a significant public project announcement MUST provide:
 
 - an English canonical announcement for GitHub Discussions — Announcements
-  (`https://github.com/guillermomolina/protos/discussions/categories/announcements`);
+  (`https://github.com/protoslang/protos/discussions/categories/announcements`);
 - an English Reddit post for `r/Protos` (`https://www.reddit.com/r/Protos/`); and
 - a concise English X post for `@ProtosLang` (`https://x.com/ProtosLang`).
 

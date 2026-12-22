@@ -5,7 +5,7 @@ development. Community questions and feedback are welcome.
 
 ## Questions, ideas, and design discussion
 
-Use [GitHub Discussions](https://github.com/guillermomolina/protos/discussions)
+Use [GitHub Discussions](https://github.com/protoslang/protos/discussions)
 for:
 
 - questions about using or understanding Protos;
@@ -19,7 +19,7 @@ If you are unsure where something belongs, start in Discussions.
 
 ## Bugs and actionable work
 
-Use [GitHub Issues](https://github.com/guillermomolina/protos/issues) for
+Use [GitHub Issues](https://github.com/protoslang/protos/issues) for
 reproducible bugs, concrete documentation problems, and scoped actionable work.
 
 Please use the available issue forms when they fit. A design idea does not need

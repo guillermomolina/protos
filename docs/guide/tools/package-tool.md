@@ -146,8 +146,8 @@ is ordinary Protos code shipped with the toolchain.
 The design behind future package operations is non-normative and does not
 describe current commands:
 
-- [`PACKAGE_TOOL_ARCHITECTURE.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_TOOL_ARCHITECTURE.md)
-- [`PACKAGE_MANIFEST_FORMAT.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_MANIFEST_FORMAT.md)
-- [`PACKAGE_LOCKFILE_FORMAT.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_LOCKFILE_FORMAT.md)
-- [`PACKAGE_VERSION_RESOLUTION.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_VERSION_RESOLUTION.md)
-- [`PACKAGE_IDENTITY_VERSIONING.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_IDENTITY_VERSIONING.md)
+- [`PACKAGE_TOOL_ARCHITECTURE.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_TOOL_ARCHITECTURE.md)
+- [`PACKAGE_MANIFEST_FORMAT.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_MANIFEST_FORMAT.md)
+- [`PACKAGE_LOCKFILE_FORMAT.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_LOCKFILE_FORMAT.md)
+- [`PACKAGE_VERSION_RESOLUTION.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_VERSION_RESOLUTION.md)
+- [`PACKAGE_IDENTITY_VERSIONING.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_IDENTITY_VERSIONING.md)

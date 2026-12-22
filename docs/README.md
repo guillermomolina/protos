@@ -43,22 +43,22 @@ owner under `spec/`.
 ## Durable project records
 
 Durable, non-normative project records live in the separate
-[`guillermomolina/protos-project-docs`](https://github.com/guillermomolina/protos-project-docs)
+[`protoslang/protos-project-docs`](https://github.com/protoslang/protos-project-docs)
 repository.
 
 Start with its
-[project documentation index](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/README.md)
+[project documentation index](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/README.md)
 for the role-first durable project tree.
 
 The ratified destination architecture is the
-[`DOC002-B role-first path contract`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/DOC002/DOC002_DOCUMENTATION_PATH_CONTRACT.md).
+[`DOC002-B role-first path contract`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/work/DOC002/DOC002_DOCUMENTATION_PATH_CONTRACT.md).
 The original 107-file inventory and alternatives remain in the historical
-[`DOC002-A audit`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/DOC002/DOC002_DOCUMENTATION_ARCHITECTURE_AUDIT.md).
+[`DOC002-A audit`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/work/DOC002/DOC002_DOCUMENTATION_ARCHITECTURE_AUDIT.md).
 DOC002-G9 completed the staged migration/final rescan; GitHub Issue #156
 preserves the live coordination and closure history.
 
 The documentation repository is a durable project-record store, not the
-operational project control plane. GitHub Issues in `guillermomolina/protos`
+operational project control plane. GitHub Issues in `protoslang/protos`
 remain the canonical live work-state and coordination surface; the
 `Protos Development` Project remains the derived scheduling/status dashboard.
 
@@ -88,6 +88,6 @@ Use `docs/design/` for cross-cutting or still-exploratory architecture that may
 inform more than one tracked work item. Once a bounded `Ixxx`, `CLIxxx`,
 `LIBxxx`, `LMxxx`, or other formally tracked item adopts concrete implementation
 choices, keep that work-item-specific durable record under
-`docs/project/**` in `guillermomolina/protos-project-docs` and link back to the
+`docs/project/**` in `protoslang/protos-project-docs` and link back to the
 broader product-local design material when useful. Neither location can
 override `spec/`.

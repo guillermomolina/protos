@@ -23,7 +23,7 @@ Configure your editor's generic LSP client with:
 | Language id | `protos` |
 | Files | `*.protos` |
 
-The [official Protos VS Code extension](https://github.com/guillermomolina/protos-vscode-extension)
+The [official Protos VS Code extension](https://github.com/protoslang/protos-vscode-extension)
 and the Protos Dev Container are the maintained editor setup (see
 [Try Protos](../00-try-protos.md)). The server is included in both the Native
 and the portable JVM distributions.
