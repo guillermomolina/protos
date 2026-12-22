@@ -24,7 +24,11 @@ import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
+import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -264,13 +268,44 @@ public final class ProtosForeignInteropFacility {
 
     @TruffleBoundary
     private static Object readMember(ProtosActivation activation, List<?> supplied) {
-        ProtosPrelude prelude = ProtosForeignProjectedOperations.prelude(activation);
-        if (supplied.size() != 2) {
+        int count = supplied.size();
+        return readMember(
+                ProtosForeignProjectedOperations.prelude(activation),
+                count,
+                count == 2 ? supplied.get(0) : null,
+                count == 2 ? supplied.get(1) : null);
+    }
+
+    /*
+     * The member read needs only its operands and its owning Core's Prelude, never the invoking
+     * Activation, so its kernel reads both from the frame.
+     */
+    @GenerateNodeFactory
+    abstract static class ReadMemberNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doReadMember(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            int count = argumentCount(arguments);
+            ProtosPrelude prelude = ProtosFrameArguments.preludeOrNull(arguments);
+            if (prelude == null) {
+                throw new IllegalStateException("foreign projection requires an owning Core prelude");
+            }
+            return readMember(
+                    prelude,
+                    count,
+                    count == 2 ? argument(arguments, 0) : null,
+                    count == 2 ? argument(arguments, 1) : null);
+        }
+    }
+
+    @TruffleBoundary
+    private static Object readMember(ProtosPrelude prelude, int count, Object target, Object member) {
+        if (count != 2) {
             throw ProtosForeignOperation.ordinaryError(prelude);
         }
         ProtosForeignHandle handle =
-                requireHandle(supplied.get(0), Capability.MEMBER_READ, prelude);
-        String name = requireName(supplied.get(1), prelude);
+                requireHandle(target, Capability.MEMBER_READ, prelude);
+        String name = requireName(member, prelude);
         return ProtosForeignOperation.enter(
                 handle,
                 "readMember",

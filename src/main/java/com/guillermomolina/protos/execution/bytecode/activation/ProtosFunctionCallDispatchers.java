@@ -1689,18 +1689,9 @@ final class ProtosFunctionCallDispatchers {
                     inliningTarget, taskPresence, explicitTaskPresence,
                     publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
             ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
-
-            Object outcome;
-            try {
-                outcome = callNode.call(arguments);
-            } catch (ControlFlowException transfer) {
-                if (home.isMaterialized()
-                        && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
-                    return completeOwnedTransfer(home, transfer);
-                }
-                throw transfer;
-            }
-            return outcome;
+            // The builtin root completes the home it owns (ProtosBuiltinCallRootNode.execute);
+            // a transfer it rethrows has already closed that home.
+            return callNode.call(arguments);
         }
     }
 

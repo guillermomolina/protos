@@ -110,7 +110,7 @@ public enum ProtosBuiltinDeclaration {
     FOREIGN_INTEROP_FACILITY_INSTANTIATE("ProtosForeignInteropFacility.instantiate"),
     FOREIGN_INTEROP_FACILITY_INVOKE("ProtosForeignInteropFacility.invoke"),
     FOREIGN_INTEROP_FACILITY_IS_LIBRARY_ANCHOR("ProtosForeignInteropFacility.isLibraryAnchor"),
-    FOREIGN_INTEROP_FACILITY_READ_MEMBER("ProtosForeignInteropFacility.readMember"),
+    FOREIGN_INTEROP_FACILITY_READ_MEMBER("ProtosForeignInteropFacility.readMember", ProtosForeignInteropFacilityFactory.ReadMemberNodeFactory.getInstance()),
     FOREIGN_INTEROP_FACILITY_WRITE_MEMBER("ProtosForeignInteropFacility.writeMember"),
     FOREIGN_PROJECTED_OPERATIONS_AT("ProtosForeignProjectedOperations.AT"),
     FOREIGN_PROJECTED_OPERATIONS_AT_PUT("ProtosForeignProjectedOperations.AT_PUT"),
