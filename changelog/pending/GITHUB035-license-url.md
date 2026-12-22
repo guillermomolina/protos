@@ -1,1 +1,2 @@
 - At the owner's request, change the APL-1.0 Designated Web Site in `LICENSE.TXT` and the web site named in every Part 5 License Notice from `https://github.com/guillermomolina/protos` to `https://github.com/protoslang/protos`. The license terms, Exhibit A selections and Initial Contributor are unchanged.
+- The interoperability `Containerfile` keeps its previous notice URL until its image is next rebuilt, because the image lock pins that file's exact digest.
