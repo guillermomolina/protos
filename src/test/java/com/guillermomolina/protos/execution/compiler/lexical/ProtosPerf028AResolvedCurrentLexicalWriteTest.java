@@ -494,9 +494,8 @@ final class ProtosPerf028AResolvedCurrentLexicalWriteTest {
                             BytecodeLocal target = builder.createLocal("target", null);
 
                             // The module NAME binding x.
-                            builder.beginCreateCurrentLocalSlot();
+                            builder.beginCreateCurrentLocalSlot("x");
                             builder.emitLoadArgument(0);
-                            builder.emitLoadConstant("x");
                             builder.emitLoadConstant(initial);
                             builder.endCreateCurrentLocalSlot();
 

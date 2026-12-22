@@ -6330,6 +6330,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     @Operation
+    @ConstantOperand(type = String.class, name = "name")
     public static final class CreateCurrentLocalSlot {
         /*
          * The name is canonicalized when the bytecode is built, so the
@@ -6339,8 +6340,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(guards = "activation.hasDeferredFrameLexicalAuthorityForRuntime()")
         public static Object deferredFrameAuthority(
-                ProtosActivation activation,
                 String name,
+                ProtosActivation activation,
                 Object value) {
             try {
                 activation.createDeferredFrameLocalSlotForRuntime(name, value);
@@ -6356,8 +6357,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             "context.hasOwnLexicalBindingStorageForRuntime()"
         })
         public static Object ownStorage(
-                ProtosActivation activation,
                 String name,
+                ProtosActivation activation,
                 Object value,
                 @Bind("activation.materializedContextForRuntime()") ProtosObjectValue context,
                 @Cached DynamicObject.GetNode getNode,
@@ -6376,8 +6377,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             "context.hasNoLexicalBindingsForRuntime()"
         })
         public static Object firstSlot(
-                ProtosActivation activation,
                 String name,
+                ProtosActivation activation,
                 Object value,
                 @Bind("activation.materializedContextForRuntime()") ProtosObjectValue context,
                 @Cached @Shared DynamicObject.PutNode putNode) {
@@ -6395,7 +6396,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          * general creation, outside compiled code.
          */
         @Specialization
-        public static Object general(ProtosActivation activation, String name, Object value) {
+        public static Object general(String name, ProtosActivation activation, Object value) {
             return createGeneralBoundary(activation, name, value);
         }
 
@@ -6415,14 +6416,22 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             }
             return value;
         }
+    }
 
+    /**
+     * The multiple creation counterpart of {@link CreateCurrentLocalSlot}:
+     * the names are fixed when the bytecode is built.
+     */
+    @Operation
+    @ConstantOperand(type = String[].class, name = "names", dimensions = 0)
+    public static final class CreateCurrentLocalSlots {
         /**
          * I113 (former MultipleCreateLocalSlots): the generic multiple creation.
          * The complete required prefix is observed first, then each binding is
          * created in source order; the first invalid creation signals its Error.
          */
         @Specialization
-        public static Object multiple(ProtosActivation activation, String[] names, Object source) {
+        public static Object multiple(String[] names, ProtosActivation activation, Object source) {
             int required = names.length;
             List<Object> observed =
                     ProtosFrameLocalBindings.observeMultipleCreatePrefix(activation, required, source);
