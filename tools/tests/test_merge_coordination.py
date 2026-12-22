@@ -51,8 +51,10 @@ class MaintainerEligibilityTests(unittest.TestCase):
         self.assertTrue(coordinate.eligible(node(1, head)))
         self.assertFalse(coordinate.eligible(node(
             1, head, author={"login": "another-member"})))
-        self.assertFalse(coordinate.eligible(node(
-            1, head, authorAssociation="COLLABORATOR")))
+        # A private organization membership is seen by the App as CONTRIBUTOR.
+        for association in ("MEMBER", "OWNER", "COLLABORATOR", "CONTRIBUTOR"):
+            self.assertTrue(coordinate.eligible(node(
+                1, head, authorAssociation=association)))
         self.assertFalse(coordinate.eligible(node(
             1, head, headRepository={"nameWithOwner": "guillermomolina/protos"})))
         self.assertFalse(coordinate.eligible(node(

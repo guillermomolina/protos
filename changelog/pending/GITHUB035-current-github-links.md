@@ -1,1 +1,2 @@
 - Update maintained project navigation, installation-guide links and agent authority references to the transferred `protoslang` GitHub repositories.
+- Accept the maintainer's Auto-merge PRs in the integration queue regardless of the author association the App token reports, so a private `protoslang` membership no longer stalls finalization.
