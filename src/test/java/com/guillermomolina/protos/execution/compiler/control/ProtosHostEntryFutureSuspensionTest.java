@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -47,6 +48,7 @@ import org.junit.jupiter.params.provider.MethodSource;
  * ordered by explicit conditions (with bounded safety timeouts), never by sleeps.
  */
 // I217: these classes share the static host-entry suspension test hook.
+@Isolated("installs the process-wide ProtosHostEntrySuspension hook, which observes and blocks any concurrently suspending host entry")
 @ResourceLock("protos.ProtosHostEntrySuspension.suspendedForTesting")
 final class ProtosHostEntryFutureSuspensionTest {
     private static final String CORE = Path.of("protos", "lib", "core").toAbsolutePath().toString();
