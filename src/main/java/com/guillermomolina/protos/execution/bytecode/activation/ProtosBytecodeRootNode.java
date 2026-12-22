@@ -58,6 +58,7 @@ import com.guillermomolina.protos.runtime.ProtosModuleBindingLocation;
 import com.guillermomolina.protos.runtime.ProtosLexicalEnvironment;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosMapValue;
+import com.guillermomolina.protos.runtime.ProtosExecutionContextValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -108,6 +109,7 @@ import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.profiles.ConditionProfile;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
+import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
@@ -6695,7 +6697,31 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return ProtosValueLookup.extractMember(receiver, home, shared.readFrom(home));
         }
 
-        @Specialization(replaces = {"doLong", "doObjectCached", "doInherited", "doInheritedShared"})
+        /*
+         * Execution context whose bindings live in independent storage, such
+         * as an imported module: its own binding is read from the current
+         * storage through a cached property node; an absent binding takes the
+         * general lookup through the delegation chain.
+         */
+        @Specialization(guards = "storage != null")
+        public static Object doContextBinding(
+                String name,
+                ProtosExecutionContextValue receiver,
+                @Bind("receiver.independentLexicalStorageForRuntime()") DynamicObject storage,
+                @Bind Node inliningTarget,
+                @Cached DynamicObject.GetNode getNode,
+                @Cached InlinedConditionProfile absent,
+                @Bind VirtualFrame frame) {
+            Object value = getNode.execute(storage, name, null);
+            if (absent.profile(inliningTarget, value == null)) {
+                return doGeneric(name, receiver, frame);
+            }
+            return ProtosValueLookup.extractMember(receiver, receiver, value);
+        }
+
+        @Specialization(replaces = {
+            "doLong", "doObjectCached", "doInherited", "doInheritedShared", "doContextBinding"
+        })
         @StoreBytecodeIndex
         @InliningCutoff
         public static Object doGeneric(

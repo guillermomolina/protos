@@ -679,6 +679,18 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
         createLocalSlotCached(canonicalName, value, getNode, putNode, true);
     }
 
+    /**
+     * The independent physical storage of this object's current bindings, or
+     * {@code null} when its bindings are absent, frame-backed, or stored in
+     * the object itself. Never cached: the current authority is read.
+     */
+    public final DynamicObject independentLexicalStorageForRuntime() {
+        return lexicalBindingAuthority instanceof ProtosMapBackedLexicalBindingAuthority mapBacked
+                        && !mapBacked.isStoredIn(this)
+                ? mapBacked.storage()
+                : null;
+    }
+
     /** Whether no binding authority is installed yet. */
     public final boolean hasNoLexicalBindingsForRuntime() {
         return lexicalBindingAuthority == EMPTY_LEXICAL_BINDINGS;
