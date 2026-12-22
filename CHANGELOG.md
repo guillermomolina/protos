@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.309
+
+- Restore Issue intake, Project synchronization and guarded PR integration for `protoslang/protos` after the GitHub organization transfer, preserving the named maintainer and exact-candidate validation requirements.
+- Use the organization-owned interoperability CI image at its preserved manifest digest and publish future interoperability images under `protoslang`.
+
 ## 0.4.308
 
 - PLAT084 Phase 3: simplify the ordinary send path without changing behavior. The desktop measurement shows no measurable change in compiled size or speed; the profile now attributes the remaining cost elsewhere (see PLAT084 #1366).

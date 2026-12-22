@@ -1,2 +1,0 @@
-- Restore Issue intake, Project synchronization and guarded PR integration for `protoslang/protos` after the GitHub organization transfer, preserving the named maintainer and exact-candidate validation requirements.
-- Use the organization-owned interoperability CI image at its preserved manifest digest and publish future interoperability images under `protoslang`.
