@@ -9881,13 +9881,26 @@ final class CanonicalToBytecodeLowerer {
                 }
             }
         }
-        CanonicalBindingIdentity enclosing =
+        CanonicalBindingResolution.CapturedResolved enclosing =
                 currentRootAnalysis == null ? null : currentRootAnalysis.enclosingBindingOrNull(lookup);
+        CanonicalBindingResolution global =
+                enclosing != null ? enclosing : objectBodyModuleResolutionOrNull(lookup, resolution);
+        if (global != null
+                && global.staticIdentityOrNull().owner().kind() == CanonicalLexicalScope.Kind.ROOT) {
+            // The member while it is PRESENT, else the module binding, else live selection.
+            builder.beginLoadMemberOrGlobal(
+                    attributeName(lookup.name()),
+                    physicalModuleDepth(
+                            global, currentRootAnalysis.lookupSiteScopes().get(lookup)));
+            emitCurrentActivation(builder);
+            builder.endLoadMemberOrGlobal();
+            return;
+        }
         if (enclosing != null) {
             // The member while it is PRESENT, else the enclosing binding's own storage.
             builder.beginLoadMemberOrEnclosing(attributeName(lookup.name()));
             emitCurrentActivation(builder);
-            emitDirectBindingLoad(builder, enclosing);
+            emitDirectBindingLoad(builder, enclosing.identity());
             builder.endLoadMemberOrEnclosing();
             return;
         }
@@ -9935,6 +9948,27 @@ final class CanonicalToBytecodeLowerer {
                 && (resolution instanceof CanonicalBindingResolution.Resolved
                         || resolution instanceof CanonicalBindingResolution.CapturedResolved
                         || resolution instanceof CanonicalBindingResolution.Candidate);
+    }
+
+    /*
+     * The resolution of a read written directly in an inline object body when
+     * its nearest lexical binding is a module binding that no observed
+     * Context can shadow, or null.
+     */
+    private CanonicalBindingResolution objectBodyModuleResolutionOrNull(
+            CanonicalLookup lookup, CanonicalBindingResolution resolution) {
+        CanonicalBindingIdentity identity = staticIdentityOrNull(resolution);
+        if (identity == null
+                || identity.owner().kind() != CanonicalLexicalScope.Kind.ROOT
+                || currentActivationLocal == null
+                || currentRootAnalysis.accessOf(lookup)
+                        == CanonicalBindingAnalysis.LexicalAccess.SELECTED) {
+            return null;
+        }
+        CanonicalLexicalScope site = currentRootAnalysis.lookupSiteScopes().get(lookup);
+        return site != null && site.kind() == CanonicalLexicalScope.Kind.OBJECT_BODY
+                ? resolution
+                : null;
     }
 
     /**

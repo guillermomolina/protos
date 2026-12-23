@@ -734,7 +734,7 @@ class CanonicalBindingAnalyzerTest {
         assertEquals(CanonicalBindingAnalysis.LexicalAccess.PRESENCE_CHECKED, analysis.accessOf(read));
         assertSame(
                 analysis.scopeOf(closure).orElseThrow().identity("name"),
-                analysis.enclosingBindingOrNull(read));
+                analysis.enclosingBindingOrNull(read).identity());
         assertFalse(analysis.scopeOf(closure).orElseThrow().requiresLexicalView());
         assertFalse(analysis.scopeOf(object).orElseThrow().requiresEnclosingFrameView());
     }

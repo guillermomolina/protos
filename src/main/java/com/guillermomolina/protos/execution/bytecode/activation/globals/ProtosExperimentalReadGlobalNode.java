@@ -199,6 +199,26 @@ abstract class ProtosExperimentalReadGlobalNode extends Node {
                 key, getNode, arguments, name, lexicalDepth, candidate);
     }
 
+    /*
+     * The value of the interned key in the actual module context's map-backed storage, or null
+     * when the binding is absent or that storage does not exist. Never materializes anything.
+     */
+    static Object readStorageOrNull(
+            Object[] arguments, String key, int lexicalDepth, DynamicObject.GetNode getNode) {
+        ProtosObjectValue context;
+        if (lexicalDepth == 0) {
+            context = ownModuleContextOrNull(arguments);
+        } else {
+            ProtosLexicalEnvironment module = capturedModuleOrNull(arguments, lexicalDepth);
+            context = module == null ? null : module.materializedContextOrNullForRuntime();
+        }
+        DynamicObject store =
+                context == null ? null : ProtosModuleBindingLocation.mapBackedStorageOrNull(context);
+        return store == null
+                ? null
+                : ProtosModuleBindingLocation.readStorageOrNull(store, key, getNode);
+    }
+
     private static Object readStorageOrModuleBinding(
             ProtosObjectValue context,
             String key,

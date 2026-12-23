@@ -947,6 +947,103 @@ final class ProtosI115LexicalStorageConvergenceTest {
     }
 
     @Test
+    void objectBodyReadOfAModuleBindingFollowsTheLiveModule() throws Exception {
+        for (String source : List.of(
+                "X: 1\n(() => { d: { held: X }\n d.held })",
+                "X: 1\n(() => { d: { X: X }\n d.X })",
+                "X: 1\n(() => { d: { inner: { held: X } }\n d.inner.held })",
+                "X: 1\n(() => { () => { d: { held: X }\n d.held } })()",
+                "make: (() => { d: { held: X }\n d.held })\nX: 1\nmake")) {
+            withFixture(
+                    fixture -> {
+                        ProtosClosureValue make = closure(fixture, source);
+                        List<String> names = operations(activationNode(make));
+
+                        assertTrue(names.contains("LoadMemberOrGlobal"), names::toString);
+                        assertFalse(names.contains("Lookup"), names::toString);
+                        assertTrue(names.stream().noneMatch(FRAME_PUBLICATION::contains), names::toString);
+                        for (int round = 0; round < WARM_ROUNDS; round++) {
+                            assertEquals(1L, execute(fixture, make), source);
+                        }
+                        fixture.module.context().assignLocalSlot("X", 2L);
+                        assertEquals(2L, execute(fixture, make), source);
+                        fixture.module.context().assignLocalSlot("X", ProtosNullValue.INSTANCE);
+                        assertSame(ProtosNullValue.INSTANCE, execute(fixture, make), source);
+                        fixture.module.context().removeLocalSlot("X");
+                        assertThrows(ProtosSignalException.class, () -> execute(fixture, make), source);
+                        fixture.module.context().createLocalSlot("X", 3L);
+                        assertEquals(3L, execute(fixture, make), source);
+                    });
+        }
+    }
+
+    @Test
+    void moduleLevelObjectBodyReadsItsOwnModuleBinding() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosBytecodeRootNode root =
+                            lower(fixture.language, "X: 1\nd: { held: X\n X: X }\nd.held + d.X");
+                    List<String> names = operations(root.getBytecodeNode());
+
+                    assertTrue(names.contains("LoadMemberOrGlobal"), names::toString);
+                    assertEquals(2L, root.getCallTarget().call(fixture.module));
+                });
+    }
+
+    @Test
+    void contributedMemberShadowsTheModuleBindingWhileItIsPresent() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosClosureValue make =
+                            closure(
+                                    fixture,
+                                    "X: 1\n(() => { d: { this.createSlot(\"X\", 7)\n"
+                                            + " seen: X\n"
+                                            + " this.X = null\n"
+                                            + " empty: X\n"
+                                            + " this.removeSlot(\"X\")\n"
+                                            + " again: X }\n d })");
+                    for (int round = 0; round < WARM_ROUNDS; round++) {
+                        ProtosObjectValue built =
+                                assertInstanceOf(ProtosObjectValue.class, execute(fixture, make));
+                        assertEquals(7L, built.readLocalSlot("seen").orElseThrow());
+                        assertSame(ProtosNullValue.INSTANCE, built.readLocalSlot("empty").orElseThrow());
+                        assertEquals(1L, built.readLocalSlot("again").orElseThrow());
+                    }
+                });
+    }
+
+    @Test
+    void absentModuleBindingFallsBackToTheObjectUnderConstruction() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosClosureValue make =
+                            closure(
+                                    fixture,
+                                    "parent: { X: 7 }\nX: 1\n(() => { d: parent { held: X }\n d.held })");
+
+                    assertEquals(1L, execute(fixture, make));
+                    fixture.module.context().removeLocalSlot("X");
+                    assertEquals(7L, execute(fixture, make), "the receiver is the object under construction");
+                });
+    }
+
+    @Test
+    void observedContextBindingShadowsTheModuleBindingInAnObjectBody() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosClosureValue make =
+                            closure(
+                                    fixture,
+                                    "X: 1\n(() => { context.createSlot(\"X\", 7)\n d: { held: X }\n d.held })");
+                    List<String> names = operations(activationNode(make));
+
+                    assertFalse(names.contains("LoadMemberOrGlobal"), names::toString);
+                    assertEquals(7L, execute(fixture, make));
+                });
+    }
+
+    @Test
     void assignmentInAnObjectBodyReachesTheEnclosingBindingWhileTheMemberIsAbsent() throws Exception {
         withFixture(
                 fixture ->

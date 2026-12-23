@@ -131,7 +131,7 @@ final class CanonicalBindingAnalyzer {
      * resolution of the same name outside the object under construction.
      */
     private final List<EnclosingRead> enclosingReads = new ArrayList<>();
-    private final Map<CanonicalLookup, CanonicalBindingIdentity> enclosingBindings =
+    private final Map<CanonicalLookup, CanonicalBindingResolution.CapturedResolved> enclosingBindings =
             new IdentityHashMap<>();
     /* callback literals of standard constructs, walked as inline regions. */
     private final java.util.Set<CanonicalClosure> inlineCallbackLiterals =
@@ -580,7 +580,7 @@ final class CanonicalBindingAnalyzer {
                 scope != null;
                 scope = scope.outwardScope(), depth++) {
             if (scope.declaresName(name)) {
-                if (scope.kind() == CanonicalLexicalScope.Kind.CLOSURE && scope.isEstablished(name)) {
+                if (scope.isEstablished(name)) {
                     enclosingReads.add(new EnclosingRead(
                             lookup,
                             new CanonicalBindingResolution.CapturedResolved(scope.identity(name), depth)));
@@ -591,17 +591,17 @@ final class CanonicalBindingAnalyzer {
     }
 
     /*
-     * Keeps the enclosing bindings proven to be the PRESENT nearest binding
-     * outside the object under construction. Every other read keeps live
+     * Keeps the enclosing bindings proven to be the established nearest
+     * binding outside the object under construction. A module binding may
+     * still be removed, which its read observes. Every other read keeps live
      * lexical selection.
      */
     private void planEnclosingBindings() {
         for (EnclosingRead read : enclosingReads) {
             CanonicalLexicalScope site = lookupSites.get(read.lookup());
             if (lexicalAccessOf(read.resolution(), site) == CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
-                CanonicalBindingIdentity identity = read.resolution().identity();
-                classifyClosureCapture(identity, site);
-                enclosingBindings.put(read.lookup(), identity);
+                classifyClosureCapture(read.resolution().identity(), site);
+                enclosingBindings.put(read.lookup(), read.resolution());
             }
         }
     }
