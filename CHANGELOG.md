@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.341
+
+- PLAT084: Calls with named arguments now place each value once per called
+  definition and then run as ordinary direct calls, instead of associating the
+  names and creating the activation on every call. Constructions and calls
+  that also use a spread still associate on every call. No semantic change.
+
 ## 0.4.340
 
 - PERF085: Expand an Array argument with a direct copy, without publishing a
