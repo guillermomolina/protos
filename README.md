@@ -49,7 +49,7 @@ prototype value category.
 The Core v0.1 specification remains a draft, while a working reference
 implementation and command-line interface are under active development. See
 [`pom.xml`](pom.xml) for the current implementation version, the
-[`Protos Development` Project](https://github.com/users/guillermomolina/projects/1)
+[`Protos Development` Project](https://github.com/orgs/protoslang/projects/1)
 and [GitHub Issues](https://github.com/protoslang/protos/issues) for live
 project coordination, and
 [`docs/project/registries/IMPLEMENTATION_STATUS.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md)
@@ -523,7 +523,7 @@ arguments after it become `process.args()`.
 Bundled developer tools such as the Package Tool and Test Tool are under active
 development. Their live work/status is coordinated through
 [GitHub Issues](https://github.com/protoslang/protos/issues) and the
-[`Protos Development` Project](https://github.com/users/guillermomolina/projects/1);
+[`Protos Development` Project](https://github.com/orgs/protoslang/projects/1);
 durable implementation and closure history remains recorded in
 [`docs/project/registries/IMPLEMENTATION_STATUS.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md).
 
@@ -614,7 +614,7 @@ provider JAR; see the
 -   [Examples](protos/examples/README.md) — task-oriented cookbook programs.
 -   [Design philosophy](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md) — the
     non-normative principles behind language and architecture choices.
--   [Protos Development Project](https://github.com/users/guillermomolina/projects/1) —
+-   [Protos Development Project](https://github.com/orgs/protoslang/projects/1) —
     derived live status/scheduling dashboard; priority and roadmap are advisory planning metadata.
 -   [Implementation registry](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/registries/IMPLEMENTATION_STATUS.md) — durable
     implementation inventory and closure evidence.

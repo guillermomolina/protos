@@ -60,7 +60,7 @@ jobs:
           set -euo pipefail
           args=(
             --repository "$GITHUB_REPOSITORY"
-            --project-owner guillermomolina
+            --project-owner protoslang
             --project-number 1
             --issue-number "$ISSUE_NUMBER"
             --event-action "$EVENT_ACTION"
@@ -78,7 +78,7 @@ jobs:
           set -euo pipefail
           python3 scripts/project_status_sync.py \
             --repository "$GITHUB_REPOSITORY" \
-            --project-owner guillermomolina \
+            --project-owner protoslang \
             --project-number 1 \
             --issue-number "$ISSUE_NUMBER" \
             --reconcile-descendants
@@ -97,6 +97,6 @@ jobs:
           set -euo pipefail
           python3 scripts/project_status_sync.py \
             --repository "$GITHUB_REPOSITORY" \
-            --project-owner guillermomolina \
+            --project-owner protoslang \
             --project-number 1 \
             --reconcile-all
