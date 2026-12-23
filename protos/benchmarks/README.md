@@ -110,6 +110,20 @@ The 6932- and 1550857-byte sizes reproduce payload sizes reported during
 website acceptance; their contents are the deterministic pattern, not the
 website files.
 
+## Long-line desktop workloads
+
+`ui/LongLine.protos` draws one document holding a single long logical line in a
+desktop, for ASCII, tabs, mixed Unicode and unsupported graphemes, with a
+short-line control of equal size. Its Screen uses the public grapheme
+segmenter with fixed widths. Model construction, first draw, second draw and the
+draw after an edit are timed separately, and attribution phases compare
+individual with batched measurement:
+
+    protos --allow-timing protos/benchmarks/ui/LongLine.protos
+
+The final value must be true. The argument `limit` runs one size near the
+payload limit instead of 16 KiB and 64 KiB. There are no timing thresholds.
+
 ## Editor workloads
 
 `ui/Editor.protos` uses the real std:ui/editor and std:ui/terminal modules with a

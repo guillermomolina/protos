@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.337
+
+- PERF081: The terminal desktop measures the horizontal extent of long editor
+  lines in bounded batches of complete graphemes instead of one Screen call per
+  grapheme. Widths stay exact, including tabs and unsupported graphemes. Adds
+  the `protos/benchmarks/ui/LongLine.protos` workload.
+
 ## 0.4.336
 
 - DIST026: `dist/install.sh --portable` installs the published Portable JVM
