@@ -3611,6 +3611,28 @@ final class ProtosFormatterToolBootstrapTest {
     }
 
     @Test
+    void i177GuestPolicyAcceptsNewlineChangesBeforeContextualElse() throws Exception {
+        List<String[]> cases = new ArrayList<>();
+        String[][] formattings = {
+            {"if(a) {\n    b\n} else {\n    c\n}", "if(a) { b } else { c }\n"},
+            {"first\n\n\n\nif(a) { b } else { c }", "first\n\nif(a) { b } else { c }\n"},
+            {"if(a) {\n    if(b) {\n        1\n    } else { 2 }\n} else {\n    3\n}",
+                "if(a) { if(b) { 1 } else { 2 } } else { 3 }\n"}
+        };
+        for (String[] formatting : formattings) {
+            assertEquals(formatting[1], formatOnce(formatting[0], 4300L));
+            cases.add(preservationCase(formatting[0], formatting[1], true));
+        }
+        String source = formattings[0][0];
+        cases.add(preservationCase(source, "if(a) { b }", false));
+        cases.add(preservationCase(source, "if(a) { b } else { d }", false));
+        cases.add(policyErrorCase(source,
+                "Preservation.equivalent(originalLayout, candidateLayout {\n"
+                        + "contextualElses: [(candidateLayout.contextualElses[0]) { elseToken: 0 }]\n})"));
+        assertGuestPolicyBatch(cases);
+    }
+
+    @Test
     void bug040GuestPolicyPreservesOrderingOfEveryProjectionList() throws Exception {
         List<String[]> cases = new ArrayList<>();
         String source = "f:x=>x\ng:y=>y\nfoo(){one()}\nbar(){two()}\n"
