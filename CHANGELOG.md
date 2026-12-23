@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.327
+
+- PERF086: a module name read directly inside an object body, as in `{ kind: NAME }`, reads the member of the object under construction while it is present, and otherwise the module binding, both through cached property nodes. Only when both are absent does it take the general lookup by name. This extends the PLAT088 member-or-enclosing read to module bindings.
+
 ## 0.4.326
 
 - PERF086: reading a prelude name such as `Array` or `Math` from a program that runs on a shared Engine, as the CLI does, goes through a cached property node on the prelude scope. It no longer takes a lookup by name outside compiled code on every read. Shadowing by nearer scopes stays live.

@@ -6233,6 +6233,41 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
+    /**
+     * A bare read in an object body whose nearest enclosing lexical binding
+     * is a module binding: the member of the object under construction while
+     * it is PRESENT, else the module binding, read from the actual module
+     * context at the physical {@code lexicalDepth} of the running root. When
+     * both are ABSENT, live lexical selection from the construction
+     * activation completes the lookup.
+     */
+    @Operation(storeBytecodeIndex = true)
+    @ConstantOperand(type = String.class, name = "name")
+    @ConstantOperand(type = int.class, name = "lexicalDepth")
+    public static final class LoadMemberOrGlobal {
+        @Specialization
+        public static Object perform(
+                String name,
+                int lexicalDepth,
+                ProtosActivation construction,
+                @Bind VirtualFrame frame,
+                @Cached DynamicObject.GetNode getMemberNode,
+                @Cached DynamicObject.GetNode getGlobalNode) {
+            ProtosObjectValue object = construction.context();
+            Object member = object.usesObjectStorageForRuntime()
+                    ? getMemberNode.execute(object, name, null)
+                    : LoadMemberOrEnclosing.independentMemberOrNull(object, name);
+            if (member != null) {
+                return ProtosNumericValueSupport.guestValue(member);
+            }
+            Object global = ProtosExperimentalReadGlobalNode.readStorageOrNull(
+                    frame.getArguments(), name, lexicalDepth, getGlobalNode);
+            return global != null
+                    ? global
+                    : ProtosLexicalSelectionNode.readOrThrow(construction, name);
+        }
+    }
+
     /** Lexical selection from an explicitly evaluated activation. */
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = ProtosNamedLexicalAccess.class, name = "access")
