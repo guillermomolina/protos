@@ -224,7 +224,8 @@ tests: [
             ordinary(() => MenuItem("A", noop, mnemonic: bad))
             ordinary(() => Menu("A", Array(), mnemonic: bad))
         }
-        for(bad in Array("f0", "f13", "F1", "f6", "f10", "", 1)) {
+        for(bad in Array("f0", "f13", "F1", "f6", "f10", "", 1, "ctrlC", "ctrlH",
+                "ctrlI", "ctrlJ", "ctrlM", "ctrl", "ctrlz", "CtrlZ", "ctrl1", "Ctrl+Z")) {
             ordinary(() => MenuItem("A", noop, key: bad))
         }
         rejects(() => MenuItem("A", null))
@@ -232,6 +233,10 @@ tests: [
         nonInvokable: { call: 1 }
         rejects(() => Window("T", Label("x"), close: nonInvokable))
         require(MenuItem("A", noop, mnemonic: "z", key: "f12").key() == "f12")
+        for(letter in Array("A", "B", "D", "E", "F", "G", "K", "L", "N", "O", "P", "Q", "R",
+                "S", "T", "U", "V", "W", "X", "Y", "Z")) {
+            require(MenuItem("A", noop, key: "ctrl" + letter).key() == "ctrl" + letter)
+        }
         require(MenuItem("A", noop, mnemonic: "7").mnemonic() == "7")
     }),
     Test("duplicate mnemonics, keys, children and cycles are rejected", () => {
@@ -245,6 +250,9 @@ tests: [
         k2: MenuItem("K2", noop, key: "f2")
         rejects(() => Menu("M", Array(k1, Menu("S", Array(k2)))))
         rejects(() => MenuBar(Array(Menu("A", Array(k1)), Menu("B", Array(k2)))))
+        z1: MenuItem("Z1", noop, key: "ctrlZ")
+        z2: MenuItem("Z2", noop, key: "ctrlZ")
+        rejects(() => MenuBar(Array(Menu("A", Array(z1)), Menu("B", Array(z2)))))
         rejects(() => Menu("M", Array(a, a)))
         shared: Menu("S", Array())
         rejects(() => MenuBar(Array(Menu("A", Array(shared)), Menu("B", Array(shared)))))

@@ -735,6 +735,29 @@ tests: [
         require(p.handle(S.key("redo")))
         require(editor.text() == "\txbc!\ndef")
     }),
+    Test("shifted vertical keys extend the selection and keep the desired column", () => {
+        editor: Editor("abcdef\nxy\nabcdef\nlast")
+        p: Terminal.editorOn(S.screen(), editor, editing: true)
+        require(p.draw(0, 0, 8, 30))
+        editor.select(5, 5)
+        require(p.draw(0, 0, 8, 30))
+        // The short line clamps the caret, not the desired column.
+        require(p.handle(S.key("shiftDown"))); caret(editor, 9, 5)
+        require(p.handle(S.key("shiftDown"))); caret(editor, 15, 5)
+        require(p.handle(S.key("shiftUp"))); caret(editor, 9, 5)
+        require(p.handle(S.key("shiftUp"))); caret(editor, 5, 5)
+        require(p.handle(S.key("shiftPageDown")))
+        require((editor.selection().anchor == 5) && (editor.selection().caret > 17))
+        require(p.handle(S.key("shiftPageUp")))
+        require((editor.selection().anchor == 5) && (editor.selection().caret < 7))
+        // A basic presentation still ignores them.
+        basic: Terminal.editorOn(S.screen(), Editor("a\nb"))
+        require(basic.draw(0, 0, 8, 30))
+        for(name in Array("shiftUp", "shiftDown", "shiftPageUp", "shiftPageDown")) {
+            require(basic.handle(S.key(name)) === false)
+        }
+        true
+    }),
     Test("overwrite never consumes after a joining scalar or a selection", () => {
         editor: Editor("ab")
         p: Terminal.editorOn(S.screen(), editor, editing: true)

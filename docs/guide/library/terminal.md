@@ -506,13 +506,32 @@ keeps its own loop and borrows Screen to `editorOn`.
 ### Optional native editing keys
 
 `editingKeys: true` (default `false`) additionally recognizes the native
-Insert, Shift+Left, Shift+Right, Shift+Home, Shift+End, Undo and Redo keys as
-`insert`, `shiftLeft`, `shiftRight`, `shiftHome`, `shiftEnd`, `undo` and `redo`
-under any `keys` profile. They are reported only when the terminal
+Insert, Shift+Left, Shift+Right, Shift+Home, Shift+End, Shift+Up, Shift+Down,
+Shift+PageUp, Shift+PageDown, Undo and Redo keys as `insert`, `shiftLeft`,
+`shiftRight`, `shiftHome`, `shiftEnd`, `shiftUp`, `shiftDown`, `shiftPageUp`,
+`shiftPageDown`, `undo` and `redo` under any `keys` profile. They are reported only when the terminal
 description defines them and the terminal actually sends them: many emulators
-send no distinct Undo or Redo key, and some reserve Shift+arrows. Nothing is
+send no distinct Undo or Redo key, and some reserve Shift+arrows or use
+Shift+PageUp and Shift+PageDown for their own scrollback. Nothing is
 synthesized: there are no modifier slots, no escape-sequence parsing and no
 Ctrl-key remapping, so Ctrl+C and other controls keep their mapping.
+
+### Optional Ctrl+letter keys
+
+`controlKeys: true` (default `false`) additionally reports Ctrl+letter as
+`ctrlA` ... `ctrlZ` under any `keys` profile, for example for
+[menu accelerators](ui.md). Five letters are never reported: Ctrl+C keeps
+interrupting the program, and Ctrl+H, Ctrl+I, Ctrl+J and Ctrl+M are Backspace,
+Tab and Enter to a terminal. Ctrl+Shift+letter arrives as Ctrl+letter.
+
+```protos
+screen: Screen.openControlling(keys: "desktop", editingKeys: true, controlKeys: true)
+```
+
+While that Screen is open, Ctrl+Z no longer suspends the program and Ctrl+S and
+Ctrl+Q no longer pause and resume output; closing the Screen restores the
+original terminal mode. A terminal multiplexer may still keep its own prefix
+key, such as Ctrl+B or Ctrl+A.
 
 ## Managed cursor
 

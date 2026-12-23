@@ -48,6 +48,10 @@ shifted: (key) => {
     if(key == "shiftRight") { answer = "right" }
     if(key == "shiftHome") { answer = "home" }
     if(key == "shiftEnd") { answer = "end" }
+    if(key == "shiftUp") { answer = "up" }
+    if(key == "shiftDown") { answer = "down" }
+    if(key == "shiftPageUp") { answer = "pageUp" }
+    if(key == "shiftPageDown") { answer = "pageDown" }
     answer
 }
 

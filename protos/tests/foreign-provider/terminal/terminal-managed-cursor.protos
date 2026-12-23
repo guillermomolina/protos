@@ -14,7 +14,7 @@
 // the specific language governing rights and limitations under the License.
 
 // Real-terminal acceptance of the managed Screen cursor, the optional native
-// editing keys and real Overwrite editing through the public API only, driven
+// editing keys, Ctrl+letter keys and real Overwrite editing through the public API only, driven
 // by dist/terminal_screen_pty.py (run_managed_cursor) under controlled
 // terminfo profiles. Every presentation is bracketed by "before"/"after"
 // stages and gated on the harness's "g" key. The image uses unique witness
@@ -83,7 +83,8 @@ FRAMES: Array(
 
 stage("open")
 screen: Screen.openControlling(mouse: "drag", keys: "editing",
-    colorPairs: Array(Array("#e2e8f0", "#1e293b")), cursor: "managed", editingKeys: true)
+    colorPairs: Array(Array("#e2e8f0", "#1e293b")), cursor: "managed", editingKeys: true,
+    controlKeys: true)
 
 draw: () => {
     screen.clear()

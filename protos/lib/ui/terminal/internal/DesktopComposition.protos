@@ -681,11 +681,21 @@ overlayPlan: (d, plan, workspace) => {
     Layout.measure(d.screen, body, d.decoration, regional: true)
     fits: false
     if(workspace !== null) {
-        height: smaller(workspace.height, body.naturalHeight + 2)
-        width: smaller(workspace.width, larger(body.naturalWidth + 2, 14))
+        // Modern titled overlays separate content from the title band and
+        // the right border by one cell each, only where the content minimum
+        // still fits: the inset never makes an overlay unfit.
+        insetTop: 0
+        insetRight: 0
+        if(d.decoration.modern && (title !== null)) {
+            if(workspace.height >= (body.minHeight + 3)) { insetTop = 1 }
+            if(workspace.width >= (body.minWidth + 3)) { insetRight = 1 }
+        }
+        height: smaller(workspace.height, body.naturalHeight + 2 + insetTop)
+        width: smaller(workspace.width, larger(body.naturalWidth + 2 + insetRight, 14))
         if((height >= (body.minHeight + 2)) && (width >= (body.minWidth + 2))) {
             area: Geometry.centered(workspace, height, width)
-            inner: Geometry.rect(area.row + 1, area.column + 1, height - 2, width - 2)
+            inner: Geometry.rect(area.row + 1 + insetTop, area.column + 1,
+                height - 2 - insetTop, width - 2 - insetRight)
             regions: prepareContent(d, plan, holder, inner)
             caption: null
             control: null

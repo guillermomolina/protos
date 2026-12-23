@@ -417,7 +417,7 @@ reserved: (d, event, bar) => {
         }
         handled = true
     }
-    if(!handled && isOne(key, FUNCTION_KEYS)) {
+    if(!handled && (isOne(key, FUNCTION_KEYS) || isOne(key, Domains.CONTROL_KEYS))) {
         item: Menu.shortcut(bar, key)
         if(item !== null) {
             activateItem(item)

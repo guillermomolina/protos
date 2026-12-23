@@ -161,7 +161,7 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void eventMapping() throws Exception {
-        verify("EventMappingTest.protos", 37L);
+        verify("EventMappingTest.protos", 39L);
     }
 
     @Test
