@@ -6642,11 +6642,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 String name,
                 ProtosObjectValue receiver,
                 @Cached("receiver.getShape()") Shape cachedShape,
-                @Cached("propertyGetter(cachedShape, name)") PropertyGetter getter,
-                @Bind Node inliningTarget,
-                @Cached InlinedConditionProfile ownSlots) {
+                @Cached("propertyGetter(cachedShape, name)") PropertyGetter getter) {
             return ProtosValueLookup.extractMember(
-                    receiver, receiver, getter.get(receiver), inliningTarget, ownSlots);
+                    receiver, receiver, getter.get(receiver));
         }
 
         /*
@@ -6671,11 +6669,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 ProtosObjectValue receiver,
                 @Cached("receiver.getShape()") Shape receiverShape,
                 @Cached("selectInherited(receiver, name)")
-                        ProtosValueLookup.StructuralSelection selection,
-                @Bind Node inliningTarget,
-                @Cached InlinedConditionProfile ownSlots) {
+                        ProtosValueLookup.StructuralSelection selection) {
             return ProtosValueLookup.extractMember(
-                    receiver, selection.home(), selection.read(), inliningTarget, ownSlots);
+                    receiver, selection.home(), selection.read());
         }
 
         /*
@@ -6697,11 +6693,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("withoutOwners(selectInherited(receiver, name))")
                         ProtosValueLookup.StructuralSelection shared,
                 @Bind("liveInheritedHomeOrNull(shared, receiver)")
-                        ProtosObjectValue home,
-                @Bind Node inliningTarget,
-                @Cached InlinedConditionProfile ownSlots) {
-            return ProtosValueLookup.extractMember(
-                    receiver, home, shared.readFrom(home), inliningTarget, ownSlots);
+                        ProtosObjectValue home) {
+            return ProtosValueLookup.extractMember(receiver, home, shared.readFrom(home));
         }
 
         /*
@@ -6718,14 +6711,12 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind Node inliningTarget,
                 @Cached DynamicObject.GetNode getNode,
                 @Cached InlinedConditionProfile absent,
-                @Cached InlinedConditionProfile ownSlots,
                 @Bind VirtualFrame frame) {
             Object value = getNode.execute(storage, name, null);
             if (absent.profile(inliningTarget, value == null)) {
                 return doGeneric(name, receiver, frame);
             }
-            return ProtosValueLookup.extractMember(
-                    receiver, receiver, value, inliningTarget, ownSlots);
+            return ProtosValueLookup.extractMember(receiver, receiver, value);
         }
 
         @Specialization(replaces = {

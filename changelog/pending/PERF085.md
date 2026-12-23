@@ -2,5 +2,4 @@
 - PERF085: the binding name of a current-slot creation is a constant operand, so it stays constant in compiled code even when the root frame is materialized. Multiple creation uses its own `CreateCurrentLocalSlots` operation with a constant name array.
 - PERF085: reading a binding of an imported module reads the module's current binding storage through a cached property node. An absent binding still takes the general lookup through the delegation chain.
 - PERF085: `==` with a String receiver checks once, when the cache entry is created, that it selects the standard Object equality, and relies on the selected slot's final-value assumption instead of revalidating the selection on every execution.
-- PERF085: binding a Closure read as a member copies the Closure's own slots only at read sites that have observed such a Closure.
 - PERF085: refreshed the generated BCI partial-evaluation guard baseline. All changed sites are proven, and the stale entries came from changed instruction lengths and quickening variants.

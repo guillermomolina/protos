@@ -27,8 +27,6 @@ import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.frame.MaterializedFrame;
-import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import java.util.List;
@@ -784,54 +782,24 @@ public final class ProtosClosureValue extends ProtosObjectValue {
     public ProtosClosureValue bindMethod(
             Object receiver,
             ProtosObjectValue home) {
-        ProtosClosureValue bound = newBound(receiver, home);
-        // Every Closure has ordinary object authority, so its own Shape describes exactly its slots.
-        if (getShape().getPropertyCount() != 0) {
-            copyLocalBindingsTo(bound);
-        }
-        return finishBound(bound);
-    }
-
-    /**
-     * {@link #bindMethod(Object, ProtosObjectValue)} for a read site that
-     * profiles whether the Closure has its own slots, so a site that never
-     * binds such a Closure does not compile the copy.
-     */
-    public ProtosClosureValue bindMethod(
-            Object receiver,
-            ProtosObjectValue home,
-            Node inliningTarget,
-            InlinedConditionProfile ownSlots) {
-        ProtosClosureValue bound = newBound(receiver, home);
-        if (ownSlots.profile(inliningTarget, getShape().getPropertyCount() != 0)) {
-            copyLocalBindingsTo(bound);
-        }
-        return finishBound(bound);
-    }
-
-    private ProtosClosureValue newBound(Object receiver, ProtosObjectValue home) {
         ProtosClosureValue bound = new ProtosClosureValue(
                 definition, capturedEnvironment, Objects.requireNonNull(receiver, "receiver"),
                 Objects.requireNonNull(home, "home"), returnHome, prelude, executionPlan, nativeBody, builtinDeclaration,
                 executionPlanRematerializer, definingModuleKey, declarationFrame);
         bound.publishedTemplate = publishedTemplate;
-        return bound;
-    }
-
-    private void copyLocalBindingsTo(ProtosClosureValue bound) {
-        java.util.ArrayList<String> localNames =
-                new java.util.ArrayList<>();
-        java.util.ArrayList<Object> localValues =
-                new java.util.ArrayList<>();
-        appendLocalBindingsTo(localNames, localValues);
-        for (int index = 0; index < localNames.size(); index++) {
-            bound.createLocalSlot(
-                    localNames.get(index),
-                    localValues.get(index));
+        // Every Closure has ordinary object authority, so its own Shape describes exactly its slots.
+        if (getShape().getPropertyCount() != 0) {
+            java.util.ArrayList<String> localNames =
+                    new java.util.ArrayList<>();
+            java.util.ArrayList<Object> localValues =
+                    new java.util.ArrayList<>();
+            appendLocalBindingsTo(localNames, localValues);
+            for (int index = 0; index < localNames.size(); index++) {
+                bound.createLocalSlot(
+                        localNames.get(index),
+                        localValues.get(index));
+            }
         }
-    }
-
-    private ProtosClosureValue finishBound(ProtosClosureValue bound) {
         if (isFrozen()) {
             bound.freeze();
         } else if (isClosed()) {

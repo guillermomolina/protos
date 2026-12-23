@@ -26,11 +26,9 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.NonIdempotent;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
-import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.PropertyGetter;
 import com.oracle.truffle.api.object.Property;
 import com.oracle.truffle.api.object.Shape;
-import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.Optional;
@@ -439,22 +437,6 @@ public final class ProtosValueLookup {
     public static Object extractMember(Object receiver, ProtosObjectValue home, Object value) {
         if (value instanceof ProtosClosureValue closure) {
             return closure.bindMethod(receiver, home);
-        }
-        return value;
-    }
-
-    /**
-     * {@link #extractMember(Object, ProtosObjectValue, Object)} for a read
-     * site that profiles whether a bound Closure has its own slots.
-     */
-    public static Object extractMember(
-            Object receiver,
-            ProtosObjectValue home,
-            Object value,
-            Node inliningTarget,
-            InlinedConditionProfile ownSlots) {
-        if (value instanceof ProtosClosureValue closure) {
-            return closure.bindMethod(receiver, home, inliningTarget, ownSlots);
         }
         return value;
     }
