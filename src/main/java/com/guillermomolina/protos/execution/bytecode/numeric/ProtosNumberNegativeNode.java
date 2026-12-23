@@ -19,9 +19,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
-import com.oracle.truffle.api.bytecode.BytecodeNode;
-import com.oracle.truffle.api.bytecode.ConstantOperand;
-import com.oracle.truffle.api.bytecode.LocalAccessor;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
 import com.oracle.truffle.api.dsl.Bind;
@@ -54,66 +51,47 @@ import com.oracle.truffle.api.strings.TruffleString;
  * {@code GetMethod} binds the original receiver and its methodHome and the
  * shared nilary call dispatches it, so Errors, non-local control transfers
  * and suspensions are those of the ordinary send.
- *
- * <p>The operation writes its result to the constant {@code outcome}
- * local and answers whether that result is a suspended invocation that the
- * site must compose.
  */
 @GenerateUncached
 @GenerateInline(false)
-@ConstantOperand(type = LocalAccessor.class, name = "outcome")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosNumberNegativeNode extends Node {
     static final String SELECTOR = "negated";
 
-    abstract boolean execute(VirtualFrame frame, LocalAccessor outcome, Object operand);
+    abstract Object execute(VirtualFrame frame, Object operand);
 
     @Specialization(guards = {"operand != MIN_VALUE", "selection.execute(frame, SELECTOR, operand)"})
-    static boolean doLong(VirtualFrame frame, LocalAccessor outcome, long operand,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        outcome.setLong(bytecode, frame, -operand);
-        return false;
+    static long doLong(VirtualFrame frame, long operand,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return -operand;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, operand)")
-    static boolean doDouble(VirtualFrame frame, LocalAccessor outcome, double operand,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        outcome.setDouble(bytecode, frame, -operand);
-        return false;
+    static double doDouble(VirtualFrame frame, double operand,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return -operand;
     }
 
     @Fallback
     @StoreBytecodeIndex
     @InliningCutoff
-    static boolean doGeneric(VirtualFrame frame, LocalAccessor outcome, Object operand,
+    static Object doGeneric(VirtualFrame frame, Object operand,
             @Bind Node node,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Cached ProtosExperimentalGetMethodNode getMethod,
-            @Cached ProtosCallNilaryMethodNode call,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
+            @Cached ProtosCallNilaryMethodNode call) {
         if (ProtosNumericValueSupport.isCurrentInteger(operand)
                 && selection.execute(frame, SELECTOR, operand)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(
-                    outcome,
-                    ProtosNumberFactory.subtract(
-                            ProtosNumberFactory.prelude(node, frame), 0L, operand),
-                    frame, bytecode);
+            return ProtosNumberFactory.subtract(
+                            ProtosNumberFactory.prelude(node, frame), 0L, operand);
         }
         Object method = getMethod.execute(
                 frame, SELECTOR_NAME, false, ProtosNumericValueSupport.guestValue(operand));
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(
-                outcome, call.execute(frame, false, method), frame, bytecode);
+        return call.execute(frame, false, method);
     }
 
     static final long MIN_VALUE = Long.MIN_VALUE;
 
     static final TruffleString SELECTOR_NAME =
             TruffleString.fromJavaStringUncached(SELECTOR, TruffleString.Encoding.UTF_16);
-
-    /* The bytecode node executing this operation, resolved from the proxied node. */
-    static BytecodeNode bytecodeOf(Node node) {
-        return BytecodeNode.get(node);
-    }
 }

@@ -255,33 +255,9 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosIntegerBitwiseNode.java",
-      "class": "ProtosIntegerBitwiseNode",
-      "method": "bytecodeOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberAddFastPathsBase.java",
       "class": "ProtosNumberAddFastPathsBase",
       "method": "rootOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberAddFastPathsBase.java",
-      "class": "ProtosNumberAddFastPathsBase",
-      "method": "bytecodeOf(Node)",
       "family": "BytecodeNode",
       "operation": "get",
       "arity": 1,
@@ -303,45 +279,9 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberDivideNode.java",
-      "class": "ProtosNumberDivideNode",
-      "method": "bytecodeOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberMultiplyFastPathsBase.java",
       "class": "ProtosNumberMultiplyFastPathsBase",
       "method": "rootOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberMultiplyFastPathsBase.java",
-      "class": "ProtosNumberMultiplyFastPathsBase",
-      "method": "bytecodeOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberNegativeNode.java",
-      "class": "ProtosNumberNegativeNode",
-      "method": "bytecodeOf(Node)",
       "family": "BytecodeNode",
       "operation": "get",
       "arity": 1,
@@ -363,33 +303,9 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberSubtractFastPathsBase.java",
-      "class": "ProtosNumberSubtractFastPathsBase",
-      "method": "bytecodeOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareEqNode.java",
       "class": "ProtosRichCompareEqNode",
       "method": "rootOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareEqNode.java",
-      "class": "ProtosRichCompareEqNode",
-      "method": "bytecodeOf(Node)",
       "family": "BytecodeNode",
       "operation": "get",
       "arity": 1,
@@ -411,33 +327,9 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareGeNode.java",
-      "class": "ProtosRichCompareGeNode",
-      "method": "bytecodeOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareGtNode.java",
       "class": "ProtosRichCompareGtNode",
       "method": "rootOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareGtNode.java",
-      "class": "ProtosRichCompareGtNode",
-      "method": "bytecodeOf(Node)",
       "family": "BytecodeNode",
       "operation": "get",
       "arity": 1,
@@ -459,33 +351,9 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareLeNode.java",
-      "class": "ProtosRichCompareLeNode",
-      "method": "bytecodeOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareLtNode.java",
       "class": "ProtosRichCompareLtNode",
       "method": "rootOf(Node)",
-      "family": "BytecodeNode",
-      "operation": "get",
-      "arity": 1,
-      "arguments": "NODE_ARGUMENT=node",
-      "occurrence": 0,
-      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
-      "pe_reachability": "NOT_PE_REACHABLE"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosRichCompareLtNode.java",
-      "class": "ProtosRichCompareLtNode",
-      "method": "bytecodeOf(Node)",
       "family": "BytecodeNode",
       "operation": "get",
       "arity": 1,

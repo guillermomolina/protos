@@ -1502,24 +1502,16 @@ final class ProtosI115MCompactLoweringTest {
         }
     }
 
-    private static boolean readsOffset(Instruction instruction, int offset) {
-        return instruction.getArguments().stream()
-                .anyMatch(argument -> argument.getKind() == Instruction.Argument.Kind.LOCAL_OFFSET
-                        && argument.asLocalOffset() == offset);
-    }
-
     private static long longResult(ProtosStandaloneHostedSession session, String function)
             throws Exception {
         return session.prepareTopLevel(function).executable().execute().asLong();
     }
 
     /*
-     * Every numeric operation of run carries its constant outcome
-     * LocalAccessor (and arithmetic carries a commit destination) and is followed by
-     * the branch its answer guards, or by
-     * the discard of a terminal answer; none is followed by a separate
-     * StoreAndTestContinuation, and the standard path adds no ordinary
-     * method dispatch.
+     * Every numeric operation of run answers its value on the operand stack:
+     * it carries no result local, and neither a discarded answer nor a reload
+     * follows it. An ordering answers a canonical Boolean itself, so no
+     * separate validation follows it. The standard path adds no ordinary method dispatch.
      */
     private static void assertOwnedNumericResults(String label, ProtosBytecodeRootNode run) {
         run.getRootNodes().ensureSourceInformation();
@@ -1535,76 +1527,26 @@ final class ProtosI115MCompactLoweringTest {
                 continue;
             }
             operations++;
-            long outcomes = instructions.get(i).getArguments().stream()
-                    .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT
-                            && argument.asConstant()
-                                    instanceof com.oracle.truffle.api.bytecode.LocalAccessor)
-                    .count();
-            assertEquals(name.startsWith("c.Number") ? 2L : 1L, outcomes,
-                    label + ": " + name + " result and optional commit locals: " + names);
-            String outcome = instructions.get(i).getArguments().stream()
-                    .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT
-                            && argument.asConstant()
-                                    instanceof com.oracle.truffle.api.bytecode.LocalAccessor)
-                    .map(argument -> argument.asConstant().toString())
-                    .findFirst().orElseThrow();
-            int offset = Integer.parseInt(outcome.replaceAll(".*localOffset=(-?\\d+).*", "$1"));
-            // I217: every producer's answer is discarded; its result is complete.
-            assertTrue(names.get(i + 1).startsWith("pop"),
-                    label + ": " + name + " answer is discarded: " + names);
-            if (names.get(i + 2).startsWith("load.local")
-                    && readsOffset(instructions.get(i + 2), offset)) {
-                // Terminal: the stored result is returned.
-                continue;
-            }
-            List<String> destinations = instructions.get(i).getArguments().stream()
-                    .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT
-                            && argument.asConstant()
-                                    instanceof com.oracle.truffle.api.bytecode.LocalAccessor)
-                    .map(argument -> argument.asConstant().toString())
-                    .toList();
-            boolean ownDestination = destinations.size() == 2
-                    && !destinations.get(0).equals(destinations.get(1));
-            int composition = i + 2;
-            for (int j = composition; j < names.size()
-                    && !names.get(j).startsWith("c.Number")
-                    && !names.get(j).startsWith("c.RichCompare"); j++) {
-                String candidate = names.get(j);
-                assertFalse(candidate.startsWith("c.IsContinuation")
-                                || candidate.startsWith("c.ResumeDispatchedContinuation"),
-                        label + ": " + name + " composes a continuation: " + names);
-            }
-            long releases = 0;
-            // Up to the next numeric operation, which may reuse the same frame slot.
-            for (int j = composition; j < names.size()
-                    && !names.get(j).startsWith("c.Number")
-                    && !names.get(j).startsWith("c.RichCompare"); j++) {
-                Instruction candidate = instructions.get(j);
-                if ((names.get(j).startsWith("c.LoadAndClearTempLocal")
-                                || names.get(j).startsWith("c.RequireCanonicalBooleanResultFromLocal")
-                                || names.get(j).startsWith("c.StoreScoped"))
-                        && candidate.getArguments().stream().anyMatch(argument ->
-                                argument.getKind() == Instruction.Argument.Kind.CONSTANT
-                                        && outcome.equals(String.valueOf(argument.asConstant())))) {
-                    releases++;
-                }
-            }
-            // A producer committing to a cell leaves nothing to release.
-            if (ownDestination) {
-                assertEquals(0L, releases,
-                        label + ": " + name + " completed result consumed as owned: " + names);
-            } else {
-                // The result local is either the final destination or released once.
-                assertTrue(releases <= 1L,
-                        label + ": " + name + " completed result consumed at most once: " + names);
+            assertTrue(instructions.get(i).getArguments().stream()
+                            .noneMatch(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT
+                                    && argument.asConstant()
+                                            instanceof com.oracle.truffle.api.bytecode.LocalAccessor),
+                    label + ": " + name + " carries a result local: " + names);
+            String next = names.get(i + 1);
+            assertFalse(next.startsWith("pop") || next.startsWith("c.LoadAndClearTempLocal"),
+                    label + ": " + name + " does not answer its value directly: " + names);
+            if (name.startsWith("c.RichCompare") && !name.startsWith("c.RichCompareEq")) {
+                assertFalse(next.startsWith("c.RequireCanonicalBooleanResult"),
+                        label + ": " + name + " is validated a second time: " + names);
             }
         }
+        assertFalse(names.stream().anyMatch(name -> name.startsWith("c.IsContinuation")
+                        || name.startsWith("c.ResumeDispatchedContinuation")),
+                label + " composes a continuation: " + names);
         assertTrue(operations > 0, label + " has a numeric operation: " + names);
         if (label.startsWith("captured")) {
             /*
-             * Arithmetic results are released before the scope write. Ordering
-             * results require canonical Boolean validation before that write.
-             * Both paths preserve last-use release.
+             * The result reaches the scope write directly.
              * The site's only send is its own read() call; the producer adds
              * no root or callback call.
              */
@@ -1619,18 +1561,7 @@ final class ProtosI115MCompactLoweringTest {
                     && !names.get(producer).startsWith("c.RichCompare")) {
                 producer++;
             }
-            int storeCell = -1;
-            int release = -1;
-            for (int j = producer + 1; j < names.size() && storeCell < 0; j++) {
-                String name = names.get(j);
-                if (name.startsWith("c.LoadAndClearTempLocal")
-                        || name.startsWith("c.RequireCanonicalBooleanResultFromLocal")) {
-                    release = j;
-                } else if (name.startsWith("c.StoreScoped")) {
-                    storeCell = j;
-                }
-            }
-            assertTrue(release > producer && storeCell > release,
+            assertTrue(names.get(producer + 1).startsWith("c.StoreScoped"),
                     label + " publishes the captured binding only after completing its result: " + names);
             assertTrue(names.stream().filter(name -> name.startsWith("c.Call")).count() <= 1L,
                     label + " adds a call beyond read(): " + names);

@@ -749,9 +749,8 @@ final class ProtosI115HStaticClosureCallTest {
                         || (load >= 0 && plain.get(load + 1).equals("c.StoreScoped")),
                 plain::toString);
         int compare = plain.indexOf(comparison);
-        int condition = plain.indexOf("c.RequireCanonicalBooleanResultFromLocal");
-        assertTrue(compare >= 0 && condition > compare,
-                () -> "comparison, then the canonical Boolean control: " + plain);
+        assertTrue(compare >= 0 && plain.get(compare + 1).equals("branch.false"),
+                () -> "the comparison feeds the native branch: " + plain);
         assertTrue(plain.contains("c.NumberSubtract") && plain.contains("c.NumberAdd"),
                 plain::toString);
         for (String retired : List.of("InvokeStaticClosureOneTail", "ExperimentalLongArgument0",

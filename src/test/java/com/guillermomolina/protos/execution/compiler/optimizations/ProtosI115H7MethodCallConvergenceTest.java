@@ -117,12 +117,11 @@ final class ProtosI115H7MethodCallConvergenceTest {
         assertEquals(1, count(names, "c.GetMethod"),
                 "only the ordinary send selects a method: " + names);
         int compare = names.indexOf("c.RichCompareLt");
-        // The validated comparison is the condition: no second control check.
+        // The comparison answers the canonical condition: no separate control check.
         assertEquals(0, count(names, "c.CanonicalControlCondition"), names.toString());
-        int condition = indexAfter(names, "c.RequireCanonicalBooleanResultFromLocal", compare);
-        int branch = indexAfter(names, "branch.false", condition);
-        assertTrue(compare >= 0 && condition > compare && branch > condition,
-                "comparison, canonical condition, branch: " + names);
+        assertEquals(0, count(names, "c.RequireCanonicalBooleanResult"), names.toString());
+        assertTrue(compare >= 0 && names.get(compare + 1).equals("branch.false"),
+                "comparison, then its branch: " + names);
         int select = indexAfter(names, "c.GetMethod", names.indexOf("c.ReadGlobal"));
         int call = names.indexOf("c.CallBinaryMethod");
         assertTrue(names.indexOf("c.ReadGlobal") < select && select < call,
@@ -368,10 +367,8 @@ final class ProtosI115H7MethodCallConvergenceTest {
             List<String> loop = unquickened(names(loopRoot));
             assertEquals(1, count(loop, "c.RichCompareLt"), "k < 3 is RichCompareLt: " + loop);
             int compare = loop.indexOf("c.RichCompareLt");
-            int condition = indexAfter(loop, "c.RequireCanonicalBooleanResultFromLocal", compare);
-            assertTrue(condition > compare
-                            && indexAfter(loop, "branch.false", condition) > condition,
-                    "comparison, Boolean validation, then the native branch: " + loop);
+            assertTrue(compare >= 0 && loop.get(compare + 1).equals("branch.false"),
+                    "comparison, then the native branch: " + loop);
             assertEquals(0, count(loop, "c.NumberAdd"));
             assertReplacedAbsent("loopCompare", loop);
             assertDirectLoop(loopRoot);
@@ -695,15 +692,13 @@ final class ProtosI115H7MethodCallConvergenceTest {
     @Test
     void compactIntegerOperationsReturnLongs() throws Exception {
         /*
-         * Three levels are distinct: the Java specialization answers a Boolean
-         * continuation status, the physical outcome local holds the primitive
-         * long, and the guest observes the exact Integer. The primitive lane
-         * rewrites on overflow before storing any result (so no outcome local
-         * is touched here); the generalization promotes exactly.
+         * The Java specialization answers a primitive long and the guest
+         * observes the exact Integer. The primitive lane rewrites on overflow
+         * before answering any result; the generalization promotes exactly.
          */
         assertThrows(ArithmeticException.class,
                 () -> ProtosNumberMultiplyFastPathsBase.doLL(
-                        null, false, null, null, Long.MIN_VALUE, -1L, null, null));
+                        null, false, Long.MIN_VALUE, -1L, null));
         try (ProtosStandaloneHostedSession session = open("integer-operations", """
                 addWide: () => {
                     a: 2147483647
@@ -907,15 +902,13 @@ final class ProtosI115H7MethodCallConvergenceTest {
                     "literal loop callbacks must execute inline: " + names);
 
             int comparison = names.indexOf("c.RichCompareLt");
-            int validation = names.indexOf("c.RequireCanonicalBooleanResultFromLocal");
-            int condition = indexAfter(names, "branch.false", validation);
+            int condition = indexAfter(names, "branch.false", comparison);
 
             assertEquals(0, count(names, "c.CanonicalControlCondition"),
                     "the validated comparison needs no second control check: " + names);
             assertTrue(comparison >= 0
-                            && validation > comparison
-                            && condition > validation,
-                    "comparison, Boolean validation and branch: " + names);
+                            && condition == comparison + 1,
+                    "comparison and branch: " + names);
 
             /*
              * The comparison selects and invokes a non-standard behavior

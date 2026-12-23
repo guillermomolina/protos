@@ -8719,10 +8719,8 @@ final class CanonicalToBytecodeLowerer {
      * is consumed directly, any other is staged with the site's operand
      * stager first. The operation verifies the selected behavior itself: the
      * proven standard Integer or Float negation executes internally, any
-     * other selection is invoked as the ordinary send, whose suspended
-     * result is composed here with the shared continuation loop. A
-     * resumption continues the selected invocation and never re-evaluates
-     * the receiver.
+     * other selection is invoked as the ordinary send. Its result is stored
+     * in {@code result}.
      */
     private void emitNumericNegation(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -8734,31 +8732,24 @@ final class CanonicalToBytecodeLowerer {
             OperandStager stager,
             boolean primitiveCarrierResult) {
         BytecodeLocal operand = null;
-        BytecodeLocal negationResult = builder.createLocal("numericResult", null);
         builder.beginBlock();
         if (requiresComposedInvocation(receiver)) {
             operand = builder.createLocal("negationOperand", null);
             stager.stage(builder, receiver, operand, scratch, childResult, resumeValue);
         }
-        // The negation stores its complete result; its answer is discarded.
         currentRootEmittedContinuationPath = true;
-        builder.beginBlock();
-        builder.beginNumberNegative(negationResult);
+        builder.beginStoreLocal(result);
+        if (!primitiveCarrierResult) {
+            builder.beginMaterializePrimitiveNumericCarrier(true);
+        }
+        builder.beginNumberNegative();
         if (operand != null) {
             builder.emitLoadAndClearTempLocal(operand);
         } else {
             emitExpression(builder, receiver);
         }
         builder.endNumberNegative();
-        builder.beginBlock();
-        builder.endBlock();
-        builder.endBlock();
-        builder.beginStoreLocal(result);
-        if (primitiveCarrierResult) {
-            builder.emitLoadAndClearTempLocal(negationResult);
-        } else {
-            builder.beginMaterializePrimitiveNumericCarrier(true);
-            builder.emitLoadAndClearTempLocal(negationResult);
+        if (!primitiveCarrierResult) {
             builder.endMaterializePrimitiveNumericCarrier();
         }
         builder.endStoreLocal();
@@ -9087,9 +9078,8 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * The single construction producer of a composed site, as
-     * emitCompletedNumericResult: the producer stores the completed value in
-     * outcome. The staging locals are cleared after their last use, the
+     * The single construction producer of a composed site: the producer
+     * stores the completed value in outcome. The staging locals are cleared after their last use, the
      * producer; the completed value is then delivered to result exactly as a
      * dispatched call's.
      */
@@ -10265,22 +10255,13 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /**
-     * Leave the completed result of one non-terminal numeric send on the
-     * operand stack. The receiver and the argument are evaluated once onto
-     * the stack and consumed by the numeric operation, which verifies the
-     * selected behavior itself: a standard selection executes internally, any
-     * other selection invokes the selected implementation. The operation
-     * stores its complete result in the site's result local before the
-     * enclosing expression consumes it. An ordering result must then be a canonical Boolean.
-     *
-     * <p>Every site owns its result and resumption locals. They are never
-     * shared with the caller's continuation locals, so results of different
-     * representations never meet in one frame slot. The resumption local is
-     * cleared by the composition at its only use, so a site that never
-     * suspends executes no clear for it. The completed (and, for an
-     * ordering, validated) result is read from its local and cleared in the
-     * same operation as the Block's value, so the result does not stay live
-     * in the frame after it is consumed.
+     * Leaves the result of one non-terminal numeric send on the operand
+     * stack. The receiver and the argument are evaluated once onto the stack
+     * and consumed by the numeric operation, which verifies the selected
+     * behavior itself: a standard selection executes internally, any other
+     * selection invokes the selected implementation. The operation answers
+     * its complete result directly to the enclosing expression. An ordering
+     * operation answers a canonical Boolean or signals.
      */
     private void emitDirectNumericOperation(
             ProtosBytecodeRootNodeGen.Builder builder,
@@ -10288,71 +10269,22 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal preparedCall,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-        builder.beginBlock();
-        BytecodeLocal numericResult =
-                emitCompletedNumericResult(builder, send, preparedCall, childResult, resumeValue);
-
-        // The result local is read and cleared at its only use, the Block's value.
-        if (isOrderingSelector(send.message())) {
-            builder.emitRequireCanonicalBooleanResultFromLocal(numericResult);
-        } else {
-            builder.emitLoadAndClearTempLocal(numericResult);
-        }
-
-        builder.endBlock();
-    }
-
-    /**
-     * The production half of a direct numeric operation, shared by every
-     * consumer: the operation stores, and commits, its complete result in a
-     * site-owned result local. Answers the result
-     * local, which holds the completed result after the emitted code and
-     * whose last use, at its single consumer, must read and clear it.
-     */
-    private BytecodeLocal emitCompletedNumericResult(
-            ProtosBytecodeRootNodeGen.Builder builder,
-            CanonicalSend send,
-            BytecodeLocal preparedCall,
-            BytecodeLocal childResult,
-            BytecodeLocal resumeValue) {
-        return emitCompletedNumericResult(
-                builder, send, preparedCall, childResult, resumeValue, null);
-    }
-
-    private BytecodeLocal emitCompletedNumericResult(
-            ProtosBytecodeRootNodeGen.Builder builder,
-            CanonicalSend send,
-            BytecodeLocal preparedCall,
-            BytecodeLocal childResult,
-            BytecodeLocal resumeValue,
-            BytecodeLocal commitLocal) {
-        // A direct local destination is the operation's own result local; no temporary is left.
-        BytecodeLocal numericResult = commitLocal != null
-                ? commitLocal
-                : builder.createLocal("numericResult", null);
-        // The operation stores its complete result; its answer is discarded.
         currentRootEmittedContinuationPath = true;
-        builder.beginBlock();
-        beginNumericOperation(builder, send.message(), false, numericResult, numericResult);
+        beginNumericOperation(builder, send.message(), false);
         emitPrimitiveNumericOperandValue(
                 builder, send.receiver(), preparedCall, childResult, resumeValue);
         emitPrimitiveNumericOperandValue(
                 builder, send.arguments().get(0), preparedCall, childResult, resumeValue);
         endNumericOperation(builder, send.message());
-        builder.beginBlock();
-        builder.endBlock();
-        builder.endBlock();
-        return numericResult;
     }
 
     /**
      * Whether every completion of {@code expression}, as lowered here, is
      * exactly canonical {@code true} or {@code false}: a literal Boolean, or
      * a non-contextual ordering send lowered as a direct numeric operation,
-     * whose standard selection produces the canonical Boolean and whose any
-     * other selection is validated by {@code RequireCanonicalBooleanResult}
-     * after its composition completes. A consumer of such a value needs no
-     * second validation.
+     * which answers a canonical Boolean for the standard selection and
+     * requires one of any other selection. A consumer of such a value needs
+     * no second validation.
      */
     private static boolean producesCanonicalBoolean(CanonicalExpression expression) {
         if (canonicalBooleanLiteral(expression) != null) {
@@ -10377,25 +10309,18 @@ final class CanonicalToBytecodeLowerer {
      * The terminal arithmetic send of a root: no guest work follows it, so a
      * suspended selected implementation leaves the root in the terminal
      * transport of the operation, which carries this call location, instead
-     * of being composed here. The operation stores the selected result,
-     * including such a transport, in a terminal result local; its
-     * completion condition is discarded and the stored result is the value
-     * of the root.
+     * of being composed here. The operation's result is the value of the root.
      */
     private void emitTerminalNumericOperation(
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalSend send) {
         currentRootEmittedTerminalInvocation = true;
-        BytecodeLocal terminalResult = builder.createLocal("terminalNumericResult", null);
-        builder.beginBlock();
-        beginNumericOperation(builder, send.message(), true, terminalResult, terminalResult);
+        beginNumericOperation(builder, send.message(), true);
         emitPrimitiveNumericOperandValue(
                 builder, send.receiver(), null, null, null);
         emitPrimitiveNumericOperandValue(
                 builder, send.arguments().get(0), null, null, null);
         endNumericOperation(builder, send.message());
-        builder.emitLoadLocal(terminalResult);
-        builder.endBlock();
     }
 
     /*
@@ -10429,22 +10354,21 @@ final class CanonicalToBytecodeLowerer {
     }
 
     private static void beginNumericOperation(
-            ProtosBytecodeRootNodeGen.Builder builder, String selector, boolean terminal,
-            BytecodeLocal outcome, BytecodeLocal commitDestination) {
+            ProtosBytecodeRootNodeGen.Builder builder, String selector, boolean terminal) {
         switch (selector) {
-            case "+" -> builder.beginNumberAdd(terminal, outcome, commitDestination);
-            case "-" -> builder.beginNumberSubtract(terminal, outcome, commitDestination);
-            case "*" -> builder.beginNumberMultiply(terminal, outcome, commitDestination);
-            case "/" -> builder.beginNumberDivide(terminal, outcome, commitDestination);
-            case "div" -> builder.beginNumberQuotient(terminal, outcome, commitDestination);
-            case "mod", "%" -> builder.beginNumberRemainder(selector, terminal, outcome, commitDestination);
+            case "+" -> builder.beginNumberAdd(terminal);
+            case "-" -> builder.beginNumberSubtract(terminal);
+            case "*" -> builder.beginNumberMultiply(terminal);
+            case "/" -> builder.beginNumberDivide(terminal);
+            case "div" -> builder.beginNumberQuotient(terminal);
+            case "mod", "%" -> builder.beginNumberRemainder(selector, terminal);
             case "bitAnd", "bitOr", "bitXor", "shiftLeft", "shiftRight" ->
-                    builder.beginIntegerBitwise(selector, terminal, outcome, commitDestination);
-            case "<" -> builder.beginRichCompareLt(outcome);
-            case "<=" -> builder.beginRichCompareLe(outcome);
-            case ">" -> builder.beginRichCompareGt(outcome);
-            case ">=" -> builder.beginRichCompareGe(outcome);
-            case "==" -> builder.beginRichCompareEq(outcome);
+                    builder.beginIntegerBitwise(selector, terminal);
+            case "<" -> builder.beginRichCompareLt();
+            case "<=" -> builder.beginRichCompareLe();
+            case ">" -> builder.beginRichCompareGt();
+            case ">=" -> builder.beginRichCompareGe();
+            case "==" -> builder.beginRichCompareEq();
             default -> throw new AssertionError("not a numeric selector: " + selector);
         }
     }
@@ -10702,14 +10626,6 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal childResult,
             BytecodeLocal resumeValue,
             boolean primitiveCarrierResult) {
-        if (!isComparisonSelector(send.message())) {
-            builder.beginBlock();
-            emitCompletedNumericResult(
-                    builder, send, scratch, childResult, resumeValue, result);
-            builder.endBlock();
-            return;
-        }
-
         builder.beginStoreLocal(result);
         emitDirectNumericSendValue(
                 builder, send, scratch, childResult, resumeValue, primitiveCarrierResult);

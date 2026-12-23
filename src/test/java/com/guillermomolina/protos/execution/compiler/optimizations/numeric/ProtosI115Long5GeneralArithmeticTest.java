@@ -440,8 +440,7 @@ final class ProtosI115Long5GeneralArithmeticTest {
      */
     private static boolean releasesResultLocal(String name) {
         return name.startsWith("clear.local")
-                || name.startsWith("c.LoadAndClearTempLocal")
-                || name.startsWith("c.RequireCanonicalBooleanResultFromLocal");
+                || name.startsWith("c.LoadAndClearTempLocal");
     }
 
     private static void assertNoRedundantResultClear(
@@ -517,8 +516,7 @@ final class ProtosI115Long5GeneralArithmeticTest {
                 return;
             }
             if (name.startsWith("load.local")
-                    || name.startsWith("c.LoadAndClearTempLocal")
-                    || name.startsWith("c.RequireCanonicalBooleanResultFromLocal")) {
+                    || name.startsWith("c.LoadAndClearTempLocal")) {
                 assertTrue(i + 1 >= names.size() || !isTransport(names.get(i + 1)),
                         function + " transports the result of " + result
                                 + " read from its local: " + names);

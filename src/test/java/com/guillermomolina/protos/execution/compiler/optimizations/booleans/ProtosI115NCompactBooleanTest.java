@@ -319,9 +319,9 @@ final class ProtosI115NCompactBooleanTest {
                     module);
             List<String> names = instructionNames(run);
             assertTrue(names.stream().anyMatch(n -> n.contains("RichCompareLt")));
-            assertTrue(names.stream().anyMatch(n -> n.contains("RequireCanonicalBooleanResult")),
-                    "the comparison result is validated as a canonical Boolean");
-            // The validated comparison is canonical or signals, so no custom
+            assertFalse(names.stream().anyMatch(n -> n.contains("RequireCanonicalBooleanResult")),
+                    "the comparison itself requires a canonical Boolean: " + names);
+            // The comparison is canonical or signals, so no custom
             // ifTrue branch (and no callback materialization) is emitted.
             assertFalse(names.stream().anyMatch(n -> n.contains("MaterializeDeclaredCallback")),
                     "a validated comparison condition needs no custom branch: " + names);
@@ -630,13 +630,14 @@ final class ProtosI115NCompactBooleanTest {
     }
 
     /*
-     * A native Boolean control decision: a CanonicalControlCondition, or a
-     * validated comparison (RequireCanonicalBooleanResult) that branches
-     * natively without a second control check.
+     * A native Boolean control decision: a CanonicalControlCondition, or an
+     * ordering comparison, which answers a canonical Boolean and branches
+     * natively without a separate control check.
      */
     private static boolean isNativeBooleanControl(String instructionName) {
         return instructionName.contains("CanonicalControlCondition")
-                || instructionName.contains("RequireCanonicalBooleanResult");
+                || instructionName.contains("RichCompareL")
+                || instructionName.contains("RichCompareG");
     }
 
     /* Concrete structured preparations; admitted protocols, not misses. */

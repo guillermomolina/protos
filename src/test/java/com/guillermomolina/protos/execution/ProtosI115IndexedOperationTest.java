@@ -1222,12 +1222,8 @@ final class ProtosI115IndexedOperationTest {
         int consumer = producers.get(consumerOrdinal);
         assertTrue(census.names.get(consumer).startsWith("c.Number"),
                 label + ": consumer is not a numeric operation: " + census.names);
-        assertTrue(census.ownsResult(consumer),
-                label + ": numeric consumer does not store its own result: " + census.names);
-        assertTrue(census.names.get(consumer + 1).startsWith("branch.false")
-                        || census.names.get(consumer + 1).startsWith("pop")
-                        || census.names.get(consumer + 1).startsWith("load.local"),
-                label + ": numeric consumer lacks its own result guard: " + census.names);
+        assertTrue(!census.ownsResult(consumer),
+                label + ": numeric consumer does not answer its value directly: " + census.names);
         for (int ordinal : indexedOrdinals) {
             int indexed = producers.get(ordinal);
             assertTrue(isIndexedOperation(census.names.get(indexed)),

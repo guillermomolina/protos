@@ -20,7 +20,6 @@ package com.guillermomolina.protos.execution;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
-import com.oracle.truffle.api.bytecode.LocalAccessor;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
 import com.oracle.truffle.api.dsl.Bind;
@@ -42,23 +41,16 @@ import com.oracle.truffle.api.nodes.Node;
  * signed-64 value. The generic specialization re-checks the selection: a
  * standard selection completes with the exact Integer kernels; any other
  * selection invokes the selected implementation through
- * {@link ProtosNumericOverloadNode}, whose result (including a suspended
- * invocation) is the exact result of this operation.
+ * {@link ProtosNumericOverloadNode}, whose result is the exact result of this operation.
  *
  * <p>Shift counts are never reduced modulo the host word width: the
  * primitive specialization admits only counts in {@code [0, 63]}, and every
  * other count takes the exact path.
- *
- * <p>The operation writes a completed result to its constant destination.
- * A pending result is retained in the private {@code outcome} local;
- * the operation answers whether continuation composition is required.
  */
 @GenerateUncached
 @GenerateInline(false)
 @ConstantOperand(type = String.class, name = "selector")
 @ConstantOperand(type = boolean.class, name = "terminal")
-@ConstantOperand(type = LocalAccessor.class, name = "outcome")
-@ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosIntegerBitwiseNode extends Node {
     static final String AND = "bitAnd";
@@ -67,39 +59,30 @@ abstract class ProtosIntegerBitwiseNode extends Node {
     static final String SHIFT_LEFT = "shiftLeft";
     static final String SHIFT_RIGHT = "shiftRight";
 
-    abstract boolean execute(VirtualFrame frame, String selector, boolean terminal,
-            LocalAccessor outcome, LocalAccessor commitDestination, Object left, Object right);
+    abstract Object execute(VirtualFrame frame, String selector, boolean terminal,
+            Object left, Object right);
 
     @Specialization(guards = {"selection.execute(frame, selector, left)",
             "isPrimitiveResult(selector, left, right)"})
-    @StoreBytecodeIndex
-    static boolean doLL(VirtualFrame frame, String selector, boolean terminal,
-            LocalAccessor outcome, LocalAccessor commitDestination, long left, long right,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        long result = primitiveResult(selector, left, right);
-        commitDestination.setLong(bytecode, frame, result);
-        return false;
+    static long doLL(VirtualFrame frame, String selector, boolean terminal,
+            long left, long right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return primitiveResult(selector, left, right);
     }
 
     @Fallback
     @StoreBytecodeIndex
     @InliningCutoff
-    static boolean doGeneric(VirtualFrame frame, String selector, boolean terminal,
-            LocalAccessor outcome, LocalAccessor commitDestination, Object left, Object right,
+    static Object doGeneric(VirtualFrame frame, String selector, boolean terminal,
+            Object left, Object right,
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Cached ProtosNumericOverloadNode overload,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
+            @Cached ProtosNumericOverloadNode overload) {
         if (!selection.execute(frame, selector, left)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                    overload.execute(frame, terminal, selector, left, right,
-                    root, bytecode, bytecode.getBytecodeIndex(frame)), frame, bytecode);
+            return overload.execute(frame, terminal, selector, left, right, root);
         }
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                ProtosNumericOperationSupport.bitwise(root, frame, left, selector, right),
-                frame, bytecode);
+        return ProtosNumericOperationSupport.bitwise(root, frame, left, selector, right);
     }
 
     /**
@@ -137,10 +120,5 @@ abstract class ProtosIntegerBitwiseNode extends Node {
 
     static ProtosBytecodeRootNode rootOf(Node node) {
         return (ProtosBytecodeRootNode) BytecodeNode.get(node).getBytecodeRootNode();
-    }
-
-    /* The bytecode node executing this operation, resolved from the proxied node. */
-    static BytecodeNode bytecodeOf(Node node) {
-        return BytecodeNode.get(node);
     }
 }

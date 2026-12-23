@@ -1030,27 +1030,24 @@ final class ProtosI115PCompactBooleanWhileTest {
     }
 
     /*
-     * I115 unified control: one RichCompareLt site, then (possibly after
-     * continuation composition) one
-     * canonical Boolean validation, then the While's branch.false. The
-     * comparison and the branch need not be adjacent. The retired numeric
+     * I115 unified control: one RichCompareLt site, which answers a
+     * canonical Boolean, then the While's branch.false. The retired numeric
      * MISS operations stay absent.
      */
     private static void assertLtCondition(List<String> names) {
         assertEquals(1, names.stream().filter(name -> name.startsWith("c.RichCompareLt")).count(),
                 "The condition comparison is exactly one RichCompareLt: " + names);
-        assertEquals(1, names.stream().filter(
+        assertEquals(0, names.stream().filter(
                         name -> name.startsWith("c.RequireCanonicalBooleanResult")).count(),
-                "One canonical Boolean validation of the condition: " + names);
-        // The validated comparison is the condition: no second control check.
+                "The comparison answers a canonical Boolean itself: " + names);
+        // The comparison is the condition: no separate control check.
         assertEquals(0, names.stream().filter(
                         name -> name.startsWith("c.CanonicalControlCondition")).count(),
                 "No second validation of the validated comparison: " + names);
         int compare = firstIndex(names, "c.RichCompareLt", 0);
-        int condition = firstIndex(names, "c.RequireCanonicalBooleanResult", compare + 1);
-        int branch = firstIndex(names, "branch.false", condition + 1);
-        assertTrue(compare >= 0 && condition > compare && branch > condition,
-                "comparison, validation, branch: " + names);
+        int branch = firstIndex(names, "branch.false", compare + 1);
+        assertTrue(compare >= 0 && branch == compare + 1,
+                "comparison, branch: " + names);
         assertFalse(names.stream().anyMatch(name -> name.startsWith("c.Lt")),
                 "The retired Lt operation remains: " + names);
         for (String retired : List.of("TryPrimitiveNumeric", "IsCanonicalBooleanValue",

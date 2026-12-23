@@ -2229,14 +2229,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * behavior selected for the original receiver; the generic
      * specialization completes a standard selection with the existing
      * kernel and invokes any other selected implementation through
-     * {@link ProtosNumericOverloadNode}. The result is stored in the
-     * {@code outcome} local; the operation answers whether it must be
-     * composed as a continuation.
+     * {@link ProtosNumericOverloadNode}.
      */
-    @Operation(storeBytecodeIndex = true)
+    @Operation(storeBytecodeIndex = false)
     @ConstantOperand(type = boolean.class, name = "terminal")
-    @ConstantOperand(type = LocalAccessor.class, name = "outcome")
-    @ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
     public static final class NumberQuotient {
         static final String SELECTOR = "div";
 
@@ -2246,36 +2242,24 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(guards = {"fitsLong(left, right)",
                 "selection.execute(frame, SELECTOR, left)"})
-        public static boolean small(boolean terminal, LocalAccessor outcome,
-                LocalAccessor commitDestination,
-                long left, long right,
+        public static long small(boolean terminal, long left, long right,
                 @Bind VirtualFrame frame,
-                @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-                @Bind BytecodeNode bytecode) {
-            long result = left / right;
-            commitDestination.setLong(bytecode, frame, result);
-            return false;
+                @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+            return left / right;
         }
 
         @Specialization
+        @StoreBytecodeIndex
         @InliningCutoff
-        public static boolean exact(boolean terminal, LocalAccessor outcome,
-                LocalAccessor commitDestination,
-                Object left, Object right,
+        public static Object exact(boolean terminal, Object left, Object right,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
-                @Bind BytecodeNode bytecode,
-                @Bind("$bytecodeIndex") int bytecodeIndex,
                 @Shared("selection") @Cached ProtosNumericSelectionNode selection,
                 @Cached ProtosNumericOverloadNode overload) {
             if (selection.execute(frame, SELECTOR, left)) {
-                return StoreAndTestContinuation.storeResult(commitDestination,
-                        ProtosNumericOperationSupport.arithmetic(root, frame, left, SELECTOR, right),
-                        frame, bytecode);
+                return ProtosNumericOperationSupport.arithmetic(root, frame, left, SELECTOR, right);
             }
-            return StoreAndTestContinuation.storeResult(commitDestination,
-                    overload.execute(frame, terminal, SELECTOR, left, right,
-                    root, bytecode, bytecodeIndex), frame, bytecode);
+            return overload.execute(frame, terminal, SELECTOR, left, right, root);
         }
     }
 
@@ -2283,47 +2267,33 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * Exact truncating Integer remainder {@code mod}, with the same
      * selection discipline as {@link NumberQuotient}.
      */
-    @Operation(storeBytecodeIndex = true)
+    @Operation(storeBytecodeIndex = false)
     @ConstantOperand(type = String.class, name = "selector")
     @ConstantOperand(type = boolean.class, name = "terminal")
-    @ConstantOperand(type = LocalAccessor.class, name = "outcome")
-    @ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
     public static final class NumberRemainder {
         @Specialization(guards = {"right != 0",
                 "selection.execute(frame, selector, left)"})
-        public static boolean small(String selector, boolean terminal,
-                LocalAccessor outcome,
-                LocalAccessor commitDestination,
+        public static long small(String selector, boolean terminal,
                 long left, long right,
                 @Bind VirtualFrame frame,
-                @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-                @Bind BytecodeNode bytecode) {
-            long result = left % right;
-            commitDestination.setLong(bytecode, frame, result);
-            return false;
+                @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+            return left % right;
         }
 
         @Specialization
+        @StoreBytecodeIndex
         @InliningCutoff
-        public static boolean exact(String selector, boolean terminal,
-                LocalAccessor outcome,
-                LocalAccessor commitDestination,
+        public static Object exact(String selector, boolean terminal,
                 Object left, Object right,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
-                @Bind BytecodeNode bytecode,
-                @Bind("$bytecodeIndex") int bytecodeIndex,
                 @Shared("selection") @Cached ProtosNumericSelectionNode selection,
                 @Cached ProtosNumericOverloadNode overload) {
             if ("mod".equals(selector)
                     && selection.execute(frame, selector, left)) {
-                return StoreAndTestContinuation.storeResult(commitDestination,
-                        ProtosNumericOperationSupport.arithmetic(root, frame, left, selector, right),
-                        frame, bytecode);
+                return ProtosNumericOperationSupport.arithmetic(root, frame, left, selector, right);
             }
-            return StoreAndTestContinuation.storeResult(commitDestination,
-                    overload.execute(frame, terminal, selector, left, right,
-                    root, bytecode, bytecodeIndex), frame, bytecode);
+            return overload.execute(frame, terminal, selector, left, right, root);
         }
     }
 
@@ -10796,37 +10766,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object value,
                 @Bind VirtualFrame frame) {
             throw ProtosFrameArguments.signalNewError(frame.getArguments());
-        }
-    }
-
-
-    /** Consume a completed comparison result and release its temporary. */
-    @Operation(storeBytecodeIndex = false)
-    @ConstantOperand(type = LocalAccessor.class, name = "outcome")
-    public static final class RequireCanonicalBooleanResultFromLocal {
-        @Specialization(guards = "isBoolean(value)")
-        public static boolean doBoolean(
-                LocalAccessor outcome,
-                @Bind VirtualFrame frame,
-                @Bind BytecodeNode bytecode,
-                @Bind("outcome.getObject(bytecode, frame)") Object value) {
-            outcome.clear(bytecode, frame);
-            return RequireCanonicalBooleanResult.doBoolean((Boolean) value);
-        }
-
-        @Fallback
-        @StoreBytecodeIndex
-        public static Object doOther(
-                LocalAccessor outcome,
-                @Bind VirtualFrame frame,
-                @Bind BytecodeNode bytecode,
-                @Bind("outcome.getObject(bytecode, frame)") Object value) {
-            outcome.clear(bytecode, frame);
-            return RequireCanonicalBooleanResult.doOther(value, frame);
-        }
-
-        static boolean isBoolean(Object value) {
-            return value instanceof Boolean;
         }
     }
 
