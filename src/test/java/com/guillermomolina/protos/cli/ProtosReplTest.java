@@ -597,7 +597,13 @@ final class ProtosReplTest {
         try (StagedRepl s = new StagedRepl()) {
             s.enter("f: (() => { 41 }).future(); f.then((v) => { print(\"CONTINUATION\"); print(v + 1) })");
             int requestsAfterEntry = s.requests();
-            s.require(() -> s.stdout().contains("CONTINUATION\n42\n"), "continuation never ran while awaiting input");
+            // §29 does not order writing the unit's result or the next prompt against output from later
+            // segments, so either may appear between the continuation's two lines.
+            s.require(() -> {
+                String stdout = s.stdout();
+                int first = stdout.indexOf("CONTINUATION\n");
+                return first >= 0 && stdout.indexOf("42\n", first) >= 0;
+            }, "continuation did not run to completion while awaiting input");
             assertEquals(requestsAfterEntry, s.requests(), s.evidence());
             assertTrue(s.stderr().isBlank(), s.evidence());
             s.quit();
