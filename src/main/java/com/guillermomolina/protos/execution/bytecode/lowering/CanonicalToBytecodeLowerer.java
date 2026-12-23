@@ -3456,8 +3456,6 @@ final class CanonicalToBytecodeLowerer {
      *
      * This is an emission category, not a proof of non-suspension.
      * The operands and invocation are emitted directly with Bytecode DSL.
-     * Nonterminal consumers compose a callee's continuation through the
-     * existing Yield/ResumeDispatchedContinuation protocol.
      */
 
     private boolean isDirectLookup(CanonicalLookup lookup) {
@@ -3502,8 +3500,7 @@ final class CanonicalToBytecodeLowerer {
             /*
              * at and size are never stack-only operands. Their
              * selected behavior may be program-defined and may suspend, so
-             * they are staged by emitIndexedSend, which composes the
-             * dispatched path with Yield/ResumeDispatchedContinuation.
+             * they are staged by emitIndexedSend.
              */
             return false;
         }
@@ -6793,9 +6790,8 @@ final class CanonicalToBytecodeLowerer {
      *       uses {@code GetSuperMethod} to select from the parent of methodHome.
      *       CALL uses its previously evaluated callee.
      *   <li>{@code Call*Method} by arity (0..4, otherwise or with spread
-     *       {@code CallVarargsMethod}) enters the shared dispatcher.
-     *   <li>A pending result is composed: {@code IsContinuation
-     *       -> Yield -> ResumeDispatchedContinuation}.
+     *       {@code CallVarargsMethod}) enters the shared dispatcher. Its
+     *       result is always complete.
      * </ol>
      * Dynamic dispatch keeps its {@link StandardTags.CallTag}; statically
      * eliminated or selected controls do not create a synthetic call tag.
@@ -7804,7 +7800,7 @@ final class CanonicalToBytecodeLowerer {
      * proof of whether each callback activation can be inlined.
      *
      * A callback whose activation is observable remains a genuine Closure
-     * invocation through Call*Method and Yield/ResumeDispatchedContinuation.
+     * invocation through Call*Method.
      * Canonical control itself never becomes a guest message send.
      */
     private void emitContextualControl(
@@ -9129,8 +9125,7 @@ final class CanonicalToBytecodeLowerer {
      *       the constant operand of the producer.
      *   <li>MakeConstant{Long,Double,Boolean}Array or MakeArray is the single
      *       producer: it completes the native Array, or invokes the selected
-     *       factory with the same arguments, and only a suspended invocation
-     *       is composed with Yield/ResumeDispatchedContinuation.
+     *       factory with the same arguments.
      * </ol>
      */
     private void emitStandardArrayConstruction(
@@ -11684,9 +11679,7 @@ final class CanonicalToBytecodeLowerer {
      * the binder locals, the body runs once. An admitted literal callback
      * runs inline with its other bindings reset to ABSENT before each visit;
      * any other callback value is invoked, only when an element is reached,
-     * through the shared call dispatcher composed with
-     * Yield/ResumeDispatchedContinuation. Each visit advances exactly once;
-     * a suspended body resumes without advancing again.
+     * through the shared call dispatcher. Each visit advances exactly once.
      */
     private void emitInternalIteration(
             ProtosBytecodeRootNodeGen.Builder builder,

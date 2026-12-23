@@ -230,13 +230,12 @@ final class ProtosPerf006B4ECancellationUnwindTest {
 
     /**
      * I115: a cancellation cleanup suspends, resumes with its original caller
-     * off-stack, and calls a source helper twice (first entry and a re-entered
-     * dispatch site). The first helper call suspends again (a nested
-     * continuation) and its nested Closure observes the current activation and
-     * Task after resumption. Caller provenance comes from the suspension seal.
+     * still on the Task thread's stack, and calls a source helper twice (first entry and a re-entered
+     * dispatch site). The first helper call suspends again and its nested Closure observes the current activation and
+     * Task after resumption.
      */
     @Test
-    void resumedCancellationCleanupCallsSourceClosuresWithSealedCallers()
+    void resumedCancellationCleanupCallsSourceClosuresWithTheirCallers()
             throws Exception {
         try (LanguageScope scope = languageScope()) {
             ProtosPrelude prelude = core();

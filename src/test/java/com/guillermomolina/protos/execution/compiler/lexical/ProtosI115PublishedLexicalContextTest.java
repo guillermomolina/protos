@@ -342,7 +342,7 @@ final class ProtosI115PublishedLexicalContextTest {
             f.module.context().createLocalSlot("liveName", fallback);
             ProtosClosureValue ownerClosure = closure(f,
                     "(() => { local: 1\n shared: 2\n getter: (() => shared)\n context })");
-            Object[] ownerArguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] ownerArguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     ownerClosure, f.module, null, new Object[0]);
             ProtosActivation owner = ProtosFrameArguments.activation(ownerArguments);
             ProtosLexicalEnvironment environment = owner.lexicalEnvironmentForClosureCapture();
@@ -355,7 +355,7 @@ final class ProtosI115PublishedLexicalContextTest {
                     f.module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
             var sameTarget = reader.executionPlan().orElseThrow().bytecodeActivationRootForTesting().getCallTarget();
             ProtosActivation readerState = ProtosFrameArguments.activation(
-                    ProtosFrameArguments.compactDirectClosureCall(reader, f.module, null, new Object[0]));
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(reader, f.module, null, new Object[0]));
             ProtosLexicalSelectionNode selection = ProtosLexicalSelectionNodeGen.create();
             var get = com.oracle.truffle.api.object.DynamicObject.GetNode.create();
             for (int repeat = 0; repeat < 8; repeat++) {

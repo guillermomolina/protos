@@ -1150,7 +1150,7 @@ final class ProtosPerf042DefinitionKeyedDirectCallTest {
                 assertSame(preludeFreeKey, fromFree.definingModuleKeyOrNullForRuntime());
 
                 // A published creator answers from its published activation.
-                Object[] header = ProtosFrameArguments.compactDirectClosureCallZeroNoHome(
+                Object[] header = ProtosCompactCallTestSupport.compactDirectClosureCallZeroNoHome(
                         second, module);
                 ProtosActivation published = ProtosFrameArguments.activation(header);
                 ProtosClosureValue fromPublished = assertInstanceOf(
@@ -1265,7 +1265,7 @@ final class ProtosPerf042DefinitionKeyedDirectCallTest {
             RootCallTarget target,
             ProtosClosureValue creator,
             ProtosActivation caller) {
-        Object[] header = ProtosFrameArguments.compactDirectClosureCallZeroNoHome(creator, caller);
+        Object[] header = ProtosCompactCallTestSupport.compactDirectClosureCallZeroNoHome(creator, caller);
         ProtosClosureValue created =
                 assertInstanceOf(ProtosClosureValue.class, target.call(header));
         assertSame(creator, header[0], "closure creation must not publish its creator");
