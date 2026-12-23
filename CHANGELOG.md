@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.328
+
+- PERF086: `std:terminal/screen` measures each distinct one-scalar grapheme
+  once per Screen and reuses its record in later `put` and `textWidth` calls,
+  instead of repeating the Unicode property lookups for every written cell.
+  Widths, refusals, Errors and locale handling are unchanged.
+
 ## 0.4.327
 
 - PERF086: a module name read directly inside an object body, as in `{ kind: NAME }`, reads the member of the object under construction while it is present, and otherwise the module binding, both through cached property nodes. Only when both are absent does it take the general lookup by name. This extends the PLAT088 member-or-enclosing read to module bindings.

@@ -150,8 +150,11 @@ create: () => {
         /// Frozen cluster records of the complete text: scalars, text and the
         /// exact cell width. Any unrepresentable cluster rejects the whole text
         /// with an ordinary Error by default, or answers null in tolerant mode;
-        /// nothing is normalized, replaced or truncated.
-        clusters: (text, width, allowUnsupported: false) => {
+        /// nothing is normalized, replaced or truncated. known is null or a
+        /// caller-owned Map retaining the frozen record of every admitted
+        /// one-scalar cluster by scalar. Those records depend on width, so one
+        /// Map only ever serves one width function; refusals are not retained.
+        clusters: (text, width, allowUnsupported: false, known: null) => {
             values: scalars(text)
             bounds: common.segment(values)
             result: filled(bounds.size() - 1, null)
@@ -160,26 +163,33 @@ create: () => {
             while((position < result.size()) && !unsupported) {
                 start: bounds[position]
                 end: bounds[position + 1]
-                cells: cellWidth(values, start, end, width)
-                if(cells === null) {
-                    if(!allowUnsupported) { Error().signal() }
-                    unsupported = true
-                }
-                if(!unsupported) {
-                    source: ""
-                    members: filled(end - start, 0)
-                    index: start
-                    while(index < end) {
-                        members[index - start] = values[index]
-                        source = source + text[index]
-                        index = index + 1
+                retained: (known !== null) && ((end - start) == 1)
+                if(retained && known.containsKey(values[start])) {
+                    result[position] = known[values[start]]
+                } else {
+                    cells: cellWidth(values, start, end, width)
+                    if(cells === null) {
+                        if(!allowUnsupported) { Error().signal() }
+                        unsupported = true
                     }
-                    members.freeze()
-                    result[position] = {
-                        scalars: members
-                        text: source
-                        width: cells
-                    }.freeze()
+                    if(!unsupported) {
+                        source: ""
+                        members: filled(end - start, 0)
+                        index: start
+                        while(index < end) {
+                            members[index - start] = values[index]
+                            source = source + text[index]
+                            index = index + 1
+                        }
+                        members.freeze()
+                        record: {
+                            scalars: members
+                            text: source
+                            width: cells
+                        }.freeze()
+                        result[position] = record
+                        if(retained) { known[values[start]] = record }
+                    }
                 }
                 position = position + 1
             }

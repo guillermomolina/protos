@@ -232,6 +232,48 @@ tests: [
             }
         }
     }),
+    Test("retained one-scalar records keep every width and refusal", () => {
+        instance: Unicode.create()
+        known: Map()
+        asked: Array(0)
+        width: (scalar) => {
+            asked[0] = asked[0] + 1
+            Support.columnWidth(scalar)
+        }
+        observe: (text) => {
+            plain: instance.clusters(text, Support.columnWidth)
+            result: instance.clusters(text, width, known: known)
+            require(result.size() == plain.size())
+            index: 0
+            while(index < plain.size()) {
+                require(result[index].text == plain[index].text)
+                require(Support.same(result[index].scalars, plain[index].scalars))
+                require(result[index].width == plain[index].width)
+                index = index + 1
+            }
+            result
+        }
+        first: observe("a \u{4E2D}a")
+        require(asked[0] == 3)
+        require(observe("a \u{4E2D}")[0] === first[0])
+        require(asked[0] == 3)
+        // A retained base never answers for a longer grapheme.
+        observe("e")
+        observe("e\u{301}")
+        observe("e\u{301}e")
+        require(known.size() == 4)
+        for(text in Array("\t", "\u{301}", "a\t", "a\u{200D}")) {
+            for(attempt in Array(1, 2)) {
+                Assertions.signals(Error, () => instance.clusters(text, width, known: known))
+                require(instance.clusters(text, width, allowUnsupported: true, known: known) === null)
+            }
+        }
+        require(known.size() == 4)
+        // Another width function starts from its own Map.
+        ambiguous: (scalar) => 2
+        require(instance.clusters("\u{A1}", Support.columnWidth, known: known)[0].width == 1)
+        require(instance.clusters("\u{A1}", ambiguous, known: Map())[0].width == 2)
+    }),
     Test("textWidth strict and tolerant modes agree for admitted complete text", () => {
         (screen, double, counts): Support.open(Support.abi())
         screen.put(0, 0, "KEEP")
