@@ -1,0 +1,1 @@
+- Skip closed Issues that are already `Done` during full Project reconciliation, so it finishes within the workflow time limit (`GITHUB036`, #1602).

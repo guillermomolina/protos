@@ -836,6 +836,7 @@ def load_project_issue_items(project_token, owner, number):
                 "repository": repo_name,
                 "number": int(content["number"]),
                 "state": content.get("state"),
+                "status": _project_item_single_select_value(node, "Status"),
             })
         page = connection["pageInfo"]
         if not page["hasNextPage"]:
@@ -1290,6 +1291,14 @@ def list_open_issues(repository, issue_token):
         page += 1
 
 
+def _closed_item_needs_done(tracked, repository):
+    return (
+        tracked["repository"] == repository
+        and tracked.get("state") == "CLOSED"
+        and tracked.get("status") != "Done"
+    )
+
+
 def run_reconcile(
     args,
     project_token,
@@ -1302,10 +1311,8 @@ def run_reconcile(
     failures = []
     closed_count = 0
     for tracked in project_issues:
-        if (
-            tracked["repository"] == args.repository
-            and tracked.get("state") == "CLOSED"
-        ):
+        # Rewriting every already-Done item exceeds the workflow time limit.
+        if _closed_item_needs_done(tracked, args.repository):
             try:
                 set_project_status(
                     project_token, project, tracked["item_id"], "Done"
@@ -1350,7 +1357,7 @@ def run_reconcile(
                 file=sys.stderr,
             )
 
-    print("RECONCILE_CLOSED_TRACKED_COUNT: %d" % closed_count)
+    print("RECONCILE_CLOSED_UPDATED_COUNT: %d" % closed_count)
     print("RECONCILE_OPEN_COUNT: %d" % open_count)
     if failures:
         raise SyncError(
@@ -1801,6 +1808,14 @@ def self_test():
         == WORK_QUEUE_VIEW_NAME
     )
 
+    closed_item = {"repository": "o/r", "state": "CLOSED", "status": "Ready"}
+    assert _closed_item_needs_done(closed_item, "o/r")
+    assert _closed_item_needs_done(dict(closed_item, status=None), "o/r")
+    assert not _closed_item_needs_done(dict(closed_item, status="Done"), "o/r")
+    assert not _closed_item_needs_done(dict(closed_item, state="OPEN"), "o/r")
+    assert not _closed_item_needs_done(closed_item, "o/other")
+
+    print("CLOSED_ITEM_RECONCILIATION_SELF_TEST: PASS")
     print("BOUNDED_DESCENDANT_TRAVERSAL_SELF_TEST: PASS")
     print("BOUNDED_PROJECT_ITEM_LOOKUP_SELF_TEST: PASS")
     print("STALE_INHERITED_PRIORITY_CLEAR_SELF_TEST: PASS")
