@@ -224,10 +224,77 @@ offset: (data, screen, number, desired) => {
     Document.at(data.bounds, projected.logical.first + index)
 }
 
+// The most graphemes of an unprojected suffix measured by one Screen call.
+BATCH: 512
+// The parts into which a refused batch is divided.
+PARTS: 8
+
+// The exact width of the graphemes of boundary ranks [first, last), none of
+// them HT, whose complete text is `text`. Segmentation restarted at an
+// established boundary finds the same later boundaries, and Screen.textWidth
+// answers the exact sum over the graphemes of a complete String, so one call
+// replaces one per grapheme. A normal refusal covers the whole String: dividing
+// it isolates each refused grapheme, which cluster() then substitutes. Every
+// level segments the text again, so few wide levels keep text dense in refused
+// graphemes close to the cost of one call per grapheme. Errors propagate
+// unchanged.
+rangeWidth: (data, screen, first, last, text) => {
+    width: null
+    if((last - first) == 1) {
+        width = cluster(data, screen, first, 0).width
+    } else {
+        width = screen.textWidth(text, allowUnsupported: true)
+        if(width === null) {
+            width = 0
+            part: (last - first + PARTS - 1).div(PARTS)
+            from: first
+            while(from < last) {
+                to: from + part
+                if(to > last) { to = last }
+                width = width + rangeWidth(data, screen, from, to, Document.slice(
+                    data.bounds, Document.at(data.bounds, from), Document.at(data.bounds, to)))
+                from = to
+            }
+        }
+    }
+    width
+}
+
+// The visual column after the graphemes of boundary ranks [first, last), at
+// least one, starting at column `visual`. HT depends on its column and is
+// always a complete grapheme, so it separates the measured ranges.
+advance: (data, screen, first, last, visual) => {
+    column: visual
+    start: Document.at(data.bounds, first)
+    text: Document.slice(data.bounds, start, Document.at(data.bounds, last))
+    size: text.size()
+    rank: first
+    from: 0
+    index: 0
+    while(index < size) {
+        if(text[index] == "\t") {
+            tab: Document.lower(data.bounds, start + index)
+            if(tab > rank) {
+                column = column + rangeWidth(data, screen, rank, tab,
+                    Document.slice(data.bounds, start + from, start + index))
+            }
+            column = column + cluster(data, screen, tab, column).width
+            rank = tab + 1
+            from = index + 1
+        }
+        index = index + 1
+    }
+    if(rank < last) {
+        rest: text
+        if(from > 0) { rest = Document.slice(data.bounds, start + from, start + size) }
+        column = column + rangeWidth(data, screen, rank, last, rest)
+    }
+    column
+}
+
 /// The exact complete visual width of a logical line, without its separator.
-/// The unprojected suffix is measured width-only with the shared cluster
-/// measurement and cached for this revision-local projection; no second piece
-/// representation is built.
+/// The unprojected suffix is measured width-only in bounded batches and cached
+/// for this revision-local projection; no second piece representation is built.
 completeWidth: (data, screen, number) => {
     projected: line(data, number)
     result: projected.width
@@ -237,8 +304,10 @@ completeWidth: (data, screen, number) => {
             index: projected.next
             last: projected.logical.last
             while(index < last) {
-                visual = visual + cluster(data, screen, index, visual).width
-                index = index + 1
+                stop: index + BATCH
+                if(stop > last) { stop = last }
+                visual = advance(data, screen, index, stop, visual)
+                index = stop
             }
             projected.full = visual
         }
