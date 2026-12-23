@@ -832,7 +832,9 @@ final class ProtosFilesystemLibraryConformanceTest {
             } else {
                 fixture.resource().succeedClose();
             }
-            Object result = execution.get(5, TimeUnit.SECONDS);
+            // A liveness bound, not a speed bound: after close the guest still verifies every
+            // octet (up to 131075) in interpreted code, as the publication cases above do.
+            Object result = execution.get(30, TimeUnit.SECONDS);
             if (fails) {
                 assertObservedIoFailure(fixture, assertInstanceOf(ProtosObjectValue.class, result), future);
             } else {
