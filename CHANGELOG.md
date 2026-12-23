@@ -16,6 +16,16 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.339
+
+- PERF085: Read the invocation owner once when a numeric operation looks up its
+  Prelude. A long numeric loop whose exit had not run yet was compiled into code
+  that was discarded immediately, up to the point where the loop stayed in the
+  interpreter.
+- PERF085: Tell the compiler that a published activation is never null. A large
+  root that reads names by lexical lookup, such as the JSON parser, could again
+  be compiled first into code that was discarded.
+
 ## 0.4.338
 
 - PLAT084: Remove the invocation-header constructors and accessors that no
