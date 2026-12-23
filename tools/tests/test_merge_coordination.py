@@ -71,6 +71,8 @@ class FakeGitHub:
         self.mutations = []
         self.on_read = None
         self.fail_mutation = None
+        # PR id -> updatePullRequestBranch rejection, as reported by gh.
+        self.reject_update = {}
 
     def pull_requests(self):
         if self.on_read:
@@ -90,6 +92,8 @@ class FakeGitHub:
         if self.fail_mutation:
             raise coordinate.CoordinationError(self.fail_mutation)
         if "updatePullRequestBranch" in query:
+            if variables["id"] in self.reject_update:
+                raise coordinate.MutationError(self.reject_update[variables["id"]])
             pr = next(n for n in self.nodes if n["id"] == variables["id"])
             return {"updatePullRequestBranch": {"pullRequest": {
                 "number": pr["number"], "headRefOid": variables["head"]}}}
@@ -250,6 +254,76 @@ class CoordinationTests(unittest.TestCase):
                 github.fail_mutation = message
                 with self.assertRaises(coordinate.CoordinationError):
                     self.coordinator(github).run()
+
+    def advanced_main(self):
+        self.repo.checkout(self.repo.base)
+        return self.repo.finalize(self.repo.base, self.repo.substantive("main"))
+
+    def test_unrebasable_first_pr_does_not_block_stale_second(self):
+        one, two = self.branch("one"), self.branch("two")
+        github = FakeGitHub(self.repo, self.advanced_main(), [node(1, one), node(2, two)])
+        github.reject_update = {"PR_1": "gh: base changed\n"}
+        self.assertEqual("updated", self.coordinator(github).run())
+        self.assertEqual([{"id": "PR_1", "head": one}, {"id": "PR_2", "head": two}],
+                         [variables for _, variables in github.mutations])
+        for query, _ in github.mutations:
+            self.assertIn("expectedHeadOid: $head, updateMethod: REBASE", query)
+        warnings = [line for line in self.logs if "cannot be rebased" in line]
+        self.assertEqual(1, len(warnings))
+        self.assertTrue(warnings[0].startswith("::warning::PR #1 "))
+
+    def test_unrebasable_first_pr_does_not_block_validated_second(self):
+        one, main = self.branch("one"), self.advanced_main()
+        github = FakeGitHub(self.repo, main, [node(1, one), node(2, self.branch("two", main))])
+        github.reject_update = {"PR_1": "gh: base changed\n"}
+        self.assertEqual("finalized", self.coordinator(github).run())
+        self.assertEqual(2, len(github.mutations))
+        self.assertEqual("branch-2", github.mutations[1][1]["input"]["branch"]["branchName"])
+        self.assertEqual(one, github.nodes[0]["headRefOid"])
+
+    def test_only_unrebasable_pr_is_reported_once_without_retry(self):
+        github = FakeGitHub(self.repo, self.advanced_main(), [node(1, self.branch("one"))])
+        github.reject_update = {"PR_1": "gh: base changed\n"}
+        self.assertEqual("blocked", self.coordinator(github).run())
+        self.assertEqual(1, len(github.mutations))
+        self.assertTrue(any("PR #1 cannot be rebased" in line for line in self.logs))
+
+    def test_rebase_rejected_during_concurrent_change_stops(self):
+        main, one, two = self.advanced_main(), self.branch("one"), self.branch("two")
+        moved = self.branch("moved")
+
+        def move_main(github):
+            github.main = moved
+
+        def move_head(github):
+            github.nodes[0]["headRefOid"] = moved
+
+        for label, change in (("main", move_main), ("head", move_head)):
+            with self.subTest(label=label):
+                github = FakeGitHub(self.repo, main, [node(1, one), node(2, two)])
+                github.reject_update = {"PR_1": "gh: base changed\n"}
+                github.on_read = lambda g, change=change: change(g) if g.mutations else None
+                self.assertEqual("stopped", self.coordinator(github).run())
+                self.assertEqual(1, len(github.mutations))
+
+    def test_other_update_failures_still_fail_the_run(self):
+        main, one, two = self.advanced_main(), self.branch("one"), self.branch("two")
+        for reason in ("gh: expected head mismatch", "gh: base changed (HTTP 502)",
+                       "gh: API rate limit exceeded", ""):
+            with self.subTest(reason=reason):
+                github = FakeGitHub(self.repo, main, [node(1, one), node(2, two)])
+                github.reject_update = {"PR_1": reason}
+                with self.assertRaises(coordinate.MutationError):
+                    self.coordinator(github).run()
+                self.assertEqual(1, len(github.mutations))
+
+    def test_mutation_boundary_reports_the_exact_gh_reason(self):
+        result = mock.Mock(returncode=1, stdout="", stderr="gh: base changed\n")
+        github = coordinate.GitHub(run=mock.Mock(return_value=result))
+        with self.assertRaises(coordinate.MutationError) as caught:
+            github.mutate(coordinate.UPDATE_BRANCH, {})
+        self.assertEqual("base changed", caught.exception.reason)
+        self.assertEqual("GraphQL mutation failed: gh: base changed", str(caught.exception))
 
     def test_unfinalizable_pr_is_skipped(self):
         self.repo.checkout(self.repo.base)
