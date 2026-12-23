@@ -1,2 +1,0 @@
-- PLAT084: `std:interop` `invoke` and the indexed reads and writes of foreign values no longer materialize their invocation unless a Closure crosses as a callback, and the FFM provider validates each native call once before entry and once inside it.
-- PLAT084: The terminal Screen obtains the native addresses of its reusable cell storage once per presentation and writes only the scalars of each cell and their terminator.

@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.323
+
+- PLAT084: `std:interop` `invoke` and the indexed reads and writes of foreign values no longer materialize their invocation unless a Closure crosses as a callback, and the FFM provider validates each native call once before entry and once inside it.
+- PLAT084: The terminal Screen obtains the native addresses of its reusable cell storage once per presentation and writes only the scalars of each cell and their terminator.
+
 ## 0.4.322
 
 - Reading `x` in an object body that also declares it, as in `{ x: x }`, no longer moves the whole enclosing Closure frame to memory when the enclosing binding is statically known. The read selects the member while it is present and otherwise reads that binding directly (PLAT088). Large Closures that build objects this way compile to less code, and two Markdown library Closures that exceeded the compiler's code size limit now compile. Program behavior is unchanged.
