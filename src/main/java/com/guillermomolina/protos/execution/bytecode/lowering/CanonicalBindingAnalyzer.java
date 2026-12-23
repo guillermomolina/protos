@@ -567,11 +567,14 @@ final class CanonicalBindingAnalyzer {
      * binding. The enclosing resolution is taken at this program point, where
      * its establishment is known. Capture is classified later, only for the
      * reads that use it.
+     *
+     * A name declared by no enclosing scope up to the module can only be
+     * bound in the module or outside it, so it is recorded as a possible
+     * module binding.
      */
     private void recordEnclosingResolution(CanonicalLookup lookup, CanonicalLexicalScope site) {
         String name = lookup.name();
         if (site.kind() != CanonicalLexicalScope.Kind.OBJECT_BODY
-                || !site.declaresName(name)
                 || site.isEstablished(name)) {
             return;
         }
@@ -580,11 +583,19 @@ final class CanonicalBindingAnalyzer {
                 scope != null;
                 scope = scope.outwardScope(), depth++) {
             if (scope.declaresName(name)) {
-                if (scope.isEstablished(name)) {
+                // A name the body does not declare already has this binding as its own resolution.
+                if (site.declaresName(name) && scope.isEstablished(name)) {
                     enclosingReads.add(new EnclosingRead(
                             lookup,
                             new CanonicalBindingResolution.CapturedResolved(scope.identity(name), depth)));
                 }
+                return;
+            }
+            if (scope.kind() == CanonicalLexicalScope.Kind.ROOT) {
+                enclosingReads.add(new EnclosingRead(
+                        lookup,
+                        new CanonicalBindingResolution.CapturedResolved(
+                                new CanonicalBindingIdentity(name, scope), depth)));
                 return;
             }
         }
@@ -593,8 +604,8 @@ final class CanonicalBindingAnalyzer {
     /*
      * Keeps the enclosing bindings proven to be the established nearest
      * binding outside the object under construction. A module binding may
-     * still be removed, which its read observes. Every other read keeps live
-     * lexical selection.
+     * still be removed or never created, which its read observes. Every other
+     * read keeps live lexical selection.
      */
     private void planEnclosingBindings() {
         for (EnclosingRead read : enclosingReads) {

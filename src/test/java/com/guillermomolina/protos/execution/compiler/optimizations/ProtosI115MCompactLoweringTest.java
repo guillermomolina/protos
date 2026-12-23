@@ -667,7 +667,7 @@ final class ProtosI115MCompactLoweringTest {
     @Test
     void inlineObjectLookupKeepsExplicitActivationOperand() throws Exception {
         try (ProtosStandaloneHostedSession session = openSession(
-                "inline-object-selection", "run: () => { { result: lateBoundName } }")) {
+                "inline-object-selection", "run: () => { context\n { result: lateBoundName } }")) {
             ProtosBytecodeRootNode run = selectedRoot(session.prepareTopLevel("run"));
             List<Instruction> instructions = run.getBytecodeNode().getInstructionsAsList();
             List<String> names = instructions.stream().map(ProtosInstructionNames::of).toList();

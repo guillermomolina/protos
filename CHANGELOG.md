@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.335
+
+- PERF086: A prelude name read inside an object body, as in `{ items: Array }`,
+  is read through cached property nodes instead of the general lookup. Lookup
+  order and Errors are unchanged.
+
 ## 0.4.334
 
 - Numeric and comparison operations answer their value directly on the operand
