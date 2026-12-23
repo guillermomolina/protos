@@ -22,6 +22,7 @@ Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 UI: import("std:ui")
 UiButton: UI.Button
+UiColumn: UI.Column
 Models: import("std:ui/editor")
 Terminal: import("std:ui/terminal")
 S: import("./DesktopScreenSupport.protos")
@@ -1052,6 +1053,58 @@ tests: [
         }
         styled(screen, 2, 5, "white", "blue")
         styled(screen, 11, 34, "white", "blue")
+        true
+    }),
+    Test("an editor filling its window needs no surface under it", () => {
+        // Full-width blank rows of one cascaded window in the content style.
+        fills: (screen, width) => {
+            count: 0
+            for(put in screen.puts) {
+                blank: put.text.size() == width
+                for(scalar in put.text) { if(scalar != " ") { blank = false } }
+                if(blank && (put.foreground == "default") && (put.background == "default")) {
+                    count = count + 1
+                }
+            }
+            count
+        }
+        // No blank black workspace cell shows through [top, bottom) x [left, right).
+        opaque: (screen, top, bottom, left, right) => {
+            row: top
+            while(row < bottom) {
+                column: left
+                while(column < right) {
+                    blank: S.cell(screen, row, column) == " "
+                    require(!(blank && S.hasStyle(screen, row, column, "white", "black")))
+                    column = column + 1
+                }
+                row = row + 1
+            }
+            null
+        }
+        // Two cascaded windows of 11 x 39; the active one starts at (1, 1).
+        screen: S.screen(rows: 12, columns: 40)
+        desktop: desk(screen, mode: "windows")
+        desktop.add(Window("A", EditorView(Editor(lines)))).add(Window("B", EditorView(Editor("x"))))
+        draw(screen, desktop)
+        require(fills(screen, 39) == 0)
+        opaque(screen, 2, 11, 2, 39)
+        // Any other content still receives its complete surface.
+        for(content in Array(Label("x"), UiColumn(Array(EditorView(Editor("x")), Label("x"))))) {
+            other: S.screen(rows: 12, columns: 40)
+            mixed: desk(other, mode: "windows")
+            mixed.add(Window("A", EditorView(Editor(lines)))).add(Window("B", content))
+            draw(other, mixed)
+            require(fills(other, 39) == 11)
+            opaque(other, 2, 11, 2, 39)
+        }
+        // Tab content below the strip.
+        tabbed: S.screen(rows: 12, columns: 40)
+        tabs: desk(tabbed)
+        tabs.add(Window("A", EditorView(Editor("x"))))
+        draw(tabbed, tabs)
+        require(fills(tabbed, 40) == 11)
+        opaque(tabbed, 1, 12, 0, 40)
         true
     }),
     Test("plain appearance keeps neutral ASCII decoration", () => {

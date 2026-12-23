@@ -944,6 +944,20 @@ fill: (screen, area, style: null) => {
     null
 }
 
+// Whether the content of `holder` is one EditorView over exactly `area`. Its
+// painting writes every cell of that rectangle, so a surface fill underneath
+// would never be visible.
+editorCovers: (holder, area) => {
+    body: holder.view.body
+    covers: false
+    if(body.role == "editorView") {
+        rect: body.rect
+        covers = (rect.row == area.row) && (rect.column == area.column) &&
+            (rect.height == area.height) && (rect.width == area.width)
+    }
+    covers
+}
+
 // Draws the box border of `area`, in `style` when one is given.
 border: (screen, area, box, style: null) => {
     horizontal: Rendering.repeatMarker(box.horizontal, area.width - 2)
@@ -1069,7 +1083,8 @@ paintGrip: (d, plan, frame) => {
 
 // The modern frame: opaque content surface, border in the active or
 // inactive frame style and a solid header band between the corners that
-// carries the marker, caption and controls at their planned positions.
+// carries the marker, caption and controls at their planned positions. The
+// border writes the whole outline, so only the interior can need the surface.
 modernFrame: (d, plan, frame) => {
     screen: d.screen
     surfaces: plan.surfaces
@@ -1080,7 +1095,8 @@ modernFrame: (d, plan, frame) => {
         edge = surfaces.frameActive
         header = surfaces.titleActive
     }
-    fill(screen, area, style: surfaces.content)
+    inner: Geometry.rect(area.row + 1, area.column + 1, area.height - 2, area.width - 2)
+    if(!editorCovers(frame.member, inner)) { fill(screen, area, style: surfaces.content) }
     border(screen, area, plan.box, style: edge)
     Rendering.draw(screen, area.row, area.column + 1, Rendering.spaces(area.width - 2),
         style: header)
@@ -1206,7 +1222,7 @@ paint: (d, plan) => {
     for(member in plan.contents) {
         if(modern) {
             area: plan.contentArea
-            fill(screen, area, style: content)
+            if(!editorCovers(member, area)) { fill(screen, area, style: content) }
         }
         drawContent(d, member, surface: content)
     }
