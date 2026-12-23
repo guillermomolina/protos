@@ -33,10 +33,12 @@ require: (condition) => {
 // A fresh 3 x 4 Screen over a fresh double.
 fresh: () => Support.open(Support.abi())
 
-// Presents and answers the native cells written by that presentation only.
+// Presents and answers every cell of the pending image as written natively. A
+// complete redraw is requested because an ordinary presentation writes only
+// the cells that changed; the tests of that rule present directly.
 presented: (screen, double) => {
     Support.reset(double)
-    require(screen.present() === screen)
+    require(screen.present(forceRedraw: true) === screen)
     require(double.state.localeDepth == 0)
     require(Support.entries(double, "refresh").size() == 1)
     // The refresh follows every cell write.
@@ -77,17 +79,108 @@ tests: [
         (screen, double, counts): fresh()
         screen.put(0, 0, "AB", "red")
         expected: Array(Array("A", 2, false), Array("B", 2, false))
-        require(Support.same(presented(screen, double), expected))
+        Support.reset(double)
+        require(screen.present() === screen)
         require(Support.entries(double, "clearok").size() == 0)
+        require(Support.same(Support.writes(double), expected))
         Support.reset(double)
         require(screen.present(false) === screen)
         require(Support.entries(double, "clearok").size() == 0)
-        require(Support.same(Support.writes(double), expected))
+        require(Support.entries(double, "refresh").size() == 1)
+        require(Support.writes(double).size() == 0)
         Support.reset(double)
         require(screen.present(forceRedraw: false) === screen)
         require(Support.entries(double, "clearok").size() == 0)
         require(Support.entries(double, "refresh").size() == 1)
-        require(Support.same(Support.writes(double), expected))
+        require(Support.writes(double).size() == 0)
+    }),
+    Test("ordinary presentation writes only the cells that changed", () => {
+        (screen, double, counts): fresh()
+        written: () => {
+            Support.reset(double)
+            screen.present()
+            require(Support.entries(double, "refresh").size() == 1)
+            Support.writes(double)
+        }
+        screen.put(0, 0, "AB\u{4E2D}", "red")
+        require(written().size() == 3)
+        // The same image drawn again, whole, changes nothing.
+        screen.clear()
+        screen.put(0, 0, "AB\u{4E2D}", "red")
+        require(written().size() == 0)
+        require(Support.entries(double, "erase").size() == 0)
+        // Text, each part of the style and an emptied cell.
+        screen.put(0, 0, "C", "red")
+        require(Support.same(written(), Array(Array("C", 2, false))))
+        require(Support.same(moves(double), Array(Array(0, 0))))
+        screen.put(0, 0, "C", "red", "blue")
+        require(Support.same(written(), Array(Array("C", 29, false))))
+        screen.put(0, 0, "C", "green", "blue")
+        require(Support.same(written(), Array(Array("C", 37, false))))
+        screen.put(0, 0, "C", "green", "blue", true)
+        require(Support.same(written(), Array(Array("C", 37, true))))
+        screen.clear()
+        screen.put(0, 1, "B\u{4E2D}", "red")
+        require(Support.same(written(), Array(Array(" ", 0, false))))
+        // Half of a wide grapheme: both of its cells changed.
+        screen.put(0, 3, "x")
+        require(Support.same(written(), Array(Array(" ", 0, false), Array("x", 0, false))))
+        require(Support.same(moves(double), Array(Array(0, 2), Array(0, 3))))
+        // A resized window is written completely.
+        double.state.columns = 5
+        require(screen.nextEvent(0).kind == "resize")
+        screen.put(0, 1, "B", "red")
+        require(Support.same(written(), Array(Array("B", 2, false))))
+        require(Support.entries(double, "erase").size() == 1)
+    }),
+    Test("changed cells and complete redraws leave the same native window", () => {
+        for(kind in Array("native", "noShapes")) {
+            // The same drawing on two Screens; only the second redraws it all.
+            open: () => {
+                double: Support.abi()
+                double.state.columns = 7
+                double.state.cursorFacts = Support.cursorFacts(kind)
+                (screen, ignored, counts): Support.open(double, cursor: "managed")
+                { screen: screen; double: double }
+            }
+            both: Array(open(), open())
+            texts: Array("a", " ", "\u{4E2D}", "b\u{4E2D}c", "e\u{301}", "   ", "\u{4E2D}\u{6587}")
+            colors: Array("default", "red", "default", "blue")
+            seed: 7
+            next: (limit) => {
+                seed = ((seed * 1103) + 377) % 65521
+                seed.div(7) % limit
+            }
+            round: 0
+            while(round < 120) {
+                if(next(5) == 0) { for(one in both) { one.screen.clear() } }
+                for(step in Array(1, 2, 3)) {
+                    row: next(3)
+                    column: next(7)
+                    text: texts[next(7)]
+                    foreground: colors[next(4)]
+                    background: colors[next(4)]
+                    reverse: next(3) == 0
+                    for(one in both) {
+                        one.screen.put(row, column, text, foreground, background, reverse)
+                    }
+                }
+                // Column 0 never holds the second half of a wide grapheme.
+                cursor: null
+                if(next(2) == 0) {
+                    cursor = { row: next(3); column: 0; style: "barUnderline" }
+                }
+                both[0].screen.present(cursor: cursor)
+                both[1].screen.present(forceRedraw: true, cursor: cursor)
+                actual: both[0].double.state.shown
+                expected: both[1].double.state.shown
+                require(actual.size() == expected.size())
+                for(cell in expected) { require(Support.same(actual[cell], expected[cell])) }
+                for(one in both) { Support.reset(one.double) }
+                round = round + 1
+            }
+        }
+        true
     }),
     Test("forced presentation republishes the identical pending image", () => {
         (screen, double, counts): fresh()
@@ -757,6 +850,11 @@ tests: [
         screen.present(cursor: { row: 1; column: 1; style: "bar" })
         require(Support.same(Support.writes(double), Array(Array(" ", 0, true))))
         require(Support.same(Support.entries(double, "move")[0], Array("move", 1, 1)))
+        // The next publication withdraws the cue and nothing remains.
+        Support.reset(double)
+        screen.present()
+        require(Support.same(Support.writes(double), Array(Array(" ", 0, false))))
+        require(double.state.shown.size() == 0)
         require(presented(screen, double).size() == 0)
     })
 ]

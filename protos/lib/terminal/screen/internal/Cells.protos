@@ -39,6 +39,17 @@ create: (rows, columns) => {
     }.freeze()
 }
 
+/// Whether two cells show the same: both empty, or one text in one style.
+same: (left, right) => {
+    answer: left === right
+    if(!answer && (left !== null) && (right !== null) &&
+            (left !== continuation) && (right !== continuation)) {
+        answer = (left.text == right.text) && (left.foreground == right.foreground) &&
+            (left.background == right.background) && (left.reverse == right.reverse)
+    }
+    answer
+}
+
 /// Empties every cell in place.
 clear: (image) => {
     for(line in image.lines) {

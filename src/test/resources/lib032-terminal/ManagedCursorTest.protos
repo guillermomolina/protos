@@ -172,7 +172,7 @@ tests: [
         screen.put(0, 0, "x")
         for(pair in Array(Array("bar", "bar"), Array("blinkingBar", "blinkingBar"), Array("block", "block"))) {
             Support.reset(double)
-            screen.present(cursor: at(0, 0, pair[0]))
+            screen.present(forceRedraw: true, cursor: at(0, 0, pair[0]))
             require(underlines(double).size() == 0)
             require(Support.same(Support.entries(double, "shapeName"), Array(Array("shapeName", pair[1]))))
             require(Support.same(Support.writes(double), Array(Array("x", 0, false))))
@@ -212,7 +212,8 @@ tests: [
         require(count(double, "shapeName") == 0)
         Support.reset(double)
         screen.present(cursor: at(1, 0, "block"))
-        require(Support.same(Support.writes(double)[2], Array("c", 0, false)))
+        // Only the previous mark and the new one are written.
+        require(Support.same(Support.writes(double), Array(Array("b", 0, false), Array("c", 0, false))))
         ncv: managed(kind: "ncvReverse")
         ncv[0].put(0, 0, "q", foreground: "red")
         Support.reset(ncv[1])
@@ -420,7 +421,7 @@ tests: [
         require(underlines(double).size() == 0)
         require(Support.same(Support.writes(double), Array(Array("a", 0, false), Array("b", 0, false))))
     }),
-    Test("unmarked cells keep the legacy writes and the pending image stays", () => {
+    Test("a moved mark rewrites only its two cells and the pending image stays", () => {
         (screen, double, counts): managed(kind: "noShapes")
         screen.put(0, 0, "abc")
         Support.reset(double)
@@ -429,7 +430,7 @@ tests: [
             Array("c", 0, false))))
         Support.reset(double)
         screen.present(cursor: at(0, 2, "bar"))
-        require(Support.same(Support.writes(double), Array(Array("a", 0, false), Array("b", 0, false),
-            Array("c", 0, true))))
+        // The unmarked "a" did not change and is not written again.
+        require(Support.same(Support.writes(double), Array(Array("b", 0, false), Array("c", 0, true))))
     })
 ]
