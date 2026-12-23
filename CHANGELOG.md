@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.317
+
+- BUG061: The automatic integration queue reports and skips a stale Pull Request that GitHub refuses to rebase (`base changed`) instead of failing the whole run and blocking every other queued Pull Request. It skips only after confirming that `main` and the Pull Request are unchanged; any other update failure still fails the run.
+
 ## 0.4.316
 
 - At the owner's request, change the APL-1.0 Designated Web Site in `LICENSE.TXT` and the web site named in every Part 5 License Notice from `https://github.com/guillermomolina/protos` to `https://github.com/protoslang/protos`. The license terms, Exhibit A selections and Initial Contributor are unchanged.
