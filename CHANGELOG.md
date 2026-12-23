@@ -16,6 +16,30 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.333
+
+- Return directly from the running function when `^` or `return` targets its own
+  invocation, instead of raising an internal control transfer that the caller
+  catches. Returns to an outer invocation and `InvalidReturn` are unchanged.
+
+## 0.4.332
+
+- PERF086: `present` of `std:terminal/screen` hands the native library only the
+  cells that changed since the previous publication, instead of the whole image.
+  The first publication, one after a resize and `forceRedraw: true` still write
+  every cell. The published image and all Errors are unchanged.
+
+## 0.4.331
+
+- PERF086: a modern desktop no longer fills the content surface under an
+  EditorView that occupies the whole window or tab content, because the editor
+  writes every one of those cells itself. The final image is unchanged.
+
+- PERF086: the desktop of `std:ui/terminal` no longer paints cells that a later
+  window or the overlay hides. A window whose interior is completely covered
+  does not draw its content, and backgrounds and shadows skip covered cells.
+  The final image is unchanged.
+
 ## 0.4.330
 
 - PERF085: The compiler now knows that a materialized activation is never null,

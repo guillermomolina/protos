@@ -25,6 +25,7 @@ Editors: import("./EditorPresentation.protos")
 Geometry: import("./DesktopLayout.protos")
 Menu: import("./DesktopMenu.protos")
 Popup: import("./SelectionPopup.protos")
+Occlusion: import("./Occlusion.protos")
 
 State: import("./DesktopState.protos")
 fail: State.fail
@@ -38,6 +39,8 @@ cancelCapture: State.cancelCapture
 retirePopups: State.retirePopups
 compatibleCapture: State.compatibleCapture
 
+// No later surface covers the drawing.
+NOTHING: Array().freeze()
 WARNING: "! Terminal too small; enlarge it"
 CANCEL: "Esc Cancel"
 // Every desktop warning frame needs at least this many columns.
@@ -929,20 +932,55 @@ compose: (d, views, outer) => {
 // ---------------------------------------------------------------------------
 // Drawing
 
-// Fills `area` with spaces, in `style` when one is given.
-fill: (screen, area, style: null) => {
+// Fills the cells of `area` outside `covers` with spaces, in `style` when one
+// is given.
+fill: (screen, area, style: null, covers: NOTHING) => {
     blank: Rendering.spaces(area.width)
     row: area.row
     while(row < (area.row + area.height)) {
-        if(style === null) {
-            screen.put(row, area.column, blank)
-        } else {
-            Rendering.draw(screen, row, area.column, blank, style: style)
+        for(span in Occlusion.exposed(covers, row, area.column, area.column + area.width)) {
+            text: blank
+            width: span.end - span.start
+            if(width < area.width) { text = Rendering.spaces(width) }
+            if(style === null) {
+                screen.put(row, span.start, text)
+            } else {
+                Rendering.draw(screen, row, span.start, text, style: style)
+            }
         }
         row = row + 1
     }
     null
 }
+
+// The opaque surfaces painted after the first `count` window frames.
+coversAfter: (plan, count) => {
+    covers: Array()
+    index: count
+    while(index < plan.frames.size()) {
+        covers = Arrays.append(covers, plan.frames[index].area)
+        index = index + 1
+    }
+    if(plan.overlay !== null) { covers = Arrays.append(covers, plan.overlay.area) }
+    covers
+}
+
+// Whether the content of `holder` is one EditorView over exactly `area`. Its
+// painting writes every cell of that rectangle, so a surface fill underneath
+// would never be visible.
+editorCovers: (holder, area) => {
+    body: holder.view.body
+    covers: false
+    if(body.role == "editorView") {
+        rect: body.rect
+        covers = (rect.row == area.row) && (rect.column == area.column) &&
+            (rect.height == area.height) && (rect.width == area.width)
+    }
+    covers
+}
+
+// The cells of a bordered `area` inside its outline.
+interior: (area) => Geometry.rect(area.row + 1, area.column + 1, area.height - 2, area.width - 2)
 
 // Draws the box border of `area`, in `style` when one is given.
 border: (screen, area, box, style: null) => {
@@ -967,7 +1005,10 @@ border: (screen, area, box, style: null) => {
     null
 }
 
-drawContent: (d, holder, surface: null) => {
+// `covers` hides part of the content, which ends before column `right`.
+drawContent: (d, holder, surface: null, covers: NOTHING, right: 0) => {
+    screen: d.screen
+    if(covers.size() > 0) { screen = Occlusion.clip(screen, right, covers) }
     state: holder.passive
     armed: null
 
@@ -989,23 +1030,37 @@ drawContent: (d, holder, surface: null) => {
         }
     }
 
-    Rendering.drawNode(d.screen, holder.view.body, holder.view,
+    d.painter.screen = screen
+    Rendering.drawNode(screen, holder.view.body, holder.view,
         state, d.decoration, surface: surface, armed: armed)
 
     null
 }
 
+// The content of a window, unless later surfaces hide its whole interior.
+drawFrameContent: (d, frame, covers, surface: null) => {
+    inner: interior(frame.area)
+    if(Occlusion.visible(covers, inner)) {
+        drawContent(d, frame.member, surface: surface, covers: covers,
+            right: inner.column + inner.width)
+    }
+    null
+}
+
 // The plain frame: ASCII border with the marker, caption and controls
 // drawn over its top line.
-plainFrame: (d, plan, frame) => {
+plainFrame: (d, plan, frame, covers) => {
     screen: d.screen
     area: frame.area
-    fill(screen, area)
+    fill(screen, area, covers: covers)
+    if(covers.size() > 0) {
+        screen = Occlusion.clip(screen, area.column + area.width, covers)
+    }
     border(screen, area, plan.box)
     screen.put(area.row, area.column + 1, frame.marker)
     if(frame.caption.size() > 0) { screen.put(area.row, area.column + 2, frame.caption) }
     for(control in frame.controls) { screen.put(area.row, control.column, control.text) }
-    drawContent(d, frame.member)
+    drawFrameContent(d, frame, covers)
     paintGrip(d, plan, frame)
     null
 }
@@ -1069,8 +1124,9 @@ paintGrip: (d, plan, frame) => {
 
 // The modern frame: opaque content surface, border in the active or
 // inactive frame style and a solid header band between the corners that
-// carries the marker, caption and controls at their planned positions.
-modernFrame: (d, plan, frame) => {
+// carries the marker, caption and controls at their planned positions. The
+// border writes the whole outline, so only the interior can need the surface.
+modernFrame: (d, plan, frame, covers) => {
     screen: d.screen
     surfaces: plan.surfaces
     area: frame.area
@@ -1080,7 +1136,12 @@ modernFrame: (d, plan, frame) => {
         edge = surfaces.frameActive
         header = surfaces.titleActive
     }
-    fill(screen, area, style: surfaces.content)
+    if(!editorCovers(frame.member, interior(area))) {
+        fill(screen, area, style: surfaces.content, covers: covers)
+    }
+    if(covers.size() > 0) {
+        screen = Occlusion.clip(screen, area.column + area.width, covers)
+    }
     border(screen, area, plan.box, style: edge)
     Rendering.draw(screen, area.row, area.column + 1, Rendering.spaces(area.width - 2),
         style: header)
@@ -1093,7 +1154,7 @@ modernFrame: (d, plan, frame) => {
         Rendering.draw(screen, area.row,
             control.column, control.text, style: style)
     }
-    drawContent(d, frame.member, surface: surfaces.content)
+    drawFrameContent(d, frame, covers, surface: surfaces.content)
     paintGrip(d, plan, frame)
     null
 }
@@ -1164,7 +1225,8 @@ paintSeparator: (screen, plan, splitter) => {
 }
 
 /// Emits a preflighted plan: background, strip, opaque windows back to
-/// front, status, menu and overlay. Puts only; every decoration family and
+/// front, status, menu and overlay. Cells that a later window or the overlay
+/// hides are not written underneath. Puts only; every decoration family and
 /// style was resolved by the preflight.
 paint: (d, plan) => {
     screen: d.screen
@@ -1188,27 +1250,35 @@ paint: (d, plan) => {
         statusSurface = surfaces.desktopStatus
         overlayBorder = surfaces.overlayBorder
         overlayContent = surfaces.overlayContent
-        fill(screen, plan.outer, style: surfaces.workspace)
+        covers: coversAfter(plan, 0)
+        if(plan.contentArea !== null) { covers = Arrays.append(covers, plan.contentArea) }
+        fill(screen, plan.outer, style: surfaces.workspace, covers: covers)
     } else {
-        fill(screen, plan.outer)
+        fill(screen, plan.outer, covers: coversAfter(plan, 0))
     }
     if(plan.strip !== null) { paintStrip(d, plan) }
+    painted: 0
     for(frame in plan.frames) {
+        painted = painted + 1
+        covers: coversAfter(plan, painted)
         if(modern) {
-            Rendering.drawShadow(screen, frame.shadow,
-                surfaces.shadow)
+            for(part in frame.shadow) {
+                fill(screen, part, style: surfaces.shadow, covers: covers)
+            }
 
-            modernFrame(d, plan, frame)
+            modernFrame(d, plan, frame, covers)
         } else {
-            plainFrame(d, plan, frame)
+            plainFrame(d, plan, frame, covers)
         }
     }
     for(member in plan.contents) {
-        if(modern) {
-            area: plan.contentArea
-            fill(screen, area, style: content)
+        area: plan.contentArea
+        covers: coversAfter(plan, plan.frames.size())
+        if(modern && !editorCovers(member, area)) {
+            fill(screen, area, style: content, covers: covers)
         }
-        drawContent(d, member, surface: content)
+        drawContent(d, member, surface: content, covers: covers,
+            right: area.column + area.width)
     }
     if(plan.status !== null) {
         if(modern) {

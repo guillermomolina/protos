@@ -399,6 +399,82 @@ tests: [
             column = column + 1
         }
     }),
+    Test("a covered window keeps its visible cells and writes none underneath", () => {
+        text: ""
+        for(row in Array(1, 2, 3)) {
+            text = text + "wide 界文界文界文界文界文界文 tail of a long line of text\n" +
+                "plain text that crosses the window lying over this one\n\n"
+        }
+        area: { row: 4; column: 7; right: 22; bottom: 9 }.freeze()
+        for(appearance in Array("plain", "modern")) {
+            screen: S.screen(rows: 14, columns: 40)
+            desktop: Terminal.desktopOn(screen, appearance: appearance, mode: "windows")
+            covering: win("B")
+            corner: win("C")
+            desktop.add(Window("A", EditorView(Editor(text)))).add(covering).add(corner)
+            // One complete pointer gesture; the log restarts to stay small.
+            gesture: (fromRow, fromColumn, row, column) => {
+                screen.puts = Array()
+                step(screen, desktop, S.press(fromRow, fromColumn))
+                desktop.handle(S.drag(row, column))
+                step(screen, desktop, S.release(row, column))
+            }
+            // C shrinks to 4 x 13 and moves to (10, 26); B shrinks to 6 x 16
+            // and moves over the middle of A.
+            gesture(13, 39, 5, 14)
+            gesture(2, 6, 10, 30)
+            desktop.activate(covering)
+            gesture(12, 38, 6, 16)
+            gesture(1, 5, 4, 11)
+            if(appearance == "plain") {
+                require(S.showsAt(screen, area.row, area.column, "+*B-"))
+                require(S.cell(screen, area.bottom, area.right) == "+")
+            }
+            desktop.activate(corner)
+            screen.puts = Array()
+            require(desktop.draw(0, 0, 14, 40))
+            // The label of B is the only write lying inside its interior.
+            inside: 0
+            for(put in screen.puts) {
+                if((put.row > area.row) && (put.row < area.bottom) &&
+                        (put.column > area.column) &&
+                        ((put.column + (put.text.size() * 2)) <= area.right)) {
+                    inside = inside + 1
+                }
+            }
+            require(inside == 1)
+            cells: screen.cells
+            styles: screen.styles
+            desktop.remove(covering)
+            screen.clear()
+            require(desktop.draw(0, 0, 14, 40))
+            // Everything beyond B, its shadow and a divided wide glyph is what
+            // the same windows show without B.
+            hidden: 0
+            row: 0
+            while(row < 14) {
+                column: 0
+                while(column < 40) {
+                    near: (row >= area.row) && (row <= (area.bottom + 1)) &&
+                        (column >= (area.column - 1)) && (column <= (area.right + 2))
+                    if(near) {
+                        if(cells[row][column] != S.cell(screen, row, column)) { hidden = hidden + 1 }
+                    } else {
+                        before: styles[row][column]
+                        after: S.styleAt(screen, row, column)
+                        require(cells[row][column] == S.cell(screen, row, column))
+                        require((before.foreground == after.foreground) &&
+                            (before.background == after.background) &&
+                            (before.reverse == after.reverse))
+                    }
+                    column = column + 1
+                }
+                row = row + 1
+            }
+            require(hidden > 0)
+        }
+        true
+    }),
     Test("drawing stays inside the borrowed rectangle and publishes nothing", () => {
         screen: S.screen(rows: 24, columns: 80)
         bar: MenuBar(Array(Menu("File", Array(MenuItem("Quit", noop)))))

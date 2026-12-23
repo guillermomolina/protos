@@ -7027,6 +7027,26 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
+     * Whether a return written in this root leaves the running invocation itself: the invocation
+     * owns its return home, and that home is active and belongs to the executing Task. The return
+     * then completes the root as an ordinary one. Ownership depends on how the Closure was
+     * invoked, so it is read from the invocation header. Every other return, including an invalid
+     * one, is raised by {@link RaiseNonLocalReturn}.
+     */
+    @Operation(storeBytecodeIndex = false)
+    public static final class ReturnsFromCurrentInvocation {
+        @Specialization
+        public static boolean perform(@Bind VirtualFrame frame) {
+            Object[] arguments = frame.getArguments();
+            ProtosReturnHome owned = ProtosFrameArguments.ownedReturnHomeOrNull(arguments);
+            return owned != null
+                    && owned.isActive()
+                    && owned.ownerTaskForRuntime()
+                            == ProtosFrameArguments.admittedCompactTask(arguments);
+        }
+    }
+
+    /**
      * Raises a non-local return (PLAT070). An inactive or missing home signals InvalidReturn. An
      * active home is reachable only from the Task that owns it (CALLABLES.md section 14, D177):
      * the owner registered on the home when its invocation was established is compared by
