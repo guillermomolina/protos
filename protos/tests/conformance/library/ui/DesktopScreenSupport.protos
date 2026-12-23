@@ -55,6 +55,9 @@ drag: (row, column, button: "left") => mouse("drag", row, column, button: button
 wheelUp: (row, column) => mouse("scrollUp", row, column, button: null)
 wheelDown: (row, column) => mouse("scrollDown", row, column, button: null)
 
+// The graphemes every double refuses, alone or within a longer String.
+REFUSED: Array("\u{1F468}\u{200D}\u{1F469}", "\u{FEFF}").freeze()
+
 // The cell width of one scalar under the fixtures.
 scalarWidth: (fake, scalar) => {
     result: 1
@@ -101,8 +104,7 @@ screen: (rows: 24, columns: 80, counters: false) => {
     fake.wide["文"] = true
     fake.wide["Ａ"] = true
     fake.zero["\u{301}"] = true
-    fake.unsupported["\u{1F468}\u{200D}\u{1F469}"] = true
-    fake.unsupported["\u{FEFF}"] = true
+    for(cluster in REFUSED) { fake.unsupported[cluster] = true }
     blank: () => {
         cells: Array()
         styles: Array()
@@ -145,7 +147,12 @@ screen: (rows: 24, columns: 80, counters: false) => {
         }
         // Whole-String fixtures can deliberately differ from separate widths.
         if(fake.widths.containsKey(value)) { result = fake.widths[value] }
-        if(fake.unsupported.containsKey(value)) {
+        // As on the real Screen, one refused grapheme refuses the whole String.
+        refused: fake.unsupported.containsKey(value)
+        for(cluster in REFUSED) {
+            if(!refused) { refused = contains(value, cluster) }
+        }
+        if(refused) {
             if(!allowUnsupported) { Error().signal() }
             result = null
         }
