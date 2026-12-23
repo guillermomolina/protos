@@ -16,6 +16,16 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.330
+
+- PERF085: The compiler now knows that a materialized activation is never null,
+  so large Closures with name-based lexical reads no longer compile first into
+  code that is discarded immediately. Observable behavior is unchanged.
+
+- PERF085: Reading a data member of an ordinary object no longer compiles the
+  Closure binding path at sites that have never read a Closure. Observable
+  behavior is unchanged.
+
 ## 0.4.329
 
 - LIB036: Shift+Up, Shift+Down, Shift+PageUp and Shift+PageDown extend the selection of rich editors. `Screen.openControlling(editingKeys: true)` reports them as `shiftUp`, `shiftDown`, `shiftPageUp` and `shiftPageDown`.

@@ -6685,7 +6685,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 String name,
                 ProtosObjectValue receiver,
                 @Cached("receiver.getShape()") Shape cachedShape,
-                @Cached("propertyGetter(cachedShape, name)") PropertyGetter getter)
+                @Cached("propertyGetter(cachedShape, name)") PropertyGetter getter,
+                @Bind Node inliningTarget,
+                @Cached InlinedBranchProfile closureProfile)
                 throws UnexpectedResultException {
             return getter.getLong(receiver);
         }
@@ -6704,9 +6706,15 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 String name,
                 ProtosObjectValue receiver,
                 @Cached("receiver.getShape()") Shape cachedShape,
-                @Cached("propertyGetter(cachedShape, name)") PropertyGetter getter) {
-            return ProtosValueLookup.extractMember(
-                    receiver, receiver, getter.get(receiver));
+                @Cached("propertyGetter(cachedShape, name)") PropertyGetter getter,
+                @Bind Node inliningTarget,
+                @Cached InlinedBranchProfile closureProfile) {
+            Object value = getter.get(receiver);
+            if (value instanceof ProtosClosureValue closure) {
+                closureProfile.enter(inliningTarget);
+                return closure.bindMethod(receiver, receiver);
+            }
+            return value;
         }
 
         /*
