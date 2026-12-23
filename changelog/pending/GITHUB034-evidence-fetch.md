@@ -1,0 +1,2 @@
+- When a Pull Request's own commit is missing locally, the integration evidence verifier now suggests `git fetch origin refs/pull/<N>/head`. Plain `git fetch origin` cannot obtain that commit once the merged branch is deleted.
+- Correct the Standard Library documentation provenance repository named in the distribution guide to `protoslang/protos`.

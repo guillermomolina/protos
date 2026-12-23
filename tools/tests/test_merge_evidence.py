@@ -666,6 +666,24 @@ class ProspectiveEvidenceTests(unittest.TestCase):
         self.assertEqual(record["validatedTree"], record["integratedTree"])
         self.assertEqual((FULL_RUN, ACCEPT_RUN), (record["runId"], record["acceptanceRunId"]))
 
+    def test_missing_pull_request_commits_name_the_ref_that_provides_them(self):
+        missing, hint = "e" * 40, "run `git fetch origin refs/pull/%d/head` first" % PR
+        for base, head, expected in ((self.base, missing, hint),
+                                     (missing, self.head, "run `git fetch origin` first")):
+            with self.assertRaises(evidence.EvidenceError) as raised:
+                evidence.verify_prospective(self.full, self.repo.root, FULL_RUN, 1, PR, base, head)
+            self.assertIn(expected, str(raised.exception))
+        finalized, candidate = self.publish()
+        good = evidence.accept(self.full, self.repo.root, PR, self.base, finalized, candidate,
+                               ACCEPT_RUN, 1)
+        github, _ = self.merged_github(finalized, candidate, dict(good, finalizedHead=missing))
+        github.responses[REPO + "/pulls/%d" % PR]["head"]["sha"] = missing
+        github.responses[REPO + "/actions/runs/%d/attempts/1" % ACCEPT_RUN]["head_sha"] = missing
+        with self.assertRaises(evidence.EvidenceError) as raised:
+            evidence.verify_pull_request(github, self.repo.root, PR, ACCEPT_RUN, 1)
+        self.assertIn("finalized head " + missing, str(raised.exception))
+        self.assertIn(hint, str(raised.exception))
+
     def test_successful_full_validation_alone_cannot_authorize_integration(self):
         finalized, candidate = self.publish()
         github, _ = self.merged_github(finalized, candidate, job_name="protos-pr-validation")
