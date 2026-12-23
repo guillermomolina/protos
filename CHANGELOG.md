@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.332
+
+- PERF086: `present` of `std:terminal/screen` hands the native library only the
+  cells that changed since the previous publication, instead of the whole image.
+  The first publication, one after a resize and `forceRedraw: true` still write
+  every cell. The published image and all Errors are unchanged.
+
 ## 0.4.331
 
 - PERF086: a modern desktop no longer fills the content surface under an
