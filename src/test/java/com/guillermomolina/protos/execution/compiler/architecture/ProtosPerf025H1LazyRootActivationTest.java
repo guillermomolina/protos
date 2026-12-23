@@ -326,7 +326,7 @@ final class ProtosPerf025H1LazyRootActivationTest {
             // I102: a rich ordinary entry uses the B5 header with its activation published.
             Object[] arguments = ProtosFrameArguments.publishedInvocation(activation, target);
             assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, arguments.length);
-            assertSame(supplied, ProtosFrameArguments.compactSuppliedArgument(arguments, 0));
+            assertSame(supplied, ProtosFrameArguments.compactSuppliedArgumentWithinCount(arguments, 0));
 
             assertSame(supplied, target.call(arguments));
             assertSame(activation, arguments[0]);
@@ -396,7 +396,7 @@ final class ProtosPerf025H1LazyRootActivationTest {
             assertSame(oneActivation, oneArguments[0]);
             assertNull(oneArguments[3], "no invented dynamic caller");
             assertSame(supplied, oneArguments[ProtosFrameArguments.HEADER_LENGTH]);
-            assertSame(supplied, ProtosFrameArguments.compactSuppliedArgument(
+            assertSame(supplied, ProtosFrameArguments.compactSuppliedArgumentWithinCount(
                     oneArguments, 0));
             assertEquals(1, ProtosFrameArguments.compactSuppliedArgumentCount(oneArguments));
             assertSame(supplied, enter(oneCall));
@@ -465,7 +465,7 @@ final class ProtosPerf025H1LazyRootActivationTest {
             assertSame(
                     activation.returnHome().orElseThrow(),
                     arguments[4]);
-            assertSame(supplied, ProtosFrameArguments.compactSuppliedArgument(
+            assertSame(supplied, ProtosFrameArguments.compactSuppliedArgumentWithinCount(
                     arguments, 0));
             assertSame(activation, ProtosFrameArguments.activation(arguments));
             assertSame(receiver, enter(prepared));

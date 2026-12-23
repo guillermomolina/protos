@@ -436,7 +436,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
 
             session.processContextForTesting().callForRuntime(() -> {
                 Object rootResult = host.target.call(
-                        ProtosFrameArguments.compactDirectClosureCallZeroNoHome(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallZeroNoHome(
                                 host.closure, host.caller));
 
                 assertEquals(499500L,
@@ -1572,7 +1572,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
                 // I115: the one B5 header; the global-read owner is the
                 // invoked Closure in slot 0, never a guest argument.
                 Object[] arguments =
-                        ProtosFrameArguments.compactDirectClosureCallOne(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                                 closure, caller, null, supplied);
 
                 assertEquals(ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET + 1,
@@ -1827,10 +1827,10 @@ final class ProtosI115H7MethodCallConvergenceTest {
                 ProtosActivation caller = prelude.newModuleActivation();
                 ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
                 Object[] direct =
-                        ProtosFrameArguments.compactDirectClosureCallOne(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                                 owner, caller, null, argument);
                 Object[] method =
-                        ProtosFrameArguments.compactImmediateMethodCallOne(
+                        ProtosCompactCallTestSupport.compactImmediateMethodCallOne(
                                 owner, receiver, receiver, caller,
                                 owner.invocationReturnHomeForRuntime(), argument);
 
@@ -1867,11 +1867,11 @@ final class ProtosI115H7MethodCallConvergenceTest {
                 Object first = Long.valueOf(42L);
                 Object second = new ProtosObjectValue(ProtosObjectValue.rootObject());
 
-                Object[] none = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] none = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         closure, caller, null, new Object[0]);
-                Object[] one = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] one = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         closure, caller, null, new Object[] {first});
-                Object[] two = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] two = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         closure, caller, null, new Object[] {first, second});
 
                 assertEquals(ProtosFrameArguments.HEADER_LENGTH, none.length);
@@ -2204,7 +2204,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
                         "a published activation is not a compact Closure");
 
                 Object[] compact =
-                        ProtosFrameArguments.compactDirectClosureCallZeroNoHome(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallZeroNoHome(
                                 anchor, activation);
 
                 assertSame(
@@ -2418,7 +2418,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
             throws Exception {
         ProtosHostExecutableClosure host = session.prepareTopLevel(name).hostExecutableForTesting();
         return session.processContextForTesting().callForRuntime(() ->
-                host.target.call(ProtosFrameArguments.compactDirectClosureCallZeroNoHome(
+                host.target.call(ProtosCompactCallTestSupport.compactDirectClosureCallZeroNoHome(
                         host.closure, host.caller)));
     }
 

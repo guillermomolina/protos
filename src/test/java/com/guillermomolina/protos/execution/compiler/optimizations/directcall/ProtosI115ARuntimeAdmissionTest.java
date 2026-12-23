@@ -137,7 +137,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                 ProtosClosureValue selected = i < PAST_CACHE_LIMITS ? cached
                         : closure("() => { unused: " + i + "\n^returnToken }", module);
                 Object[] header = ProtosFrameArguments.functionCallArguments(new Object[0]);
-                Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         parent, module, null, new Object[] {selected, header});
                 caller[3] = null;
                 assertSame(token, dispatch.call(caller));
@@ -171,7 +171,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                         selected.detachExecutionPlanForGlobalPublicationForRuntime();
                     }
                     Object[] header = ProtosFrameArguments.functionCallArguments(new Object[0]);
-                    Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                    Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                             parent, module, task, new Object[] {selected, header});
                     caller[3] = null;
                     assertInteger(42, dispatch.call(caller));
@@ -194,7 +194,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                         plain.definition(), plain.capturedLexicalContexts(), plain.capturedReceiver(),
                         null, capture, module.prelude().orElseThrow(), plain.executionPlan().orElseThrow());
                 Object[] header = ProtosFrameArguments.functionCallArguments(new Object[0]);
-                Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         parent, module, task, new Object[] {selected, header});
                 caller[3] = null;
                 assertInteger(42, dispatch.call(caller));
@@ -205,7 +205,7 @@ final class ProtosI115ARuntimeAdmissionTest {
             assertTrue(captured.isActive());
             assertSame(task, captured.ownerTaskForRuntime());
             Object[] taskFree = ProtosFrameArguments.functionCallArguments(new Object[0]);
-            Object[] taskFreeCaller = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] taskFreeCaller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     parent, module, null, new Object[] {plain, taskFree});
             taskFreeCaller[3] = null;
             assertInteger(42, dispatch.call(taskFreeCaller));
@@ -325,7 +325,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                 for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                     Object[] header =
                             ProtosFrameArguments.taskFunctionCallArguments(task, new Object[0]);
-                    Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                    Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                             parent, module, null, new Object[] {selected, header});
                     caller[3] = null;
                     assertInteger(42, dispatch.call(caller));
@@ -383,7 +383,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                     ProtosReturnHome capture = captures[i % captures.length];
                     ProtosClosureValue selected = withCapturedHome(body, capture, module);
                     Object[] header = ProtosFrameArguments.functionCallArguments(new Object[0]);
-                    Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                    Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                             parent, module, task, new Object[] {selected, header});
                     caller[3] = null;
                     assertInteger(42, dispatch.call(caller));
@@ -431,7 +431,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                     long expected = tier == 2 ? 42 + i : 42;
                     Object[] header =
                             ProtosFrameArguments.taskFunctionCallArguments(task, new Object[0]);
-                    Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                    Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                             parent, module, null, new Object[] {selected, header});
                     caller[3] = null;
                     assertInteger(expected, dispatch.call(caller));
@@ -474,7 +474,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                     long expected = tier == 2 ? 100 + i : 7;
                     Object[] header =
                             ProtosFrameArguments.taskFunctionCallArguments(task, new Object[0]);
-                    Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                    Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                             parent, module, null, new Object[] {selected, header});
                     caller[3] = null;
                     assertInteger(expected, dispatch.call(caller));
@@ -521,7 +521,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                         long expected = tier == 2 ? 100 + i : 7;
                         Object[] header =
                                 ProtosFrameArguments.taskFunctionCallArguments(task, new Object[0]);
-                        Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                        Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                                 parent, module, null, new Object[] {selected, header});
                         caller[3] = null;
                         var transfer = assertThrows(
@@ -680,7 +680,7 @@ final class ProtosI115ARuntimeAdmissionTest {
             ProtosClosureValue selected,
             Object[] header) {
         if (tier < 3) {
-            Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] caller = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     parent, module, task, new Object[] {selected, header});
             return dispatch.call(caller);
         }

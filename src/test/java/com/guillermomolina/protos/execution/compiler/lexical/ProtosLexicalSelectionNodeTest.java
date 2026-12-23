@@ -382,7 +382,7 @@ class ProtosLexicalSelectionNodeTest {
         ProtosActivation caller = ProtosTestPrelude.activation(
                 new ProtosObjectValue(root), List.of(), receiver);
         ProtosClosureValue closure = new ProtosClosureValue(null, List.of(captured), receiver);
-        Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                 closure, receiver, root, caller, new Object[0]);
         ProtosLexicalSelectionNode selection = ProtosLexicalSelectionNodeGen.create();
         assertFalse(ProtosLexicalSelectionNode.hasNoCurrentScopeStorage(arguments, "name", null));
@@ -470,7 +470,7 @@ class ProtosLexicalSelectionNodeTest {
                         new ProtosObjectValue(objectRoot), List.of(), new ProtosObjectValue(objectRoot));
                 ProtosClosureValue closure = new ProtosClosureValue(
                         null, List.of(captured), caller.receiver());
-                Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+                Object[] arguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                         closure, caller.receiver(), objectRoot, caller, new Object[0]);
                 var selection = ProtosLexicalSelectionNodeGen.create();
                 assertFalse(ProtosLexicalSelectionNode.hasNoCurrentScopeStorage(
@@ -604,7 +604,7 @@ class ProtosLexicalSelectionNodeTest {
                         "frame-backed-store-query.protos").build();
                 ProtosClosureValue closure = assertInstanceOf(ProtosClosureValue.class,
                         ProtosLanguageContext.current().parsePublic(source).call(module));
-                Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         closure, module, null, new Object[0]);
                 ProtosExecutionContextValue context = assertInstanceOf(ProtosExecutionContextValue.class,
                         ProtosDispatchTestSupport.target(closure).call(arguments));
@@ -856,7 +856,7 @@ class ProtosLexicalSelectionNodeTest {
         assertNull(ProtosLexicalSelectionNode.absentScopeLocationOrNull(scope, 1, "frozenValue"));
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, scope, root, null, null, owner.prelude().orElseThrow(), null);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, owner, null, new Object[0]);
         ProtosLexicalSelectionNode selection = ProtosLexicalSelectionNodeGen.create();
         for (int repeat = 0; repeat < 8; repeat++) {
@@ -936,15 +936,15 @@ class ProtosLexicalSelectionNodeTest {
                 sameEnvironmentClosure.capturedLexicalEnvironmentForRuntime());
 
         Object[] firstArguments =
-                ProtosFrameArguments.compactDirectClosureCall(
+                ProtosCompactCallTestSupport.compactDirectClosureCall(
                         firstClosure, firstReader, null, new Object[0]);
 
         Object[] sameEnvironmentArguments =
-                ProtosFrameArguments.compactDirectClosureCall(
+                ProtosCompactCallTestSupport.compactDirectClosureCall(
                         sameEnvironmentClosure, firstReader, null, new Object[0]);
 
         Object[] secondArguments =
-                ProtosFrameArguments.compactDirectClosureCall(
+                ProtosCompactCallTestSupport.compactDirectClosureCall(
                         secondClosure, secondReader, null, new Object[0]);
 
         var layout = ProtosBytecodeRootNode.EMPTY_LEXICAL_FRAME_LAYOUT;
@@ -1282,7 +1282,7 @@ class ProtosLexicalSelectionNodeTest {
         var closure = new ProtosClosureValue(null,
                 firstReader.capturedLexicalEnvironmentForRuntime(), root, null, null,
                 firstReader.prelude().orElseThrow(), null);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, firstReader, null, new Object[0]);
         var compactSelection = ProtosLexicalSelectionNodeGen.create();
         assertSame(outside, compactSelection.execute(arguments, "Array", false,
@@ -1372,7 +1372,7 @@ class ProtosLexicalSelectionNodeTest {
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, environment, root, null, null,
                 caller.prelude().orElseThrow(), null);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]);
 
         assertCompactRead(ProtosLexicalSelectionNodeGen.getUncached(), arguments, "name", value);
@@ -1394,7 +1394,7 @@ class ProtosLexicalSelectionNodeTest {
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
                 caller.prelude().orElseThrow(), null);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]);
         var selection = ProtosLexicalSelectionNodeGen.getUncached();
 
@@ -1431,7 +1431,7 @@ class ProtosLexicalSelectionNodeTest {
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, caller.capturedLexicalEnvironmentForRuntime(), receiver, null, null,
                 caller.prelude().orElseThrow(), null);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]);
         var selection = ProtosLexicalSelectionNodeGen.getUncached();
         var layout = ProtosBytecodeRootNode.EMPTY_LEXICAL_FRAME_LAYOUT;
@@ -1468,9 +1468,9 @@ class ProtosLexicalSelectionNodeTest {
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, caller.capturedLexicalEnvironmentForRuntime(), capturedReceiver, null, null,
                 caller.prelude().orElseThrow(), null);
-        Object[] direct = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] direct = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]);
-        Object[] method = ProtosFrameArguments.compactImmediateMethodCall(
+        Object[] method = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                 closure, actualReceiver, root, caller, new Object[0]);
         var selection = ProtosLexicalSelectionNodeGen.getUncached();
 
@@ -1498,7 +1498,7 @@ class ProtosLexicalSelectionNodeTest {
                     caller.prelude().orElseThrow(), null);
             scopes.add(scope);
             values.add(value);
-            headers.add(ProtosFrameArguments.compactDirectClosureCall(
+            headers.add(ProtosCompactCallTestSupport.compactDirectClosureCall(
                     closure, caller, null, new Object[0]));
             if (index > 0) {
                 assertNotSame(closure.capturedLexicalEnvironmentForRuntime(),
@@ -1537,7 +1537,7 @@ class ProtosLexicalSelectionNodeTest {
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
                 caller.prelude().orElseThrow(), null);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]);
         var selection = ProtosLexicalSelectionNodeGen.getUncached();
 
@@ -1559,7 +1559,7 @@ class ProtosLexicalSelectionNodeTest {
         captured.createLocalSlot("name", ProtosNullValue.INSTANCE);
         ProtosActivation caller = deferredSelectionActivation(List.of(captured), root);
         ProtosClosureValue closure = new ProtosClosureValue(null, List.of(captured), root);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]);
 
         assertNull(closure.preludeOrNullForRuntime());
@@ -1577,7 +1577,7 @@ class ProtosLexicalSelectionNodeTest {
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
                 caller.prelude().orElseThrow(), null);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]);
         var selection = ProtosLexicalSelectionNodeGen.getUncached();
 
@@ -1612,7 +1612,7 @@ class ProtosLexicalSelectionNodeTest {
             ProtosClosureValue closure = new ProtosClosureValue(
                     null, caller.capturedLexicalEnvironmentForRuntime(), receiver, null, null,
                     caller.prelude().orElseThrow(), null);
-            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     closure, caller, null, new Object[0]);
             var selection = ProtosLexicalSelectionNodeGen.getUncached();
             for (int repeat = 0; repeat < 4; repeat++) {
@@ -1640,7 +1640,7 @@ class ProtosLexicalSelectionNodeTest {
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, caller.capturedLexicalEnvironmentForRuntime(), root, null, null,
                 caller.prelude().orElseThrow(), null);
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]);
         var selection = ProtosLexicalSelectionNodeGen.getUncached();
 
@@ -1776,7 +1776,7 @@ class ProtosLexicalSelectionNodeTest {
                 new ProtosObjectValue(ProtosObjectValue.rootObject()), List.of(), receiver);
         ProtosClosureValue closure = new ProtosClosureValue(
                 null, scopes, receiver, null, null, caller.prelude().orElseThrow());
-        return ProtosFrameArguments.activation(ProtosFrameArguments.compactDirectClosureCall(
+        return ProtosFrameArguments.activation(ProtosCompactCallTestSupport.compactDirectClosureCall(
                 closure, caller, null, new Object[0]));
     }
 

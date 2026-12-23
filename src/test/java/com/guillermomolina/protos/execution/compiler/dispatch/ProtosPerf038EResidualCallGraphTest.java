@@ -18,7 +18,6 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -52,9 +51,8 @@ final class ProtosPerf038EResidualCallGraphTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
 
     /**
-     * A compact caller passes its own caller in its place exactly when the
-     * callee would inherit that caller's prelude; a Closure with a different
-     * prelude of its own, or a published frame, is never treated as inherited.
+     * An invocation takes its caller's Prelude only when its Closure has none
+     * of its own, before and after its activation is published.
      */
     @Test
     void inheritedProvenanceFollowsTheClosurePrelude() throws Exception {
@@ -71,17 +69,12 @@ final class ProtosPerf038EResidualCallGraphTest {
             assertSame(callerPrelude, same.preludeOrNullForRuntime());
             assertSame(other.prelude().orElseThrow(), other.preludeOrNullForRuntime());
 
-            assertSame(module, inherited(methodCall(none, module)));
-            assertSame(module, inherited(methodCall(same, module)));
-            assertNull(inherited(methodCall(other, module)), "a different prelude is not inherited");
-
             assertSame(callerPrelude, ProtosFrameArguments.preludeOrNull(methodCall(none, module)));
             assertSame(otherPrelude, ProtosFrameArguments.preludeOrNull(methodCall(other, module)));
 
             Object[] published = methodCall(none, module);
             ProtosActivation callee = ProtosFrameArguments.activation(published);
             assertSame(callerPrelude, callee.preludeOrNullForRuntime());
-            assertNull(inherited(published), "a published frame is never a compact caller");
 
             Object[] mismatched = methodCall(other, module);
             assertSame(otherPrelude,
@@ -92,16 +85,18 @@ final class ProtosPerf038EResidualCallGraphTest {
         System.out.println("PERF038E_PRELUDE_MISMATCH=PASS");
     }
 
-    /** The inherited decision is re-evaluated per array, so a prelude change between executions is seen. */
+    /** The effective Prelude is selected per invocation, so a prelude change between executions is seen. */
     @Test
     void preludeChangeBetweenExecutionsIsObserved() throws Exception {
         withCore(module -> {
             ProtosClosureValue parsed = parsedClosure("(v) => { v }", "perf038e-change.protos", module);
             ProtosClosureValue none = withPrelude(parsed, null);
             ProtosClosureValue other = withPrelude(parsed, otherPrelude());
-            assertSame(module, inherited(methodCall(none, module)));
-            assertNull(inherited(methodCall(other, module)));
-            assertSame(module, inherited(methodCall(none, module)));
+            ProtosPrelude callerPrelude = module.preludeOrNullForRuntime();
+            assertSame(callerPrelude, ProtosFrameArguments.preludeOrNull(methodCall(none, module)));
+            assertSame(other.preludeOrNullForRuntime(),
+                    ProtosFrameArguments.preludeOrNull(methodCall(other, module)));
+            assertSame(callerPrelude, ProtosFrameArguments.preludeOrNull(methodCall(none, module)));
         });
         System.out.println("PERF038E_PRELUDE_CHANGE=PASS");
     }
@@ -115,12 +110,12 @@ final class ProtosPerf038EResidualCallGraphTest {
             Long one = integer(1);
             Long two = integer(2);
             Object[] arguments =
-                    ProtosFrameArguments.compactImmediateMethodCall(
+                    ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             parsed, parsed, new ProtosObjectValue(parsed), module,
                             new Object[] {one, two});
             assertEquals(2, ProtosFrameArguments.compactSuppliedArgumentCount(arguments));
             for (int index = 0; index < 2; index++) {
-                assertSame(ProtosFrameArguments.compactSuppliedArgument(arguments, index),
+                assertSame(index == 0 ? one : two,
                         ProtosFrameArguments.compactSuppliedArgumentWithinCount(arguments, index));
             }
         });
@@ -149,7 +144,7 @@ final class ProtosPerf038EResidualCallGraphTest {
                             parsed.executionPlan().orElse(null));
             Object[] unobservable = methodCall(parsed, module, ProtosReturnHome.unobservable());
             Object[] owned = methodCall(parsed, module, physical);
-            Object[] captured = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] captured = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     capturing, module, null, new Object[] {integer(1)});
             ProtosReturnHome methodHome = new ProtosReturnHome();
             Object[] method = methodCall(capturing, module, methodHome);
@@ -303,21 +298,14 @@ final class ProtosPerf038EResidualCallGraphTest {
 
     private static Object[] methodCall(
             ProtosClosureValue closure, ProtosActivation caller, ProtosReturnHome home) {
-        return ProtosFrameArguments.compactImmediateMethodCall(
+        return ProtosCompactCallTestSupport.compactImmediateMethodCall(
                 closure, closure, new ProtosObjectValue(closure), caller, home,
                 new Object[] {integer(1)});
     }
 
     private static Object[] methodCall(ProtosClosureValue closure, ProtosActivation caller) {
-        return ProtosFrameArguments.compactImmediateMethodCall(
+        return ProtosCompactCallTestSupport.compactImmediateMethodCall(
                 closure, closure, new ProtosObjectValue(closure), caller, new Object[] {integer(1)});
-    }
-
-    /** The non-materializing inherited-provenance caller of a compact caller operand. */
-    private static ProtosActivation inherited(Object[] arguments) {
-        return ProtosFrameArguments.isUnmaterializedCompactCall(arguments)
-                ? ProtosFrameArguments.unmaterializedInheritedProvenanceCaller(arguments)
-                : null;
     }
 
     private static ProtosClosureValue withPrelude(ProtosClosureValue source, ProtosPrelude prelude) {

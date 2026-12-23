@@ -592,7 +592,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
         var target = ProtosLanguageContext.current().builtinCallTarget(closure);
         var home = new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
 
-        Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+        Object[] arguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                 closure, receiver, selected.home(), caller, home, supplied);
 
         // Only the owning Core is transported, in its own position. No exact caller is required.
@@ -1034,7 +1034,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     for (Object value : List.of(string, 1L, prototype)) {
                         var home = new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
 
-                        Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+                        Object[] arguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                                 closure, prototype, prototype, caller, home,
                                 new Object[] {value});
 
@@ -1050,7 +1050,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     // A valid predicate does not need to recover a missing caller.
                     var noCallerHome =
                             new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
-                    Object[] noCaller = ProtosFrameArguments.compactImmediateMethodCall(
+                    Object[] noCaller = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             closure, prototype, prototype, caller, noCallerHome,
                             new Object[] {string});
                     noCaller[3] = null;
@@ -1070,7 +1070,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                             List.<Object[]>of(new Object[0], new Object[] {string, string})) {
                         var errorHome =
                                 new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
-                        Object[] invalid = ProtosFrameArguments.compactImmediateMethodCall(
+                        Object[] invalid = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                                 closure, prototype, prototype, caller, errorHome, supplied);
 
                         assertThrows(ProtosSignalException.class,
@@ -1083,7 +1083,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     // Merely using the selected body does not authorize another receiver.
                     var receiverHome =
                             new com.guillermomolina.protos.runtime.control.ProtosReturnHome();
-                    Object[] wrongReceiver = ProtosFrameArguments.compactImmediateMethodCall(
+                    Object[] wrongReceiver = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             closure, string, prototype, caller, receiverHome,
                             new Object[] {string});
 

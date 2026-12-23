@@ -248,13 +248,13 @@ final class ProtosPerf025VirtualReturnHomeTest {
             assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.OWNED_PHYSICAL,
                     classify(returning, true));
 
-            Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                     returning, receiver, receiver, module, new Object[0]);
             ProtosReturnHome home = ProtosFrameArguments.compactReturnHome(arguments);
             assertTrue(home.isMaterialized());
             assertTrue(home.isActive());
             assertNotSame(captured, home, "a method never runs under the captured home");
-            assertTrue(ProtosFrameArguments.compactOwnsReturnHome(arguments));
+            assertTrue(ProtosCompactCallTestSupport.compactOwnsReturnHome(arguments));
             assertSame(home, ProtosFrameArguments.ownedReturnHomeOrNull(arguments));
 
             ProtosActivation materialized = ProtosFrameArguments.activation(arguments);
@@ -268,7 +268,7 @@ final class ProtosPerf025VirtualReturnHomeTest {
                     withHome(parsedClosure("() => 42", module), captured, prelude);
             assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.UNOBSERVABLE,
                     classify(quiet, true));
-            Object[] quietArguments = ProtosFrameArguments.compactImmediateMethodCall(
+            Object[] quietArguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                     quiet, receiver, receiver, module, new Object[0]);
             assertSame(ProtosReturnHome.unobservable(),
                     ProtosFrameArguments.compactReturnHome(quietArguments),
@@ -277,14 +277,14 @@ final class ProtosPerf025VirtualReturnHomeTest {
 
             ProtosClosureValue markerReturning =
                     withHome(returning, ProtosReturnHome.unobservable(), prelude);
-            Object[] markerArguments = ProtosFrameArguments.compactImmediateMethodCall(
+            Object[] markerArguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                     markerReturning, receiver, receiver, module, new Object[0]);
             ProtosReturnHome markerHome =
                     ProtosFrameArguments.compactReturnHome(markerArguments);
             assertTrue(markerHome.isMaterialized(),
                     "a captured marker cannot override an observable method home");
             assertTrue(markerHome.isActive());
-            assertTrue(ProtosFrameArguments.compactOwnsReturnHome(markerArguments));
+            assertTrue(ProtosCompactCallTestSupport.compactOwnsReturnHome(markerArguments));
             assertSame(ProtosReturnHome.unobservable(),
                     markerReturning.capturedReturnHomeOrNullForRuntime());
             markerHome.closeOwned();
@@ -840,7 +840,7 @@ final class ProtosPerf025VirtualReturnHomeTest {
                 assertMode(ProtosFunctionCallDispatchers.ReturnHomeMode.CAPTURED, captured);
                 DirectEntry inner = fastDirect(captured, module);
                 assertSame(outer, ProtosFrameArguments.compactReturnHome(inner.targetArguments()));
-                assertFalse(ProtosFrameArguments.compactOwnsReturnHome(inner.targetArguments()));
+                assertFalse(ProtosCompactCallTestSupport.compactOwnsReturnHome(inner.targetArguments()));
                 assertInteger(42, enter(inner));
                 assertTrue(outer.isActive(), "an inner Closure never closes its owner's home");
                 assertSame(task, outer.ownerTaskForRuntime());
@@ -951,7 +951,7 @@ final class ProtosPerf025VirtualReturnHomeTest {
                 ProtosReturnHome.unobservable(),
                 ProtosFrameArguments.compactReturnHome(call.targetArguments()),
                 "a proven-unobservable owned home is not materialized");
-        assertTrue(ProtosFrameArguments.compactOwnsReturnHome(call.targetArguments()));
+        assertTrue(ProtosCompactCallTestSupport.compactOwnsReturnHome(call.targetArguments()));
     }
 
     private static ProtosReturnHome assertPhysicalActiveHome(
@@ -959,7 +959,7 @@ final class ProtosPerf025VirtualReturnHomeTest {
         ProtosReturnHome home = ProtosFrameArguments.compactReturnHome(call.targetArguments());
         assertTrue(home.isMaterialized());
         assertTrue(home.isActive());
-        assertTrue(ProtosFrameArguments.compactOwnsReturnHome(call.targetArguments()));
+        assertTrue(ProtosCompactCallTestSupport.compactOwnsReturnHome(call.targetArguments()));
         return home;
     }
 

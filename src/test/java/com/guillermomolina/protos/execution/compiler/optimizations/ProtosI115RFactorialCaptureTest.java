@@ -1004,7 +1004,7 @@ final class ProtosI115RFactorialCaptureTest {
                 com.guillermomolina.protos.runtime.ProtosActivation caller =
                         prelude.newModuleActivation();
                 Object[] arguments =
-                        ProtosFrameArguments.compactDirectClosureCallOne(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                                 factorial, caller, null, supplied0);
 
                 assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, arguments.length);

@@ -117,14 +117,14 @@ final class ProtosPerf037EDirectTerminalReturnTest {
                     closure("(ignored) => { 1.5 }", module);
 
             Object[] arguments =
-                    ProtosFrameArguments.compactDirectClosureCallOnePrepared(
+                    ProtosCompactCallTestSupport.compactDirectClosureCallOnePrepared(
                             accepting,
                             module,
                             ProtosReturnHome
                                     .unobservableAcceptingPrimitiveResultForRuntime(),
                             Long.valueOf(7L));
 
-            assertTrue(ProtosFrameArguments.acceptsPrimitiveResult(arguments));
+            assertTrue(ProtosCompactCallTestSupport.acceptsPrimitiveResult(arguments));
 
             Object result =
                     accepting.executionPlan()

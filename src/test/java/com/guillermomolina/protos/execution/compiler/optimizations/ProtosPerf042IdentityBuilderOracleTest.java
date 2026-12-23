@@ -203,7 +203,7 @@ final class ProtosPerf042IdentityBuilderOracleTest {
         assertEquals(ProtosFrameArguments.HEADER_LENGTH,
                 ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
 
-        Object[] arguments = ProtosFrameArguments.compactDirectClosureCallOne(
+        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                 closure, caller, null, value);
 
         assertEquals(ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET + 1,
@@ -472,7 +472,7 @@ final class ProtosPerf042IdentityBuilderOracleTest {
                 assertEquals("1",
                         ProtosNumericValueSupport.integerDecimalText(
                                 root.getCallTarget().call(
-                                        ProtosFrameArguments.compactDirectClosureCall(
+                                        ProtosCompactCallTestSupport.compactDirectClosureCall(
                                                 run, module, null, new Object[0]))));
             }
             assertEquals(BytecodeTier.CACHED, root.getBytecodeNode().getTier(),
@@ -480,7 +480,7 @@ final class ProtosPerf042IdentityBuilderOracleTest {
 
             for (int i = 0; i < 4; i++) {
                 Object[] arguments =
-                        ProtosFrameArguments.compactDirectClosureCall(
+                        ProtosCompactCallTestSupport.compactDirectClosureCall(
                                 run, module, null, new Object[0]);
                 assertEquals("1",
                         ProtosNumericValueSupport.integerDecimalText(
@@ -549,7 +549,7 @@ final class ProtosPerf042IdentityBuilderOracleTest {
             while (calls < 128
                     && root.getBytecodeNode().getTier() != BytecodeTier.CACHED) {
                 Object[] arguments =
-                        ProtosFrameArguments.compactDirectClosureCallOne(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                                 closure, module, null, argument);
 
                 root.getCallTarget().call(arguments);
@@ -1010,7 +1010,7 @@ final class ProtosPerf042IdentityBuilderOracleTest {
             // nested identity Closure and executes identity(1).
             for (int i = 0; i < 128; i++) {
                 Object[] arguments =
-                        ProtosFrameArguments.compactDirectClosureCall(
+                        ProtosCompactCallTestSupport.compactDirectClosureCall(
                                 run, module, null, new Object[0]);
 
                 Object result = root.getCallTarget().call(arguments);

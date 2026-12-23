@@ -164,7 +164,7 @@ final class ProtosI115HStaticClosureCallTest {
                     module.context().readLocalSlot("identity").orElseThrow());
             Object supplied = ProtosNumericValueSupport.integer(42);
             Object[] arguments =
-                    ProtosFrameArguments.compactAdmittedTerminalClosureCallOneNoHome(
+                    ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                             closure, module, supplied);
 
             assertEquals(7, ProtosFrameArguments.HEADER_LENGTH);
@@ -179,13 +179,13 @@ final class ProtosI115HStaticClosureCallTest {
             assertTrue(ProtosFrameArguments.isUnmaterializedCompactCall(arguments));
             assertSame(closure, ProtosFrameArguments.compactClosure(arguments));
             assertSame(closure, arguments[0]);
-            assertSame(ProtosFrameArguments.compactDirectClosureCallOne(
+            assertSame(ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     closure, module, null, supplied)[1], arguments[1]);
             assertSame(null, arguments[2]);
             assertSame(module, arguments[3]);
             assertSame(ProtosReturnHome.unobservableAcceptingPrimitiveResultForRuntime(), arguments[4]);
             assertSame(module, ProtosFrameArguments.compactCaller(arguments));
-            assertTrue(ProtosFrameArguments.acceptsPrimitiveResult(arguments));
+            assertTrue(ProtosCompactCallTestSupport.acceptsPrimitiveResult(arguments));
             assertSame(ProtosReturnHome.unobservable(),
                     ProtosFrameArguments.compactReturnHome(arguments));
 
@@ -496,7 +496,7 @@ final class ProtosI115HStaticClosureCallTest {
             RootCallTarget target = host.target;
             assertSame(fibonacci, target.getRootNode());
             Object raw = session.processContextForTesting().callForRuntime(() ->
-                    target.call(ProtosFrameArguments.compactDirectClosureCallOne(
+                    target.call(ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                             host.closure, host.caller, null, 20L)));
             assertEquals(6765L, assertInstanceOf(Long.class, raw,
                     "the recursive result stays a raw signed-64 Long").longValue());
@@ -592,7 +592,7 @@ final class ProtosI115HStaticClosureCallTest {
                     session.prepareTopLevel("grow").hostExecutableForTesting();
             RootCallTarget target = host.target;
             Object raw = session.processContextForTesting().callForRuntime(() ->
-                    target.call(ProtosFrameArguments.compactDirectClosureCallOne(
+                    target.call(ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                             host.closure, host.caller, null, 0L)));
             assertEquals(4611686018427387904L, assertInstanceOf(Long.class, raw).longValue());
         }
@@ -645,7 +645,7 @@ final class ProtosI115HStaticClosureCallTest {
         ProtosHostExecutableClosure host =
                 session.prepareTopLevel("runGrow").hostExecutableForTesting();
         return session.processContextForTesting().callForRuntime(() ->
-                host.target.call(ProtosFrameArguments.compactDirectClosureCallZeroNoHome(
+                host.target.call(ProtosCompactCallTestSupport.compactDirectClosureCallZeroNoHome(
                         host.closure, host.caller)));
     }
 

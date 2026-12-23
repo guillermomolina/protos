@@ -41,63 +41,13 @@ import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
 
 /**
- * PERF038-F residual primitive-method-call graph. The inherited-provenance
- * send is split by the credited prelude relation and decided by fixed
- * full-header slots, root-level argument and arity guards are decided by the
- * array length alone, and a cleared captured owner frame retires its cache
- * instead of keeping a compiled alternative. These checks pin every new
- * decision against the general one it replaces and run guest programs over
- * the paths the specialized forms must leave unchanged.
+ * PERF038-F residual primitive-method-call graph. These checks pin the
+ * header layout by arity and run guest programs over the paths the
+ * specialized forms must leave unchanged.
  */
 final class ProtosPerf038FResidualPrimitiveCallTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
     private static final int WARM_UP_CALLS = 40;
-
-    /**
-     * For every B5 header, including zero-argument ones (I102), the split
-     * forms accept exactly the arrays the general inherited-provenance query
-     * answers non-null for, with the same caller.
-     */
-    @Test
-    void fullHeaderProvenanceSplitMatchesGeneralDecision() throws Exception {
-        withCore(module -> {
-            ProtosClosureValue parsed = parsedClosure("(v) => { v }", "perf038f-prelude.protos", module);
-            ProtosPrelude callerPrelude = module.preludeOrNullForRuntime();
-            ProtosClosureValue[] closures = {
-                withPrelude(parsed, null), withPrelude(parsed, callerPrelude),
-                withPrelude(parsed, otherPrelude())
-            };
-            for (ProtosClosureValue closure : closures) {
-                Object[] method = ProtosFrameArguments.compactImmediateMethodCall(
-                        closure, closure, new ProtosObjectValue(closure), module,
-                        new Object[] {integer(1)});
-                Object[] direct = ProtosFrameArguments.compactDirectClosureCall(
-                        closure, module, null, new Object[] {integer(1)});
-                Object[] zeroDirect = ProtosFrameArguments.compactDirectClosureCall(
-                        closure, module, null, new Object[0]);
-                for (Object[] arguments : List.of(method, direct, zeroDirect)) {
-                    assertTrue(ProtosFrameArguments.isUnmaterializedInheritingFullHeader(arguments));
-                    assertSame(module, ProtosFrameArguments.unmaterializedFullHeaderCaller(arguments));
-                    boolean split =
-                            // I115: the split decision, read through the B5 accessors.
-                            ProtosFrameArguments.unmaterializedFullHeaderOwnPrelude(arguments) == null
-                                    || ProtosFrameArguments.unmaterializedFullHeaderOwnPrelude(arguments)
-                                            == ProtosFrameArguments.unmaterializedFullHeaderCaller(arguments)
-                                                    .preludeOrNullForRuntime();
-                    ProtosActivation general = inherited(arguments);
-                    assertEquals(general != null, split);
-                    if (general != null) {
-                        assertSame(general,
-                                ProtosFrameArguments.unmaterializedFullHeaderCaller(arguments));
-                    }
-                }
-                ProtosFrameArguments.activation(method);
-                assertFalse(ProtosFrameArguments.isUnmaterializedInheritingFullHeader(method),
-                        "a published frame is never a compact caller");
-            }
-        });
-        System.out.println("PERF038F_PROVENANCE_SPLIT=PASS");
-    }
 
     /**
      * PERF038-H: zero, one and multiple supplied arguments retain the
@@ -123,7 +73,7 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
             };
 
             for (Object[] supplied : suppliedCases) {
-                Object[] method = ProtosFrameArguments.compactImmediateMethodCall(
+                Object[] method = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                         closure, receiver, home, module, supplied);
 
                 assertEquals(
@@ -144,7 +94,7 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
                                     method, index));
                 }
 
-                Object[] direct = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] direct = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         closure, module, null, supplied);
                 assertEquals(supplied.length,
                         ProtosFrameArguments.compactSuppliedArgumentCount(direct));
@@ -171,7 +121,7 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
             ProtosObjectValue receiver = new ProtosObjectValue(closure);
             ProtosObjectValue home = new ProtosObjectValue(closure);
 
-            Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                     closure,
                     receiver,
                     home,
@@ -193,8 +143,6 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
             assertSame(
                     com.guillermomolina.protos.runtime.control.ProtosReturnHome.unobservable(),
                     ProtosFrameArguments.compactReturnHome(arguments));
-            assertTrue(
-                    ProtosFrameArguments.isUnmaterializedInheritingFullHeader(arguments));
 
             ProtosActivation activation = ProtosFrameArguments.activation(arguments);
             assertSame(activation, arguments[0]);
@@ -204,26 +152,22 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
         });
     }
 
-    /** The length-only argument and arity predicates equal the count-based ones for every layout. */
+    /** The supplied count excludes the header for every layout. */
     @Test
-    void lengthOnlyArgumentPredicatesMatchSuppliedCount() throws Exception {
+    void suppliedCountExcludesTheHeader() throws Exception {
         withCore(module -> {
             ProtosClosureValue closure = parsedClosure("(a, b) => { a }", "perf038f-arity.protos", module);
             List<Object[]> layouts = List.of(
-                    ProtosFrameArguments.compactDirectClosureCall(closure, module, null, new Object[0]),
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(closure, module, null, new Object[0]),
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             closure, module, null, new Object[] {integer(1)}),
-                    ProtosFrameArguments.compactImmediateMethodCall(
+                    ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             closure, closure, new ProtosObjectValue(closure), module,
                             new Object[] {integer(1), integer(2), integer(3)}));
-            for (Object[] arguments : layouts) {
-                int count = ProtosFrameArguments.compactSuppliedArgumentCount(arguments);
-                for (int index = 0; index < 5; index++) {
-                    assertEquals(index < count,
-                            ProtosFrameArguments.compactHasSuppliedArgument(arguments, index));
-                    assertEquals(count <= index,
-                            ProtosFrameArguments.compactSuppliedArgumentCountAtMost(arguments, index));
-                }
+            int[] expected = {0, 1, 3};
+            for (int index = 0; index < expected.length; index++) {
+                assertEquals(expected[index],
+                        ProtosFrameArguments.compactSuppliedArgumentCount(layouts.get(index)));
             }
         });
         System.out.println("PERF038F_FULL_AND_MINIMAL_HEADERS=PASS");
@@ -373,33 +317,6 @@ final class ProtosPerf038FResidualPrimitiveCallTest {
 
     private static Object callReader(ProtosActivation module, int call) {
         return evaluate("reader()\n", "perf038f-reader-" + call + ".protos", module);
-    }
-
-    /** The general, fully validating inherited-provenance query. */
-    private static ProtosActivation inherited(Object[] arguments) {
-        return ProtosFrameArguments.compactInheritedProvenanceCaller(arguments);
-    }
-
-    private static ProtosClosureValue withPrelude(ProtosClosureValue source, ProtosPrelude prelude) {
-        return new ProtosClosureValue(
-                source.definition(),
-                source.capturedLexicalContexts(),
-                source.capturedReceiver(),
-                null,
-                null,
-                prelude,
-                // Every source Closure carries its prepared plan.
-                source.executionPlan().orElseThrow());
-    }
-
-    private static ProtosPrelude otherPrelude() {
-        ProtosObjectValue contextPrototype = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        ProtosObjectValue bindings = new ProtosObjectValue(contextPrototype);
-        bindings.createLocalSlot("Context", contextPrototype);
-        bindings.createLocalSlot("Error", new ProtosObjectValue(ProtosObjectValue.rootObject()));
-        bindings.createLocalSlot("Array", new ProtosObjectValue(ProtosObjectValue.rootObject()));
-        bindings.freeze();
-        return new ProtosPrelude(bindings, contextPrototype);
     }
 
     private static void assertIntegers(List<Object> results, long... expected) {

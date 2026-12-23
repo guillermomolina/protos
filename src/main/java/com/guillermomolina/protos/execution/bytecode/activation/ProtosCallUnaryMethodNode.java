@@ -128,11 +128,6 @@ abstract class ProtosCallUnaryMethodNode extends Node {
         Object outcome = ProtosFunctionCallDispatchers.invokeCachedClosure(
                 frame, inliningTarget, cachedHomeMode, prepareAuthorities, invoke,
                 callNode, cachedCallee, callable, arguments, null);
-        // The cached effective root's compilation-final proof: a proven body
-        // never yields a suspended outcome, so no terminal classification.
-        if (cachedCallee.provablyNonSuspendingBody()) {
-            return outcome;
-        }
         return outcome;
     }
 
