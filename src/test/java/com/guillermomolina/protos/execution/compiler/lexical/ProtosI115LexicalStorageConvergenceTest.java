@@ -1346,7 +1346,7 @@ final class ProtosI115LexicalStorageConvergenceTest {
                     template.definition(), environment, newObject(), null, null,
                     f.module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
             ProtosActivation readerState = ProtosFrameArguments.activation(
-                    ProtosFrameArguments.compactDirectClosureCall(reader, f.module, null, new Object[0]));
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(reader, f.module, null, new Object[0]));
             ProtosLexicalSelectionNode reads = ProtosLexicalSelectionNodeGen.create();
             ProtosLexicalSelectionNode writes = ProtosLexicalSelectionNodeGen.create();
             ProtosLexicalEnvironment singleScope = ProtosLexicalEnvironment.ofContexts(List.of(context));
@@ -1363,7 +1363,7 @@ final class ProtosI115LexicalStorageConvergenceTest {
                     template.definition(), singleScope, singleReceiver, null, null,
                     f.module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
             ProtosActivation singleReaderState = ProtosFrameArguments.activation(
-                    ProtosFrameArguments.compactDirectClosureCall(singleReader, f.module, null, new Object[0]));
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(singleReader, f.module, null, new Object[0]));
             ProtosLexicalSelectionNode singleReads = ProtosLexicalSelectionNodeGen.create();
             for (int repeat = 0; repeat < WARM_ROUNDS; repeat++) {
                 assertSame(before, reads.execute(readerState, "liveName", false));

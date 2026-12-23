@@ -131,39 +131,6 @@ final class ProtosClosureCallPreparation {
         return closure.executionPlanForRuntimeInvocation();
     }
 
-    /**
-     * Legacy rich/Task preparation resolves a deferred executable before it
-     * chooses a home. Ordinary compact dispatcher nodes already hold that
-     * target and never enter this cold preparation seam.
-     */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    static com.guillermomolina.protos.runtime.control.ProtosReturnHome invocationHomeForColdEntry(
-            ProtosClosureValue closure) {
-        return invocationHomeForColdEntry(closure, false);
-    }
-
-    /**
-     * The cold entry home in an explicit invocation role. An immediate method
-     * invocation never selects the captured home; it resolves its effective
-     * root and uses that root's observability proof.
-     */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    static com.guillermomolina.protos.runtime.control.ProtosReturnHome invocationHomeForColdEntry(
-            ProtosClosureValue closure,
-            boolean methodInvocation) {
-        if ((!methodInvocation && closure.capturedReturnHomeOrNullForRuntime() != null)
-                || closure.hasNativeBody()) {
-            return closure.invocationReturnHomeUnderTemplateProofForRuntime(
-                    false, methodInvocation);
-        }
-        RootCallTarget target = functionCallTarget(
-                closure, ProtosLanguageContext.currentIfEnteredForRuntime());
-        ProtosBytecodeRootNode root = ProtosFunctionCallDispatchers.calleeRootOrNull(target);
-        return closure.invocationReturnHomeUnderTemplateProofForRuntime(
-                root != null && root.returnHomeProvenUnobservable(),
-                methodInvocation);
-    }
-
     static DirectCallNode createDirectCallNodeOrNull(RootCallTarget target) {
         return target == null ? null : DirectCallNode.create(target);
     }

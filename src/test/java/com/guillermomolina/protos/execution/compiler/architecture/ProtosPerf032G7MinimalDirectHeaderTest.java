@@ -77,18 +77,16 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertSame(ProtosReturnHome.unobservable(), arguments[4]);
             assertSame(ProtosReturnHome.unobservable(),
                     ProtosFrameArguments.compactReturnHome(arguments));
-            assertTrue(ProtosFrameArguments.compactOwnsReturnHome(arguments));
+            assertTrue(ProtosCompactCallTestSupport.compactOwnsReturnHome(arguments));
             assertSame(module, ProtosFrameArguments.compactCaller(arguments));
             assertNull(ProtosFrameArguments.compactTask(arguments));
             assertEquals(0, ProtosFrameArguments.compactSuppliedArgumentCount(arguments));
-            assertSame(module, ProtosFrameArguments.compactInheritedProvenanceCaller(arguments));
             assertFalse(ProtosFrameArguments.hasPublishedActivation(arguments),
                     "no activation exists before the callee runs");
 
             assertEquals("1", integerValue(enter(prepared)));
             assertSame(literal, arguments[0], "execution creates no eager activation");
             assertTrue(ProtosFrameArguments.isUnmaterializedCompactCall(arguments));
-            assertTrue(ProtosFrameArguments.isUnmaterializedCompactScalarLocalCall(arguments));
 
             ProtosActivation callee = ProtosFrameArguments.activation(arguments);
             assertSame(callee, arguments[0], "the activation is published into argument 0");
@@ -99,7 +97,6 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertTrue(callee.task().isEmpty());
             assertEquals(0, callee.suppliedArgumentCountForRuntime());
             assertFalse(ProtosFrameArguments.isUnmaterializedCompactCall(arguments));
-            assertFalse(ProtosFrameArguments.isUnmaterializedCompactScalarLocalCall(arguments));
             assertTrue(ProtosFrameArguments.hasActivation(arguments));
             assertEquals(0, ProtosFrameArguments.compactSuppliedArgumentCount(arguments));
             assertSame(module, ProtosFrameArguments.compactCaller(arguments));
@@ -213,7 +210,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
         withCore(module -> {
             ProtosClosureValue literal = parsedClosure("() => { 1 }", "g7-scope-a.protos", module);
             Object[] arguments =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             literal, module, null, new Object[0]);
             assertEquals(ProtosFrameArguments.HEADER_LENGTH, arguments.length);
 
@@ -234,7 +231,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             ProtosTask task =
                     module.executionDomain().createTask(null, current -> {
                         Object[] arguments =
-                                ProtosFrameArguments.compactDirectClosureCall(
+                                ProtosCompactCallTestSupport.compactDirectClosureCall(
                                         returning, module, current, new Object[0]);
                         assertEquals(ProtosFrameArguments.HEADER_LENGTH, arguments.length);
                         argumentsRef.set(arguments);
@@ -286,12 +283,12 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                                     "g7-captured.protos", module));
             ProtosReturnHome captured = escaped.returnHome().orElseThrow();
             Object[] arguments =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             escaped, module, null, new Object[0]);
             assertEquals(ProtosFrameArguments.HEADER_LENGTH, arguments.length);
             assertSame(captured, arguments[4]);
             assertSame(captured, ProtosFrameArguments.compactReturnHome(arguments));
-            assertFalse(ProtosFrameArguments.compactOwnsReturnHome(arguments));
+            assertFalse(ProtosCompactCallTestSupport.compactOwnsReturnHome(arguments));
             assertSame(captured,
                     ProtosFrameArguments.activation(arguments).returnHome().orElseThrow());
         });
@@ -312,7 +309,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, arguments.length);
             assertSame(home, arguments[4]);
             assertTrue(home.isActive());
-            assertFalse(ProtosFrameArguments.compactOwnsReturnHome(arguments));
+            assertFalse(ProtosCompactCallTestSupport.compactOwnsReturnHome(arguments));
             ProtosActivation observed = ProtosFrameArguments.activation(arguments);
             assertSame(home, observed.returnHome().orElseThrow());
             assertSame(module, arguments[3]);
@@ -373,13 +370,13 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, direct.length);
             assertSame(module, direct[3]);
             assertEquals(1, ProtosFrameArguments.compactSuppliedArgumentCount(direct));
-            assertSame(seven, ProtosFrameArguments.compactSuppliedArgument(direct, 0));
+            assertSame(seven, ProtosFrameArguments.compactSuppliedArgumentWithinCount(direct, 0));
             assertEquals("7", integerValue(enter(prepared)));
 
             ProtosClosureValue literal = parsedClosure("() => { 1 }", "g7-method.protos", module);
             ProtosObjectValue methodHome = new ProtosObjectValue(literal);
             Object[] method =
-                    ProtosFrameArguments.compactImmediateMethodCall(
+                    ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             literal, literal, methodHome, module, new Object[0]);
 
             assertEquals(ProtosFrameArguments.HEADER_LENGTH, method.length);
@@ -405,8 +402,6 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertSame(
                     ProtosReturnHome.unobservable(),
                     ProtosFrameArguments.compactReturnHome(method));
-            assertFalse(
-                    ProtosFrameArguments.isUnmaterializedInheritingFullHeader(method));
         });
     }
 
@@ -489,7 +484,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertTrue(ProtosFrameArguments.hasActivation(rich));
             assertSame(module, ProtosFrameArguments.activation(rich));
             assertThrows(IllegalStateException.class,
-                    () -> ProtosFrameArguments.compactOwnsReturnHome(rich));
+                    () -> ProtosCompactCallTestSupport.compactOwnsReturnHome(rich));
         });
     }
 
@@ -508,7 +503,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                     fastDirect(identity, module, seven);
             ProtosActivation activation =
                     ProtosFrameArguments.activation(
-                            ProtosFrameArguments.compactDirectClosureCall(
+                            ProtosCompactCallTestSupport.compactDirectClosureCall(
                                     identity, module, null, new Object[] {seven}));
 
             DirectEntry rich =
@@ -522,7 +517,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertNull(arguments[3], "no caller is synthesized for a published entry");
             assertSame(activation.returnHome().orElseThrow(), arguments[4]);
             assertEquals(1, ProtosFrameArguments.compactSuppliedArgumentCount(arguments));
-            assertSame(seven, ProtosFrameArguments.compactSuppliedArgument(arguments, 0));
+            assertSame(seven, ProtosFrameArguments.compactSuppliedArgumentWithinCount(arguments, 0));
             if (activation.methodHome().isPresent()) {
                 assertSame(activation.receiver(), arguments[1]);
                 assertSame(activation.methodHome().orElseThrow(), arguments[2]);
@@ -538,8 +533,6 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                     ProtosFrameArguments.preludeOrNull(arguments));
             assertSame(activation.task().orElse(null),
                     ProtosFrameArguments.compactTask(arguments));
-            assertNull(ProtosFrameArguments.compactInheritedProvenanceCaller(arguments));
-            assertFalse(ProtosFrameArguments.isUnmaterializedInheritingFullHeader(arguments));
             assertThrows(IllegalStateException.class,
                     () -> ProtosFrameArguments.compactCaller(arguments),
                     "the absent caller is never treated as a caller");
@@ -994,14 +987,14 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
                     parsedClosure("(value) => { value }", "g7-task-slot.protos", module);
             Object supplied = ProtosNullValue.INSTANCE;
 
-            Object[] inheritedCall = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] inheritedCall = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callee, owner, null, supplied);
             assertSame(ProtosFrameArguments.functionCallMarker(), inheritedCall[1]);
             assertNull(inheritedCall[2]);
             assertSame(inherited, ProtosFrameArguments.admittedCompactTask(inheritedCall));
             assertSame(inherited, ProtosFrameArguments.compactTask(inheritedCall));
 
-            Object[] explicitCall = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] explicitCall = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callee, owner, explicit, supplied);
             assertSame(ProtosFrameArguments.functionCallMarker(), explicitCall[1]);
             assertSame(explicit, explicitCall[2]);
@@ -1011,7 +1004,7 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
 
             Object receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
             ProtosObjectValue methodHome = new ProtosObjectValue(ProtosObjectValue.rootObject());
-            Object[] methodCall = ProtosFrameArguments.compactImmediateMethodCallOne(
+            Object[] methodCall = ProtosCompactCallTestSupport.compactImmediateMethodCallOne(
                     callee, receiver, methodHome, owner,
                     ProtosReturnHome.unobservable(), supplied);
             assertSame(receiver, methodCall[1]);
@@ -1021,12 +1014,12 @@ final class ProtosPerf032G7MinimalDirectHeaderTest {
             assertSame(inherited, ProtosFrameArguments.compactTask(methodCall));
             assertSame(methodHome, methodCall[2]);
 
-            Object[] taskFreeMethod = ProtosFrameArguments.compactImmediateMethodCallOne(
+            Object[] taskFreeMethod = ProtosCompactCallTestSupport.compactImmediateMethodCallOne(
                     callee, receiver, methodHome, module,
                     ProtosReturnHome.unobservable(), supplied);
             assertNull(ProtosFrameArguments.admittedCompactTask(taskFreeMethod));
 
-            Object[] published = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] published = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callee, owner, explicit, supplied);
             ProtosActivation activation = ProtosFrameArguments.activation(published);
             assertSame(activation, published[0]);

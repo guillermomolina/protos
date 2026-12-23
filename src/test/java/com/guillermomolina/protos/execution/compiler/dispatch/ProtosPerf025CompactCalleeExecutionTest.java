@@ -91,7 +91,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                             "An unobserved inline lexical read must not eagerly publish its activation");
                 }
                 for (int attempt = 0; attempt < 8; attempt++) {
-                    Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                    Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                             reader, module, null, new Object[0]);
                     assertSame(reader, arguments[0]);
                     assertSame(expected, target(reader).call(arguments));
@@ -125,7 +125,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue reader = new ProtosClosureValue(
                     template.definition(), List.of(owner), newObject(), null, null,
                     module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
-            Object[] eligible = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] eligible = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     reader, module, null, new Object[0]);
             assertSame(captured, target(reader).call(eligible));
             assertSame(reader, eligible[0], "A proved read must stay compact");
@@ -168,7 +168,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 for (ProtosClosureValue invocation : List.of(reader, receiverReader)) {
                     for (int attempt = 0; attempt < 8; attempt++) {
                         Object expected = attempt % 2 == 0 ? localValue : ProtosNullValue.INSTANCE;
-                        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                                 invocation, module, null, new Object[] {expected});
                         assertSame(invocation, arguments[0]);
                         Object selected = root.getCallTarget().call(arguments);
@@ -220,7 +220,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 Object physical = attempt % 2 == 0 ? newObject() : ProtosNullValue.INSTANCE;
                 Object captured = attempt % 3 == 0 ? ProtosNullValue.INSTANCE : capturedValue;
                 owner.assignLocalSlot("liveName", captured);
-                Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         reader, module, null, new Object[] {physical});
                 assertSame(reader, arguments[0]);
                 List<Object> values = assertInstanceOf(
@@ -231,7 +231,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 assertSame(reader, arguments[0], "ordinary reads do not publish an activation");
                 assertSame(root, callTarget.getRootNode());
             }
-            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     reader, module, null, new Object[] {shadow});
             ProtosActivation published = ProtosFrameArguments.activation(arguments);
             ProtosObjectValue observed = published.context();
@@ -266,7 +266,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue observing = new ProtosClosureValue(
                     template.definition(), List.of(owner), newObject(), null, null,
                     module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
-            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     observing, module, null, new Object[0]);
             Object result = target(observing).call(arguments);
             ProtosActivation published = assertInstanceOf(ProtosActivation.class, arguments[0]);
@@ -285,7 +285,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue reader = new ProtosClosureValue(
                     template.definition(), List.of(), receiver, null, null, null,
                     template.executionPlan().orElseThrow());
-            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     reader, module, null, new Object[0]);
             assertSame(expected, target(reader).call(arguments));
             assertInstanceOf(ProtosActivation.class, arguments[0]);
@@ -311,7 +311,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue writer = new ProtosClosureValue(
                     template.definition(), List.of(nearer, owner), newObject(), null, null,
                     module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
-            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     writer, module, null, new Object[0]);
             assertSame(assigned, target(writer).call(arguments));
             assertSame(assigned, owner.readLocalSlot("liveName").orElseThrow());
@@ -351,11 +351,11 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
             var firstContinuation = assertInstanceOf(
                     com.oracle.truffle.api.bytecode.ContinuationResult.class,
-                    root.getCallTarget().call(ProtosFrameArguments.compactDirectClosureCall(
+                    root.getCallTarget().call(ProtosCompactCallTestSupport.compactDirectClosureCall(
                             first, module, null, new Object[0])));
             var secondContinuation = assertInstanceOf(
                     com.oracle.truffle.api.bytecode.ContinuationResult.class,
-                    root.getCallTarget().call(ProtosFrameArguments.compactDirectClosureCall(
+                    root.getCallTarget().call(ProtosCompactCallTestSupport.compactDirectClosureCall(
                             second, module, null, new Object[0])));
             assertSame(secondValue, secondContinuation.continueWith(ProtosNullValue.INSTANCE));
             assertSame(firstValue, firstContinuation.continueWith(ProtosNullValue.INSTANCE));
@@ -376,7 +376,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             assertNone(instructionNames(reader), "CurrentActivation");
             for (Object expected : new Object[] {value, ProtosNullValue.INSTANCE, newObject()}) {
                 owner.assignLocalSlot("liveName", expected);
-                Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         reader, module, null, new Object[0]);
                 assertSame(expected, target(reader).call(arguments));
                 assertSame(reader, arguments[0]);
@@ -400,7 +400,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue reader = new ProtosClosureValue(
                     template.definition(), List.of(nearer, owner), receiver, null, null,
                     module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
-            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     reader, module, null, new Object[0]);
             var layout = ((ProtosBytecodeRootNode) target(reader).getRootNode())
                     .lexicalFrameLayoutOrNull();
@@ -446,7 +446,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             for (int repeat = 0; repeat < 8; repeat++) {
                 for (Object value : new Object[] {outerValue, ProtosNullValue.INSTANCE, recreated}) {
                     outer.assignLocalSlot("liveName", value);
-                    Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                    Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                             reader, module, null, new Object[0]);
                     assertSame(reader, arguments[0]);
                     assertSame(value, sameTarget.call(arguments));
@@ -473,7 +473,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         default -> { }
                     }
                     for (int repeat = 0; repeat < 4; repeat++) {
-                        Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                        Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                                 reader, module, null, new Object[0]);
                         assertSame(reader, arguments[0]);
                         assertSame(sameTarget, target(reader));
@@ -527,7 +527,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
             for (Object expected : new Object[] {newObject(), ProtosNullValue.INSTANCE, newObject()}) {
                 prototype.assignLocalSlot("liveName", expected);
-                Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         reader, module, null, new Object[0]);
                 assertSame(expected, target(reader).call(arguments));
                 assertSame(reader, arguments[0]);
@@ -541,7 +541,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue reader = closure("() => missingDynamicName", module);
             ProtosObjectValue previousError = null;
             for (int attempt = 0; attempt < 2; attempt++) {
-                Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         reader, module, null, new Object[0]);
                 ProtosSignalException signal = assertThrows(
                         ProtosSignalException.class, () -> target(reader).call(arguments));
@@ -568,7 +568,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosClosureValue reader = new ProtosClosureValue(
                     template.definition(), List.of(nearer, owner), newObject(), null, null,
                     module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
-            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     reader, module, null, new Object[0]);
             var layout = ((ProtosBytecodeRootNode) target(reader).getRootNode())
                     .lexicalFrameLayoutOrNull();
@@ -601,7 +601,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         template.definition(), template.capturedLexicalContexts(),
                         template.capturedReceiver(), null, home,
                         module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
-                Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         maker, module, task, new Object[0]);
                 Object callerPayload = arguments[3];
                 ProtosClosureValue escaped = assertInstanceOf(
@@ -631,7 +631,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             cell.freeze(definition.executionPlan().orElseThrow());
             Object receiver = newObject();
             ProtosObjectValue methodHome = newObject();
-            Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                     creator, receiver, methodHome, module, new Object[0]);
             Object callerPayload = arguments[3];
             ProtosClosureValue inherited = ProtosFrameArguments.materializeCompactClosure(
@@ -674,7 +674,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             Object receiver = newObject();
             ProtosObjectValue methodHome = newObject();
 
-            Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactImmediateMethodCall(
                     creator, receiver, methodHome, module, new Object[0]);
 
             Object callerPayload = arguments[3];
@@ -709,7 +709,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
     void independentClosureLiteralKeepsItsCompactRepresentation() throws Exception {
         withCore(module -> {
             ProtosClosureValue maker = closure("() => { (value) => value }", module);
-            Object[] arguments = ProtosFrameArguments.compactDirectClosureCall(
+            Object[] arguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                     maker, module, null, new Object[0]);
             ProtosClosureValue independent = assertInstanceOf(
                     ProtosClosureValue.class, target(maker).call(arguments));
@@ -744,7 +744,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
 
             Long one = integer(1);
             Object[] method =
-                    ProtosFrameArguments.compactImmediateMethodCall(
+                    ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             identity, newObject(), newObject(), module, new Object[] {one});
             assertSame(one, target(identity).call(method));
             assertSame(identity, method[0], "no activation was materialized or published");
@@ -778,7 +778,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             }
 
             Object[] publishedArguments =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             identity,
                             module,
                             null,
@@ -930,7 +930,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 }
 
                 Object[] method =
-                        ProtosFrameArguments.compactImmediateMethodCall(
+                        ProtosCompactCallTestSupport.compactImmediateMethodCall(
                                 closure,
                                 newObject(),
                                 newObject(),
@@ -942,7 +942,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 assertSame(closure, method[0]);
 
                 Object[] published =
-                        ProtosFrameArguments.compactDirectClosureCall(
+                        ProtosCompactCallTestSupport.compactDirectClosureCall(
                                 closure, module, null, values);
                 ProtosActivation activation =
                         ProtosFrameArguments.activation(published);
@@ -1040,7 +1040,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             assertSame(c, enter(fastDirect(defaults, module, a, b, c, d)));
 
             Object[] published =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             defaults,
                             module,
                             null,
@@ -1210,7 +1210,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             }
 
             Object[] method =
-                    ProtosFrameArguments.compactImmediateMethodCall(
+                    ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             run, newObject(), newObject(), module,
                             new Object[0]);
             // I115-O: the certified Integer literal return is a prepared
@@ -1298,16 +1298,16 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             assertNone(instructionNames(scalar), RETIRED_ARCHITECTURE);
 
             Object[] direct =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             scalar, module, null, new Object[0]);
             Object[] method =
-                    ProtosFrameArguments.compactImmediateMethodCall(
+                    ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             scalar, newObject(), newObject(), module,
                             new Object[0]);
             for (Object[] arguments : List.of(direct, method)) {
                 assertTrue(
                         ProtosFrameArguments
-                                .isUnmaterializedCompactScalarLocalCall(arguments),
+                                .isUnmaterializedCompactCall(arguments),
                         "an unmaterialized compact call selects the scalar lane");
 
                 ProtosActivation published =
@@ -1317,7 +1317,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         "materialization publishes the exact activation");
                 assertFalse(
                         ProtosFrameArguments
-                                .isUnmaterializedCompactScalarLocalCall(arguments),
+                                .isUnmaterializedCompactCall(arguments),
                         "a published activation leaves the scalar lane");
 
                 assertEquals(
@@ -1334,7 +1334,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             }
 
             assertFalse(
-                    ProtosFrameArguments.isUnmaterializedCompactScalarLocalCall(
+                    ProtosFrameArguments.isUnmaterializedCompactCall(
                             new Object[] {ProtosFrameArguments.activation(direct)}),
                     "a rich entry array is never in the scalar lane");
         });
@@ -1351,7 +1351,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     RETIRED_ARCHITECTURE);
 
             Object[] arguments =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             observedClosure, module, null, new Object[0]);
             ProtosActivation activation =
                     ProtosFrameArguments.activation(arguments);
@@ -1435,7 +1435,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 }
 
                 Object[] method =
-                        ProtosFrameArguments.compactImmediateMethodCall(
+                        ProtosCompactCallTestSupport.compactImmediateMethodCall(
                                 scalar, newObject(), newObject(), module,
                                 new Object[0]);
                 /*
@@ -1461,10 +1461,10 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             for (ScalarBody body : PERF034E_SCALAR_BODIES) {
                 ProtosClosureValue scalar = closure(body.characters(), module);
                 Object[] direct =
-                        ProtosFrameArguments.compactDirectClosureCall(
+                        ProtosCompactCallTestSupport.compactDirectClosureCall(
                                 scalar, module, null, new Object[0]);
                 Object[] method =
-                        ProtosFrameArguments.compactImmediateMethodCall(
+                        ProtosCompactCallTestSupport.compactImmediateMethodCall(
                                 scalar, newObject(), newObject(), module,
                                 new Object[0]);
                 for (Object[] arguments : List.of(direct, method)) {
@@ -1518,7 +1518,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             // Same tagged root, compact and observed.
             assertEquals("7", integerValue(enter(fastDirect(scalar, module))));
             Object[] observed =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             scalar, module, null, new Object[0]);
             ProtosFrameArguments.activation(observed).context();
             // The raw internal entry returns the private Long carrier (I101-B).
@@ -1616,7 +1616,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             assertContains(instructionNames(sum), "NumberAdd");
 
             Object[] arguments =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             sum, module, null, new Object[0]);
 
             ProtosActivation activation =
@@ -1726,7 +1726,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
 
             for (var candidate : List.of(locals, aliases)) {
 
-                Object[] observedCall = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] observedCall = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         candidate, module, null, new Object[0]);
                 ProtosActivation observed = ProtosFrameArguments.activation(observedCall);
                 observed.context();
@@ -1979,7 +1979,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     new ProtosObjectValue(ProtosObjectValue.rootObject());
             List<java.util.Map<String, Object>> atMiss = new java.util.ArrayList<>();
             Object[] arguments =
-                    ProtosFrameArguments.compactDirectClosureCall(
+                    ProtosCompactCallTestSupport.compactDirectClosureCall(
                             run, module, null, new Object[] {gate});
             gate.createLocalSlot("+", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
@@ -2272,7 +2272,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 }
 
                 Object[] method =
-                        ProtosFrameArguments.compactImmediateMethodCall(
+                        ProtosCompactCallTestSupport.compactImmediateMethodCall(
                                 scalar, newObject(), newObject(), module,
                                 new Object[0]);
                 assertEquals(Long.toString(body.expected()), integerValue(target(scalar).call(method)), body.characters());
@@ -2291,7 +2291,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 List<ProtosObjectValue> contexts = new java.util.ArrayList<>();
                 for (int invocation = 0; invocation < 2; invocation++) {
                     Object[] arguments =
-                            ProtosFrameArguments.compactDirectClosureCall(
+                            ProtosCompactCallTestSupport.compactDirectClosureCall(
                                     scalar, module, null, new Object[0]);
                     ProtosActivation published =
                             ProtosFrameArguments.activation(arguments);
@@ -2323,7 +2323,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             assertNone(instructionNames(scalar), RETIRED_ARCHITECTURE);
             for (boolean freeze : List.of(true, false)) {
                 Object[] arguments =
-                        ProtosFrameArguments.compactDirectClosureCall(
+                        ProtosCompactCallTestSupport.compactDirectClosureCall(
                                 scalar, module, null, new Object[0]);
                 ProtosActivation published =
                         ProtosFrameArguments.activation(arguments);
@@ -2689,7 +2689,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
         withCore(module -> {
             ProtosClosureValue identity = closure("(value) => { value }", module);
             Object[] arguments =
-                    ProtosFrameArguments.compactImmediateMethodCall(
+                    ProtosCompactCallTestSupport.compactImmediateMethodCall(
                             identity, newObject(), newObject(), module, new Object[] {integer(1)});
             VirtualFrame frame =
                     Truffle.getRuntime()
@@ -2791,7 +2791,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     template.definition(), template.capturedLexicalContexts(), template.capturedReceiver(),
                     null, null, module.prelude().orElseThrow(), template.executionPlan().orElseThrow());
             for (boolean method : new boolean[] {false, true}) {
-                Object[] parentArguments = ProtosFrameArguments.compactDirectClosureCall(
+                Object[] parentArguments = ProtosCompactCallTestSupport.compactDirectClosureCall(
                         parent, module, task, new Object[0]);
                 ProtosActivation published = method
                         ? ProtosFrameArguments.activation(parentArguments) : null;
@@ -2807,7 +2807,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         method ? published : null, home);
                 ProtosTask inherited = ProtosFrameArguments.inheritInvocationTask(
                         arguments, ProtosFrameArguments.admittedCompactTask(parentArguments));
-                ProtosFrameArguments.bindOwnedReturnHome(child, home, inherited);
+                ProtosFrameArguments.bindOwnedReturnHome(child, home, inherited, false);
                 assertTrue(home.isActive());
                 assertSame(task, home.ownerTaskForRuntime(), "bound before target entry");
                 assertSame(method ? methodHome : task, arguments[2]);

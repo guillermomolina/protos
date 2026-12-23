@@ -110,7 +110,7 @@ public final class ProtosDispatchTestSupport {
                 ? activation.taskForRuntime()
                 : caller instanceof Object[] arguments
                         ? ProtosFrameArguments.admittedCompactTask(arguments) : null;
-        ProtosFrameArguments.bindOwnedReturnHome(closure, home, task);
+        ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, false);
         return home;
     }
 }

@@ -209,11 +209,11 @@ final class ProtosI115BDeferredCallerTest {
             // The effective Prelude has its own position; the caller slot carries identity only.
             Object[] payloads = {module, null};
             for (Object payload : payloads) {
-                Object[] header = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                Object[] header = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                         callee, payload, SUPPLIED);
                 assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, header.length);
                 assertSame(callee, header[0]);
-                assertSame(ProtosFrameArguments.compactDirectClosureCallOne(
+                assertSame(ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                         callee, module, null, SUPPLIED)[1], header[1]);
                 assertSame(null, header[2]);
                 assertSame(payload, header[3]);
@@ -222,16 +222,16 @@ final class ProtosI115BDeferredCallerTest {
                 assertSame(payload instanceof ProtosActivation caller
                         ? caller.dynamicControlOwnerForRuntime() : null, header[6]);
                 assertSame(SUPPLIED, header[ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET]);
-                assertTrue(ProtosFrameArguments.acceptsPrimitiveResult(header));
+                assertTrue(ProtosCompactCallTestSupport.acceptsPrimitiveResult(header));
                 assertUnpublished(header);
             }
             assertSame(module, ProtosFrameArguments.resolveExactCaller(module));
-            Object[] valid = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+            Object[] valid = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                     callee, (Object) module, SUPPLIED);
             for (Object invalid : new Object[] {
                     "invalid", new Object(), new Object[0], valid, module.prelude().orElseThrow()}) {
                 assertThrows(IllegalArgumentException.class,
-                        () -> ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                        () -> ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                                 callee, invalid, SUPPLIED));
             }
             for (Object unavailable : new Object[] {null, module.prelude().orElseThrow(), new Object[0]}) {
@@ -246,7 +246,7 @@ final class ProtosI115BDeferredCallerTest {
     void publishedExactCallerRetainsHeaderAndOneIdentity() throws Exception {
         withCore(module -> {
             ProtosClosureValue callee = closure("(value) => { value }\n", module);
-            Object[] header = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+            Object[] header = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                     callee, (Object) module, SUPPLIED);
             Object[] before = header.clone();
             ProtosActivation child = ProtosFrameArguments.activation(header);
@@ -305,7 +305,7 @@ final class ProtosI115BDeferredCallerTest {
             assertNotSame(own, other);
             Object[] owning = transportingPrelude(ownPrelude(template, own), other);
             Object[] inherited = transportingPrelude(preludeFree(template), other);
-            Object[] absent = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+            Object[] absent = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                     preludeFree(template), (Object) null, SUPPLIED);
             assertSame(own, ProtosFrameArguments.preludeOrNull(owning));
             assertSame(own, ProtosFrameArguments.admittedPreludeOrNull(owning));
@@ -372,7 +372,7 @@ final class ProtosI115BDeferredCallerTest {
             owner.attachTask(inherited);
             ProtosClosureValue callee = closure("(value) => { value }\n", module);
             for (ProtosTask supplied : new ProtosTask[] {null, explicit}) {
-                Object[] header = ProtosFrameArguments.compactDirectClosureCallOne(
+                Object[] header = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                         callee, owner, supplied, SUPPLIED);
                 ProtosTask expected = supplied == null ? inherited : explicit;
                 assertSame(owner, header[3]);
@@ -416,7 +416,7 @@ final class ProtosI115BDeferredCallerTest {
                 // The caller slot carries only an exact Activation or null.
                 for (Object caller : new Object[] {module, null}) {
                     Object[] header =
-                            ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                            ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                                     callee, caller, SUPPLIED);
                     Object[] before = header.clone();
 
@@ -454,7 +454,7 @@ final class ProtosI115BDeferredCallerTest {
                 assertTrue(inner.active());
 
                 Object[] header =
-                        ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                                 callee, module, SUPPLIED);
 
                 var frame = com.oracle.truffle.api.Truffle.getRuntime()
@@ -497,7 +497,7 @@ final class ProtosI115BDeferredCallerTest {
                     new ProtosSignalException(error);
 
             Object[] header =
-                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                    ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                             callee, caller, SUPPLIED);
 
             var frame = com.oracle.truffle.api.Truffle.getRuntime()
@@ -524,14 +524,14 @@ final class ProtosI115BDeferredCallerTest {
             ProtosActivation owner = domainModule(module, domain);
             ProtosDynamicControlState state = owner.dynamicControlState();
             ProtosClosureValue callee = closure("(value) => { value }\n", module);
-            Object[] first = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] first = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callee, owner, null, SUPPLIED);
             Object firstHome = first[4];
             ProtosActivation child = ProtosFrameArguments.activation(first);
             assertSame(state, child.dynamicControlStateIfPresent().orElseThrow());
             assertSame(firstHome, child.returnHome().orElseThrow());
             ProtosActivation unrelated = domainModule(module, domain);
-            Object[] second = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] second = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callee, unrelated, null, SUPPLIED);
             ProtosActivation other = ProtosFrameArguments.activation(second);
             assertNotSame(child, other);
@@ -584,9 +584,9 @@ final class ProtosI115BDeferredCallerTest {
                 ProtosClosureValue callee = closure(maker, module);
                 RootCallTarget target = directTarget(callee);
                 assertEquals(maker.startsWith("proven"), provenNonSuspending(target));
-                Object[] header = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                Object[] header = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                         callee, (Object) module, 6L);
-                assertTrue(ProtosFrameArguments.acceptsPrimitiveResult(header));
+                assertTrue(ProtosCompactCallTestSupport.acceptsPrimitiveResult(header));
                 assertInteger(6, ProtosNumericValueSupport.guestValue(target.call(header)));
                 assertSame(module, header[3]);
                 assertUnpublished(header);
@@ -603,7 +603,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosClosureValue callee = closure("(value) => { value }\n", module);
             for (Object invalid : new Object[] {"invalid", new Object(), new Object[0]}) {
                 assertThrows(IllegalArgumentException.class,
-                        () -> ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                        () -> ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                                 callee, invalid, SUPPLIED));
             }
             for (Object missing : new Object[] {null, module.prelude().orElseThrow(), new Object[0]}) {
@@ -912,8 +912,8 @@ final class ProtosI115BDeferredCallerTest {
                 // The inner terminal call is PROVEN.
                 // An accepting B5+ caller receives the raw carrier.
                 Object[] accepting =
-                        ProtosFrameArguments
-                                .compactAdmittedTerminalClosureCallOneNoHome(
+                        ProtosCompactCallTestSupport
+                                .compactDirectClosureCallOneNoHome(
                                         forward, module, inner);
 
                 Object carrier = target.call(accepting);
@@ -930,7 +930,7 @@ final class ProtosI115BDeferredCallerTest {
                 // dispatcher. The root epilogue returns the raw
                 // outcome even when its header does not admit a carrier.
                 Object[] ordinary =
-                        ProtosFrameArguments.compactDirectClosureCallOne(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                                 forward, module, null,
                                 inner);
                 Object internal = target.call(ordinary);
@@ -944,7 +944,7 @@ final class ProtosI115BDeferredCallerTest {
                 // not RootCallTarget.call(): the callee epilogue stays raw,
                 // and an ordinary caller receives a proper Protos value.
                 Object[] dispatched =
-                        ProtosFrameArguments.compactDirectClosureCallOne(
+                        ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                                 forward, module, null,
                                 inner);
                 Object guest = ProtosFunctionCallDispatchers.callUncached(
@@ -985,7 +985,7 @@ final class ProtosI115BDeferredCallerTest {
                         .setUncachedThreshold(0);
                 assertEquals(maker.startsWith("proven"),
                         provenNonSuspending(target), maker);
-                Object[] calleeArguments = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                Object[] calleeArguments = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                         callee, (Object) module, evaluate("8\n", "i115-eight.protos", module));
                 assertInteger(8, ProtosNumericValueSupport.guestValue(target.call(calleeArguments)));
                 assertSame(module, calleeArguments[3]);
@@ -1062,7 +1062,7 @@ final class ProtosI115BDeferredCallerTest {
             assertFalse(root.hasCallerNeed(need), "a fresh root has no caller need");
             com.oracle.truffle.api.Assumption before = root.callerNeedsStability();
 
-            Object[] first = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] first = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callee, module, null, SUPPLIED);
             target.call(first);
             ProtosActivation published = assertInstanceOf(ProtosActivation.class, first[0]);
@@ -1073,7 +1073,7 @@ final class ProtosI115BDeferredCallerTest {
             assertTrue(registered.isValid());
 
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
-                Object[] next = ProtosFrameArguments.compactDirectClosureCallOne(
+                Object[] next = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                         callee, module, null, SUPPLIED);
                 target.call(next);
                 assertInstanceOf(ProtosActivation.class, next[0]);
@@ -1339,7 +1339,7 @@ final class ProtosI115BDeferredCallerTest {
             assertFalse(sender.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION),
                     "the sender never published its own activation");
 
-            Object[] header = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+            Object[] header = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                     identity, (Object) null, SUPPLIED);
             assertEquals(ProtosFrameArguments.HEADER_LENGTH + 1, header.length);
             assertSame(identity, header[0]);
@@ -1416,7 +1416,7 @@ final class ProtosI115BDeferredCallerTest {
                 assertUnpublished(header);
             }
 
-            Object[] published = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+            Object[] published = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                     template, (Object) module, SUPPLIED);
             ProtosActivation child = ProtosFrameArguments.activation(published);
             assertSame(child, published[0]);
@@ -1439,8 +1439,8 @@ final class ProtosI115BDeferredCallerTest {
             owner.attachTask(task);
             ProtosDynamicControlState state = owner.dynamicControlState();
             ProtosClosureValue callee = closure("(value) => { value }\n", module);
-            Object[] first = ProtosFrameArguments.compactDirectClosureCallOne(callee, owner, null, SUPPLIED);
-            Object[] second = ProtosFrameArguments.compactDirectClosureCallOne(callee, owner, null, SUPPLIED);
+            Object[] first = ProtosCompactCallTestSupport.compactDirectClosureCallOne(callee, owner, null, SUPPLIED);
+            Object[] second = ProtosCompactCallTestSupport.compactDirectClosureCallOne(callee, owner, null, SUPPLIED);
             ProtosActivation firstActivation = ProtosFrameArguments.activation(first);
             assertUnpublished(second);
             ProtosActivation secondActivation = ProtosFrameArguments.activation(second);
@@ -1490,11 +1490,11 @@ final class ProtosI115BDeferredCallerTest {
             ProtosClosureValue callee = closure("(value) => { value }\n", module);
             Object[] self = new Object[1];
             self[0] = self;
-            Object[] valid = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+            Object[] valid = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                     callee, (Object) module, SUPPLIED);
             for (Object invalid : new Object[] {self, valid, new Object[0], new Object(), "invalid"}) {
                 assertThrows(IllegalArgumentException.class,
-                        () -> ProtosFrameArguments.compactDirectClosureCallOneNoHome(callee, invalid, SUPPLIED));
+                        () -> ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(callee, invalid, SUPPLIED));
                 assertThrows(IllegalStateException.class,
                         () -> ProtosFrameArguments.resolveExactCaller(invalid));
             }
@@ -2073,7 +2073,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosPrelude other = otherPreludeModule().prelude().orElseThrow();
             ProtosClosureValue frameClosure = ownPrelude(closure("() => 0", module), other);
             var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
-                    ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                    ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                             frameClosure, (Object) null, SUPPLIED),
                     com.oracle.truffle.api.frame.FrameDescriptor.newBuilder().build());
             ProtosActivation requested = ProtosActivation.forClosureInvocation(
@@ -2144,7 +2144,7 @@ final class ProtosI115BDeferredCallerTest {
             var stable = root.callerNeedsStability();
             var callNode = com.oracle.truffle.api.nodes.DirectCallNode.create(target);
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
-                Object[] callerArguments = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+                Object[] callerArguments = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                         callerClosure, (Object) null, SUPPLIED);
                 var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                         callerArguments,
@@ -3184,16 +3184,16 @@ final class ProtosI115BDeferredCallerTest {
             assertFalse(demandingRoot.taskObservationProvenAbsent());
             assertFalse(demandingRoot.admitsTaskTransportOmission());
 
-            Object[] published = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] published = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callerClosure, owner, null, SUPPLIED);
             ProtosActivation publishedCaller = ProtosFrameArguments.activation(published);
             List<Object[]> callerHeaders = List.of(
-                    ProtosFrameArguments.compactDirectClosureCallOne(
+                    ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                             callerClosure, owner, null, SUPPLIED),
                     published,
-                    ProtosFrameArguments.compactDirectClosureCallOne(
+                    ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                             callerClosure, owner, explicit, SUPPLIED),
-                    ProtosFrameArguments.compactDirectClosureCallOne(
+                    ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                             callerClosure, module, null, SUPPLIED));
             ProtosTask[] callerTasks = {inherited, inherited, explicit, null};
             assertSame(inherited, publishedCaller.task().orElseThrow());
@@ -3238,7 +3238,7 @@ final class ProtosI115BDeferredCallerTest {
             assertFalse(stability.isValid(), "the previous stability Assumption is invalidated");
             assertTrue(freeRoot.taskObservationProvenAbsent(), "the static proof is kept");
             assertFalse(freeRoot.admitsTaskTransportOmission());
-            Object[] callerHeader = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] callerHeader = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callerClosure, owner, null, SUPPLIED);
             var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                     callerHeader,
@@ -3436,7 +3436,7 @@ final class ProtosI115BDeferredCallerTest {
 
             for (ProtosActivation entry : new ProtosActivation[] {owner, module}) {
                 ProtosTask callerTask = entry == owner ? inherited : null;
-                Object[] callerHeader = ProtosFrameArguments.compactDirectClosureCallOne(
+                Object[] callerHeader = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                         callerClosure, entry, null, SUPPLIED);
                 var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                         callerHeader,
@@ -3494,7 +3494,7 @@ final class ProtosI115BDeferredCallerTest {
                     (ProtosBytecodeRootNode) directTarget(callee).getRootNode();
             root.requestCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
 
-            Object[] deferred = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] deferred = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callerClosure, module, null, SUPPLIED);
             assertUnpublished(deferred);
             var deferredFrame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
@@ -3638,7 +3638,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosBytecodeRootNode root =
                     (ProtosBytecodeRootNode) directTarget(callee).getRootNode();
 
-            Object[] callerHeader = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] callerHeader = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     callerClosure, module, null, SUPPLIED);
             var frame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                     callerHeader, com.oracle.truffle.api.frame.FrameDescriptor.newBuilder().build());
@@ -3667,7 +3667,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosActivation frameOwner = domainModule(module, domain);
             frameOwner.attachTask(frameTask);
             ProtosClosureValue taskedCallerClosure = closure("() => 1", module);
-            Object[] taskedHeader = ProtosFrameArguments.compactDirectClosureCallOne(
+            Object[] taskedHeader = ProtosCompactCallTestSupport.compactDirectClosureCallOne(
                     taskedCallerClosure, frameOwner, null, SUPPLIED);
             var taskedFrame = com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
                     taskedHeader, com.oracle.truffle.api.frame.FrameDescriptor.newBuilder().build());
@@ -3814,7 +3814,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosClosureValue template = closure("first\n", module);
             var before = root.callerNeedsStability();
             // This is the observed root's own header, never a callee's slot 3.
-            Object[] currentFrameArguments = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+            Object[] currentFrameArguments = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                     preludeFree(template), (Object) null, SUPPLIED);
             assertSame(null, ProtosFunctionCallDispatchers.admittedCallerPrelude(root, currentFrameArguments));
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
@@ -3911,7 +3911,7 @@ final class ProtosI115BDeferredCallerTest {
      * own Prelude, otherwise {@code inherited}.
      */
     private static Object[] transportingPrelude(ProtosClosureValue callee, ProtosPrelude inherited) {
-        Object[] header = ProtosFrameArguments.compactDirectClosureCallOneNoHome(
+        Object[] header = ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(
                 callee, (Object) null, SUPPLIED);
         ProtosPrelude own = callee.preludeOrNullForRuntime();
         header[5] = own != null ? own : inherited;
@@ -3922,7 +3922,7 @@ final class ProtosI115BDeferredCallerTest {
     private static Object[] payloadHeader(ProtosClosureValue callee, Object payload) {
         return payload instanceof ProtosPrelude prelude
                 ? transportingPrelude(callee, prelude)
-                : ProtosFrameArguments.compactDirectClosureCallOneNoHome(callee, payload, SUPPLIED);
+                : ProtosCompactCallTestSupport.compactDirectClosureCallOneNoHome(callee, payload, SUPPLIED);
     }
 
     private static void assertInteger(long expected, Object actual) {
