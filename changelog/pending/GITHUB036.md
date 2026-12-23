@@ -1,1 +1,0 @@
-- Point Project synchronization and the README/ROADMAP links at the `Protos Development` Project of the `protoslang` organization, which replaces the personal `guillermomolina` Project (`GITHUB036`, #1602).
