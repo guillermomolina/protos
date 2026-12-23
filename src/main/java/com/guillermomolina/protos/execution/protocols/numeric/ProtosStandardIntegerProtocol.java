@@ -253,6 +253,19 @@ public final class ProtosStandardIntegerProtocol {
                 && !standard.operation.isBitwise();
     }
 
+    /**
+     * Whether {@code declaration} is one a canonical arithmetic body is installed under: a
+     * necessary condition of {@link #isCanonicalArithmetic} for its Closures.
+     */
+    static boolean declaresCanonicalArithmetic(ProtosBuiltinDeclaration declaration) {
+        for (CanonicalIntegerOperation operation : CanonicalIntegerOperation.values()) {
+            if (operation.declaration == declaration) {
+                return !operation.isBitwise();
+            }
+        }
+        return false;
+    }
+
     /** Classifies an already selected method without performing another lookup. */
     static CanonicalIntegerOperation canonicalOperationForSelection(
             ProtosClosureValue closure, ProtosObjectValue home, ProtosPrelude prelude) {

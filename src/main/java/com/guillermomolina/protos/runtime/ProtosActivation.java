@@ -49,10 +49,13 @@ public final class ProtosActivation {
     private final ProtosActorModuleState actorModuleState;
     private final ProtosModuleKey currentModuleKey;
     private final ProtosActorExecutionDomain executionDomain;
-    private ProtosTask task;
-    private ProtosIoOperation deferredCPrimeOperation;
-    private ProtosIoReleaseExecution deferredCPrimeRelease;
-    private ProtosDynamicControlState directDynamicControlState;
+    /*
+     * The single owner of this execution's dynamic control: its ProtosTask, its deferred
+     * ProtosIoOperation, its deferred ProtosIoReleaseExecution or its direct
+     * ProtosDynamicControlState; null when none is attached. Only a Task may replace another
+     * owner, and only a direct state.
+     */
+    private Object dynamicControlOwner;
     private MaterializedFrame declarationFrame;
     private ProtosClosureValue invokedClosure;
 
@@ -860,22 +863,24 @@ public final class ProtosActivation {
 
     /** Internal execution context used only by cooperative Actor-local task evaluation. */
     public Optional<ProtosTask> task() {
-        return Optional.ofNullable(task);
+        return Optional.ofNullable(taskForRuntime());
     }
 
     /** PLAT070: the attached Task, or {@code null}, without Optional allocation. */
     public ProtosTask taskForRuntime() {
-        return task;
+        return dynamicControlOwner instanceof ProtosTask task ? task : null;
     }
 
     /** PLAT029 private owner for non-Task deferred C-prime operation execution. */
     public Optional<ProtosIoOperation> deferredCPrimeOperationForRuntime() {
-        return Optional.ofNullable(deferredCPrimeOperation);
+        return dynamicControlOwner instanceof ProtosIoOperation operation
+                ? Optional.of(operation) : Optional.empty();
     }
 
     /** PLAT030 private owner for non-Task lifecycle-release C-prime execution. */
     public Optional<ProtosIoReleaseExecution> deferredCPrimeReleaseForRuntime() {
-        return Optional.ofNullable(deferredCPrimeRelease);
+        return dynamicControlOwner instanceof ProtosIoReleaseExecution release
+                ? Optional.of(release) : Optional.empty();
     }
 
     /**
@@ -886,8 +891,8 @@ public final class ProtosActivation {
      * generated cleanup runs. Neither is inherited by another Task.
      */
     public boolean terminationCleanupAuthorizedForRuntime() {
-        if (deferredCPrimeRelease != null) return true;
-        if (task == null) return false;
+        if (dynamicControlOwner instanceof ProtosIoReleaseExecution) return true;
+        if (!(dynamicControlOwner instanceof ProtosTask task)) return false;
         if (task.inCancellationCleanupExtentForRuntime()) return true;
         return task.dynamicControlStateIfPresent()
                 .map(ProtosDynamicControlState::hasActiveCancellationEnsureCleanupForRuntime)
@@ -895,19 +900,19 @@ public final class ProtosActivation {
     }
 
     public synchronized ProtosDynamicControlState dynamicControlState() {
-        if (task != null) {
+        if (dynamicControlOwner instanceof ProtosTask task) {
             return task.dynamicControlState();
         }
-        if (deferredCPrimeOperation != null) {
-            return deferredCPrimeOperation.deferredCPrimeDynamicControlStateForRuntime();
+        if (dynamicControlOwner instanceof ProtosIoOperation operation) {
+            return operation.deferredCPrimeDynamicControlStateForRuntime();
         }
-        if (deferredCPrimeRelease != null) {
-            return deferredCPrimeRelease.deferredCPrimeDynamicControlStateForRuntime();
+        if (dynamicControlOwner instanceof ProtosIoReleaseExecution release) {
+            return release.deferredCPrimeDynamicControlStateForRuntime();
         }
-        if (directDynamicControlState == null) {
-            directDynamicControlState = new ProtosDynamicControlState();
+        if (dynamicControlOwner == null) {
+            dynamicControlOwner = new ProtosDynamicControlState();
         }
-        return directDynamicControlState;
+        return (ProtosDynamicControlState) dynamicControlOwner;
     }
 
     public synchronized Optional<ProtosDynamicControlState> dynamicControlStateIfPresent() {
@@ -920,22 +925,13 @@ public final class ProtosActivation {
      * or {@code null}. At most one Task-free owner is ever attached.
      *
      * <p>Read without a monitor by the thread running this execution, on
-     * every send from it. Each owner field is written once, before the
-     * execution can observe it, and an execution moves between threads only
-     * through its own blocking handoff, so the monitor orders nothing here;
-     * the attaching writers do not take it either.
+     * every send from it. The owner is attached before the execution can
+     * observe it, and an execution moves between threads only through its own
+     * blocking handoff, so the monitor orders nothing here; the attaching
+     * writers do not take it either.
      */
     public Object dynamicControlOwnerForRuntime() {
-        if (task != null) {
-            return task;
-        }
-        if (deferredCPrimeOperation != null) {
-            return deferredCPrimeOperation;
-        }
-        if (deferredCPrimeRelease != null) {
-            return deferredCPrimeRelease;
-        }
-        return directDynamicControlState;
+        return dynamicControlOwner;
     }
 
     /**
@@ -982,51 +978,53 @@ public final class ProtosActivation {
             return;
         }
         synchronized (this) {
-            if (task != null) {
+            if (dynamicControlOwner != null
+                    && !(dynamicControlOwner instanceof ProtosDynamicControlState)) {
+                // A Task, operation or release already owns this execution's dynamic control.
                 return;
             }
             ProtosDynamicControlState state = inherited.orElseThrow();
-            if (directDynamicControlState != null && directDynamicControlState != state) {
+            if (dynamicControlOwner != null && dynamicControlOwner != state) {
                 throw new IllegalStateException(
                         "activation already belongs to another direct dynamic-control flow");
             }
-            directDynamicControlState = state;
+            dynamicControlOwner = state;
         }
     }
 
     /** Attaches this activation to exactly one Actor-local task. */
     public void attachTask(ProtosTask task) {
         Objects.requireNonNull(task, "task");
-        if (deferredCPrimeOperation != null) {
+        if (dynamicControlOwner instanceof ProtosIoOperation) {
             throw new IllegalStateException(
                     "operation-owned C-prime activation cannot acquire Task identity");
         }
-        if (deferredCPrimeRelease != null) {
+        if (dynamicControlOwner instanceof ProtosIoReleaseExecution) {
             throw new IllegalStateException(
                     "release-owned C-prime activation cannot acquire Task identity");
         }
-        if (this.task != null && this.task != task) {
+        if (dynamicControlOwner instanceof ProtosTask attached && attached != task) {
             throw new IllegalStateException("activation already belongs to another task");
         }
         /*
          * PLAT070: the invocation that owns a materialized home establishes its owning Task. A
-         * captured home (ownsReturnHome false) is never rebound. Bound before this.task is
+         * captured home (ownsReturnHome false) is never rebound. Bound before the owner is
          * published, so a rejected binding leaves the activation unchanged.
          */
         if (ownsReturnHome && returnHome != null) {
             returnHome.bindOwnerTaskForRuntime(task);
         }
-        this.task = task;
+        dynamicControlOwner = task;
     }
 
     /** Attaches this activation to exactly one non-Task PLAT029 I/O operation. */
     public void attachDeferredCPrimeOperationForRuntime(ProtosIoOperation operation) {
         Objects.requireNonNull(operation, "operation");
-        if (task != null) {
+        if (dynamicControlOwner instanceof ProtosTask) {
             throw new IllegalStateException(
                     "Task-owned activation cannot acquire operation C-prime identity");
         }
-        if (deferredCPrimeRelease != null) {
+        if (dynamicControlOwner instanceof ProtosIoReleaseExecution) {
             throw new IllegalStateException(
                     "release-owned C-prime activation cannot acquire operation C-prime identity");
         }
@@ -1034,26 +1032,26 @@ public final class ProtosActivation {
             throw new IllegalArgumentException(
                     "deferred C-prime operation belongs to another Actor execution domain");
         }
-        if (deferredCPrimeOperation != null && deferredCPrimeOperation != operation) {
+        if (dynamicControlOwner instanceof ProtosIoOperation attached && attached != operation) {
             throw new IllegalStateException(
                     "activation already belongs to another deferred C-prime operation");
         }
-        if (directDynamicControlState != null) {
+        if (dynamicControlOwner instanceof ProtosDynamicControlState) {
             throw new IllegalStateException(
                     "direct dynamic-control activation cannot become operation-owned");
         }
-        deferredCPrimeOperation = operation;
+        dynamicControlOwner = operation;
     }
 
     /** Attaches this activation to exactly one non-Task PLAT030 lifecycle release. */
     public void attachDeferredCPrimeReleaseForRuntime(ProtosIoReleaseExecution release) {
         Objects.requireNonNull(release, "release");
-        if (task != null) throw new IllegalStateException("Task-owned activation cannot acquire release C-prime identity");
-        if (deferredCPrimeOperation != null) throw new IllegalStateException("operation-owned C-prime activation cannot acquire release C-prime identity");
+        if (dynamicControlOwner instanceof ProtosTask) throw new IllegalStateException("Task-owned activation cannot acquire release C-prime identity");
+        if (dynamicControlOwner instanceof ProtosIoOperation) throw new IllegalStateException("operation-owned C-prime activation cannot acquire release C-prime identity");
         if (release.origin().executionDomain() != executionDomain) throw new IllegalArgumentException("deferred C-prime release belongs to another Actor execution domain");
-        if (deferredCPrimeRelease != null && deferredCPrimeRelease != release) throw new IllegalStateException("activation already belongs to another deferred C-prime release");
-        if (directDynamicControlState != null) throw new IllegalStateException("direct dynamic-control activation cannot become release-owned");
-        deferredCPrimeRelease = release;
+        if (dynamicControlOwner instanceof ProtosIoReleaseExecution attached && attached != release) throw new IllegalStateException("activation already belongs to another deferred C-prime release");
+        if (dynamicControlOwner instanceof ProtosDynamicControlState) throw new IllegalStateException("direct dynamic-control activation cannot become release-owned");
+        dynamicControlOwner = release;
     }
 
     public Optional<ProtosArrayValue> arguments() {
