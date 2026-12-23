@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.333
+
+- Return directly from the running function when `^` or `return` targets its own
+  invocation, instead of raising an internal control transfer that the caller
+  catches. Returns to an outer invocation and `InvalidReturn` are unchanged.
+
 ## 0.4.332
 
 - PERF086: `present` of `std:terminal/screen` hands the native library only the
