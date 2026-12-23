@@ -90,15 +90,17 @@ create: (screen, menuBar, status, appearance, mode, tabs, guarded,
     if(menuBar !== null) { menuView = Structure.readMenuBar(menuBar, fixed) }
     statusView: null
     if(status !== null) { statusView = Structure.readPart(status, fixed, passive: true) }
+    // screen is where leaves are drawn: the desktop's own, or its clipped form
+    // while a partly covered window is painted.
     painter: { plans: IdentityMap(); screen: screen; caret: caret }
     painter.drawLeaf: (node) => {
         leaf: painter.plans[node.widget]
         rect: node.rect
         if(leaf.kind == "editor") {
-            Editors.paint(screen, leaf.viewport, leaf.plan, rect.row, rect.column,
+            Editors.paint(painter.screen, leaf.viewport, leaf.plan, rect.row, rect.column,
                 presentation: leaf.presentation, caret: painter.caret)
         } else {
-            ScrollBar.draw(screen, rect.row, rect.column, node.orientation, leaf.shape, leaf.focused,
+            ScrollBar.draw(painter.screen, rect.row, rect.column, node.orientation, leaf.shape, leaf.focused,
                 presentation: leaf.presentation)
         }
         null

@@ -1,0 +1,79 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/protoslang/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Which cells of a back-to-front desktop composition stay visible. A cover is
+//! the rectangle of a surface painted later that writes every one of its own
+//! cells, so nothing written under it before can reach the final image.
+
+Arrays: import("std:collections/array")
+
+/// The ascending intervals { start; end } of row `row` within [start, end)
+/// that no rectangle of `covers` hides.
+exposed: (covers, row, start, end) => {
+    open: Array({ start: start; end: end })
+    for(cover in covers) {
+        if((row >= cover.row) && (row < (cover.row + cover.height))) {
+            left: cover.column
+            right: left + cover.width
+            rest: Array()
+            for(span in open) {
+                if((span.end <= left) || (span.start >= right)) {
+                    rest = Arrays.append(rest, span)
+                } else {
+                    if(span.start < left) {
+                        rest = Arrays.append(rest, { start: span.start; end: left })
+                    }
+                    if(span.end > right) {
+                        rest = Arrays.append(rest, { start: right; end: span.end })
+                    }
+                }
+            }
+            open = rest
+        }
+    }
+    open
+}
+
+/// Whether some cell of `area` stays visible.
+visible: (covers, area) => {
+    found: false
+    row: area.row
+    while(!found && (row < (area.row + area.height))) {
+        found = exposed(covers, row, area.column, area.column + area.width).size() > 0
+        row = row + 1
+    }
+    found
+}
+
+/// The drawing operations of `screen` for a surface ending at column `right`,
+/// without the writes that `covers` hides completely. A partly hidden write
+/// is kept whole: the later surface restores its own cells. The extent of a
+/// text is bounded, never measured: a scalar takes at most two columns.
+clip: (screen, right, covers) => {
+    {
+        textWidth: (text, allowUnsupported: false) =>
+            screen.textWidth(text, allowUnsupported: allowUnsupported)
+        put: (row, column, text, foreground: "default", background: "default",
+                reverse: false) => {
+            end: column + (text.size() * 2)
+            if(end > right) { end = right }
+            if(exposed(covers, row, column, end).size() > 0) {
+                screen.put(row, column, text, foreground: foreground,
+                    background: background, reverse: reverse)
+            }
+            null
+        }
+    }.freeze()
+}
