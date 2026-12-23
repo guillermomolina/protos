@@ -399,11 +399,17 @@ def record(run_id: int, attempt: int, job: dict[str, Any], artifact: dict[str, A
     }
 
 
-def local_commit(root: Path, sha: str, label: str) -> str:
+def local_commit(root: Path, sha: str, label: str, number: int | None = None) -> str:
+    """Require a local commit; ``number`` names the PR whose head ref provides it.
+
+    A squash or rebase merge leaves the PR's own commits outside ``main``, so
+    once the branch is deleted only ``refs/pull/<N>/head`` still serves them.
+    """
+    source = "origin" if number is None else f"origin refs/pull/{number}/head"
     try:
         return finalize.commit(root, sha, label)
     except finalize.FinalizationError as exc:
-        fail(f"{exc}; run `git fetch origin` first")
+        fail(f"{exc}; run `git fetch {source}` first")
 
 
 def committed_at(root: Path, sha: str) -> datetime.datetime:
@@ -415,9 +421,9 @@ def committed_at(root: Path, sha: str) -> datetime.datetime:
 def verify_prospective(github: Any, root: Path, run_id: int, attempt: int, number: int,
                        base: str, head: str) -> dict[str, Any]:
     """Verify one successful pre-finalization FULL run for exactly (PR, base, head)."""
-    for sha, label in ((base, "base"), (head, "substantive head")):
+    for sha, label, source in ((base, "base", None), (head, "substantive head", number)):
         require(SHA.fullmatch(sha or ""), f"{label} must be an exact 40-hex SHA")
-        local_commit(root, sha, label)
+        local_commit(root, sha, label, source)
     run, job = verify_run(github, run_id, attempt, ("pull_request",), PR_VALIDATION)
     require(run.get("head_sha") == head, "run head is not the substantive head")
     artifact, result = aggregate_artifact(github, run_id, attempt)
@@ -583,7 +589,7 @@ def verify_accepted_chain(github: Any, root: Path, number: int, pull: dict[str, 
     require(artifact["name"] == f"acceptance-{accepted.get('eventCandidate')}-{attempt}",
             "acceptance artifact name does not match its event candidate")
     base = accepted.get("base") or ""
-    local_commit(root, head, "finalized head")
+    local_commit(root, head, "finalized head", number)
     try:
         expected = finalize.verify_finalization(root, base, head)
     except finalize.FinalizationError as exc:

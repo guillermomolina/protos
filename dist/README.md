@@ -395,7 +395,7 @@ check the downloaded D064 SHA-256 equals `H`, and check its
 `dist/publish_d064_oci.py` admits D064 only after `verify_artifact_set`
 accepts the whole envelope, locates it through the manifest's
 `stdlib-documentation` entry, recomputes `H` from the bytes it will push, and
-checks D064 provenance (`repositoryRevision`, `guillermomolina/protos`, `X`).
+checks D064 provenance (`repositoryRevision`, `protoslang/protos`, `X`).
 It never runs Maven, the D064 extractor, `make artifacts`, Git, or release
 tooling, and never modifies the D064 bytes. It talks to GHCR through the OCI
 distribution API with the Python standard library; no OCI client is

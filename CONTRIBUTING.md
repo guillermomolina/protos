@@ -704,6 +704,8 @@ tested exactly the named PR's integration endpoint (its `merge_commit_sha`);
 an intermediate commit that a rebase merge placed into `main` history is not a
 versioned integration endpoint. Run `git fetch origin` first: the local
 `--main-ref` (default `origin/main`) must equal the canonical remote `main`.
+After a merged PR's branch is deleted, also run
+`git fetch origin refs/pull/<N>/head` to obtain its finalized head.
 Missing evidence or Git objects fail closed; evidence produced before GITHUB034
 is never upgraded retroactively.
 
