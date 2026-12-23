@@ -59,6 +59,7 @@ final class CanonicalBindingAnalysis {
     private final Set<Object> presenceCheckedCreates;
     private final Map<CanonicalLookup, CanonicalLexicalScope> lookupSites;
     private final Map<CanonicalAssign, CanonicalLexicalScope> assignSites;
+    private final Map<CanonicalLookup, CanonicalBindingIdentity> enclosingBindings;
 
     /**
      * I115-S1c-L: how a bare read or assignment site accesses its binding at
@@ -108,7 +109,8 @@ final class CanonicalBindingAnalysis {
             Map<CanonicalAssign, LexicalAccess> assignAccesses,
             Set<Object> presenceCheckedCreates,
             Map<CanonicalLookup, CanonicalLexicalScope> lookupSites,
-            Map<CanonicalAssign, CanonicalLexicalScope> assignSites) {
+            Map<CanonicalAssign, CanonicalLexicalScope> assignSites,
+            Map<CanonicalLookup, CanonicalBindingIdentity> enclosingBindings) {
         this.topScope = Objects.requireNonNull(topScope, "topScope");
         this.closureScopes = copyOfIdentity(closureScopes);
         this.objectScopes = copyOfIdentity(objectScopes);
@@ -124,6 +126,16 @@ final class CanonicalBindingAnalysis {
         this.presenceCheckedCreates = Collections.unmodifiableSet(checked);
         this.lookupSites = copyOfIdentity(lookupSites);
         this.assignSites = copyOfIdentity(assignSites);
+        this.enclosingBindings = copyOfIdentity(enclosingBindings);
+    }
+
+    /**
+     * The enclosing Closure binding a member read of an object body selects
+     * while the member is ABSENT, or {@code null} when that binding is not
+     * proven PRESENT and nearest, and the read uses live lexical selection.
+     */
+    CanonicalBindingIdentity enclosingBindingOrNull(CanonicalLookup lookup) {
+        return enclosingBindings.get(lookup);
     }
 
     /* I115-S1c-L: the scope of each bare read site (rematerialization). */
@@ -1064,6 +1076,25 @@ final class CanonicalBindingAnalysis {
             }
         }
 
+        /*
+         * An enclosing binding outside the reparsed Closure is restored from
+         * this analysis; one inside it was proven again by the reparse.
+         */
+        Map<CapturedSiteKey, CanonicalBindingIdentity> oldEnclosingBindings = new java.util.HashMap<>();
+        for (Map.Entry<CanonicalLookup, CanonicalBindingIdentity> entry : enclosingBindings.entrySet()) {
+            oldEnclosingBindings.put(CapturedSiteKey.lookup(entry.getKey()), entry.getValue());
+        }
+        IdentityHashMap<CanonicalLookup, CanonicalBindingIdentity> remappedEnclosingBindings =
+                new IdentityHashMap<>(reparsed.enclosingBindings);
+        for (CanonicalLookup lookup : reparsed.lookupResolutions.keySet()) {
+            CanonicalBindingIdentity previous = oldEnclosingBindings.get(CapturedSiteKey.lookup(lookup));
+            if (previous != null && !reparsedByOriginal.containsKey(previous.owner())) {
+                remappedEnclosingBindings.put(
+                        lookup,
+                        portableOwner(previous.owner(), portableOwnerLayouts).identity(previous.name()));
+            }
+        }
+
         remapFreeCells(reparsedByOriginal, portableOwnerLayouts);
 
         return new CanonicalBindingAnalysis(
@@ -1079,7 +1110,8 @@ final class CanonicalBindingAnalysis {
                 remappedAssignAccesses,
                 reparsed.presenceCheckedCreates,
                 reparsed.lookupSites,
-                reparsed.assignSites);
+                reparsed.assignSites,
+                remappedEnclosingBindings);
     }
 
     /*

@@ -831,7 +831,8 @@ final class ProtosI115LexicalStorageConvergenceTest {
                     List<String> names = operations(activationNode(make));
 
                     assertSame(value, execute(fixture, make, value));
-                    assertTrue(names.contains("EnsureCurrentClosureLexicalView"), names::toString);
+                    assertTrue(names.contains("LoadMemberOrEnclosing"), names::toString);
+                    assertTrue(names.stream().noneMatch(FRAME_PUBLICATION::contains), names::toString);
                     assertNoRetiredSelection(names);
                 });
     }
@@ -894,8 +895,99 @@ final class ProtosI115LexicalStorageConvergenceTest {
 
                     assertSame(value, execute(fixture, make, value));
                     assertTrue(names.contains("CreateScopeFrame"), names::toString);
-                    assertTrue(names.contains("EnsureCurrentClosureLexicalView"), names::toString);
+                    assertTrue(names.contains("LoadMemberOrEnclosing"), names::toString);
+                    assertTrue(names.stream().noneMatch(FRAME_PUBLICATION::contains), names::toString);
                 });
+    }
+
+    @Test
+    void contributedMemberShadowsTheEnclosingBindingBeforeItsReadOfTheSameName() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosObjectValue value = newObject();
+                    ProtosObjectValue built =
+                            assertInstanceOf(
+                                    ProtosObjectValue.class,
+                                    execute(
+                                            fixture,
+                                            closure(
+                                                    fixture,
+                                                    "((name) => { d: { this.createSlot(\"name\", 7)\n"
+                                                            + " seen: name\n"
+                                                            + " this.removeSlot(\"name\")\n"
+                                                            + " again: name\n"
+                                                            + " name: name }\n d })"),
+                                            value));
+
+                    assertEquals(7L, built.readLocalSlot("seen").orElseThrow());
+                    assertSame(value, built.readLocalSlot("again").orElseThrow());
+                    assertSame(value, built.readLocalSlot("name").orElseThrow());
+                });
+    }
+
+    @Test
+    void presentNullMemberShadowsTheEnclosingBinding() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosObjectValue built =
+                            assertInstanceOf(
+                                    ProtosObjectValue.class,
+                                    execute(
+                                            fixture,
+                                            closure(
+                                                    fixture,
+                                                    "((name) => { d: { this.createSlot(\"name\", null)\n"
+                                                            + " seen: name\n"
+                                                            + " this.removeSlot(\"name\")\n"
+                                                            + " name: 1 }\n d })"),
+                                            newObject()));
+
+                    assertSame(ProtosNullValue.INSTANCE, built.readLocalSlot("seen").orElseThrow());
+                });
+    }
+
+    @Test
+    void assignmentInAnObjectBodyReachesTheEnclosingBindingWhileTheMemberIsAbsent() throws Exception {
+        withFixture(
+                fixture ->
+                        assertEquals(
+                                5L,
+                                execute(
+                                        fixture,
+                                        closure(
+                                                fixture,
+                                                "((name) => { d: { name = 5\n name: name }\n name })"),
+                                        newObject())));
+    }
+
+    @Test
+    void memberReadInsideANestedClosureSeesLaterAssignments() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosClosureValue make =
+                            closure(
+                                    fixture,
+                                    "((name) => { make: () => { d: { name: name }\n d.name }\n"
+                                            + " name = 9\n make() })");
+
+                    assertEquals(9L, execute(fixture, make, newObject()));
+                });
+    }
+
+    @Test
+    void memberReadOfAnInlineRegionBindingUsesItsLocal() throws Exception {
+        withFixture(
+                fixture ->
+                        assertEquals(
+                                3L,
+                                execute(
+                                        fixture,
+                                        closure(
+                                                fixture,
+                                                "((flag) => { out: 0\n"
+                                                        + " if(flag) { item: 3\n d: { item: item }\n"
+                                                        + " out = d.item }\n out })"),
+                                        true)));
     }
 
     @Test
