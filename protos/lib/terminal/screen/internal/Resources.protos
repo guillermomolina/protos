@@ -36,6 +36,9 @@ DRAIN_LIMIT: 64
 
 /// The scalars of the space shown for an empty marked cell.
 BLANK: Array(32).freeze()
+// A published cell whose rendition differs from every logical cell: the marked
+// cursor cell, which the next publication always writes again.
+MARKED: { text: ""; foreground: ""; background: ""; reverse: false }.freeze()
 
 /// An exact Integer in low..high, or an ordinary Error.
 requireInteger: (value, low, high) => {
@@ -213,6 +216,9 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
     pairs: null
     escapeDelay: 0
     image: null
+    // The cells the native window holds since the last publication, in the form
+    // of a logical image; null when they are not known and must be rewritten.
+    windowCells: null
     widths: Map()
     // Records of the admitted one-scalar graphemes under this Screen's widths.
     graphemes: Map()
@@ -493,6 +499,7 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
     reconcile: (operation, size) => {
         matches: () => (abi.maxRows(window) == size[0]) && (abi.maxColumns(window) == size[1])
         if(!matches()) {
+            windowCells = null
             if(abi.resizeTerminal(size[0], size[1]) != abi.OK) {
                 failure(operation, "unsupported").signal()
             }
@@ -786,7 +793,14 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                             check(abi.writeCell(window, cellAddress, characters, charactersAddress, scalars, toggled, !reverse))
                         }
                     }
-                    check(abi.erase(window))
+                    // 2. Only cells that differ from those of the native window
+                    // are written; it retains the others. Writing
+                    // half of a wide grapheme natively blanks its other half,
+                    // whose logical cell has then changed too.
+                    if(forceRedraw || (windowCells === null)) {
+                        check(abi.erase(window))
+                        windowCells = Cells.create(image.rows, image.columns)
+                    }
                     characters = abi.newCharacters()
                     cell = abi.newCell()
                     charactersAddress = abi.address(characters)
@@ -794,24 +808,32 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                     row: 0
                     while(row < image.rows) {
                         line: image.lines[row]
+                        shown: windowCells.lines[row]
                         column: 0
                         while(column < image.columns) {
                             lead: line[column]
+                            here: marked && (row == caret.row) && (column == caret.column)
                             advance: 1
-                            if((lead !== null) && (lead !== Cells.continuation)) {
-                                pair: renditionPair(lead.foreground, lead.background)
-                                if(marked && (row == caret.row) && (column == caret.column)) {
-                                    paint(row, column, lead.scalars, pair, lead.reverse)
+                            if(lead !== null) { advance = lead.width }
+                            if(here || !Cells.same(shown[column], lead)) {
+                                // An empty cell shows a default space.
+                                scalars: BLANK
+                                pair: 0
+                                reverse: false
+                                if(lead !== null) {
+                                    scalars = lead.scalars
+                                    pair = renditionPair(lead.foreground, lead.background)
+                                    reverse = lead.reverse
+                                }
+                                if(here) {
+                                    paint(row, column, scalars, pair, reverse)
+                                    shown[column] = MARKED
                                 } else {
                                     check(abi.move(window, row, column))
-                                    check(abi.writeCell(window, cellAddress, characters, charactersAddress, lead.scalars, pair, lead.reverse))
+                                    check(abi.writeCell(window, cellAddress, characters, charactersAddress, scalars, pair, reverse))
+                                    shown[column] = lead
                                 }
-                                advance = lead.width
-                            } else {
-                                // An empty marked cell shows a default space.
-                                if(marked && (lead === null) && (row == caret.row) && (column == caret.column)) {
-                                    paint(row, column, BLANK, 0, false)
-                                }
+                                if(advance == 2) { shown[column + 1] = Cells.continuation }
                             }
                             column = column + advance
                         }
@@ -979,7 +1001,10 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
             })
             // Commit only after native reconciliation and locale cleanup have
             // succeeded, immediately before answering the resize event.
-            if(replacement !== null) { image = replacement }
+            if(replacement !== null) {
+                image = replacement
+                windowCells = null
+            }
             event
         }
 

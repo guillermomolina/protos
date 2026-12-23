@@ -55,10 +55,11 @@ screenOf: (kind, plan, configure: null) => {
     Array(opened[0], double, opened[2])
 }
 
-// Presents and answers the written cells, as Array(text, pair, reverse).
+// Presents completely and answers the written cells, as
+// Array(text, pair, reverse).
 presented: (screen, double) => {
     Support.reset(double)
-    screen.present()
+    screen.present(forceRedraw: true)
     Support.writes(double)
 }
 

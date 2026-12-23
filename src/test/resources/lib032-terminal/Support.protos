@@ -120,6 +120,12 @@ terminal: (allowed) => {
 abi: () => {
     state: {
         log: Array()
+        // The native window: written cells by row * 1000 + column, each
+        // Array(text, pair, reverse, underline) or the second half "half" of a
+        // wide one; default spaces are absent. shown is the last refreshed one.
+        window: Map()
+        at: 0
+        shown: Map()
         rows: 3
         columns: 4
         // rows/columns describe the physical device; native window geometry
@@ -338,14 +344,18 @@ abi: () => {
         }
         move: (target, row, column) => {
             record("move", row, column)
+            state.at = (row * 1000) + column
             status("move")
         }
         erase: (target) => {
             record("erase")
+            state.window = Map()
             status("erase")
         }
         refresh: (target) => {
             record("refresh")
+            state.shown = Map()
+            for(cell in state.window) { state.shown[cell] = state.window[cell] }
             // Native refresh re-emits the registered elementary activation.
             if(state.tracking == "drag") { state.tracking = "buttons" }
             status("refresh")
@@ -423,6 +433,25 @@ abi: () => {
         writeCell: (target, cellAddress, characters, charactersAddress, scalars, pair, reverse, underline: false) => {
             record("cell", text(scalars), pair, reverse)
             if(underline) { record("underline", text(scalars)) }
+            // Like the native window, overwriting one half of a wide cell
+            // leaves a default space in the other.
+            blank: (cell) => {
+                if(state.window.containsKey(cell)) { state.window.remove(cell) }
+                null
+            }
+            half: (cell) => state.window.containsKey(cell) && (state.window[cell] == "half")
+            if(half(state.at)) { blank(state.at - 1) }
+            next: state.at + 1
+            if((scalars[0] == 32) && (pair == 0) && !reverse && !underline) {
+                blank(state.at)
+            } else {
+                state.window[state.at] = Array(text(scalars), pair, reverse, underline)
+                if(columnWidth(scalars[0]) == 2) {
+                    state.window[next] = "half"
+                    next = next + 1
+                }
+            }
+            if(half(next)) { blank(next) }
             status("cell")
         }
         // Managed cursor adapter: "cursorBinding" and "cursorFacts" signal
