@@ -19,7 +19,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
-import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -46,9 +45,7 @@ import com.oracle.truffle.api.strings.TruffleString;
  * {@link ProtosFunctionCallDispatchers.CallNode} invokes the selection
  * exactly as an ordinary send: the caller, Prelude, ReturnHome, guest
  * Errors, non-local control transfers and suspensions are those of that
- * dispatcher. A suspended result is returned unchanged to a non-terminal
- * site, which composes it in its own bytecode; a terminal site wraps it in
- * the terminal transport carrying its call location.
+ * dispatcher.
  */
 @GenerateUncached
 @GenerateInline(false)
@@ -60,9 +57,7 @@ abstract class ProtosNumericOverloadNode extends Node {
             String selector,
             Object receiver,
             Object argument,
-            ProtosBytecodeRootNode root,
-            BytecodeNode bytecode,
-            int bytecodeIndex);
+            ProtosBytecodeRootNode root);
 
     /* Cached selection per selector, followed by the ordinary dispatcher. */
     @Specialization(
@@ -76,8 +71,6 @@ abstract class ProtosNumericOverloadNode extends Node {
             Object receiver,
             Object argument,
             ProtosBytecodeRootNode root,
-            BytecodeNode bytecode,
-            int bytecodeIndex,
             @Cached("selector") String cachedSelector,
             @Cached("toTruffleString(cachedSelector)") TruffleString cachedName,
             @Cached ProtosExperimentalGetMethodNode getMethod,
@@ -85,7 +78,7 @@ abstract class ProtosNumericOverloadNode extends Node {
         Object method = getMethod.execute(
                 frame, cachedName, false,
                 ProtosNumericValueSupport.guestValue(receiver));
-        return invoke(frame, terminal, method, argument, root, bytecode, bytecodeIndex, call);
+        return invoke(frame, terminal, method, argument, root, call);
     }
 
     /* The complete send selection followed by the ordinary dispatcher. */
@@ -98,15 +91,13 @@ abstract class ProtosNumericOverloadNode extends Node {
             Object receiver,
             Object argument,
             ProtosBytecodeRootNode root,
-            BytecodeNode bytecode,
-            int bytecodeIndex,
             @Exclusive @Cached ProtosFunctionCallDispatchers.CallNode call) {
         Object method = ProtosExperimentalGetMethodNode.select(
                 ProtosNumericValueSupport.guestValue(receiver),
                 selector,
                 root,
                 frame.getArguments());
-        return invoke(frame, terminal, method, argument, root, bytecode, bytecodeIndex, call);
+        return invoke(frame, terminal, method, argument, root, call);
     }
 
     private static Object invoke(
@@ -115,8 +106,6 @@ abstract class ProtosNumericOverloadNode extends Node {
             Object method,
             Object argument,
             ProtosBytecodeRootNode root,
-            BytecodeNode bytecode,
-            int bytecodeIndex,
             ProtosFunctionCallDispatchers.CallNode call) {
         Object outcome = call.execute(
                 frame, terminal, method,

@@ -19,9 +19,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
-import com.oracle.truffle.api.bytecode.LocalAccessor;
-import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
-import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -41,57 +38,31 @@ abstract class ProtosNumberSubtractFastPathsBase extends Node {
 
     static final String SELECTOR = "-";
 
-    abstract boolean execute(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            Object left, Object right);
+    abstract Object execute(VirtualFrame frame, boolean terminal, Object left, Object right);
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)",
             rewriteOn = ArithmeticException.class)
-    @StoreBytecodeIndex
-    static boolean doLL(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            long left, long right,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        long result = Math.subtractExact(left, right);
-        commitDestination.setLong(bytecode, frame, result);
-        return false;
+    static long doLL(VirtualFrame frame, boolean terminal, long left, long right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return Math.subtractExact(left, right);
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
-    @StoreBytecodeIndex
-    static boolean doDD(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            double left, double right,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        double result = left - right;
-        commitDestination.setDouble(bytecode, frame, result);
-        return false;
+    static double doDD(VirtualFrame frame, boolean terminal, double left, double right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return left - right;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
-    @StoreBytecodeIndex
-    static boolean doDL(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            double left, long right,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        double result = left - right;
-        commitDestination.setDouble(bytecode, frame, result);
-        return false;
+    static double doDL(VirtualFrame frame, boolean terminal, double left, long right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return left - right;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
-    @StoreBytecodeIndex
-    static boolean doLD(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            long left, double right,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        double result = left - right;
-        commitDestination.setDouble(bytecode, frame, result);
-        return false;
+    static double doLD(VirtualFrame frame, boolean terminal, long left, double right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return left - right;
     }
 
     static Object subtractOrPromote(VirtualFrame frame, Node node, long left, long right) {
@@ -126,10 +97,5 @@ abstract class ProtosNumberSubtractFastPathsBase extends Node {
      */
     static ProtosBytecodeRootNode rootOf(Node node) {
         return (ProtosBytecodeRootNode) BytecodeNode.get(node).getBytecodeRootNode();
-    }
-
-    /* The bytecode node executing this operation, resolved from the proxied node. */
-    static BytecodeNode bytecodeOf(Node node) {
-        return BytecodeNode.get(node);
     }
 }

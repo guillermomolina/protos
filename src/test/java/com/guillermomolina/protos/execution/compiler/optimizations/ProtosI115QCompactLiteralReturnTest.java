@@ -250,19 +250,16 @@ final class ProtosI115QCompactLiteralReturnTest {
         /*
          * Both numeric sites are fused operations that classify their
          * standard selection internally. RichCompareLt produces
-         * a canonical Boolean, and a custom comparison result is validated
-         * by RequireCanonicalBooleanResult, which feeds the branch directly
-         * without a second CanonicalControlCondition.
+         * a canonical Boolean, or signals for any other custom comparison
+         * result, and feeds the branch directly without a separate
+         * validation or CanonicalControlCondition.
          */
         List<String> names = census.names();
         assertEquals(1, names.stream().filter(name -> name.startsWith("c.RichCompareLt")).count());
         int lt = names.indexOf(names.stream()
                 .filter(name -> name.startsWith("c.RichCompareLt")).findFirst().orElseThrow());
-        int condition = java.util.stream.IntStream.range(lt + 1, names.size())
-                .filter(index -> names.get(index).startsWith("c.RequireCanonicalBooleanResult"))
-                .findFirst().orElseThrow();
-        assertTrue(names.get(condition + 1).startsWith("branch.false"),
-                "the branch consumes the validated comparison: " + names);
+        assertTrue(names.get(lt + 1).startsWith("branch.false"),
+                "the branch consumes the comparison: " + names);
         assertFalse(census.has(BOOLEAN_CONDITION),
                 "the validated comparison needs no second control check: " + names);
         assertFalse(census.has("TryPrimitiveNumeric"));

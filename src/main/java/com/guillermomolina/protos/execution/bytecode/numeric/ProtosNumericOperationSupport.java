@@ -36,9 +36,9 @@ final class ProtosNumericOperationSupport {
      * Boolean of two real Numbers. An invalid standard operand domain signals
      * the ordinary guest Error using the authentic caller.
      */
-    static Object compare(ProtosBytecodeRootNode root, VirtualFrame frame,
+    static boolean compare(ProtosBytecodeRootNode root, VirtualFrame frame,
             Object left, Object right, Relation relation) {
-        Object result = compareCold(
+        Boolean result = compareCold(
                 ProtosNumericValueSupport.guestValue(left),
                 ProtosNumericValueSupport.guestValue(right),
                 relation);
@@ -46,6 +46,17 @@ final class ProtosNumericOperationSupport {
             throw unsupported(root, frame);
         }
         return result;
+    }
+
+    /**
+     * The result of a selected ordering implementation: a canonical Boolean,
+     * or the ordinary guest Error for any other value.
+     */
+    static boolean requireBoolean(ProtosBytecodeRootNode root, VirtualFrame frame, Object result) {
+        if (result instanceof Boolean value) {
+            return value;
+        }
+        throw unsupported(root, frame);
     }
 
     /** Execute the admitted standard arithmetic operation without a method activation. */
@@ -107,7 +118,7 @@ final class ProtosNumericOperationSupport {
     }
 
     @TruffleBoundary
-    private static Object compareCold(Object left, Object right, Relation relation) {
+    private static Boolean compareCold(Object left, Object right, Relation relation) {
         if (!ProtosNumericValueSupport.isCurrentRealNumber(left)
                 || !ProtosNumericValueSupport.isCurrentRealNumber(right)) {
             return null;
