@@ -460,7 +460,8 @@ final class ProtosFrameArguments {
 
     /** The activation already published in argument 0; see {@link #hasPublishedActivation}. */
     static ProtosActivation publishedActivation(Object[] arguments) {
-        return (ProtosActivation) arguments[CLOSURE_INDEX];
+        // A cast alone admits null, which would keep the impossible null path of every consumer.
+        return (ProtosActivation) Objects.requireNonNull(arguments[CLOSURE_INDEX]);
     }
 
     /**
@@ -761,14 +762,23 @@ final class ProtosFrameArguments {
      * activation: the published activation's Prelude, otherwise the effective
      * Prelude position written before entry. Null means the invocation has none. Any other header
      * leaves compiled code for the general accessor.
+     *
+     * <p>Slot 0 is read and type-checked once: a full header holds either the
+     * published activation or the invoked Closure (see {@link
+     * #isUnmaterializedCompactCall}). A second type check of the same value
+     * could be moved by the compiler out of its branch and above a loop, where
+     * it fails for the other case and the compiled code is discarded.
      */
     static ProtosPrelude admittedPreludeOrNull(Object[] arguments) {
-        if (hasPublishedActivation(arguments)) {
-            return publishedActivation(arguments).preludeOrNullForRuntime();
-        }
-        if (arguments.length >= HEADER_LENGTH
-                && arguments[CLOSURE_INDEX] instanceof ProtosClosureValue) {
-            return effectivePrelude(arguments);
+        if (arguments.length > CLOSURE_INDEX) {
+            Object owner = arguments[CLOSURE_INDEX];
+            if (owner instanceof ProtosActivation activation) {
+                return activation.preludeOrNullForRuntime();
+            }
+            if (arguments.length >= HEADER_LENGTH) {
+                assert owner instanceof ProtosClosureValue : "invalid compact header";
+                return effectivePrelude(arguments);
+            }
         }
         CompilerDirectives.transferToInterpreter();
         return preludeOrNull(arguments);
