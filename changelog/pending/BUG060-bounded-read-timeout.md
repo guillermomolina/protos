@@ -1,1 +1,0 @@
-- Give the filesystem bounded-read conformance cases the same 30-second liveness bound as the other complete guest compositions. After close, the guest still verifies up to 131,075 octets in interpreted code, which can exceed 5 seconds on a loaded runner.
