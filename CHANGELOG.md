@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.318
+
+- PERF085: creating a binding in an object body or module now has one specialization per storage state (deferred frame authority, own storage, first slot, general). A site compiles only the states it has observed, and Context materialization and the other general creations run outside compiled code. A 25-slot object literal compiles to 27.6 KB instead of 182 KB.
+- PERF085: the binding name of a current-slot creation is a constant operand, so it stays constant in compiled code even when the root frame is materialized. Multiple creation uses its own `CreateCurrentLocalSlots` operation with a constant name array.
+- PERF085: reading a binding of an imported module reads the module's current binding storage through a cached property node. An absent binding still takes the general lookup through the delegation chain.
+- PERF085: refreshed the generated BCI partial-evaluation guard baseline. All changed sites are proven, and the stale entries came from changed instruction lengths and quickening variants.
+
 ## 0.4.317
 
 - BUG061: The automatic integration queue reports and skips a stale Pull Request that GitHub refuses to rebase (`base changed`) instead of failing the whole run and blocking every other queued Pull Request. It skips only after confirming that `main` and the Pull Request are unchanged; any other update failure still fails the run.
