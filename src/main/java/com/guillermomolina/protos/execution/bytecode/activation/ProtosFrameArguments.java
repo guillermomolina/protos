@@ -903,7 +903,9 @@ final class ProtosFrameArguments {
                 && arguments[0] instanceof ProtosActivation activation) {
             return activation;
         }
-        return materializeCompactActivation(arguments, true);
+        // The result of a boundary call is nullable to the compiler, which would keep the
+        // impossible null path of every consumer.
+        return Objects.requireNonNull(materializeCompactActivation(arguments, true));
     }
 
     /*
