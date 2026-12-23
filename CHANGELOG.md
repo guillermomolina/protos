@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.315
+
+- Give the filesystem bounded-read conformance cases the same 30-second liveness bound as the other complete guest compositions. After close, the guest still verifies up to 131,075 octets in interpreted code, which can exceed 5 seconds on a loaded runner.
+
 ## 0.4.314
 
 - Remove two sources of intermittent failures in the concurrent Java test lanes. The test classes that install the process-wide host-entry suspension hook now run isolated, so the hook can no longer capture or block another test's suspending entry. The shared-engine `each` call-site test evaluates one retained `Source` in both Contexts, so a GC can no longer cause a reparse.
