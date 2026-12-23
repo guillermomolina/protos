@@ -16,6 +16,8 @@
 // Comparison policy for independently supplied source-preservation projections.
 // Parsing and span-independent canonical equivalence are separate host duties.
 
+Arrays: import("std:collections/array")
+
 requireString: (value) => {
     String.recognizes(value).ifFalse(() => { Error().signal() })
 }
@@ -273,6 +275,35 @@ tokensEquivalent: (original, candidate) => {
     result
 }
 
+// A projected `else` index counts NEWLINE tokens, whose number depends on
+// formatting. Rebase each index onto the tokens tokensEquivalent compares.
+// An index outside the list stays unchanged; one that selects another token is
+// unsupported data.
+rebasedContextualElses: (layout) => {
+    requireArray(layout.contextualElses)
+    positions: Map()
+    significant: 0
+    for(token in layout.tokens) {
+        positions[positions.size()] = significant
+        if(token.type != "NEWLINE") { significant = significant + 1 }
+    }
+    Arrays.map(layout.contextualElses, (attachment) => {
+        validateContextualElse(attachment)
+        position: attachment.elseToken
+        if(position < positions.size()) {
+            (layout.tokens[position].rawText == "else").ifFalse(() => {
+                Error().signal()
+            })
+            position = positions[position]
+        }
+        {
+            conditional: attachment.conditional
+            elseToken: position
+            falseBranch: attachment.falseBranch
+        }
+    })
+}
+
 equivalent: (originalLayout, candidateLayout) => {
     // Evaluate each comparison before combining results so malformed later
     // projections cannot hide behind an earlier, ordinary inequality.
@@ -288,6 +319,8 @@ equivalent: (originalLayout, candidateLayout) => {
     trailing: trailingClosuresEquivalent(
         originalLayout.trailingClosures, candidateLayout.trailingClosures
     )
-    elses: contextualElsesEquivalent(originalLayout.contextualElses, candidateLayout.contextualElses)
+    elses: contextualElsesEquivalent(
+        rebasedContextualElses(originalLayout), rebasedContextualElses(candidateLayout)
+    )
     tokens && comments && separators && forms && closures && trailing && elses
 }

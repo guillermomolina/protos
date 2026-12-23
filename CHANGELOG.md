@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.342
+
+- I177: The bundled formatter's source-preservation comparison no longer rejects
+  equivalent source when only the number of newlines before a contextual `else`
+  differs. Whole-document formatting does not use this comparison yet.
+
 ## 0.4.341
 
 - PLAT084: Calls with named arguments now place each value once per called
