@@ -506,10 +506,10 @@ final class FfmBinding {
      * Invokes the native function. Owned results, including owned {@code out} values returned
      * together with an error status, enter the session's custody before the result is published.
      */
-    Object invoke(List<ProtosForeignArgumentValue> arguments) throws Throwable {
+    Object invoke(FfmSession caller, List<ProtosForeignArgumentValue> arguments) throws Throwable {
         session.beginCall();
         try {
-            if (!admits(session, arguments)) {
+            if (!admits(caller, arguments)) {
                 throw new FfmFailure("invalid-argument", "arguments do not match the signature");
             }
             List<FfmTypes.Type> parameters = signature.parameters();

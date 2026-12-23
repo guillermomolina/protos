@@ -719,6 +719,8 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
             completed: false
             characters: null
             cell: null
+            cellAddress: null
+            charactersAddress: null
             (() => {
                 withLocale("present", () => {
                     check: (status) => {
@@ -748,20 +750,22 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                             // Underline never changes the resolved colors
                             // and is never combined with a reversed cell.
                             if((cursorRendition.underlineColors || (pair == 0)) && !reverse) {
-                                check(abi.writeCell(window, cell, characters, scalars, pair, reverse,
+                                check(abi.writeCell(window, cellAddress, characters, charactersAddress, scalars, pair, reverse,
                                     underline: true))
                             } else {
-                                check(abi.writeCell(window, cell, characters, scalars, pair, reverse))
+                                check(abi.writeCell(window, cellAddress, characters, charactersAddress, scalars, pair, reverse))
                             }
                         } else {
                             toggled: pair
                             if(!cursorRendition.reverseColors) { toggled = 0 }
-                            check(abi.writeCell(window, cell, characters, scalars, toggled, !reverse))
+                            check(abi.writeCell(window, cellAddress, characters, charactersAddress, scalars, toggled, !reverse))
                         }
                     }
                     check(abi.erase(window))
                     characters = abi.newCharacters()
                     cell = abi.newCell()
+                    charactersAddress = abi.address(characters)
+                    cellAddress = abi.address(cell)
                     row: 0
                     while(row < image.rows) {
                         line: image.lines[row]
@@ -775,7 +779,7 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                                     paint(row, column, lead.scalars, pair, lead.reverse)
                                 } else {
                                     check(abi.move(window, row, column))
-                                    check(abi.writeCell(window, cell, characters, lead.scalars, pair, lead.reverse))
+                                    check(abi.writeCell(window, cellAddress, characters, charactersAddress, lead.scalars, pair, lead.reverse))
                                 }
                                 advance = lead.width
                             } else {

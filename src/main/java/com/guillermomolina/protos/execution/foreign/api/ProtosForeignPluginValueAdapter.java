@@ -233,7 +233,11 @@ final class ProtosForeignPluginValueAdapter implements ProtosForeignValueAdapter
 
     private List<ProtosForeignArgumentValue> publicArguments(
             List<ProtosForeignArgument> arguments) {
-        return arguments.stream().map(this::publicArgument).toList();
+        ProtosForeignArgumentValue[] values = new ProtosForeignArgumentValue[arguments.size()];
+        for (int index = 0; index < values.length; index++) {
+            values[index] = publicArgument(arguments.get(index));
+        }
+        return List.of(values);
     }
 
     private ProtosForeignArgumentValue publicArgument(ProtosForeignArgument argument) {
