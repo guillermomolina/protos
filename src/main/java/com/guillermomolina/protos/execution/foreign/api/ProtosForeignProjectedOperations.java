@@ -23,6 +23,10 @@ import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -240,14 +244,32 @@ final class ProtosForeignProjectedOperations {
     }
 
     private static Object at(ProtosActivation activation, List<?> supplied) {
-        ProtosForeignHandle handle = requireHandle(activation);
-        ProtosPrelude prelude = prelude(activation);
-        if (!handle.projectsAt() || supplied.size() != 1) {
+        return at(activation, prelude(activation), activation.receiver(), supplied.toArray());
+    }
+
+    @GenerateNodeFactory
+    abstract static class AtNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doAt(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            Object[] supplied = argumentArray(arguments);
+            Object receiver = ProtosFrameArguments.currentReceiver(arguments);
+            ProtosPrelude prelude = prelude(arguments);
+            return at(callbackActivationOrNull(frame, supplied), prelude, receiver, supplied);
+        }
+    }
+
+    /** {@code activation} may be null only when no supplied value is a Closure. */
+    @TruffleBoundary(transferToInterpreterOnException = false)
+    private static Object at(
+            ProtosActivation activation, ProtosPrelude prelude, Object receiver, Object[] supplied) {
+        ProtosForeignHandle handle = requireHandle(receiver, prelude);
+        if (!handle.projectsAt() || supplied.length != 1) {
             throw ProtosForeignOperation.ordinaryError(prelude);
         }
         Outbound outbound = new Outbound(handle, activation, prelude);
         try {
-            ProtosForeignArgument index = outbound.export(supplied.get(0));
+            ProtosForeignArgument index = outbound.export(supplied[0]);
             ProtosForeignOperation.requireAdmissibleElementRead(handle, index, prelude);
             return ProtosForeignOperation.enter(
                     handle,
@@ -266,15 +288,33 @@ final class ProtosForeignProjectedOperations {
     }
 
     private static Object atPut(ProtosActivation activation, List<?> supplied) {
-        ProtosForeignHandle handle = requireHandle(activation);
-        ProtosPrelude prelude = prelude(activation);
-        if (!handle.projectsAtPut() || supplied.size() != 2) {
+        return atPut(activation, prelude(activation), activation.receiver(), supplied.toArray());
+    }
+
+    @GenerateNodeFactory
+    abstract static class AtPutNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doAtPut(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            Object[] supplied = argumentArray(arguments);
+            Object receiver = ProtosFrameArguments.currentReceiver(arguments);
+            ProtosPrelude prelude = prelude(arguments);
+            return atPut(callbackActivationOrNull(frame, supplied), prelude, receiver, supplied);
+        }
+    }
+
+    /** {@code activation} may be null only when no supplied value is a Closure. */
+    @TruffleBoundary(transferToInterpreterOnException = false)
+    private static Object atPut(
+            ProtosActivation activation, ProtosPrelude prelude, Object receiver, Object[] supplied) {
+        ProtosForeignHandle handle = requireHandle(receiver, prelude);
+        if (!handle.projectsAtPut() || supplied.length != 2) {
             throw ProtosForeignOperation.ordinaryError(prelude);
         }
         Outbound outbound = new Outbound(handle, activation, prelude);
         try {
-            ProtosForeignArgument index = outbound.export(supplied.get(0));
-            ProtosForeignArgument value = outbound.export(supplied.get(1));
+            ProtosForeignArgument index = outbound.export(supplied[0]);
+            ProtosForeignArgument value = outbound.export(supplied[1]);
             ProtosForeignOperation.requireAdmissibleElementWrite(handle, index, value, prelude);
             ProtosForeignOperation.enter(
                     handle,
@@ -288,7 +328,7 @@ final class ProtosForeignProjectedOperations {
         } finally {
             outbound.expire();
         }
-        return supplied.get(1);
+        return supplied[1];
     }
 
     /** D188 admission of one normal provider result under the handle's exact binding. */
@@ -314,6 +354,7 @@ final class ProtosForeignProjectedOperations {
         private final ProtosPrelude prelude;
         ProtosForeignCallbackScope callbacks;
 
+        /** {@code activation} is read only to prepare a callback; without one it may be null. */
         Outbound(ProtosForeignHandle handle, ProtosActivation activation, ProtosPrelude prelude) {
             this.handle = handle;
             this.activation = activation;
@@ -346,11 +387,36 @@ final class ProtosForeignProjectedOperations {
     }
 
     private static ProtosForeignHandle requireHandle(ProtosActivation activation) {
-        ProtosForeignHandle handle = ProtosForeignHandle.of(activation.receiver());
+        return requireHandle(activation.receiver(), prelude(activation));
+    }
+
+    private static ProtosForeignHandle requireHandle(Object receiver, ProtosPrelude prelude) {
+        ProtosForeignHandle handle = ProtosForeignHandle.of(receiver);
         if (handle == null) {
-            throw ProtosForeignOperation.ordinaryError(prelude(activation));
+            throw ProtosForeignOperation.ordinaryError(prelude);
         }
         return handle;
+    }
+
+    /**
+     * The invoking Activation when a supplied Closure may cross as a callback, which runs under
+     * it; otherwise null, and the invocation is never materialized.
+     */
+    static ProtosActivation callbackActivationOrNull(VirtualFrame frame, Object[] supplied) {
+        for (Object value : supplied) {
+            if (value instanceof ProtosClosureValue) {
+                return ProtosFrameArguments.activation(frame);
+            }
+        }
+        return null;
+    }
+
+    static ProtosPrelude prelude(Object[] arguments) {
+        ProtosPrelude prelude = ProtosFrameArguments.preludeOrNull(arguments);
+        if (prelude == null) {
+            throw new IllegalStateException("foreign projection requires an owning Core prelude");
+        }
+        return prelude;
     }
 
     static ProtosPrelude prelude(ProtosActivation activation) {

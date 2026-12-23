@@ -411,7 +411,8 @@ abi: () => {
         }
         newCharacters: () => handle("characters")
         newCell: () => handle("cell")
-        writeCell: (target, cell, characters, scalars, pair, reverse, underline: false) => {
+        address: (region) => region
+        writeCell: (target, cellAddress, characters, charactersAddress, scalars, pair, reverse, underline: false) => {
             record("cell", text(scalars), pair, reverse)
             if(underline) { record("underline", text(scalars)) }
             status("cell")

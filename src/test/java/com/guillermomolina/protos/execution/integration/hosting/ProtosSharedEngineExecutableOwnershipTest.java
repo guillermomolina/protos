@@ -579,7 +579,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     ProtosPrelude.class,
                     ProtosLanguageContext.class);
         }
-        assertEquals(27, kernels, "String, Encoding, Array, Object, IdentityMap, Map, Core recognition and interop member-read kernels");
+        assertEquals(30, kernels, "String, Encoding, Array, Object, IdentityMap, Map, Core recognition, interop and foreign indexed-access kernels");
     }
 
     private static Object invokeCompactKernel(

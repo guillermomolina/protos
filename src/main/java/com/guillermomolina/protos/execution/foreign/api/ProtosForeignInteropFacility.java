@@ -208,42 +208,71 @@ public final class ProtosForeignInteropFacility {
 
     private static Object invoke(ProtosActivation activation, List<?> supplied) {
         // Reuses the substrate's "execute" operation; the public name does not fork it.
+        return executeTarget(
+                activation,
+                ProtosForeignProjectedOperations.prelude(activation),
+                supplied.toArray());
+    }
+
+    private static Object executeTarget(
+            ProtosActivation activation, ProtosPrelude prelude, Object[] supplied) {
         return construct(
                 activation,
+                prelude,
                 supplied,
                 Capability.EXECUTABLE,
                 "execute",
                 (adapter, live, target, arguments) -> adapter.execute(live, target, arguments));
     }
 
+    /*
+     * An execution needs its invoking Activation only to run a Closure argument as a callback;
+     * any other one needs just its operands and its owning Core's Prelude.
+     */
+    @GenerateNodeFactory
+    abstract static class InvokeNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doInvoke(VirtualFrame frame, ProtosNativeClosureBody body) {
+            Object[] arguments = frame.getArguments();
+            Object[] supplied = argumentArray(arguments);
+            ProtosPrelude prelude = ProtosForeignProjectedOperations.prelude(arguments);
+            return executeTarget(
+                    ProtosForeignProjectedOperations.callbackActivationOrNull(frame, supplied),
+                    prelude,
+                    supplied);
+        }
+    }
+
     private static Object instantiate(ProtosActivation activation, List<?> supplied) {
         return construct(
                 activation,
-                supplied,
+                ProtosForeignProjectedOperations.prelude(activation),
+                supplied.toArray(),
                 Capability.INSTANTIABLE,
                 "instantiate",
                 (adapter, live, target, arguments) ->
                         adapter.instantiate(live, target, arguments));
     }
 
-    @TruffleBoundary
+    /** {@code activation} may be null only when no supplied value is a Closure. */
+    @TruffleBoundary(transferToInterpreterOnException = false)
     private static Object construct(
             ProtosActivation activation,
-            List<?> supplied,
+            ProtosPrelude prelude,
+            Object[] supplied,
             Capability required,
             String operation,
             Construction construction) {
-        ProtosPrelude prelude = ProtosForeignProjectedOperations.prelude(activation);
-        if (supplied.isEmpty()) {
+        if (supplied.length == 0) {
             throw ProtosForeignOperation.ordinaryError(prelude);
         }
-        ProtosForeignHandle handle = requireHandle(supplied.get(0), required, prelude);
+        ProtosForeignHandle handle = requireHandle(supplied[0], required, prelude);
         ProtosForeignProjectedOperations.Outbound outbound =
                 new ProtosForeignProjectedOperations.Outbound(handle, activation, prelude);
         try {
-            List<ProtosForeignArgument> arguments = new ArrayList<>(supplied.size() - 1);
-            for (Object argument : supplied.subList(1, supplied.size())) {
-                arguments.add(outbound.export(argument));
+            List<ProtosForeignArgument> arguments = new ArrayList<>(supplied.length - 1);
+            for (int index = 1; index < supplied.length; index++) {
+                arguments.add(outbound.export(supplied[index]));
             }
             List<ProtosForeignArgument> exported = List.copyOf(arguments);
             if (required == Capability.EXECUTABLE) {
@@ -286,10 +315,7 @@ public final class ProtosForeignInteropFacility {
         static Object doReadMember(VirtualFrame frame, ProtosNativeClosureBody body) {
             Object[] arguments = frame.getArguments();
             int count = argumentCount(arguments);
-            ProtosPrelude prelude = ProtosFrameArguments.preludeOrNull(arguments);
-            if (prelude == null) {
-                throw new IllegalStateException("foreign projection requires an owning Core prelude");
-            }
+            ProtosPrelude prelude = ProtosForeignProjectedOperations.prelude(arguments);
             return readMember(
                     prelude,
                     count,

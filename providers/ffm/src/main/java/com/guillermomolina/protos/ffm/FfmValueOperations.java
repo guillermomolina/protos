@@ -643,12 +643,13 @@ final class FfmValueOperations implements ProtosForeignValueOperations {
             List<ProtosForeignArgumentValue> arguments)
             throws Exception {
         FfmSession live = (FfmSession) session;
-        if (!acceptsExecution(session, handle, arguments)) {
+        // A binding revalidates its arguments itself, inside the admitted call.
+        if (!(handle instanceof FfmBinding) && !acceptsExecution(session, handle, arguments)) {
             throw new FfmFailure("invalid-argument", "arguments do not match the operation");
         }
         try {
             return switch (handle) {
-                case FfmBinding binding -> binding.invoke(arguments);
+                case FfmBinding binding -> binding.invoke(live, arguments);
                 case Operation operation -> run(live, operation, values(arguments));
                 default -> throw new FfmFailure("not-executable", "not an ffi operation");
             };
