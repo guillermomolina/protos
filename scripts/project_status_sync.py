@@ -447,7 +447,7 @@ def ensure_priority_labels(repository, issue_token):
 
 PROJECT_QUERY = r"""
 query($login: String!, $number: Int!) {
-  user(login: $login) {
+  organization(login: $login) {
     projectV2(number: $number) {
       id
       title
@@ -477,7 +477,7 @@ query($login: String!, $number: Int!) {
 
 ITEMS_QUERY = r"""
 query($login: String!, $number: Int!, $after: String) {
-  user(login: $login) {
+  organization(login: $login) {
     projectV2(number: $number) {
       items(first: 100, after: $after) {
         nodes {
@@ -641,7 +641,7 @@ def _project_view_probe_query(max_view_number):
         )
     return (
         "query($login: String!, $number: Int!) {\n"
-        "  user(login: $login) {\n"
+        "  organization(login: $login) {\n"
         "    projectV2(number: $number) {\n"
         + "\n".join(fields)
         + "\n    }\n  }\n}\n"
@@ -685,7 +685,7 @@ def discover_project_view_by_number(
     else:
         data = graphql_runner(project_token, query, variables)
 
-    project = (data.get("user") or {}).get("projectV2")
+    project = (data.get("organization") or {}).get("projectV2")
     if not project:
         raise SyncError("Cannot resolve Project while probing saved views")
 
@@ -751,10 +751,10 @@ def load_project(project_token, owner, number):
     data = _graphql(
         project_token, PROJECT_QUERY, {"login": owner, "number": int(number)}
     )
-    project = (data.get("user") or {}).get("projectV2")
+    project = (data.get("organization") or {}).get("projectV2")
     if not project:
         raise SyncError(
-            "Cannot resolve user Project #%s for %s; check PROTOS_PROJECT_TOKEN "
+            "Cannot resolve organization Project #%s for %s; check PROTOS_PROJECT_TOKEN "
             "and its project scope." % (number, owner)
         )
 
@@ -816,7 +816,7 @@ def load_project_issue_items(project_token, owner, number):
             ITEMS_QUERY,
             {"login": owner, "number": int(number), "after": after},
         )
-        project = (data.get("user") or {}).get("projectV2")
+        project = (data.get("organization") or {}).get("projectV2")
         if not project:
             raise SyncError("Project disappeared while enumerating items")
         connection = project["items"]
@@ -1727,7 +1727,7 @@ def self_test():
     def fake_view_probe(_token, _query, variables):
         assert variables == {"login": "owner", "number": 7}
         return {
-            "user": {
+            "organization": {
                 "projectV2": {
                     "v1": {
                         "id": "other",
@@ -1758,7 +1758,7 @@ def self_test():
     }
 
     def fake_no_view(_token, _query, _variables):
-        return {"user": {"projectV2": {"v1": None, "v2": None}}}
+        return {"organization": {"projectV2": {"v1": None, "v2": None}}}
 
     assert discover_project_view_by_number(
         "token",
@@ -1771,7 +1771,7 @@ def self_test():
 
     partial_payload = {
         "data": {
-            "user": {
+            "organization": {
                 "projectV2": {
                     "v1": {
                         "id": "work",
@@ -1786,7 +1786,7 @@ def self_test():
             {
                 "type": "NOT_FOUND",
                 "message": "missing view 2",
-                "path": ["user", "projectV2", "v2"],
+                "path": ["organization", "projectV2", "v2"],
             }
         ],
     }
@@ -1797,7 +1797,7 @@ def self_test():
     ]
     assert partial_unexpected == []
     assert (
-        partial_payload["data"]["user"]["projectV2"]["v1"]["name"]
+        partial_payload["data"]["organization"]["projectV2"]["v1"]["name"]
         == WORK_QUEUE_VIEW_NAME
     )
 
@@ -1823,7 +1823,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--repository", default=os.environ.get("GITHUB_REPOSITORY")
     )
-    parser.add_argument("--project-owner", default="guillermomolina")
+    parser.add_argument("--project-owner", default="protoslang")
     parser.add_argument("--project-number", type=int, default=1)
     parser.add_argument("--issue-number", type=int)
     parser.add_argument("--event-action")
@@ -1856,7 +1856,7 @@ def main(argv=None):
     if not project_token:
         raise SyncError(
             "PROTOS_PROJECT_TOKEN is missing; configure the repository Actions "
-            "secret with a token that can write the user-owned Project."
+            "secret with a token that can write the organization-owned Project."
         )
     if not issue_token:
         raise SyncError("GITHUB_TOKEN is missing")
