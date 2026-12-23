@@ -17,10 +17,10 @@
 
 package com.guillermomolina.protos.execution;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.execution.ProtosNamedArgumentAssociation.Association;
@@ -28,22 +28,18 @@ import com.guillermomolina.protos.execution.ProtosNamedArgumentAssociation.Named
 import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosActivation;
-import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
-import com.guillermomolina.protos.semantic.ast.CanonicalParameter;
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * I143: parameter presence in a selected source invocation.
- *
- * <p>Named call-site execution is not enabled by this test.
+ * I143: which parameters the selected callee observes as supplied, read from
+ * the arguments that it receives.
  */
 class ProtosI143NamedActivationPresenceTest {
 
@@ -57,27 +53,17 @@ class ProtosI143NamedActivationPresenceTest {
                 List.of(),
                 List.of(new NamedValue("c", 99)));
 
-        assertEquals(
-                List.of(
-                        ProtosNullValue.INSTANCE,
-                        ProtosNullValue.INSTANCE,
-                        99),
-                associated.boundSuppliedArgumentsForRuntime());
+        assertArrayEquals(
+                new Object[] {null, null, 99},
+                associated.placedArguments(definition.parameters()));
 
-        ProtosActivation activation =
-                activation(definition, associated);
+        Object[] arguments = arguments(definition, associated);
 
-        assertFalse(has(activation, 0));
-        assertFalse(has(activation, 1));
-        assertTrue(has(activation, 2));
+        assertFalse(has(arguments, 0));
+        assertFalse(has(arguments, 1));
+        assertTrue(has(arguments, 2));
 
-        assertSame(
-                ProtosNullValue.INSTANCE,
-                activation.suppliedArgumentsForRuntime().get(0));
-
-        assertEquals(
-                99,
-                activation.suppliedArgumentsForRuntime().get(2));
+        assertEquals(99, supplied(arguments, 2));
     }
 
     @Test
@@ -91,15 +77,14 @@ class ProtosI143NamedActivationPresenceTest {
                 List.of(new NamedValue(
                         "a", ProtosNullValue.INSTANCE)));
 
-        ProtosActivation activation =
-                activation(definition, associated);
+        Object[] arguments = arguments(definition, associated);
 
-        assertTrue(has(activation, 0));
-        assertFalse(has(activation, 1));
+        assertTrue(has(arguments, 0));
+        assertFalse(has(arguments, 1));
 
         assertSame(
                 ProtosNullValue.INSTANCE,
-                activation.suppliedArgumentsForRuntime().get(0));
+                supplied(arguments, 0));
     }
 
     @Test
@@ -112,16 +97,16 @@ class ProtosI143NamedActivationPresenceTest {
                 List.of(1),
                 List.of(new NamedValue("c", 30)));
 
-        ProtosActivation activation =
-                activation(definition, associated);
+        Object[] arguments = arguments(definition, associated);
 
-        assertTrue(has(activation, 0));
-        assertFalse(has(activation, 1));
-        assertTrue(has(activation, 2));
+        assertTrue(has(arguments, 0));
+        assertFalse(associated.isPresent(1));
+        assertTrue(has(arguments, 2));
 
-        assertEquals(
-                List.of(1, ProtosNullValue.INSTANCE, 30),
-                activation.suppliedArgumentsForRuntime());
+        // Without a default, an omitted parameter just reads canonical null.
+        assertEquals(1, supplied(arguments, 0));
+        assertSame(ProtosNullValue.INSTANCE, supplied(arguments, 1));
+        assertEquals(30, supplied(arguments, 2));
     }
 
     @Test
@@ -157,21 +142,17 @@ class ProtosI143NamedActivationPresenceTest {
 
         org.junit.jupiter.api.Assertions.assertNotNull(associated);
 
-        ProtosActivation activation =
-                activation(definition, associated);
+        Object[] arguments = arguments(definition, associated);
 
-        assertEquals(
-                List.of(1, 2, 30),
-                activation.suppliedArgumentsForRuntime());
+        assertArrayEquals(
+                new Object[] {1, 2, 30},
+                associated.placedArguments(definition.parameters()));
 
-        assertTrue(has(activation, 0));
-        assertTrue(has(activation, 1));
-        assertTrue(has(activation, 2));
+        assertTrue(has(arguments, 0));
+        assertTrue(has(arguments, 1));
+        assertTrue(has(arguments, 2));
 
-        assertEquals(
-                List.of(),
-                activation.suppliedArgumentsForRuntime().subList(
-                        3, activation.suppliedArgumentsForRuntime().size()));
+        assertEquals(3, ProtosFrameArguments.suppliedArgumentCount(arguments));
     }
 
     @Test
@@ -210,63 +191,25 @@ class ProtosI143NamedActivationPresenceTest {
         CanonicalClosure definition =
                 definition("(a, b, c) => c");
 
-        ProtosActivation activation =
-                plainActivation(definition, List.of(1, 2));
+        Object[] arguments =
+                ProtosFrameArguments.functionCallArguments(new Object[] {1, 2});
 
-        assertTrue(has(activation, 0));
-        assertTrue(has(activation, 1));
-        assertFalse(has(activation, 2));
+        assertTrue(has(arguments, 0));
+        assertTrue(has(arguments, 1));
+        assertFalse(has(arguments, 2));
 
         // The supplied packet holds exactly what the call supplied; the
         // unsupplied position is absent (D203 reads it as canonical null).
-        assertEquals(2, activation.suppliedArgumentsForRuntime().size());
+        assertEquals(2, ProtosFrameArguments.suppliedArgumentCount(arguments));
+        assertSame(ProtosNullValue.INSTANCE, supplied(arguments, 2));
     }
 
-    @Test
-    void callerCannotMutateInstalledPresence() {
-        CanonicalClosure definition =
-                definition("(a, b) => a");
-
-        ProtosActivation activation =
-                plainActivation(
-                        definition,
-                        List.of(1, ProtosNullValue.INSTANCE));
-
-        boolean[] presence = {true, false};
-        activation.installNamedParameterPresenceForRuntime(
-                presence);
-
-        presence[0] = false;
-        presence[1] = true;
-
-        assertTrue(has(activation, 0));
-        assertFalse(has(activation, 1));
-
-        assertThrows(
-                IllegalStateException.class,
-                () -> activation.installNamedParameterPresenceForRuntime(
-                        new boolean[] {true, true}));
+    private static boolean has(Object[] arguments, int index) {
+        return ProtosFrameArguments.hasSuppliedParameter(arguments, index);
     }
 
-    @Test
-    void oversizedPresenceCannotBeInstalled() {
-        CanonicalClosure definition =
-                definition("(a) => a");
-
-        ProtosActivation activation =
-                plainActivation(definition, List.of(1));
-
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> activation.installNamedParameterPresenceForRuntime(
-                        new boolean[] {true, true}));
-
-        assertTrue(has(activation, 0));
-    }
-
-    private static boolean has(
-            ProtosActivation activation, int index) {
-        return activation.hasSuppliedParameterForRuntime(index);
+    private static Object supplied(Object[] arguments, int index) {
+        return ProtosFrameArguments.compactSuppliedArgumentOrNull(arguments, index);
     }
 
     private static Association associate(
@@ -277,17 +220,12 @@ class ProtosI143NamedActivationPresenceTest {
                 definition.parameters(), positional, named);
     }
 
-    private static ProtosActivation activation(
+    /** The arguments the selected callee receives. */
+    private static Object[] arguments(
             CanonicalClosure definition,
             Association associated) {
-        ProtosActivation activation = plainActivation(
-                definition,
-                associated.boundSuppliedArgumentsForRuntime());
-
-        activation.installNamedParameterPresenceForRuntime(
-                associated.parameterPresenceForRuntime());
-
-        return activation;
+        return ProtosFrameArguments.functionCallArguments(
+                associated.placedArguments(definition.parameters()));
     }
 
     private static ProtosActivation plainActivation(

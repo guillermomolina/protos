@@ -204,6 +204,7 @@ import com.oracle.truffle.api.source.Source;
 @OperationProxy(value = ProtosCallTernaryMethodNode.class, name = "CallTernaryMethod")
 @OperationProxy(value = ProtosCallQuaternaryMethodNode.class, name = "CallQuaternaryMethod")
 @OperationProxy(value = ProtosCallVarargsMethodNode.class, name = "CallVarargsMethod")
+@OperationProxy(value = ProtosCallNamedMethodNode.class, name = "CallNamedMethod")
 @OperationProxy(value = ProtosNumberAddNode.class, name = "NumberAdd")
 @OperationProxy(value = ProtosNumberSubtractNode.class, name = "NumberSubtract")
 @OperationProxy(value = ProtosNumberMultiplyNode.class, name = "NumberMultiply")
@@ -7653,14 +7654,14 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
 
     /**
-     * D237 / cold name-aware call after operand evaluation.
+     * D237 / cold name-aware call with a spread, after operand evaluation.
      *
      * The argument vector retains both positional values and source
      * labels. Only this operation freezes the P,K packet. Ordinary
      * positional Call*Method operations are unaffected.
      */
     @Operation(storeBytecodeIndex = true)
-    public static final class CallNamedMethod {
+    public static final class CallNamedSpreadMethod {
         @Specialization
         public static Object perform(
                 Object callable,

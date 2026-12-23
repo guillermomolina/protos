@@ -943,9 +943,10 @@ final class ProtosFrameArguments {
     /**
      * D237 / presence of a supplied formal parameter.
      *
-     * Positional compact calls retain the B5 suffix-count test.
-     * Published named calls use their association presence mask;
-     * an explicitly supplied canonical null is still present.
+     * A call supplies a prefix of the parameters, except that a named call
+     * may omit an earlier parameter that has a default: its position holds
+     * Java null. An explicitly supplied canonical null is still present.
+     * Publication changes neither the count nor the values.
      */
     static boolean hasSuppliedParameter(
             Object[] arguments, int index) {
@@ -954,12 +955,8 @@ final class ProtosFrameArguments {
                     "negative formal parameter index");
         }
 
-        if (hasPublishedActivation(arguments)) {
-            return publishedActivation(arguments)
-                    .hasSuppliedParameterForRuntime(index);
-        }
-
-        return suppliedArgumentCount(arguments) > index;
+        return suppliedArgumentCount(arguments) > index
+                && arguments[SUPPLIED_ARGUMENT_OFFSET + index] != null;
     }
 
     /**
