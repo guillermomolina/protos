@@ -795,6 +795,11 @@ candidate code, and performs at most one branch mutation per execution
   unchanged and decide integration;
 - conflicting PRs are reported and temporarily skipped without modifying
   their branches or Auto-merge settings;
+- a stale PR that GitHub refuses to rebase (`base changed`, for example when
+  its history contains merges of `main` that already include its own commits)
+  is likewise reported and skipped once `main` and the PR are confirmed
+  unchanged; updating its branch with an ordinary merge of `main` recovers it.
+  Any other update failure still fails the run;
 - other blocked queue heads still require maintainer intervention;
 - manually dispatching the workflow recovers after a missed event or a
   resolved conflict; and
