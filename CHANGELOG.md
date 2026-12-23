@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.320
+
+- PLAT084: Reduce the compiled preparation of every message send. An activation keeps one dynamic-control owner field, a call header answers its effective Prelude from one position, and a call site reads its caller once for the Prelude, control owner and inherited Task. Return-home selection uses the constant callee root: target-keyed source calls compile one invocation route instead of three, and only builtin roots declared for Integer arithmetic test for a canonical arithmetic body. No language behavior changes.
+
 ## 0.4.319
 
 - When a Pull Request's own commit is missing locally, the integration evidence verifier now suggests `git fetch origin refs/pull/<N>/head`. Plain `git fetch origin` cannot obtain that commit once the merged branch is deleted.
