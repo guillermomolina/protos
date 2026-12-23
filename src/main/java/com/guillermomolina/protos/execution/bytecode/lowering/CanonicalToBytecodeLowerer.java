@@ -2388,6 +2388,33 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /**
+     * Returns the value held in {@code value} to the return home of the running
+     * invocation. An invocation that owns its home returns from this root
+     * directly, through any enclosing inline region; otherwise the home belongs
+     * to an outer invocation, or is no longer valid, and the return is raised.
+     */
+    private void emitReturnToHome(
+            ProtosBytecodeRootNodeGen.Builder builder, BytecodeLocal value) {
+        builder.beginIfThen();
+        builder.emitReturnsFromCurrentInvocation();
+        builder.beginReturn();
+        builder.emitLoadLocal(value);
+        builder.endReturn();
+        builder.endIfThen();
+        builder.beginStoreLocal(value);
+        builder.beginRaiseNonLocalReturn();
+        /*
+         * The non-local return reads its home, owning Task and Prelude
+         * from either form of the invocation operand, so an unpublished
+         * root answers its compact arguments instead of materializing.
+         */
+        emitSendCallerOperand(builder);
+        builder.emitLoadLocal(value);
+        builder.endRaiseNonLocalReturn();
+        builder.endStoreLocal();
+    }
+
+    /**
      * binds every parameter of {@code definition}, left to right,
      * directly into its classified storage. Each supplied value is read from
      * the invocation header call ABI, whose supplied positions keep their offsets after
@@ -4583,17 +4610,7 @@ final class CanonicalToBytecodeLowerer {
                     preparedCall,
                     childResult,
                     resumeValue);
-            builder.beginStoreLocal(target);
-            builder.beginRaiseNonLocalReturn();
-            /*
-             * The non-local return reads its home, owning Task and Prelude
-             * from either form of the invocation operand, so an unpublished
-             * root answers its compact arguments instead of materializing.
-             */
-            emitSendCallerOperand(builder);
-            builder.emitLoadLocal(target);
-            builder.endRaiseNonLocalReturn();
-            builder.endStoreLocal();
+            emitReturnToHome(builder, target);
             return;
         }
         if (expression instanceof CanonicalMember member) {
@@ -4767,16 +4784,7 @@ final class CanonicalToBytecodeLowerer {
                     preparedCall,
                     childResult,
                     resumeValue);
-            builder.beginStoreLocal(target);
-            builder.beginRaiseNonLocalReturn();
-            /*
-             * As in emitBodyExpressionToLocal: the invocation operand answers
-             * from the compact header, so no activation is materialized.
-             */
-            emitSendCallerOperand(builder);
-            builder.emitLoadLocal(target);
-            builder.endRaiseNonLocalReturn();
-            builder.endStoreLocal();
+            emitReturnToHome(builder, target);
             return;
         }
         if (expression instanceof CanonicalMember member) {

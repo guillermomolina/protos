@@ -134,6 +134,32 @@ bothRolesWhileActive: (trace) => {
     0
 }
 
+// Returns that leave the running invocation from inside its own constructs.
+returnFromLoop: (limit) => {
+    i: 0
+    while(true) {
+        if(i == limit) { ^i }
+        i = i + 1
+    }
+    -1
+}
+returnFromArgument: (trace) => {
+    pair: (a, b) => { trace.called = true; a + b }
+    pair(1, if(true) { ^7 } else { 2 })
+    0
+}
+returnFromObjectBody: (trace) => {
+    built: { first: 1; second: if(true) { ^8 } else { 2 } }
+    trace.called = true
+    built
+}
+returnCapturingClosure: () => {
+    count: 1
+    next: () => { count = count + 1; count }
+    if(true) { ^next }
+    null
+}
+
 tests: [
     Test("Error departure closes the captured owner home", () => {
         trace: { escape: null }
@@ -260,6 +286,19 @@ tests: [
 
             future.value()
         })
+    }),
+    Test("return leaves its own invocation from nested constructs", () => {
+        trace: { called: false }
+        Assertions.require(returnFromLoop(0) == 0)
+        Assertions.require(returnFromLoop(5) == 5)
+        Assertions.require(returnFromArgument(trace) == 7)
+        Assertions.require(returnFromObjectBody(trace) == 8)
+        Assertions.require(trace.called == false)
+        first: returnCapturingClosure()
+        second: returnCapturingClosure()
+        Assertions.require(first() == 2)
+        Assertions.require(first() == 3)
+        Assertions.require(second() == 2)
     }),
     Test("escaped closure fresh invalid return", () => {
         closure: test011MakeEscaped()

@@ -88,6 +88,40 @@ final class ProtosPerf006B4BNonLocalReturnTest {
         System.out.println("PERF006_B4B_DIRECT_OWNER_CONSUMPTION=PASS");
     }
 
+    /** PERF084: a return from the invocation that owns its home completes the root normally. */
+    @Test
+    void ownedHomeReturnLeavesTheRootWithoutATransfer() throws Exception {
+        try (LanguageScope scope = languageScope()) {
+            ProtosPrelude prelude = core();
+            ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+            ProtosActivation creator = activation(prelude, domain);
+
+            for (String closureCharacters :
+                    List.of("() => ^42", "() => { if(true) { ^42 }\n0 }")) {
+                CanonicalClosure definition = closureDefinition(closureCharacters);
+                ProtosClosureExecutionPlan plan =
+                        ProtosClosureExecutionPlan.bytecode(
+                                definition,
+                                scope.language(),
+                                source(closureCharacters, "perf084-owned-return.protos"));
+                ProtosActivation invocation =
+                        ProtosActivation.forClosureInvocation(
+                                semanticClosure(definition, plan, creator),
+                                List.of(),
+                                prelude,
+                                creator.actorModuleState(),
+                                creator.currentModuleKey().orElse(null),
+                                domain);
+                assertTrue(invocation.ownsReturnHome(), closureCharacters);
+                ProtosReturnHome home = invocation.returnHome().orElseThrow();
+
+                // A raised return would leave executeBody as a transfer.
+                assertEquals(42L, plan.executeBody(invocation), closureCharacters);
+                assertFalse(home.isActive(), closureCharacters);
+            }
+        }
+    }
+
     @Test
     void capturedHomeReturnPropagatesExactTargetAndPayload() throws Exception {
         try (LanguageScope scope = languageScope()) {
