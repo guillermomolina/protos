@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.325
+
+- Skip closed Issues that are already `Done` during full Project reconciliation, so it finishes within the workflow time limit (`GITHUB036`, #1602).
+
 ## 0.4.324
 
 - BUG062: the REPL test for `then()` continuations that run between inputs no longer fails when the REPL writes its result or next prompt between the continuation's two output lines. The specification does not order those writes. Only the test changed.
