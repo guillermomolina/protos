@@ -1,1 +1,0 @@
-- PERF086: a module name read directly inside an object body, as in `{ kind: NAME }`, reads the member of the object under construction while it is present, and otherwise the module binding, both through cached property nodes. Only when both are absent does it take the general lookup by name. This extends the PLAT088 member-or-enclosing read to module bindings.
