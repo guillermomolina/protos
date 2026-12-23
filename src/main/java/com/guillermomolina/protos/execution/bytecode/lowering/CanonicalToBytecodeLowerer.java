@@ -9887,7 +9887,7 @@ final class CanonicalToBytecodeLowerer {
                 enclosing != null ? enclosing : objectBodyModuleResolutionOrNull(lookup, resolution);
         if (global != null
                 && global.staticIdentityOrNull().owner().kind() == CanonicalLexicalScope.Kind.ROOT) {
-            // The member while it is PRESENT, else the module binding, else live selection.
+            // The member while it is PRESENT, else the module binding, else one outside it.
             builder.beginLoadMemberOrGlobal(
                     attributeName(lookup.name()),
                     physicalModuleDepth(

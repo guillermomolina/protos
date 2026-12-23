@@ -695,6 +695,40 @@ class CanonicalBindingAnalyzerTest {
     }
 
     @Test
+    void undeclaredObjectBodyReadKeepsItsPossibleModuleBindingAcrossRematerialization() {
+        String source = "(() => { d: { held: missing }\n d })";
+        CanonicalSequence program = canonicalizeProgram(source);
+        CanonicalBindingAnalysis analysis = CanonicalBindingAnalyzer.analyzeModule(program);
+        CanonicalClosure make = assertInstanceOf(CanonicalClosure.class, program.expressions().get(0));
+
+        CanonicalClosure reparsedMake = assertInstanceOf(
+                CanonicalClosure.class, canonicalizeProgram(source).expressions().get(0));
+        CanonicalBindingAnalysis rematerialized = analysis.rematerializeForReparsedClosure(reparsedMake);
+
+        CanonicalBindingResolution.CapturedResolved original =
+                analysis.enclosingBindingOrNull(objectBodyRead(make));
+        CanonicalBindingResolution.CapturedResolved restored =
+                rematerialized.enclosingBindingOrNull(objectBodyRead(reparsedMake));
+
+        assertEquals(CanonicalLexicalScope.Kind.ROOT, original.identity().owner().kind());
+        assertFalse(original.identity().owner().declaresName("missing"));
+        assertEquals(CanonicalLexicalScope.Kind.ROOT, restored.identity().owner().kind());
+        assertEquals("missing", restored.identity().name());
+        assertEquals(original.lexicalDepth(), restored.lexicalDepth());
+        assertInstanceOf(
+                CanonicalBindingResolution.Dynamic.class,
+                analysis.resolutionOf(objectBodyRead(make)).orElseThrow());
+    }
+
+    /** The first member's bare read in the object the Closure's first statement creates. */
+    private static CanonicalLookup objectBodyRead(CanonicalClosure make) {
+        CanonicalObject object = assertInstanceOf(CanonicalObject.class,
+                assertInstanceOf(CanonicalCreate.class, make.body().expressions().get(0)).value());
+        return assertInstanceOf(CanonicalLookup.class,
+                assertInstanceOf(CanonicalCreate.class, object.body().expressions().get(0)).value());
+    }
+
+    @Test
     void s1cLRematerializedCapturedSiteBehindAnObservedScopeStaysSelected() {
         String source = "(() => { x: 1\n middle: (() => { saved: context\n (() => x) })\n middle })";
         CanonicalSequence program = canonicalizeProgram(source);

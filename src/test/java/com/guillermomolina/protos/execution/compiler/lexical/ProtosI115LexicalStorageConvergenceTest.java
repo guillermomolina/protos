@@ -37,6 +37,7 @@ import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
 import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
@@ -975,6 +976,123 @@ final class ProtosI115LexicalStorageConvergenceTest {
                         assertEquals(3L, execute(fixture, make), source);
                     });
         }
+    }
+
+    @Test
+    void objectBodyReadOfAnUndeclaredNameFollowsTheModuleThenThePrelude() throws Exception {
+        for (String source : List.of(
+                "(() => { d: { held: Context }\n d.held })",
+                "(() => { d: { Context: Context }\n d.Context })",
+                "(() => { d: { inner: { held: Context } }\n d.inner.held })",
+                "(() => { () => { d: { held: Context }\n d.held } })()")) {
+            withFixture(
+                    fixture -> {
+                        ProtosObjectValue preludeContext =
+                                fixture.module.prelude().orElseThrow().contextPrototype();
+                        ProtosClosureValue make = closure(fixture, source);
+                        List<String> names = operations(activationNode(make));
+
+                        assertTrue(names.contains("LoadMemberOrGlobal"), names::toString);
+                        assertFalse(names.contains("Lookup"), names::toString);
+                        assertTrue(names.stream().noneMatch(FRAME_PUBLICATION::contains), names::toString);
+                        for (int round = 0; round < WARM_ROUNDS; round++) {
+                            assertSame(preludeContext, execute(fixture, make), source);
+                        }
+                        fixture.module.context().createLocalSlot("Context", 2L);
+                        assertEquals(2L, execute(fixture, make), source);
+                        fixture.module.context().assignLocalSlot("Context", ProtosNullValue.INSTANCE);
+                        assertSame(ProtosNullValue.INSTANCE, execute(fixture, make), source);
+                        fixture.module.context().removeLocalSlot("Context");
+                        assertSame(preludeContext, execute(fixture, make), source);
+                    });
+        }
+    }
+
+    @Test
+    void moduleLevelObjectBodyReadsThePrelude() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosBytecodeRootNode root =
+                            lower(fixture.language, "d: { held: Context }\nd.held");
+                    List<String> names = operations(root.getBytecodeNode());
+
+                    assertTrue(names.contains("LoadMemberOrGlobal"), names::toString);
+                    assertSame(
+                            fixture.module.prelude().orElseThrow().contextPrototype(),
+                            root.getCallTarget().call(fixture.module));
+                });
+    }
+
+    @Test
+    void initializerObjectBodyReadsThePublicModuleBeforeThePrelude() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosPrelude prelude = fixture.module.prelude().orElseThrow();
+                    ProtosObjectValue publicModule = newObject();
+                    ProtosActivation initializer =
+                            prelude.newModuleInitializerActivation(
+                                    fixture.module.actorModuleState(),
+                                    ProtosModuleKey.module("std:undeclared-object-body-read"),
+                                    prelude.newExecutionContext(),
+                                    publicModule,
+                                    fixture.module.executionDomain());
+                    ProtosClosureValue make =
+                            assertInstanceOf(
+                                    ProtosClosureValue.class,
+                                    lower(fixture.language, "(() => { d: { held: Context }\n d.held })")
+                                            .getCallTarget()
+                                            .call(initializer));
+
+                    for (int round = 0; round < WARM_ROUNDS; round++) {
+                        assertSame(prelude.contextPrototype(), execute(fixture, make));
+                    }
+                    publicModule.createLocalSlot("Context", 3L);
+                    assertEquals(3L, execute(fixture, make));
+                    initializer.context().createLocalSlot("Context", 4L);
+                    assertEquals(4L, execute(fixture, make));
+                });
+    }
+
+    @Test
+    void contributedAndInheritedMembersKeepTheirPlaceAroundThePrelude() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosObjectValue preludeContext =
+                            fixture.module.prelude().orElseThrow().contextPrototype();
+                    ProtosObjectValue built =
+                            assertInstanceOf(
+                                    ProtosObjectValue.class,
+                                    execute(
+                                            fixture,
+                                            closure(
+                                                    fixture,
+                                                    "parent: { Context: 5\n inherited: 6 }\n"
+                                                            + "(() => { d: parent { this.createSlot(\"Context\", 7)\n"
+                                                            + " own: Context\n"
+                                                            + " this.removeSlot(\"Context\")\n"
+                                                            + " outer: Context\n"
+                                                            + " last: inherited }\n d })")));
+
+                    assertEquals(7L, built.readLocalSlot("own").orElseThrow());
+                    assertSame(preludeContext, built.readLocalSlot("outer").orElseThrow());
+                    assertEquals(6L, built.readLocalSlot("last").orElseThrow());
+                });
+    }
+
+    @Test
+    void observedContextBindingShadowsThePreludeInAnObjectBody() throws Exception {
+        withFixture(
+                fixture -> {
+                    ProtosClosureValue make =
+                            closure(
+                                    fixture,
+                                    "(() => { context.createSlot(\"Context\", 7)\n"
+                                            + " d: { held: Context }\n d.held })");
+                    List<String> names = operations(activationNode(make));
+
+                    assertFalse(names.contains("LoadMemberOrGlobal"), names::toString);
+                    assertEquals(7L, execute(fixture, make));
+                });
     }
 
     @Test

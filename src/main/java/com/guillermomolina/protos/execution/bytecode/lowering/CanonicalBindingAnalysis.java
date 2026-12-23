@@ -133,7 +133,9 @@ final class CanonicalBindingAnalysis {
      * The enclosing Closure or module binding a member read of an object body
      * selects while the member is ABSENT, or {@code null} when that binding is
      * not proven established and nearest, and the read uses live lexical
-     * selection.
+     * selection. A name no enclosing scope declares yields its possible module
+     * binding, which may be ABSENT and is not among the declared names of the
+     * module scope.
      */
     CanonicalBindingResolution.CapturedResolved enclosingBindingOrNull(CanonicalLookup lookup) {
         return enclosingBindings.get(lookup);
@@ -1240,9 +1242,11 @@ final class CanonicalBindingAnalysis {
         CanonicalLexicalScope portableOwner =
                 portableOwner(previousOwner, portableOwnerLayouts);
 
+        String name = previous.identity().name();
         return new CanonicalBindingResolution.CapturedResolved(
-                portableOwner.identity(
-                        previous.identity().name()),
+                portableOwner.declaresName(name)
+                        ? portableOwner.identity(name)
+                        : new CanonicalBindingIdentity(name, portableOwner),
                 previous.lexicalDepth());
     }
 

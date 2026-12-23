@@ -200,23 +200,40 @@ abstract class ProtosExperimentalReadGlobalNode extends Node {
     }
 
     /*
-     * The value of the interned key in the actual module context's map-backed storage, or null
-     * when the binding is absent or that storage does not exist. Never materializes anything.
+     * The value of the interned key in the actual module context's map-backed storage, else in
+     * the nearest scope outside the module that holds it. Null when every one lacks the binding,
+     * or when that storage does not exist and so cannot prove the module binding absent. Never
+     * materializes anything.
      */
-    static Object readStorageOrNull(
-            Object[] arguments, String key, int lexicalDepth, DynamicObject.GetNode getNode) {
+    static Object readStorageOrOuterOrNull(
+            Object[] arguments,
+            String key,
+            int lexicalDepth,
+            DynamicObject.GetNode getNode,
+            DynamicObject.GetNode getOuterNode) {
         ProtosObjectValue context;
+        ProtosLexicalEnvironment outer;
         if (lexicalDepth == 0) {
             context = ownModuleContextOrNull(arguments);
+            outer = context == null
+                    ? null
+                    : ownModuleActivation(arguments).capturedLexicalEnvironmentForRuntime();
         } else {
             ProtosLexicalEnvironment module = capturedModuleOrNull(arguments, lexicalDepth);
             context = module == null ? null : module.materializedContextOrNullForRuntime();
+            outer = module == null ? null : module.outer();
         }
         DynamicObject store =
                 context == null ? null : ProtosModuleBindingLocation.mapBackedStorageOrNull(context);
-        return store == null
-                ? null
-                : ProtosModuleBindingLocation.readStorageOrNull(store, key, getNode);
+        if (store == null) {
+            return null;
+        }
+        Object value = ProtosModuleBindingLocation.readStorageOrNull(store, key, getNode);
+        while (value == null && outer != null) {
+            value = ProtosLexicalSelectionNode.readEnvironmentOrNull(outer, key, getOuterNode);
+            outer = outer.outer();
+        }
+        return value;
     }
 
     private static Object readStorageOrModuleBinding(
