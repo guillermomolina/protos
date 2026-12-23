@@ -47,6 +47,29 @@ selection: (s, anchor, caret) => {
     require(s.editor.selection().anchor == anchor)
     require(s.editor.selection().caret == caret)
 }
+repeat: (text, count) => {
+    result: ""
+    index: 0
+    while(index < count) { result = result + text; index = index + 1 }
+    result
+}
+// The Screen column of the final "!" of a one-line document scrolled to its
+// horizontal end, or null. Every exact extent leaves it in the same column.
+endColumn: (text) => {
+    s: setup(text)
+    s.screen.counterMode = true
+    draw(s)
+    s.desktop.focus(s.view, part: "horizontal")
+    require(step(s, S.key("end")))
+    draw(s)
+    found: null
+    column: 0
+    while(column < s.screen.columns) {
+        if(S.cell(s.screen, 1, column) == "!") { found = column }
+        column = column + 1
+    }
+    found
+}
 lines: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\n"
 
 // Read caret line/column from the existing ASCII status, independent of bars.
@@ -573,7 +596,7 @@ tests: [
     Test("horizontal extent considers only currently visible logical lines", () => {
         s: setup("a\nb\nc\nd\ne\nf\nZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ", rows: 6)
         draw(s)
-        for(call in s.screen.measured) { require(call.text != "Z") }
+        for(call in s.screen.measured) { require(!S.contains(call.text, "Z")) }
         s.desktop.focus(s.view, part: "horizontal")
         step(s, S.key("end"))
         draw(s)
@@ -594,11 +617,11 @@ tests: [
         hidden: s.editor
         s.desktop.add(Window("Visible", EditorView(Editor("a"))))
         draw(s)
-        for(call in s.screen.measured) { require(call.text != "Z") }
+        for(call in s.screen.measured) { require(!S.contains(call.text, "Z")) }
         hidden.replaceSelection("Z")
         s.screen.measured = Array()
         draw(s)
-        for(call in s.screen.measured) { require(call.text != "Z") }
+        for(call in s.screen.measured) { require(!S.contains(call.text, "Z")) }
         null
     }),
     Test("pointer maps tabs wide graphemes gutter and CRLF to valid boundaries", () => {
@@ -868,7 +891,7 @@ tests: [
         reads: state.reads
         require(desktop.draw(0, 0, 24, 80))
         require(state.reads > reads)
-        for(call in screen.measured) { require(call.text != "Z") }
+        for(call in screen.measured) { require(!S.contains(call.text, "Z")) }
         state.text = "Z\u{301}"
         state.revision = 1
         state.caret = 1
@@ -880,7 +903,7 @@ tests: [
         state.revision = 1
         state.text = 7
         rejects(() => desktop.draw(0, 0, 24, 80))
-        for(call in screen.measured) { require(call.text != "Z") }
+        for(call in screen.measured) { require(!S.contains(call.text, "Z")) }
         true
     }),
     Test("failed paint does not commit a prospective viewport clamp", () => {
@@ -939,6 +962,40 @@ tests: [
         draw(s)
         require(S.cell(s.screen, 1, 3) == "x")
         require(S.contains(status(s), "L1:C2049"))
+    }),
+    Test("long-line horizontal extent is exact for every grapheme kind", () => {
+        expected: endColumn(repeat("x", 60) + "!")
+        require(expected !== null)
+        flag: "\u{1F1EA}\u{1F1F8}"
+        for(unit in Array("x", "a\t界b", "\t", "a\u{301}界", "ab\u{FEFF}c",
+                "a\u{1F468}\u{200D}\u{1F469}", flag, "\u{FEFF}\t" + flag)) {
+            // An odd prefix keeps units from aligning with measured batches.
+            require(endColumn("x" + repeat(unit, 530) + "!") == expected)
+        }
+        null
+    }),
+    Test("long-line horizontal extent needs far fewer measurements than graphemes", () => {
+        s: setup(repeat("x", 4096))
+        s.screen.counterMode = true
+        draw(s)
+        require(s.screen.measurements < 100)
+    }),
+    Test("operational Error in an offscreen suffix keeps identity and is retryable", () => {
+        s: setup(repeat("x", 700) + "Z" + repeat("x", 20) + "!")
+        s.screen.counterMode = true
+        failure: Marker {}
+        s.screen.onMeasure = (text) => {
+            if(S.contains(text, "Z")) { failure.signal() }
+        }
+        require(rejects(() => draw(s)) === failure)
+        require(s.screen.contributions == 0)
+        require(s.desktop.handle(S.text("x")) === false)
+        s.screen.onMeasure = null
+        draw(s)
+        s.desktop.focus(s.view, part: "horizontal")
+        require(step(s, S.key("end")))
+        draw(s)
+        require(S.shows(s.screen, "x!"))
     })
 ]
 tests.freeze()
