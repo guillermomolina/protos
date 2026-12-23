@@ -257,6 +257,31 @@ final class ProtosMapBackedLexicalBindingAuthority
     }
 
     /**
+     * {@link #putBindingCanonical} for a binding that must not exist yet:
+     * writes it and returns {@code true}, or changes nothing and returns
+     * {@code false} when the name is already bound.
+     */
+    boolean putBindingCanonicalIfAbsent(
+            String canonicalName, Object value, DynamicObject.PutNode putNode) {
+        Objects.requireNonNull(value, "value");
+        Objects.requireNonNull(canonicalName, "name");
+        if (storage == ProtosObjectValue.rootObject() && "call".equals(canonicalName)) {
+            return putRootCallIfAbsent(canonicalName, value);
+        }
+        return putNode.executeIfAbsent(storage, canonicalName, value);
+    }
+
+    /* The root call slot invalidates its selection, so it is created outside compiled code. */
+    @TruffleBoundary
+    private boolean putRootCallIfAbsent(String canonicalName, Object value) {
+        if (containsBinding(canonicalName)) {
+            return false;
+        }
+        putBindingCanonical(canonicalName, value, DynamicObject.PutNode.getUncached());
+        return true;
+    }
+
+    /**
      * Removes one binding from this authority's single storage. An effective
      * removal of the root Object's {@code call} slot invalidates the root
      * {@code call} selection Assumption under the root's monitor before the

@@ -42,7 +42,6 @@ import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosDynamicControlState;
-import com.guillermomolina.protos.runtime.ProtosIndexedSnapshot;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
@@ -1041,13 +1040,11 @@ final class ProtosPreparedCalls {
                 return false;
             }
 
-            // Published generation at this argument's own evaluation position.
-            ProtosIndexedSnapshot spread = array.indexedGenerationSnapshot();
-            int length = spread.length();
+            // Copied at this argument's own evaluation position.
+            int length = array.indexedSize();
             ensurePositionalCapacity(length);
-            for (int index = 0; index < length; index++) {
-                values[valueCount++] = spread.at(index);
-            }
+            array.copyElementsInto(values, valueCount);
+            valueCount += length;
             return true;
         }
 

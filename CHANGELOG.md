@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.340
+
+- PERF085: Expand an Array argument with a direct copy, without publishing a
+  snapshot of it, and create an object slot with one property access instead of
+  two. Large functions that use them compile to less code.
+
 ## 0.4.339
 
 - PERF085: Read the invocation owner once when a numeric operation looks up its

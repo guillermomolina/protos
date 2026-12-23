@@ -6397,10 +6397,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 ProtosActivation activation,
                 Object value,
                 @Bind("activation.materializedContextForRuntime()") ProtosObjectValue context,
-                @Cached DynamicObject.GetNode getNode,
                 @Cached @Shared DynamicObject.PutNode putNode) {
             try {
-                context.createOwnStorageLocalSlotCanonical(name, value, getNode, putNode);
+                context.createOwnStorageLocalSlotCanonical(name, value, putNode);
             } catch (IllegalStateException invalidMutation) {
                 throw new ProtosSignalException(
                         ProtosCoreErrors.newError(activation));
