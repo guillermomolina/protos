@@ -2784,9 +2784,8 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal value,
             BytecodeLocal result) {
         beginMutationResult(builder, result);
-        builder.beginCreateCurrentLocalSlot();
+        builder.beginCreateCurrentLocalSlot(attributeName(create.name()));
         emitCurrentActivation(builder);
-        builder.emitLoadConstant(attributeName(create.name()));
         builder.emitLoadLocal(value);
         builder.endCreateCurrentLocalSlot();
         endMutationResult(builder, result);
@@ -2821,11 +2820,10 @@ final class CanonicalToBytecodeLowerer {
         boolean direct = !storages.isEmpty() && !storages.contains(null);
         if (!direct) {
             beginMutationResult(builder, result);
-            builder.beginCreateCurrentLocalSlot();
+            builder.beginCreateCurrentLocalSlots(multipleCreateNamesConstant(names));
             emitCurrentActivation(builder);
-            builder.emitLoadConstant(multipleCreateNamesConstant(names));
             builder.emitLoadLocal(source);
-            builder.endCreateCurrentLocalSlot();
+            builder.endCreateCurrentLocalSlots();
             endMutationResult(builder, result);
             return;
         }
@@ -3159,9 +3157,8 @@ final class CanonicalToBytecodeLowerer {
             builder.emitLoadLocal(local);
             builder.endBlock();
         } else {
-            builder.beginCreateCurrentLocalSlot();
+            builder.beginCreateCurrentLocalSlot(attributeName(create.name()));
             emitCurrentActivation(builder);
-            builder.emitLoadConstant(attributeName(create.name()));
             emitClosureCapture(builder, closure, plan);
             builder.endCreateCurrentLocalSlot();
         }

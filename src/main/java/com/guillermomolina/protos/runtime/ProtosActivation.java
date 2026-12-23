@@ -20,7 +20,6 @@ package com.guillermomolina.protos.runtime;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.oracle.truffle.api.frame.MaterializedFrame;
-import com.oracle.truffle.api.object.DynamicObject;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -774,27 +773,34 @@ public final class ProtosActivation {
     }
 
     /**
-     * {@link #createCurrentLocalSlotForRuntime(String, Object)} for a name
-     * canonicalized when the bytecode was built. When the Context stores its
-     * slots as its own properties, the same checks, in the same order, and
-     * the write go through the caller's cached nodes; otherwise the
-     * creation is the general one.
+     * Whether the current bindings belong to the installed frame-backed
+     * authority of a Context that is not materialized.
      */
-    public void createCurrentLocalSlotForRuntime(
-            String canonicalName,
-            Object value,
-            DynamicObject.GetNode getNode,
-            DynamicObject.PutNode putNode) {
-        if (context == null && frameLexicalAuthority != null) {
-            createCurrentLocalSlotForRuntime(canonicalName, value);
-            return;
+    public boolean hasDeferredFrameLexicalAuthorityForRuntime() {
+        return context == null && frameLexicalAuthority != null;
+    }
+
+    /** The materialized guest Context, or {@code null}; never materializes. */
+    public ProtosObjectValue materializedContextForRuntime() {
+        return context;
+    }
+
+    /**
+     * {@link #createCurrentLocalSlotForRuntime(String, Object)} while
+     * {@link #hasDeferredFrameLexicalAuthorityForRuntime()}: the ordinary
+     * absence check and the authoritative write.
+     */
+    public void createDeferredFrameLocalSlotForRuntime(String name, Object value) {
+        Objects.requireNonNull(name, "name");
+        Objects.requireNonNull(value, "value");
+        ProtosLexicalBindingAuthority authority = frameLexicalAuthority;
+        if (context != null || authority == null) {
+            throw new IllegalStateException("no deferred Closure lexical authority");
         }
-        ProtosObjectValue current = context();
-        if (current.admitsCachedSlotCreationForRuntime()) {
-            current.createLocalSlotCanonical(canonicalName, value, getNode, putNode);
-            return;
+        if (ProtosLexicalBindingAuthorityCalls.contains(authority, name)) {
+            throw new IllegalStateException("local slot already exists: " + name);
         }
-        current.createLocalSlot(canonicalName, value);
+        ProtosLexicalBindingAuthorityCalls.put(authority, name, value);
     }
 
     public void assignCurrentLocalSlotForRuntime(

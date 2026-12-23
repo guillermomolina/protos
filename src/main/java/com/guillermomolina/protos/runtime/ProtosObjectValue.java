@@ -679,6 +679,88 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
         createLocalSlotCached(canonicalName, value, getNode, putNode, true);
     }
 
+    /**
+     * The independent physical storage of this object's current bindings, or
+     * {@code null} when its bindings are absent, frame-backed, or stored in
+     * the object itself. Never cached: the current authority is read.
+     */
+    public final DynamicObject independentLexicalStorageForRuntime() {
+        return lexicalBindingAuthority instanceof ProtosMapBackedLexicalBindingAuthority mapBacked
+                        && !mapBacked.isStoredIn(this)
+                ? mapBacked.storage()
+                : null;
+    }
+
+    /** Whether no binding authority is installed yet. */
+    public final boolean hasNoLexicalBindingsForRuntime() {
+        return lexicalBindingAuthority == EMPTY_LEXICAL_BINDINGS;
+    }
+
+    /** Whether the installed binding authority is this object's own storage. */
+    public final boolean hasOwnLexicalBindingStorageForRuntime() {
+        return isObjectAuthority(lexicalBindingAuthority);
+    }
+
+    /**
+     * {@link #createLocalSlotCanonical} for an object with no binding
+     * authority yet: the same validations in the same order, then the
+     * object authority is installed and receives the write.
+     */
+    public void createFirstLocalSlotCanonical(
+            String canonicalName,
+            Object value,
+            DynamicObject.PutNode putNode) {
+        Objects.requireNonNull(canonicalName, "name");
+        Objects.requireNonNull(value, "value");
+
+        if (isFrozen()) {
+            throw new IllegalStateException("object is frozen");
+        }
+        if (isClosed()) {
+            throw new IllegalStateException("object is closed");
+        }
+        if (lexicalBindingAuthority != EMPTY_LEXICAL_BINDINGS) {
+            throw new IllegalStateException(
+                    "first slot creation requires no installed authority");
+        }
+        ProtosMapBackedLexicalBindingAuthority authority =
+                new ProtosMapBackedLexicalBindingAuthority(this);
+        lexicalBindingAuthority = authority;
+        authority.putBindingCanonical(canonicalName, value, putNode);
+        localSlotCreated(canonicalName);
+    }
+
+    /**
+     * {@link #createLocalSlotCanonical} for an object whose installed binding
+     * authority is its own storage: the same validations, presence query and
+     * write, without the installation step.
+     */
+    public void createOwnStorageLocalSlotCanonical(
+            String canonicalName,
+            Object value,
+            DynamicObject.GetNode getNode,
+            DynamicObject.PutNode putNode) {
+        Objects.requireNonNull(canonicalName, "name");
+        Objects.requireNonNull(value, "value");
+
+        if (isFrozen()) {
+            throw new IllegalStateException("object is frozen");
+        }
+        if (isClosed()) {
+            throw new IllegalStateException("object is closed");
+        }
+        if (!(lexicalBindingAuthority instanceof ProtosMapBackedLexicalBindingAuthority authority)
+                || !authority.isStoredIn(this)) {
+            throw new IllegalStateException(
+                    "cached slot creation requires the object authority");
+        }
+        if (authority.containsBindingCanonical(canonicalName, getNode)) {
+            throw new IllegalStateException("local slot already exists: " + canonicalName);
+        }
+        authority.putBindingCanonical(canonicalName, value, putNode);
+        localSlotCreated(canonicalName);
+    }
+
     private void createLocalSlotCached(
             String name,
             Object value,
