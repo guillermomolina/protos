@@ -39,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Engine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1694,6 +1695,69 @@ class ProtosLexicalSelectionNodeTest {
                     assertSame(encoding, ProtosDispatchTestSupport.enter(restored));
                     assertSame(closure, restored.targetArguments()[0]);
                 }
+            }
+        }
+    }
+
+    @Test
+    void objectStorageOwnerReadsLiveBindingsThroughTheAccessNode() {
+        ProtosObjectValue root = ProtosObjectValue.rootObject();
+        ProtosObjectValue owner = new ProtosObjectValue(root);
+        ProtosLexicalEnvironment scope = deferredSelectionActivation(List.of(owner), root)
+                .capturedLexicalEnvironmentForRuntime();
+        var getNode = com.oracle.truffle.api.object.DynamicObject.GetNode.create();
+        String name = "objectStorageOwnerProbe";
+        String equivalent = new String(name);
+        assertNull(ProtosLexicalSelectionNode.readEnvironmentOrNull(scope, name, getNode));
+        for (int round = 0; round < 4; round++) {
+            owner.createLocalSlot(name, ProtosNullValue.INSTANCE);
+            for (Object value : new Object[] {
+                    ProtosNullValue.INSTANCE, 4096L, 1.25d, Boolean.FALSE, new ProtosObjectValue(root)}) {
+                owner.assignLocalSlot(name, value);
+                assertEquals(value,
+                        ProtosLexicalSelectionNode.readEnvironmentOrNull(scope, name, getNode));
+                assertEquals(value,
+                        ProtosLexicalSelectionNode.readEnvironmentOrNull(scope, equivalent, getNode));
+            }
+            owner.removeLocalSlot(name);
+            assertNull(ProtosLexicalSelectionNode.readEnvironmentOrNull(scope, name, getNode));
+        }
+    }
+
+    @Test
+    void sharedEngineReadsFrozenOuterScopeAcrossModuleShadowingAndRemoval() {
+        try (Engine engine = Engine.create();
+                Context context = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                assertFalse(ProtosLexicalSelectionNode.isSingleContext());
+                ProtosObjectValue root = ProtosObjectValue.rootObject();
+                ProtosLexicalSelectionNode selection = ProtosLexicalSelectionNodeGen.create();
+                String name = "sharedFrozenOuterProbe";
+                for (Object value : new Object[] {
+                        new ProtosObjectValue(root), 4096L, 1.25d, Boolean.FALSE, ProtosNullValue.INSTANCE}) {
+                    // The scopes of a program: its module context, then a frozen ordinary object.
+                    ProtosObjectValue outer = new ProtosObjectValue(root);
+                    outer.createLocalSlot(name, value);
+                    outer.freeze();
+                    ProtosObjectValue module = new ProtosExecutionContextValue(root);
+                    ProtosActivation activation =
+                            deferredSelectionActivation(List.of(module, outer), root);
+                    for (int round = 0; round < 4; round++) {
+                        assertEquals(value, selection.execute(activation, name, false));
+                        for (Object shadow : new Object[] {
+                                new ProtosStringValue("shadow"), ProtosNullValue.INSTANCE}) {
+                            module.createLocalSlot(name, shadow);
+                            assertSame(shadow, selection.execute(activation, name, false));
+                            module.removeLocalSlot(name);
+                            assertEquals(value, selection.execute(activation, name, false));
+                        }
+                    }
+                    assertNull(activation.materializedContextOrNullForRuntime());
+                }
+            } finally {
+                context.leave();
             }
         }
     }

@@ -553,7 +553,8 @@ abstract class ProtosLexicalSelectionNode extends Node {
 
     /*
      * The live value of name in the actual owner scope, or null when absent: a materialized
-     * map-backed context is read through the access node, any other scope through its owner.
+     * map-backed context, or an ordinary object whose slots are its own properties, is read
+     * through the access node, any other scope through its owner.
      */
     static Object readEnvironmentOrNull(
             ProtosLexicalEnvironment owner, String name, DynamicObject.GetNode getNode) {
@@ -562,6 +563,9 @@ abstract class ProtosLexicalSelectionNode extends Node {
                 context == null ? null : ProtosModuleBindingLocation.mapBackedStorageOrNull(context);
         if (store != null) {
             return ProtosModuleBindingLocation.readStorageOrNull(store, name, getNode);
+        }
+        if (context != null && context.usesObjectStorageForRuntime()) {
+            return ProtosModuleBindingLocation.readStorageOrNull(context, name, getNode);
         }
         return readOwnerOrNull(owner, name);
     }

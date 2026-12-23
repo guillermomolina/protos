@@ -1,0 +1,1 @@
+- PERF086: reading a prelude name such as `Array` or `Math` from a program that runs on a shared Engine, as the CLI does, goes through a cached property node on the prelude scope. It no longer takes a lookup by name outside compiled code on every read. Shadowing by nearer scopes stays live.
