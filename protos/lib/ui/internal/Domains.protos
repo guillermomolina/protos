@@ -260,13 +260,22 @@ mnemonic: (value) => {
     value
 }
 
+/// The Ctrl+letter accelerator names. Ctrl+C interrupts, and Ctrl+H, Ctrl+I,
+/// Ctrl+J and Ctrl+M are Backspace, Tab and Enter in a terminal.
+CONTROL_KEYS: Array("ctrlA", "ctrlB", "ctrlD", "ctrlE", "ctrlF", "ctrlG", "ctrlK", "ctrlL",
+    "ctrlN", "ctrlO", "ctrlP", "ctrlQ", "ctrlR", "ctrlS", "ctrlT", "ctrlU", "ctrlV", "ctrlW",
+    "ctrlX", "ctrlY", "ctrlZ").freeze()
+
 /// Answers null, or `value` when it is exactly one of "f1".."f12" other than
-/// the reserved desktop keys "f6" and "f10".
+/// the reserved desktop keys "f6" and "f10", or one of CONTROL_KEYS.
 menuKey: (value) => {
     if(value !== null) {
         String.recognizes(value).ifFalse(() => fail())
         admitted: false
         for(name in Array("f1", "f2", "f3", "f4", "f5", "f7", "f8", "f9", "f11", "f12")) {
+            if(value == name) { admitted = true }
+        }
+        for(name in CONTROL_KEYS) {
             if(value == name) { admitted = true }
         }
         admitted.ifFalse(() => fail())

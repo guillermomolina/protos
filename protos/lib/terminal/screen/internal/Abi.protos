@@ -48,6 +48,10 @@ KEY_SLEFT: 393
 KEY_SRIGHT: 402
 KEY_SHOME: 391
 KEY_SEND: 386
+KEY_SF: 336
+KEY_SR: 337
+KEY_SNEXT: 396
+KEY_SPREVIOUS: 398
 KEY_UNDO: 408
 KEY_REDO: 371
 // ncurses bit 10 shifted by NCURSES_ATTR_SHIFT (8), Linux x86-64 ABI.
@@ -316,6 +320,45 @@ newDragReporting: (output) => {
         enable: () => send(DRAG_ENABLE)
         disable: () => send(DRAG_DISABLE)
     }
+}
+// ---- control keys: Linux TCGETS, TCSETSW (after pending output drains) and
+// the IXON input flag; c_cc[10] is VSUSP and 0 disables a control character.
+TCGETS: 21505
+TCSETSW: 21507
+IXON: 1024
+VSUSP: 10
+/// Lets Ctrl+Z, Ctrl+S and Ctrl+Q reach the input queue of the owned
+/// controlling-terminal stream: disables only the suspension character and
+/// output flow control, so Ctrl+C keeps interrupting. The result is recorded
+/// as the curses program mode; endwin restores the mode saved by newterm.
+/// Its bindings are created only by this operation. Answers whether the
+/// terminal confirmed both changes.
+enableControlKeys: (stream) => {
+    // struct termios of the Linux kernel: 36 bytes, 4-byte alignment.
+    Termios: FFI.struct(Array(FFI.field("input", FFI.u32), FFI.field("output", FFI.u32),
+        FFI.field("control", FFI.u32), FFI.field("local", FFI.u32),
+        FFI.field("line", FFI.u8), FFI.field("characters", FFI.array(FFI.u8, 19))))
+    control: FFI.bindVariadic(libc, "ioctl", FFI.i32,
+        Array(FFI.i32, FFI.u64), Array(FFI.pointer(Termios)))
+    // int def_prog_mode(void)
+    defProgMode: n("def_prog_mode", FFI.i32, Array())
+    flowControl: (mode) => (mode["input"].div(IXON) % 2) == 1
+    descriptor: fileno(stream)
+    mode: FFI.allocate(Termios)
+    confirmed: false
+    (() => {
+        if(control(descriptor, TCGETS, FFI.addressOf(mode)) == 0) {
+            if(flowControl(mode)) { mode["input"] = mode["input"] - IXON }
+            mode["characters"][VSUSP] = 0
+            if(control(descriptor, TCSETSW, FFI.addressOf(mode)) == 0) {
+                if(control(descriptor, TCGETS, FFI.addressOf(mode)) == 0) {
+                    confirmed = !flowControl(mode) && (mode["characters"][VSUSP] == 0) &&
+                        (defProgMode() == OK)
+                }
+            }
+        }
+    }).ensure(() => release(mode))
+    confirmed
 }
 // ---- managed cursor: only these complete forms are recognized. Terminfo
 // descriptions are compared, never emitted; only the constants are written.

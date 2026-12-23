@@ -300,7 +300,7 @@ text: (menu, bar, scalar) => {
     result
 }
 
-/// The first enabled MenuItem bound to function `key`, depth-first, or null.
+/// The first enabled MenuItem bound to accelerator `name`, depth-first, or null.
 shortcut: (bar, name) => {
     found: { item: null }
     visit: (nodes) => {
@@ -321,13 +321,19 @@ shortcut: (bar, name) => {
     found.item
 }
 
-// The ASCII hint of a list entry: its function key and a submenu arrow.
+// The ASCII hint of a list entry: its accelerator ("F2", "Ctrl+Z") or a
+// submenu arrow.
 hint: (node) => {
     result: ""
     if(node.role == "menu") { result = ">" }
     if(node.key !== null) {
         result = "F"
         index: 1
+        if(node.key[0] == "c") {
+            // "ctrlZ": the letter follows the four-letter prefix.
+            result = "Ctrl+"
+            index = 4
+        }
         while(index < node.key.size()) {
             result = result + node.key[index]
             index = index + 1

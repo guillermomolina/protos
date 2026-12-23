@@ -442,7 +442,9 @@ child snapshots: MenuBar contains Menu children, Menu contains Menu/MenuItem
 and horizontal Separator children. A nonempty menu cannot consist solely of
 separators; keyboard navigation skips separators.
 Mnemonics are null or one ASCII letter/digit, compared case-insensitively among
-siblings. Keys are null or `f1` through `f12` except reserved `f6`/`f10`;
+siblings. Keys are null, `f1` through `f12` except reserved `f6`/`f10`, or
+`ctrlA` through `ctrlZ` except `ctrlC`, `ctrlH`, `ctrlI`, `ctrlJ` and `ctrlM`
+(shown as `Ctrl+Z`; open the Screen with `controlKeys: true` to receive them);
 keys are unique across the full menu. Cycles, repeated widget identities and
 malformed structural queries are rejected. Desktop also rejects repeated Editor
 model identity, including distinct wrappers in hidden windows. Status permits
@@ -590,7 +592,8 @@ maximize/restore and close glyphs (`×`, `□`, `▣`, or the complete ASCII
 family). Floating windows, menus and overlays may have clipped opaque shadows
 that consume pointer input without click-through. Modern overlay borders
 share the content background, with a distinct line foreground and a separate
-title band where present. Modern menus accent the
+title band where present. Titled modern overlays leave one blank row below the
+title and one blank column before the right border when space allows. Modern menus accent the
 first visible matching ASCII mnemonic grapheme or show a measured optional
 hint; plain uses the hint when it fits. The divider adjustment and exact
 no-fit warnings remain meaningful. Modern does not promise that every visual

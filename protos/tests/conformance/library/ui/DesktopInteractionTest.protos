@@ -189,6 +189,31 @@ tests: [
         require(step(s, S.key("f6")))
         require(s.desktop.active() === second)
     }),
+    Test("Ctrl accelerators invoke one enabled command below transient input", () => {
+        c: S.counter()
+        item: MenuItem("Undo", c.action, key: "ctrlZ")
+        s: setup(Label("one"), bar: MenuBar(Array(Menu("Edit", Array(item)))))
+        require(step(s, S.key("ctrlZ")))
+        require(c.calls == 1)
+        require(step(s, S.key("ctrlY")) === false)
+        // The open menu shows the hint and owns the key.
+        require(step(s, S.key("f10")))
+        require(step(s, S.key("down")))
+        draw(s)
+        require(S.shows(s.screen, "Ctrl+Z"))
+        s.desktop.handle(S.key("ctrlZ"))
+        require(c.calls == 1)
+        require(step(s, S.press(10, 30)))
+        step(s, S.release(10, 30))
+        // An overlay owns every key.
+        s.desktop.setOverlay(Label("modal"))
+        step(s, S.key("ctrlZ"))
+        require(c.calls == 1)
+        s.desktop.clearOverlay()
+        item.setEnabled(false)
+        require(step(s, S.key("ctrlZ")) === false)
+        require(c.calls == 1)
+    }),
     Test("outside menu click dismisses without activating background", () => {
         c: S.counter()
         s: setup(Button("Go", c.action),

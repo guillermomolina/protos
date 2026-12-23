@@ -561,9 +561,10 @@ tests: [
         require(screen.nextEvent(0) === null)
         require(double.state.inputIndex == 8)
     }),
-    Test("the seven native editing keys use their literal ncurses codes", () => {
-        codes: Array(331, 393, 402, 391, 386, 408, 371)
-        names: Array("insert", "shiftLeft", "shiftRight", "shiftHome", "shiftEnd", "undo", "redo")
+    Test("the native editing keys use their literal ncurses codes", () => {
+        codes: Array(331, 393, 402, 391, 386, 337, 336, 398, 396, 408, 371)
+        names: Array("insert", "shiftLeft", "shiftRight", "shiftHome", "shiftEnd",
+            "shiftUp", "shiftDown", "shiftPageUp", "shiftPageDown", "undo", "redo")
         for(profile in Array("basic", "editing", "desktop")) {
             double: Support.abi()
             (screen, ignored, counts): Support.open(double, keys: profile, editingKeys: true)
@@ -588,5 +589,39 @@ tests: [
         (rich, ignored, counts): Support.open(opted, editingKeys: true)
         opted.state.inputs = Array(Array(OK, 3), Array(OK, 26), Array(KEY_CODE_YES, 331))
         key(rich.nextEvent(0), "insert")
+    }),
+    Test("control keys are opt-in and exclude interruption, Backspace, Tab and Enter", () => {
+        controls: Array()
+        value: 1
+        while(value <= 31) {
+            controls = Arrays.append(controls, Array(OK, value))
+            value = value + 1
+        }
+        names: Array("ctrlA", "ctrlB", "ctrlD", "ctrlE", "ctrlF", "ctrlG", "backspace", "tab",
+            "enter", "ctrlK", "ctrlL", "enter", "ctrlN", "ctrlO", "ctrlP", "ctrlQ", "ctrlR",
+            "ctrlS", "ctrlT", "ctrlU", "ctrlV", "ctrlW", "ctrlX", "ctrlY", "ctrlZ", "escape")
+        for(profile in Array("basic", "editing", "desktop")) {
+            double: Support.abi()
+            (screen, ignored, counts): Support.open(double, keys: profile, controlKeys: true)
+            require(Support.same(Support.entries(double, "controlKeys"),
+                Array(Array("controlKeys", "input"))))
+            double.state.inputs = controls
+            for(name in names) { key(screen.nextEvent(0), name) }
+            require(screen.nextEvent(0) === null)
+        }
+        // Without the opt-in the terminal mode is never touched.
+        (plain, plainDouble): profiled("desktop", Array(Array(OK, 26), Array(OK, 65)))
+        text(plain.nextEvent(0), "A")
+        untouched: Support.abi()
+        Support.open(untouched, editingKeys: true)
+        require(Support.entries(untouched, "controlKeys").size() == 0)
+    }),
+    Test("a refused control key mode fails acquisition and restores the terminal", () => {
+        double: Support.abi()
+        double.state.statuses["controlKeys"] = -1
+        error: Assertions.signals(Error, () => Support.open(double, controlKeys: true))
+        require(error.parent() === Support.TestScreenError)
+        require((error.operation == "openControlling") && (error.kind == "unsupported"))
+        require(Support.entries(double, "endwin").size() == 1)
     })
 ]

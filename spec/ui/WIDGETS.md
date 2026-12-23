@@ -321,8 +321,11 @@ Validate the entire menu graph before mutation: reject malformed queries,
 cycles, repeated semantic identities, duplicate non-null sibling mnemonics
 and duplicate non-null keys anywhere in the complete composition.
 Mnemonic is null or exactly one ASCII letter/digit; compare ASCII letters
-case-insensitively without locale folding. Key is null or exactly `f1` through
-`f12`, excluding reserved `f6` and `f10`.
+case-insensitively without locale folding. Key is null, exactly `f1` through
+`f12` excluding reserved `f6` and `f10`, or exactly `ctrlA` through `ctrlZ`
+excluding `ctrlC`, `ctrlH`, `ctrlI`, `ctrlJ` and `ctrlM`. The latter reach a
+desktop only from a Screen acquired with `controlKeys: true`
+(`../io/TERMINAL.md` §7.2); admission never depends on the Screen.
 
 Store the exact non-null ordinary invokable action. Disabled activate answers
 null without invoking it. Enabled activate invokes it once locally, with no
@@ -1546,7 +1549,9 @@ uses the complete menu styles below. Arrows,
 Enter, Left-to-parent, Right/submenu, Escape-to-parent/close and ASCII sibling
 mnemonics reach all commands, including bounded overflow scrolling. Escape/F10
 opens the menu when no transient owns input. F6 cycles membership; other
-recognized f-keys invoke at most one matching enabled MenuItem. Outside click
+recognized f-keys and Ctrl+letter keys invoke at most one matching enabled
+MenuItem, before the focused target and only while no overlay, open menu, popup
+or gesture owns input. A list entry shows its key as `F2` or `Ctrl+Z`. Outside click
 dismisses and consumes without click-through. Command activation invokes exact
 MenuItem once and ignores its normal result; abnormal exits propagate.
 Dismissal restores still-eligible prior focus.
@@ -1706,6 +1711,11 @@ in the existing three-cell region invokes exact cancel once; title fits after
 reserving close. Normal modern titled overlays omit redundant bottom `Esc Cancel`
 text while retaining Escape cancellation. Plain, untitled and no-fit cancellation
 retain their existing affordance policy. No-fit exposes no title-close hit.
+Modern titled overlays, FileChooser included, inset their content by one blank
+row below the title band and one blank column before the right border. The
+natural outer size includes both. Each is omitted independently when the
+workspace cannot hold it together with the content minimum, so the inset never
+raises the minimum outer size. Plain and untitled overlays have no inset.
 No callback result implicitly clears the overlay or affects another window.
 
 Designated Buttons (D304-A). `defaultButton` and `cancelButton` are null
@@ -2179,6 +2189,7 @@ and revision; the holder owns only the reversible single-line projection, the
 horizontal viewport following the caret and its insert/overwrite mode
 (initially insert, never stored in the model). Left/Right/Home/End move by
 grapheme; `shiftLeft`, `shiftRight`, `shiftHome` and `shiftEnd` extend;
+the shifted vertical keys have no meaning in a single line and are not consumed;
 Backspace/Delete remove the selection or one adjacent grapheme; `insert`
 toggles the mode and `undo` and `redo` apply one model change. Single-line
 fields (including the FileChooser Name) do not display `INS` or `OVR` and
@@ -2223,7 +2234,9 @@ insert. The prospective size subtracts the substituted payload, so an
 equal-cost overwrite of a 1,048,576-octet Editor is admitted.
 
 `editorOn(..., editing: true)` requires the `replaceRange` model contract,
-adds the Insert toggle, Shift selection, undo and redo keys and leads its
+adds the Insert toggle, Shift selection, undo and redo keys (`shiftUp`,
+`shiftDown`, `shiftPageUp` and `shiftPageDown` extend the selection by exactly
+the movement of the unshifted key, keeping the desired column) and leads its
 status with the fixed `INS`/`OVR` indicator; `editing: false` keeps the
 previous layout. In a desktop an `"editableEditorView"` (§13) routes text,
 Enter and Tab through `admitEdit`: the model identity, text, revision,

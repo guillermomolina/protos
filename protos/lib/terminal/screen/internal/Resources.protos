@@ -52,8 +52,16 @@ keyEvent: (name) => { { kind: "key"; key: name }.freeze() }
 textEvent: (text) => { { kind: "text"; text: text }.freeze() }
 resizeEvent: (rows, columns) => { { kind: "resize"; rows: rows; columns: columns }.freeze() }
 
+/// Exact Ctrl+letter names; index n - 1 names the C0 control n. Null entries
+/// are Ctrl+C (interruption) and the controls that Backspace, Tab and Enter
+/// share: Ctrl+H, Ctrl+I, Ctrl+J and Ctrl+M.
+CONTROL_KEYS: Array("ctrlA", "ctrlB", null, "ctrlD", "ctrlE", "ctrlF", "ctrlG", null, null,
+    null, "ctrlK", "ctrlL", null, "ctrlN", "ctrlO", "ctrlP", "ctrlQ", "ctrlR", "ctrlS",
+    "ctrlT", "ctrlU", "ctrlV", "ctrlW", "ctrlX", "ctrlY", "ctrlZ").freeze()
+
 /// The event of a character delivered with status OK, or null when skipped.
-characterEvent: (value) => {
+/// controlKeys admits the Ctrl+letter controls named by CONTROL_KEYS.
+characterEvent: (value, controlKeys: false) => {
     answer: null
     if((value == 10) || (value == 13)) {
         answer = keyEvent("enter")
@@ -68,6 +76,10 @@ characterEvent: (value) => {
                     answer = keyEvent("tab")
                 } else {
                     // Other C0/C1 controls are not recognized events.
+                    if(controlKeys && (value >= 1) && (value <= CONTROL_KEYS.size())) {
+                        name: CONTROL_KEYS[value - 1]
+                        if(name !== null) { answer = keyEvent(name) }
+                    }
                     if((value >= 32) && ((value < 127) || (value >= 160))) {
                         text: Unicode.scalarString(value)
                         if(text !== null) { answer = textEvent(text) }
@@ -112,6 +124,10 @@ nativeKeyEvent: (abi, code, keys: "basic", editingKeys: false) => {
         if(code == abi.KEY_SRIGHT) { answer = keyEvent("shiftRight") }
         if(code == abi.KEY_SHOME) { answer = keyEvent("shiftHome") }
         if(code == abi.KEY_SEND) { answer = keyEvent("shiftEnd") }
+        if(code == abi.KEY_SR) { answer = keyEvent("shiftUp") }
+        if(code == abi.KEY_SF) { answer = keyEvent("shiftDown") }
+        if(code == abi.KEY_SPREVIOUS) { answer = keyEvent("shiftPageUp") }
+        if(code == abi.KEY_SNEXT) { answer = keyEvent("shiftPageDown") }
         if(code == abi.KEY_UNDO) { answer = keyEvent("undo") }
         if(code == abi.KEY_REDO) { answer = keyEvent("redo") }
     }
@@ -166,11 +182,12 @@ localeKind: (operation) => {
 /// With a mouse adapter, pointer selects "buttons" (elementary reporting) or
 /// "drag" (elementary reporting plus identified button-motion reports).
 /// colorPairs is a frozen plan already validated by Colors.plan, or null for
-/// the empty plan. cursor is "legacy" or "managed"; editingKeys is a Boolean.
-/// Both are already validated. A legacy Screen never creates the managed
+/// the empty plan. cursor is "legacy" or "managed"; editingKeys and controlKeys
+/// are Booleans. All are already validated. A legacy Screen never creates the managed
 /// cursor adapter nor emits any cursor operation beyond the legacy ones.
 open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic",
-        pointer: "buttons", colorPairs: null, cursor: "legacy", editingKeys: false) => {
+        pointer: "buttons", colorPairs: null, cursor: "legacy", editingKeys: false,
+        controlKeys: false) => {
     plan: colorPairs
     if(plan === null) { plan = Colors.plan(null) }
     failure: (operation, kind) => ScreenError {
@@ -653,6 +670,12 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
             // 3. Input mode without echo.
             if(abi.cbreak() != abi.OK) { failure("openControlling", "unsupported").signal() }
             if(abi.noecho() != abi.OK) { failure("openControlling", "unsupported").signal() }
+            // Ctrl+Z, Ctrl+S and Ctrl+Q reach the input queue only while
+            // terminal suspension and output flow control are disabled;
+            // endwin restores the complete original mode.
+            if(controlKeys) {
+                if(!abi.enableControlKeys(input)) { failure("openControlling", "unsupported").signal() }
+            }
             // 4. Rendering window and 5. independent input pad.
             window = abi.newWindow()
             if(window === null) { failure("openControlling", "unsupported").signal() }
@@ -893,7 +916,7 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic
                                     }
                                 }
                             }
-                            if(!consumed) { event = characterEvent(scalar) }
+                            if(!consumed) { event = characterEvent(scalar, controlKeys: controlKeys) }
                         } else {
                             if(status == abi.KEY_CODE_YES) {
                                 if(answer[1] != abi.KEY_RESIZE) {

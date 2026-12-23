@@ -60,11 +60,16 @@ unicode: null
 /// publish one caret descriptor; native shapes and underline are optional and
 /// degrade. editingKeys admits a Boolean (default false); true additionally
 /// recognizes the native insert, shiftLeft, shiftRight, shiftHome, shiftEnd,
-/// undo and redo keys under any keys profile.
+/// shiftUp, shiftDown, shiftPageUp, shiftPageDown, undo and redo keys under
+/// any keys profile. controlKeys admits a Boolean (default false); true
+/// additionally reports Ctrl+letter as ctrlA..ctrlZ, except Ctrl+C, Ctrl+H,
+/// Ctrl+I, Ctrl+J and Ctrl+M, under any keys profile. While that Screen is
+/// open Ctrl+Z does not suspend and Ctrl+S and Ctrl+Q do not control output
+/// flow; Ctrl+C keeps interrupting.
 /// All options are independent and are validated in signature order before
 /// acquisition.
 this.openControlling: (mouse: "none", keys: "basic", colorPairs: null, cursor: "legacy",
-        editingKeys: false) => {
+        editingKeys: false, controlKeys: false) => {
     String.recognizes(mouse).ifFalse(() => Error().signal())
     if((mouse != "none") && (mouse != "buttons") && (mouse != "drag")) { Error().signal() }
     String.recognizes(keys).ifFalse(() => Error().signal())
@@ -73,6 +78,7 @@ this.openControlling: (mouse: "none", keys: "basic", colorPairs: null, cursor: "
     String.recognizes(cursor).ifFalse(() => Error().signal())
     if((cursor != "legacy") && (cursor != "managed")) { Error().signal() }
     if((editingKeys !== true) && (editingKeys !== false)) { Error().signal() }
+    if((controlKeys !== true) && (controlKeys !== false)) { Error().signal() }
     if(active !== null) {
         busy: ScreenError {
             operation: "openControlling"
@@ -98,7 +104,7 @@ this.openControlling: (mouse: "none", keys: "basic", colorPairs: null, cursor: "
     mouseAdapter: null
     if(mouse != "none") { mouseAdapter = import("./internal/MouseAbi.protos") }
     acquired = Resources.open(ABI, terminal, ScreenError, unicode, ownership, mouseAdapter, keys,
-        mouse, plan, cursor, editingKeys)
+        mouse, plan, cursor, editingKeys, controlKeys)
     active = acquired
     acquired
 }

@@ -85,7 +85,7 @@ this.ProgressBar: Widgets.ProgressBar
 
 /// MenuBar(menus): a frozen shallow snapshot of Menu children. Answers role
 /// "menuBar" and menus(). Cycles, repeated identities, duplicate sibling
-/// mnemonics and duplicate function keys anywhere in the composition signal
+/// mnemonics and duplicate accelerator keys anywhere in the composition signal
 /// an ordinary Error.
 this.MenuBar: Widgets.MenuBar
 
@@ -95,8 +95,10 @@ this.MenuBar: Widgets.MenuBar
 this.Menu: Widgets.Menu
 
 /// MenuItem(label, action, mnemonic: null, key: null, enabled: true): a
-/// command stored by exact reference. key is null or "f1".."f12" except the
-/// reserved "f6" and "f10". activate() answers null when disabled, otherwise
+/// command stored by exact reference. key is null, "f1".."f12" except the
+/// reserved "f6" and "f10", or "ctrlA".."ctrlZ" except "ctrlC", "ctrlH",
+/// "ctrlI", "ctrlJ" and "ctrlM"; a Screen reports the latter only when
+/// acquired with controlKeys: true. activate() answers null when disabled, otherwise
 /// the exact normal result of invoking action with no arguments.
 this.MenuItem: Widgets.MenuItem
 

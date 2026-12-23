@@ -1575,8 +1575,9 @@ def _desktop_widget_script() -> dict:
     script["desktop-choice-finite-closed"] = _restored_step()
 
     # FileChooser uses the ratified natural geometry at 24x80:
-    # outer 19x58, inner origin (3,12), Up row 3,
-    # first Files data row 6. Identical in both appearances.
+    # first content row 3 and first Files data row 6 in both
+    # appearances. Column 14 lies in the Up face of both: plain content
+    # starts at column 12, modern content (with its right inset) at 11.
 
     for appearance in ("plain", "modern"):
         prefix = "chooser-" + appearance + "-"
@@ -1588,11 +1589,11 @@ def _desktop_widget_script() -> dict:
             "root-up-press",
             (b"Location:", b"docs/", b"Name", b"Cancel",
              b"\\u{3a}"),
-            press(15, 3), drag_profile=True)
+            press(14, 3), drag_profile=True)
 
         chooser_frame(
             "root-up-release", (b"docs/",),
-            release(15, 3))
+            release(14, 3))
 
         chooser_frame(
             "root-name", (b"Name",), b"X")
@@ -1618,11 +1619,11 @@ def _desktop_widget_script() -> dict:
 
         chooser_frame(
             "parent-press", (b"paper",),
-            press(15, 3))
+            press(14, 3))
 
         chooser_frame(
             "parent-release", (b"paper",),
-            release(15, 3))
+            release(14, 3))
 
         chooser_frame(
             "stale-row-press", (b"docs/",),
@@ -2642,10 +2643,14 @@ CURSOR_STAGES = (
     "editing", "overwrite", "replacement", "keys", "closed",
 )
 CURSOR_SIGINT_STAGES = ("open", "waiting", "closed")
-# Native editing keys as the fixture profiles (xterm-256color base) send them.
+# Native editing keys as the fixture profiles (xterm-256color base) send them,
+# then Ctrl+Z, Ctrl+Y, Ctrl+S and Ctrl+Q as controlKeys: true reports them.
 CURSOR_KEYS = (
     (b"\x1b[2~", "insert"), (b"\x1b[1;2D", "shiftLeft"), (b"\x1b[1;2C", "shiftRight"),
     (b"\x1b[1;2H", "shiftHome"), (b"\x1b[1;2F", "shiftEnd"),
+    (b"\x1b[1;2A", "shiftUp"), (b"\x1b[1;2B", "shiftDown"),
+    (b"\x1b[5;2~", "shiftPageUp"), (b"\x1b[6;2~", "shiftPageDown"),
+    (b"\x1a", "ctrlZ"), (b"\x19", "ctrlY"), (b"\x13", "ctrlS"), (b"\x11", "ctrlQ"),
 )
 _SHAPE = re.compile(rb"\x1b\[([0-9]+) q")
 _VISIBILITY = re.compile(rb"\x1b\[\?25([hl])")

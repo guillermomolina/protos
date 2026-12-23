@@ -101,8 +101,8 @@ tests: [
             draw(s)
 
             // Up is visible but ineligible at the granted root.
-            require(step(s, S.press(3, 15)))
-            require(step(s, S.release(3, 15)))
+            require(step(s, S.press(3, 14)))
+            require(step(s, S.release(3, 14)))
 
             require(s.requests().size() == 0)
 
@@ -310,16 +310,19 @@ tests: [
             require(up.label() == "Up")
             require(up.parent() === UI.Button)
             require(s.chooser.parts().up === up)
-            require(S.showsAt(s.screen, 3, 13, " ↑ "))
+            require(S.showsAt(s.screen, 3, 12, " ↑ "))
             require(!S.shows(s.screen, " Up "))
-            require(S.showsAt(s.screen, 3, 17, "Location: /"))
-            require(S.showsAt(s.screen, 19, 55, "   Cancel   "))
+            require(S.showsAt(s.screen, 3, 16, "Location: /"))
+            require(S.showsAt(s.screen, 19, 54, "   Cancel   "))
+            // The chooser margin and the overlay inset precede the border.
+            require(S.cell(s.screen, 19, 66) == " ")
             require(S.cell(s.screen, 19, 67) == " ")
+            require(S.cell(s.screen, 2, 30) == " ")
             require(S.cell(s.screen, 20, 58) == " ")
 
             // At root the arrow is visible but cannot request a parent.
-            require(step(s, S.press(3, 15)))
-            require(step(s, S.release(3, 15)))
+            require(step(s, S.press(3, 14)))
+            require(step(s, S.release(3, 14)))
 
             require(s.requests().size() == 0)
 
@@ -330,8 +333,8 @@ tests: [
             require(s.chooser.parts().up === up)
             require(S.shows(s.screen, "↑"))
 
-            require(step(s, S.press(3, 15)))
-            require(step(s, S.release(3, 15)))
+            require(step(s, S.press(3, 14)))
+            require(step(s, S.release(3, 14)))
 
             require(s.requests().size() == 1)
             require(s.requests()[0].kind == "navigate")
@@ -389,7 +392,7 @@ tests: [
             draw(s)
 
             require(!S.shows(s.screen, "↑"))
-            require(S.showsAt(s.screen, 3, 13, " ^ "))
+            require(S.showsAt(s.screen, 3, 12, " ^ "))
 
             require(s.parts.up.label() == "Up")
 

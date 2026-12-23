@@ -220,6 +220,10 @@ abi: () => {
         KEY_SRIGHT: 402
         KEY_SHOME: 391
         KEY_SEND: 386
+        KEY_SF: 336
+        KEY_SR: 337
+        KEY_SNEXT: 396
+        KEY_SPREVIOUS: 398
         KEY_UNDO: 408
         KEY_REDO: 371
         POLLIN: 1
@@ -278,6 +282,10 @@ abi: () => {
         noecho: () => {
             record("noecho")
             status("noecho")
+        }
+        enableControlKeys: (stream) => {
+            record("controlKeys", stream.name)
+            status("controlKeys") == 0
         }
         endwin: () => {
             record("endwin")
@@ -568,11 +576,11 @@ ownership: () => {
 /// A Screen acquired over a fresh double; answers Array(screen, double, counts).
 /// colorPairs is validated by the production plan policy first.
 open: (double, mouse: null, keys: "basic", pointer: "buttons", colorPairs: null,
-        cursor: "legacy", editingKeys: false) => {
+        cursor: "legacy", editingKeys: false, controlKeys: false) => {
     owner: ownership()
     unicode: Unicode.create()
     screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner, mouse, keys,
-        pointer, Colors.plan(colorPairs), cursor, editingKeys)
+        pointer, Colors.plan(colorPairs), cursor, editingKeys, controlKeys)
     Array(screen, double, owner.counts)
 }
 

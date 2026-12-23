@@ -137,6 +137,18 @@ tests: [
         }
         null
     }),
+    Test("invalid controlKeys fail as ordinary errors before native authorization", () => {
+        Screen: import("std:terminal/screen")
+        for(value in Array(null, 0, 1, "true", "ctrlZ", {}, Array())) {
+            error: Assertions.signals(Error, () => Screen.openControlling(controlKeys: value))
+            Assertions.require(error.parent() === Error)
+        }
+        for(value in Array(false, true)) {
+            error: Assertions.signals(Error, () => Screen.openControlling(controlKeys: value))
+            Assertions.require(error.parent() !== Screen.ScreenError)
+        }
+        null
+    }),
     Test("unauthorized acquisition keeps foreign errors and leaves no active Screen", () => {
         Screen: import("std:terminal/screen")
         first: Assertions.signals(Error, () => Screen.openControlling())

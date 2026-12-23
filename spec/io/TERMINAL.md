@@ -29,7 +29,7 @@ The MODULE exports exactly:
 
 ```protos
 Screen.openControlling(mouse: "none", keys: "basic", colorPairs: null,
-    cursor: "legacy", editingKeys: false)
+    cursor: "legacy", editingKeys: false, controlKeys: false)
 Screen.ScreenError
 ```
 
@@ -61,7 +61,7 @@ Actor.
 ### 2.2 Explicit controlling-terminal acquisition
 
 `openControlling(mouse: "none", keys: "basic", colorPairs: null, cursor: "legacy",
-editingKeys: false)` explicitly acquires the operating-system controlling
+editingKeys: false, controlKeys: false)` explicitly acquires the operating-system controlling
 terminal of the native operating-system process. Neither the Protos Process
 standard input nor its standard output establishes controlling-terminal
 availability, and neither is used as a substitute for it. There is no ANSI,
@@ -128,9 +128,20 @@ The optional named argument `editingKeys` admits exactly a Boolean (default
 `false`). `true` additionally recognizes the optional native editing keys of
 §7.2 under every `keys` profile; `false` keeps every profile unchanged.
 
-The `mouse`, `keys`, `colorPairs`, `cursor` and `editingKeys` arguments are
-independent: every admitted combination is admitted. They are validated in
-that order, and all five completely, before exclusivity (`"busy"`), native
+The optional named argument `controlKeys` admits exactly a Boolean (default
+`false`). `true` additionally recognizes the Ctrl+letter keys of §7.2 under
+every `keys` profile. For the lifetime of that Screen only, the backend
+disables the terminal's suspension character and its output flow control, so
+Ctrl+Z, Ctrl+S and Ctrl+Q are input instead of terminal commands; the
+interruption character is unchanged and Ctrl+C keeps interrupting. The original
+terminal mode is restored during close or failed-acquisition cleanup (§9). If
+the terminal does not confirm the change, acquisition signals `ScreenError`
+with operation `"openControlling"` and kind `"unsupported"`. `false` changes
+no terminal mode and no input mapping.
+
+The `mouse`, `keys`, `colorPairs`, `cursor`, `editingKeys` and `controlKeys`
+arguments are independent: every admitted combination is admitted. They are
+validated in that order, and all six completely, before exclusivity (`"busy"`), native
 authorization or any native resource acquisition.
 
 ### 2.3 Host authority
@@ -616,15 +627,25 @@ modifier inference, ANSI parser, control-key remapping or change to Tab,
 Escape, Backspace, Enter or control-character handling.
 
 With `editingKeys: true`, under any `keys` profile, the native Insert,
-Shift+Left, Shift+Right, Shift+Home, Shift+End, Undo and Redo keys
-(`KEY_IC`, `KEY_SLEFT`, `KEY_SRIGHT`, `KEY_SHOME`, `KEY_SEND`, `KEY_UNDO`
-and `KEY_REDO` as recognized by the backend) additionally answer exactly
-`insert`, `shiftLeft`, `shiftRight`, `shiftHome`, `shiftEnd`, `undo` and
+Shift+Left, Shift+Right, Shift+Home, Shift+End, Shift+Up, Shift+Down,
+Shift+PageUp, Shift+PageDown, Undo and Redo keys (`KEY_IC`, `KEY_SLEFT`,
+`KEY_SRIGHT`, `KEY_SHOME`, `KEY_SEND`, `KEY_SR`, `KEY_SF`, `KEY_SPREVIOUS`,
+`KEY_SNEXT`, `KEY_UNDO` and `KEY_REDO` as recognized by the backend)
+additionally answer exactly `insert`, `shiftLeft`, `shiftRight`, `shiftHome`,
+`shiftEnd`, `shiftUp`, `shiftDown`, `shiftPageUp`, `shiftPageDown`, `undo` and
 `redo` in the same frozen key record format. Only native keys the backend
 itself recognizes are reported: no modifier slot, synthesized combination,
 escape sequence or control-character remapping is added, and Ctrl+C and the
 other C0 controls keep their mapping. With `editingKeys: false` these codes
 remain skipped.
+
+With `controlKeys: true`, under any `keys` profile, the C0 controls 1 through
+26 additionally answer `ctrlA` through `ctrlZ` in the same frozen key record
+format, except Ctrl+C, which interrupts, and Ctrl+H, Ctrl+I, Ctrl+J and Ctrl+M,
+which a terminal does not distinguish from Backspace, Tab and Enter and which
+keep the mapping above. Letter case and Shift are not distinguishable and no
+other combination is inferred. With `controlKeys: false` these controls remain
+skipped.
 
 ### 7.3 Ordering
 

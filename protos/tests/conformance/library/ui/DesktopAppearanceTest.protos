@@ -185,6 +185,43 @@ tests: [
         true
     }),
 
+    Test("Modern titled overlay insets its content without raising its minimum", () => {
+        // rows, appearance, title -> content row.
+        for(sample in Array(
+                Array(12, "modern", "Title", 6),
+                Array(12, "modern", null, 5),
+                Array(12, "plain", "Title", 5),
+                Array(3, "modern", "Title", 1))) {
+            screen: S.screen(rows: sample[0], columns: 40)
+            desktop: desk(screen, appearance: sample[1])
+
+            // Sixteen cells: wider than the minimum overlay interior.
+            desktop.setOverlay(Label("0123456789abcdef"), title: sample[2])
+            draw(screen, desktop)
+
+            at: find(screen, "0123456789abcdef")
+            require(at.row == sample[3])
+
+            inset: (sample[1] == "modern") && (sample[2] !== null)
+            right: at.column + 16
+
+            if(inset) {
+                require(S.cell(screen, at.row, right) == " ")
+                require(S.cell(screen, at.row, right + 1) != " ")
+            } else {
+                require(S.cell(screen, at.row, right) != " ")
+            }
+        }
+
+        // Exactly the content minimum: no inset and still no warning.
+        screen: S.screen(rows: 3, columns: 18)
+        desktop: desk(screen)
+        desktop.setOverlay(Label("0123456789abcdef"), title: "Title")
+        draw(screen, desktop)
+        require(S.showsAt(screen, 1, 1, "0123456789abcdef"))
+        true
+    }),
+
     Test("Background warning preserves visible titled overlay capture", () => {
         for(extended in Array(false, true)) {
             screen: S.screen(rows: 12, columns: 40)
@@ -202,7 +239,7 @@ tests: [
 
             draw(screen, desktop)
 
-            require(desktop.handle(S.press(5, 15)))
+            require(desktop.handle(S.press(6, 15)))
             require(accepted.calls == 0)
 
             // The new active background cannot fit even without
@@ -220,7 +257,7 @@ tests: [
             require(S.shows(screen, "Go"))
             require(!S.shows(screen, "Esc Cancel"))
 
-            require(desktop.handle(S.release(5, 15)))
+            require(desktop.handle(S.release(6, 15)))
             require(accepted.calls == 1)
             require(cancelled.calls == 0)
 
@@ -249,10 +286,10 @@ tests: [
 
         draw(screen, desktop)
 
-        // Overlay area: row 4, column 13, height 3, width 14.
-        // Right strip: rows 5..6, columns 27..28.
-        // Bottom strip: row 7, columns 15..28.
-        for(row in Array(5, 6)) {
+        // Overlay area: row 4, column 13, height 4, width 14.
+        // Right strip: rows 5..7, columns 27..28.
+        // Bottom strip: row 8, columns 15..28.
+        for(row in Array(5, 6, 7)) {
             for(column in Array(27, 28)) {
                 require(S.cell(screen, row, column) == " ")
 
@@ -262,7 +299,7 @@ tests: [
         }
 
         for(column in Array(15, 20, 28)) {
-            styled(screen, 7, column,
+            styled(screen, 8, column,
                 "#080e17", "#080e17")
         }
 
