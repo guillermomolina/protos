@@ -81,8 +81,10 @@ installer prints a setup hint.
 To review the script before executing it, to pin a release, to list, roll
 back, or remove installed versions, or to install a locally built Native
 SNAPSHOT offline, see the [Try Protos guide](docs/guide/00-try-protos.md).
-Manual Native ZIP extraction and the separate portable JVM distribution remain
-available from [published releases](https://github.com/protoslang/protos/releases).
+The same script installs the separate portable JVM distribution only with an
+explicit `--portable`; it needs an exact external GraalVM, which the script
+never installs. Both archives can also be extracted manually from
+[published releases](https://github.com/protoslang/protos/releases).
 
 ## Why Protos?
 

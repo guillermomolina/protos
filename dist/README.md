@@ -1,7 +1,7 @@
 # Protos portable development distribution
 
 This directory owns the build-time layout for `DIST001` and the independent
-prefix-aware Linux Native installer (`dist/install.sh`, I131, DIST019).
+prefix-aware Linux installer (`dist/install.sh`, I131, DIST019, DIST026).
 
 For a published first-run installation, prefer the Native installer described
 in [Try Protos](../docs/guide/00-try-protos.md). Its stable URL is
@@ -9,7 +9,8 @@ in [Try Protos](../docs/guide/00-try-protos.md). Its stable URL is
 the script selects a compatible published Native prerelease, verifies the
 official manifest and ZIP, and activates a versioned tree under the selected
 installation prefix. Re-running the same script checks for updates without changing
-its URL. It never installs the portable JVM/JAR, Java, GraalVM, or Maven.
+its URL. It installs the portable JVM distribution only with an explicit
+`--portable`, never as a fallback, and never installs Java, GraalVM, or Maven.
 
 The manual published-archive path is still available from
 [GitHub Releases](https://github.com/protoslang/protos/releases), with
@@ -60,25 +61,29 @@ The required PR check remains `protos-pr-exhaustive`.
 
 See [the interoperability interfaces and local commands](../tools/ci_interop/README.md).
 
-## Linux Native installer commands
+## Linux installer commands
 
 Every command except `--list-releases` accepts `--prefix PATH`.
 
 | Purpose | Command |
 |---|---|
 | Install or check for an eligible Native update | `sh dist/install.sh` |
+| Install, update or switch to Portable JVM | `sh dist/install.sh --portable` |
+| Switch from an active Portable JVM to Native | `sh dist/install.sh --native` |
+| Inspect the published Portable JVM and its required Java | `sh dist/install.sh --inspect --portable` |
 | Inspect the selected published Native identity and target paths | `sh dist/install.sh --inspect` |
 | Verify the official ZIP without activation | `sh dist/install.sh --verify-download` |
 | Show published numeric release tags | `sh dist/install.sh --list-releases` |
 | Install a specific published version | `sh dist/install.sh --tag vMAJOR.MINOR.PATCH` |
 | List retained versions and the active one (offline) | `sh dist/install.sh --list-installed` |
-| Activate a retained Native version offline | `sh dist/install.sh --rollback --tag vTAG` |
+| Activate a retained version offline | `sh dist/install.sh --rollback --tag vTAG` |
 | Delete one inactive, fully verified retained version (offline) | `sh dist/install.sh --remove-version --tag vTAG` |
 | Deactivate the managed command, retaining installed versions | `sh dist/install.sh --uninstall` |
 | Verify a local Native SNAPSHOT ZIP without installing (offline) | `sh dist/install.sh --inspect --local-native /abs/protos-X.Y.Z-SNAPSHOT-native-linux-x86_64.zip` |
 | Install a local Native SNAPSHOT ZIP (offline) | `sh dist/install.sh --local-native /abs/protos-X.Y.Z-SNAPSHOT-native-linux-x86_64.zip` |
 
-`vTAG` is `vMAJOR.MINOR.PATCH` for an official release, or a SNAPSHOT tag as
+`vTAG` is `vMAJOR.MINOR.PATCH` for an official Native release,
+`vMAJOR.MINOR.PATCH-jvm` for an official Portable JVM release, or a SNAPSHOT tag as
 shown by `--list-installed`: `vMAJOR.MINOR.PATCH-SNAPSHOT+ID`, where `ID` is the
 first 12 hex digits of the SHA-256 of the archive's verified `SHA256SUMS`
 inventory. Bare `vMAJOR.MINOR.PATCH-SNAPSHOT` tags of installations made before
@@ -100,6 +105,19 @@ publication command. It makes no implicit changes to the current shell's
   `.native-installer-managed` and lock `.installer.lock` in
   `<prefix>/share/protos/`. An existing command or data directory without the
   managed signature is never adopted, replaced, or removed.
+- **Flavors (DIST026).** Native is the default. `--portable` and `--native`
+  apply to install, `--inspect`, and `--verify-download`; lifecycle commands
+  take the installed identity instead. While Portable JVM is active, an
+  installation without either option is refused. Switching keeps both trees and
+  never downgrades. An invalid Portable manifest entry is an error, not a
+  reason to select an older release.
+- **Portable JVM.** The archive root is `protos-<version>`; JARs may exist only
+  at `lib/protos.jar` and directly under `lib/runtime/`, and `libexec` is
+  refused. The full `SHA256SUMS` audit runs before activation, reuse, and
+  rollback. The extracted `bin/protos` checks the exact Java runtime
+  (`PROTOS_JAVA`, `JAVA_HOME`, then `PATH`) in the pre-activation smoke;
+  `PROTOS_ALLOW_UNSUPPORTED_RUNTIME` is ignored. The Native glibc and
+  architecture checks do not apply.
 - **Wrapper.** A managed `sh` script containing only the validated tag and the
   escaped absolute tree path; it `exec`s that tree's `bin/protos` so the
   launcher resolves its own distribution root. It does not depend on `HOME`,
@@ -115,12 +133,12 @@ publication command. It makes no implicit changes to the current shell's
   once. SNAPSHOT installation never contacts the network.
 - **Activation.** Under the lock: extract into a private (mode 700)
   `versions/.staging-<tag>-<pid>`, set the tree to `u+rwX,go+rX,go-w`, require
-  both Native executables, run the `--version` and `-e` smokes, move the tree
+  the executables of the selected flavor, run the `--version` and `-e` smokes, move the tree
   into place without overwriting, then replace the wrapper with an atomic
   rename. Any earlier failure leaves the previously active version and wrapper
   intact. An existing version is reused only if its `SOURCE.txt` and
-  `SHA256SUMS` equal the verified archive's (SNAPSHOTs also pass the full tree
-  audit); otherwise installation fails without modifying it. Leftover staging
+  `SHA256SUMS` equal the verified archive's (SNAPSHOT and Portable JVM trees
+  also pass the full tree audit); otherwise installation fails without modifying it. Leftover staging
   paths are reported and never adopted or deleted. Official updates do not
   downgrade and do not replace an active SNAPSHOT; channels change only
   through `--rollback` or `--uninstall`.

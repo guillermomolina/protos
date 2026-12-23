@@ -6,8 +6,9 @@ verifies the official distribution, and activates Protos in your home directory.
 It does not require Java, GraalVM, Maven, root access, or a source checkout.
 
 The Dev Container remains the preconfigured editor/debugging path. The portable
-JVM release remains a separately installed distribution for users who need Java
-embedding or dynamically loaded external Java providers.
+JVM release is a separate distribution for users who need Java embedding or
+dynamically loaded external Java providers; the same installer installs it only
+when you [ask for it explicitly](#option-3-portable-posixjvm-distribution).
 
 ## Published releases
 
@@ -124,7 +125,8 @@ requires Java or Maven.
 ### Pin, list, roll back, remove, and uninstall
 
 To choose a specific **published numeric** tag, assign it to `TAG` (for example,
-`TAG=v0.3.398`) before using these commands:
+`TAG=v0.3.398`) before using these commands. `--rollback` and
+`--remove-version` take the version exactly as `--list-installed` shows it:
 
 ```sh
 sh protos-install.sh --tag "$TAG"
@@ -134,7 +136,7 @@ sh protos-install.sh --remove-version --tag "$TAG"
 sh protos-install.sh --uninstall
 ```
 
-- `--tag` installs only that published Native version and rejects an
+- `--tag` installs only that published version (Native by default) and rejects an
   unsupported host or invalid release.
 - `--list-installed` prints `INSTALLED_VERSION=<tag> STATUS=active|inactive`
   for each retained tree. It fails without output if the versions directory
@@ -318,12 +320,54 @@ protos hello.protos
 Open a `.protos` file in VS Code and use the Protos debugging support provided
 by the official extension.
 
-## Option 3: Portable POSIX/JVM distribution (manual)
+## Option 3: Portable POSIX/JVM distribution
 
 The separately published portable ZIP (`protos-VERSION-posix-jvm.zip`) is for
 the optimizing GraalVM runtime, Java embedding, and supported external foreign
-providers. It is **not self-contained** and is **never** installed or chosen as
-a fallback by `dist/install.sh`.
+providers. It is **not self-contained**: it needs an exact external GraalVM/JDK.
+The installer selects it only with `--portable` and **never** as a fallback for
+an unsupported Native host.
+
+### Install with the official script
+
+Download and review `protos-install.sh` as shown in
+[Inspect before running](#inspect-before-running). Then see which Java
+distribution the release requires, make it available, and install:
+
+```sh
+sh protos-install.sh --inspect --portable     # see JAVA_DISTRIBUTION
+export JAVA_HOME=/path/to/that/graalvm
+sh protos-install.sh --portable
+```
+
+The installer never downloads or installs Java. After verifying the archive and
+every file in it, it runs the distribution's own launcher, which accepts only
+the exact supported runtime. If that check fails, nothing is activated and the
+previous version keeps working. The installer ignores
+`PROTOS_ALLOW_UNSUPPORTED_RUNTIME`. The installed `protos` command also needs
+that Java each time it runs.
+
+The installer runs on Linux. Portable installation does not apply the Native
+glibc or architecture requirements; this is not a claim that every such
+platform has been tested.
+
+Native and Portable versions share one prefix and one `protos` command. A
+Portable version is listed with a `-jvm` suffix, such as `v0.4.317-jvm`, so both
+flavors of the same release can be installed side by side:
+
+| Active | Command | Result |
+|---|---|---|
+| Native | `sh protos-install.sh --portable` | Installs and switches to Portable |
+| Portable | `sh protos-install.sh --portable` | Checks for a Portable update |
+| Portable | `sh protos-install.sh --native` | Installs and switches to Native |
+| Portable | `sh protos-install.sh` | Refused: choose `--portable` or `--native` |
+
+Switching never downgrades. To return to a retained version, use its listed
+name, for example `--rollback --tag v0.4.317-jvm`. Do not combine
+`--native` or `--portable` with `--rollback`, `--remove-version`,
+`--list-installed`, or `--uninstall`.
+
+### Install manually
 
 Select the desired release on [GitHub Releases](https://github.com/protoslang/protos/releases).
 Download its portable ZIP and adjacent `.sha256` file, verify the digest with
