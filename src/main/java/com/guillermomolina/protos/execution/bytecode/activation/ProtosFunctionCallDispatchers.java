@@ -1169,8 +1169,8 @@ final class ProtosFunctionCallDispatchers {
 
         /*
          * A structured call request (CallRequest.perform) supplies its
-         * authoritative caller explicitly. The current frame may be a
-         * continuation or resumer frame, never a substitute for it.
+         * authoritative caller explicitly. The current frame may belong to
+         * another activation, never a substitute for it.
          */
         if (explicitCaller instanceof ProtosActivation) {
             return explicitCaller;
@@ -1438,8 +1438,7 @@ final class ProtosFunctionCallDispatchers {
      * closed or consumed here and no non-local return handler is installed;
      * transfers crossing the CallTarget propagate unchanged. The Task is
      * inherited unless the cached callee root admits omitting its transport
-     * (see omitsTaskTransport), and a Task-free invocation may still suspend
-     * and is sealed.
+     * (see omitsTaskTransport), and a Task-free invocation may still suspend.
      */
     static Object invokeUnobservableHome(
             VirtualFrame frame,
@@ -1512,8 +1511,8 @@ final class ProtosFunctionCallDispatchers {
      * PrepareAuthoritiesNode} has already written the caller's Task as the
      * dynamic-control owner in slot 6, so the caller is not read again. A
      * method invocation keeps its methodHome in slot 2; its exact caller is
-     * transported only by callee demand, cold recovery or the suspension
-     * seal, never for Task transport alone.
+     * transported only by callee demand or cold recovery, never for Task
+     * transport alone.
      */
     private static ProtosTask inheritTask(Object[] arguments) {
         return ProtosFrameArguments.inheritInvocationTask(
@@ -1764,52 +1763,6 @@ final class ProtosFunctionCallDispatchers {
         Object outcome = ProtosFunctionCallDispatchersFactory.CallNodeGen.getUncached()
                 .execute(null, false, callable, arguments, caller, null);
         return projectForCaller(outcome, false);
-    }
-
-    /**
-     * A one-argument send from a numeric generic route: GetMethod selection
-     * and the shared dispatcher. A non-terminal route cannot compose a
-     * suspension, which is rejected with an Error.
-     */
-    /**
-     * Cold generic path for one-argument operators. The caller must compose
-     * the returned continuation with emitDispatchedContinuationComposition.
-     * In particular, do not reject a suspended outcome as sendOne(false) does.
-     */
-    @TruffleBoundary
-    static Object sendOneComposable(
-            ProtosBytecodeRootNode root,
-            Object caller,
-            Object receiver,
-            String selector,
-            Object argument) {
-        ProtosActivation activation = exactCaller(root, caller);
-        Object method = ProtosExperimentalGetMethodNode.select(
-                ProtosNumericValueSupport.guestValue(receiver), selector, root, activation);
-        return callFunctionUncached(
-                method,
-                new Object[] {ProtosNumericValueSupport.guestValue(argument)},
-                activation);
-    }
-
-    @TruffleBoundary
-    static Object sendOne(
-            ProtosBytecodeRootNode root,
-            Object caller,
-            boolean terminal,
-            Object receiver,
-            String selector,
-            Object argument) {
-        ProtosActivation activation = exactCaller(root, caller);
-        Object method =
-                ProtosExperimentalGetMethodNode.select(
-                        ProtosNumericValueSupport.guestValue(receiver), selector, root, activation);
-        Object outcome =
-                callFunctionUncached(
-                        method,
-                        new Object[] {ProtosNumericValueSupport.guestValue(argument)},
-                        activation);
-        return outcome;
     }
 
     /** {@link #callUncached} for a function call with {@code supplied} positional arguments. */

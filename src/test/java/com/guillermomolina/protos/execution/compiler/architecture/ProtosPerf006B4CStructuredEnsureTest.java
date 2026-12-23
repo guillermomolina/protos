@@ -807,15 +807,14 @@ final class ProtosPerf006B4CStructuredEnsureTest {
     }
 
     /**
-     * I115: after each resumption the original caller frames have returned. The
-     * resumed body and both nested cleanups then call a source helper whose
+     * I115: the Task thread keeps the original caller frames across each
+     * resumption. The resumed body and both nested cleanups then call a source helper whose
      * nested Closure and native call require the current activation; their
-     * caller provenance was sealed at the suspension boundary, never recovered
-     * from the resumer's stack. Every suspension uses a fresh pending Future.
+     * caller is never the resumer. Every suspension uses a fresh pending Future.
      * Marks: 1 body, 5/6 helper, 2/4 inner cleanup, 7 outer cleanup, 9 handler, 3 after.
      */
     @Test
-    void resumedBodyAndCleanupsCallSourceClosuresWithSealedCallers() throws Exception {
+    void resumedBodyAndCleanupsCallSourceClosuresWithTheirCallers() throws Exception {
         ProtosPrelude prelude = core();
         String template =
                 """

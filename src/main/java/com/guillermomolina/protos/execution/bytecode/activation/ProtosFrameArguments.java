@@ -46,8 +46,7 @@ final class ProtosFrameArguments {
      * [0] invoked Closure or published activation
      * [1] receiver or direct-call marker
      * [2] method home or explicit Task
-     * [3] null or caller Activation, by callee need, or the cold suspension
-     *     seal (sealSuspendedCaller)
+     * [3] null or caller Activation, by callee need
      * [4] return home
      * [5] effective Prelude, or null
      * [6] dynamic-control owner (Task, deferred I/O operation, deferred
@@ -345,95 +344,16 @@ final class ProtosFrameArguments {
      * by another invocation.
      */
     private static ProtosActivation resolveCallerSlot(Object[] arguments) {
-        return resolveCallerSlot(arguments, true);
-    }
-
-    private static ProtosActivation resolveCallerSlot(
-            Object[] arguments, boolean registerCallerDemand) {
         Object callerReference = arguments[CALLER_INDEX];
 
         // Recover the exact activation on first demand, then let the
         // callee register NEEDS_EXACT_ACTIVATION for subsequent calls.
         if (callerReference == null) {
-            return ProtosReadCallerFrameNode.resolve(arguments, registerCallerDemand);
+            return ProtosReadCallerFrameNode.resolve(arguments);
         }
 
         return resolveExactCaller(callerReference);
     }
-
-    /**
-     * cold suspension-boundary caller seal.
-     *
-     * <p>Called by the dispatcher only after the invocation described by
-     * {@code calleeArguments} returned a suspended outcome, while the caller
-     * frame is still live. The pending continuation retains this exact B5
-     * array; once resumed, the original caller frame is no longer on the
-     * active stack, so {@link ProtosReadCallerFrameNode} cannot answer it.
-     * Sealing replaces an insufficient null B5[3] with the exact caller
-     * Activation established now.
-     *
-     * <p>A published B5[0] already carries its provenance, and an exact
-     * B5[3] is kept, so repeated suspension is idempotent. B5[0], B5[1],
-     * B5[2], B5[4] and the supplied arguments are never touched. The caller
-     * comes only from the live caller frame arguments or the explicit
-     * host/native caller; nothing is synthesized and the Task is never a
-     * substitute. No caller demand is registered on either root: the
-     * ordinary non-suspending path keeps its compact header unchanged.
-     *
-     * @param callerFrameArguments the live caller frame's arguments, or
-     *     {@code null} for a frame-less host/native entry
-     * @param explicitCaller the explicit caller of a host/native entry: an
-     *     exact Activation, the live caller root's own header, or other
-     *     partial information that is not used
-     */
-    @TruffleBoundary
-    static void sealSuspendedCaller(
-            Object[] calleeArguments,
-            Object[] callerFrameArguments,
-            Object explicitCaller) {
-        if (calleeArguments == null
-                || calleeArguments.length < HEADER_LENGTH
-                || calleeArguments[CLOSURE_INDEX] instanceof ProtosActivation
-                || calleeArguments[CALLER_INDEX] instanceof ProtosActivation
-                || !isCompactCall(calleeArguments)) {
-            return;
-        }
-        ProtosActivation caller = null;
-        if (callerFrameArguments != null) {
-            caller = liveCallerActivation(callerFrameArguments);
-        } else if (explicitCaller instanceof ProtosActivation activation) {
-            caller = activation;
-        } else if (explicitCaller instanceof Object[] liveCallerHeader) {
-            caller = liveCallerActivation(liveCallerHeader);
-        }
-        if (caller != null) {
-            calleeArguments[CALLER_INDEX] = caller;
-        }
-    }
-
-    /*
-     * The exact Activation of a live caller frame: its published B5[0], or
-     * the materialization of its compact header. A caller that was itself
-     * resumed was sealed when it suspended, so any cold recovery here runs
-     * only for a caller whose own caller is still active. Materialization
-     * publishes only the caller's own slot 0 and registers no demand.
-     */
-    private static ProtosActivation liveCallerActivation(Object[] callerArguments) {
-        if (callerArguments.length > CLOSURE_INDEX
-                && callerArguments[CLOSURE_INDEX] instanceof ProtosActivation activation) {
-            return activation;
-        }
-        if (!isCompactCall(callerArguments)) {
-            return null;
-        }
-        return materializeCompactActivation(callerArguments, false);
-    }
-
-
-
-
-
-
 
     /**
      * I102: the B5 frame arguments of an ordinary Closure entry whose exact
@@ -554,7 +474,7 @@ final class ProtosFrameArguments {
         }
         // The result of a boundary call is nullable to the compiler, which would keep the
         // impossible null path of every consumer.
-        return Objects.requireNonNull(materializeCompactActivation(arguments, true));
+        return Objects.requireNonNull(materializeCompactActivation(arguments));
     }
 
     /*
@@ -564,8 +484,7 @@ final class ProtosFrameArguments {
      * that may consult the current activation (several hundred nodes per site).
      */
     @TruffleBoundary
-    private static ProtosActivation materializeCompactActivation(
-            Object[] arguments, boolean registerCallerDemand) {
+    private static ProtosActivation materializeCompactActivation(Object[] arguments) {
         if (!isCompactCall(arguments)) {
             throw new IllegalStateException(
                     "Execution node requires a Protos activation or compact source-call ABI");
@@ -578,7 +497,7 @@ final class ProtosFrameArguments {
          * Resolve the exact transported caller, or recover it on the active
          * guest stack. Publication changes only this invocation's slot 0.
          */
-        ProtosActivation caller = resolveCallerSlot(arguments, registerCallerDemand);
+        ProtosActivation caller = resolveCallerSlot(arguments);
         ProtosReturnHome returnHome = normalizedReturnHome(arguments[RETURN_HOME_INDEX]);
         /*
          * The supplied values stay backed by this frame-argument array: the

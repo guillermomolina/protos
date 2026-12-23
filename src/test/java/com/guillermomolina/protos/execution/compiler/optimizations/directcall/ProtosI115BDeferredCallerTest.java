@@ -2343,135 +2343,6 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     /**
-     * I115 suspension seal: a pending invocation's B5 header gains its exact
-     * caller only at the suspension boundary, from the live caller frame or
-     * an explicit host caller. Partial payloads are replaced; exact payloads,
-     * published activations and every other slot are preserved; nothing is
-     * synthesized; no caller demand is registered.
-     */
-    @Test
-    void suspensionSealReplacesOnlyPartialCallerProvenance() throws Exception {
-        withCore(module -> {
-            ProtosPrelude prelude = module.prelude().orElseThrow();
-            ProtosClosureValue callerClosure = closure("() => 0", module);
-            ProtosActivation caller = ProtosActivation.forClosureInvocation(
-                    callerClosure, List.of(), prelude);
-            ProtosActivation other = ProtosActivation.forClosureInvocation(
-                    callerClosure, List.of(), prelude);
-            Object[] liveCallerHeader = ProtosFrameArguments.publishedInvocation(
-                    caller, directTarget(callerClosure));
-            ProtosClosureValue callee = closure("(x) => x", module);
-            ProtosBytecodeRootNode calleeRoot =
-                    (ProtosBytecodeRootNode) directTarget(callee).getRootNode();
-            boolean exactNeedBefore =
-                    calleeRoot.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
-
-            for (Object partial : new Object[] {null}) {
-                Object[] arguments = ProtosDispatchTestSupport
-                        .direct(callee, partial, SUPPLIED).targetArguments();
-                Object[] before = arguments.clone();
-
-                ProtosFrameArguments.sealSuspendedCaller(arguments, liveCallerHeader, null);
-                assertSame(caller, arguments[3], "partial B5[3] is sealed with the live caller");
-                for (int index = 0; index < arguments.length; index++) {
-                    if (index != 3) {
-                        assertSame(before[index], arguments[index], "slot " + index + " is unchanged");
-                    }
-                }
-
-                // Repeated suspension is idempotent: an exact caller is never replaced.
-                ProtosFrameArguments.sealSuspendedCaller(
-                        arguments, ProtosFrameArguments.publishedInvocation(
-                                other, directTarget(callerClosure)), other);
-                assertSame(caller, arguments[3]);
-                assertSame(caller, ProtosFrameArguments.compactCaller(arguments),
-                        "the sealed caller answers without stack recovery");
-            }
-
-            // Host/native entry: the explicit exact caller seals; nothing is synthesized.
-            Object[] hosted = ProtosDispatchTestSupport.direct(callee, null, SUPPLIED).targetArguments();
-            ProtosFrameArguments.sealSuspendedCaller(hosted, null, null);
-            assertSame(null, hosted[3], "no caller is synthesized without a live source");
-            ProtosFrameArguments.sealSuspendedCaller(hosted, null, module);
-            assertSame(module, hosted[3]);
-
-            // A published invocation already carries its own provenance.
-            Object[] published = ProtosFrameArguments.publishedInvocation(
-                    other, directTarget(callerClosure));
-            Object publishedCaller = published[3];
-            ProtosFrameArguments.sealSuspendedCaller(published, liveCallerHeader, caller);
-            assertSame(publishedCaller, published[3]);
-            assertSame(other, published[0]);
-
-            // A Task-owned call keeps its explicit B5[2] Task.
-            ProtosTask task = module.executionDomain().createTask(null, current -> {});
-            Object[] owned = ProtosFrameArguments.taskFunctionCallArguments(task, new Object[] {SUPPLIED});
-            ProtosFrameArguments.completeDispatchedHeader(
-                    owned, callee, null, ProtosReturnHome.unobservable());
-            ProtosFrameArguments.sealSuspendedCaller(owned, liveCallerHeader, null);
-            assertSame(task, owned[2], "the explicit Task is preserved");
-            assertSame(caller, owned[3]);
-            assertSame(task, ProtosFrameArguments.compactTask(owned));
-
-            assertEquals(exactNeedBefore,
-                    calleeRoot.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION),
-                    "sealing registers no caller-publication demand");
-        });
-    }
-
-    /**
-     * A suspension seal without a guest caller frame (a host entry) uses only the explicit
-     * caller: an exact Activation is sealed as is, an unpublished compact caller header is
-     * materialized once into its own exact Activation, repeated seals never replace it, and the
-     * Closure, Task and ReturnHome slots keep their identities.
-     */
-    @Test
-    void frameLessSuspensionSealKeepsExplicitCallerTaskAndHome() throws Exception {
-        withCore(module -> {
-            ProtosClosureValue callee = closure("(x) => x", module);
-            ProtosClosureValue callerClosure = closure("(x) => x", module);
-
-            Object[] exact = ProtosDispatchTestSupport.direct(callee, null, SUPPLIED).targetArguments();
-            Object[] before = exact.clone();
-            ProtosFrameArguments.sealSuspendedCaller(exact, null, module);
-            assertSame(module, exact[3], "the explicit exact caller is sealed unchanged");
-            for (int index = 0; index < exact.length; index++) {
-                if (index != 3) {
-                    assertSame(before[index], exact[index], "slot " + index + " is unchanged");
-                }
-            }
-
-            Object[] callerHeader = ProtosDispatchTestSupport
-                    .direct(callerClosure, module, SUPPLIED).targetArguments();
-            assertInstanceOf(ProtosClosureValue.class, callerHeader[0], "caller not yet published");
-            Object[] hosted = ProtosDispatchTestSupport.direct(callee, null, SUPPLIED).targetArguments();
-            Object[] hostedBefore = hosted.clone();
-            ProtosFrameArguments.sealSuspendedCaller(hosted, null, callerHeader);
-            ProtosActivation sealed = assertInstanceOf(ProtosActivation.class, hosted[3]);
-            assertSame(callerHeader[0], sealed, "the caller is materialized in its own header");
-            assertSame(sealed, ProtosFrameArguments.compactCaller(hosted));
-            ProtosFrameArguments.sealSuspendedCaller(hosted, null, callerHeader);
-            ProtosFrameArguments.sealSuspendedCaller(hosted, null, module);
-            assertSame(sealed, hosted[3], "a sealed exact caller is never replaced");
-            for (int index = 0; index < hosted.length; index++) {
-                if (index != 3) {
-                    assertSame(hostedBefore[index], hosted[index], "slot " + index + " is unchanged");
-                }
-            }
-
-            ProtosTask task = module.executionDomain().createTask(null, current -> {});
-            Object[] owned = ProtosFrameArguments.taskFunctionCallArguments(task, new Object[] {SUPPLIED});
-            ProtosReturnHome home = ProtosReturnHome.unobservable();
-            ProtosFrameArguments.completeDispatchedHeader(owned, callee, null, home);
-            ProtosFrameArguments.sealSuspendedCaller(owned, null, module);
-            assertSame(task, owned[2], "the explicit Task is preserved");
-            assertSame(module, owned[3]);
-            assertSame(home, owned[4], "the ReturnHome identity is preserved");
-            assertSame(task, ProtosFrameArguments.compactTask(owned));
-        });
-    }
-
-    /**
      * Frame-less Task entries (explicit caller, no guest frame) that really suspend resume with
      * their exact results: an unpublished caller, a callee that materializes its own activation,
      * an owner that consumes a ^ into its own physical home after resumption, and a ^ that does
@@ -2562,8 +2433,8 @@ final class ProtosI115BDeferredCallerTest {
                     .execute(frame, null,
                             com.oracle.truffle.api.nodes.DirectCallNode.create(target),
                             root, callee, arguments, null);
-            // The proven effective root returns its exact outcome with no
-            // suspension seal, so B5[3] keeps whatever transport supplied.
+            // The proven effective root returns its exact outcome and writes
+            // no caller, so B5[3] keeps whatever transport supplied.
             assertTrue(root.provablyNonSuspendingBody());
             assertSame(SUPPLIED, outcome);
             if (!root.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION)) {
@@ -2900,11 +2771,11 @@ final class ProtosI115BDeferredCallerTest {
 
     /**
      * A nested chain suspends below a function call, a method call and a
-     * Task-owned entry. After resumption the original callers are off-stack;
-     * the resumed frames observe their sealed callers and the owning Task.
+     * Task-owned entry. The Task thread keeps every caller on its stack, so
+     * the resumed frames observe their callers and the owning Task.
      */
     @Test
-    void resumedNestedCallerChainObservesSealedProvenance() throws Exception {
+    void resumedNestedCallerChainKeepsItsProvenance() throws Exception {
         withCore(module -> {
             ProtosPrelude prelude = module.prelude().orElseThrow();
             List<ProtosTask> observed = new ArrayList<>();
@@ -2955,14 +2826,12 @@ final class ProtosI115BDeferredCallerTest {
 
     /**
      * PLAT070: a new source callee invoked inside a resumed source caller
-     * has a ContinuationRootNode as its immediate physical caller. Recovery
-     * reads the continuation's saved semantic source frame, so the recovered
-     * caller is the exact activation of the original source invocation, never
-     * the resumer. The callee registers its caller need once, and later rounds
+     * recovers the exact activation of that source invocation, whose frame
+     * the Task thread kept on its stack, never the resumer. The callee registers its caller need once, and later rounds
      * converge through ordinary exact transport with the same identity.
      */
     @Test
-    void newCalleeInsideResumedCallerRecoversTheSavedSourceActivation() throws Exception {
+    void newCalleeInsideResumedCallerRecoversTheSourceActivation() throws Exception {
         withCore(module -> {
             ProtosPrelude prelude = module.prelude().orElseThrow();
             var currentWait = new java.util.concurrent.atomic.AtomicReference<ProtosFutureValue>();
@@ -3016,16 +2885,14 @@ final class ProtosI115BDeferredCallerTest {
                 assertSame(source, marked.get(1),
                         "the resumed source invocation keeps its published identity");
                 assertSame(source, recovered.get(0),
-                        "the new callee recovers the saved source activation, not the resumer");
+                        "the new callee recovers the source activation, not the resumer");
             }
         });
     }
 
     /**
      * Test-only: the exact activation of the innermost source invocation on
-     * the active stack. A resumed invocation executes under its
-     * ContinuationRootNode, whose saved source frame carries that activation
-     * (same normalization as ProtosPerf025's sourceFrame helper).
+     * the active stack.
      */
     private static ProtosActivation innermostSourceActivation() {
         ProtosActivation found = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(
@@ -3033,22 +2900,8 @@ final class ProtosI115BDeferredCallerTest {
                     var frame = instance.getFrame(
                             com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_ONLY);
                     var root = ((RootCallTarget) instance.getCallTarget()).getRootNode();
-                    if (root instanceof com.oracle.truffle.api.bytecode.ContinuationRootNode
-                            continuation) {
-                        root = ((ProtosBytecodeRootNode) continuation.getSourceRootNode());
-                    }
                     if (!(root instanceof ProtosBytecodeRootNode semantic)
                             || !semantic.isSemanticActivationRoot()) {
-                        return null;
-                    }
-                    if (frame.getFrameDescriptor() != semantic.getFrameDescriptor()) {
-                        for (Object argument : frame.getArguments()) {
-                            if (argument instanceof com.oracle.truffle.api.frame.Frame candidate
-                                    && candidate.getFrameDescriptor()
-                                            == semantic.getFrameDescriptor()) {
-                                return ProtosFrameArguments.activation(candidate);
-                            }
-                        }
                         return null;
                     }
                     return ProtosFrameArguments.activation(frame);
@@ -3060,7 +2913,7 @@ final class ProtosI115BDeferredCallerTest {
     /**
      * Cold, test-only probe: from inside a native body, locate the innermost
      * semantic source invocation on the active stack and run the production
-     * caller recovery for it without registering demand.
+     * caller recovery for it, which registers its caller demand.
      */
     private static ProtosActivation recoverInnermostSemanticCaller() {
         Object[] calleeArguments = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(
@@ -3075,7 +2928,7 @@ final class ProtosI115BDeferredCallerTest {
                     return null;
                 });
         assertNotNull(calleeArguments, "a semantic callee is active");
-        return ProtosReadCallerFrameNode.resolve(calleeArguments, false);
+        return ProtosReadCallerFrameNode.resolve(calleeArguments);
     }
 
     /**
