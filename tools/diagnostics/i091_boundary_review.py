@@ -6,7 +6,7 @@
 # OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
 # THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
 # OF THE LICENSE IS LOCATED AT:
-# https://github.com/guillermomolina/protos
+# https://github.com/protoslang/protos
 #
 # Software distributed under the License is distributed on an "AS IS" basis,
 # WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for

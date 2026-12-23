@@ -1,7 +1,7 @@
 /*
  * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
  * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina.
- * See LICENSE.TXT and https://github.com/guillermomolina/protos
+ * See LICENSE.TXT and https://github.com/protoslang/protos
  */
 package com.guillermomolina.protos.execution;
 

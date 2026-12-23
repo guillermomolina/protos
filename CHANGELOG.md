@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.316
+
+- At the owner's request, change the APL-1.0 Designated Web Site in `LICENSE.TXT` and the web site named in every Part 5 License Notice from `https://github.com/guillermomolina/protos` to `https://github.com/protoslang/protos`. The license terms, Exhibit A selections and Initial Contributor are unchanged.
+- The interoperability `Containerfile` keeps its previous notice URL until its image is next rebuilt, because the image lock pins that file's exact digest.
+
 ## 0.4.315
 
 - Give the filesystem bounded-read conformance cases the same 30-second liveness bound as the other complete guest compositions. After close, the guest still verifies up to 131,075 octets in interpreted code, which can exceed 5 seconds on a loaded runner.

@@ -7,7 +7,7 @@
 // OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
 // THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
 // FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
-// https://github.com/guillermomolina/protos
+// https://github.com/protoslang/protos
 
 // TOOL009-B: repository production is logical-only, so the mixed
 // legacy/suite-native partition and legacy/logical outcome merge this Case
