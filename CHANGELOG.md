@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.322
+
+- Reading `x` in an object body that also declares it, as in `{ x: x }`, no longer moves the whole enclosing Closure frame to memory when the enclosing binding is statically known. The read selects the member while it is present and otherwise reads that binding directly (PLAT088). Large Closures that build objects this way compile to less code, and two Markdown library Closures that exceeded the compiler's code size limit now compile. Program behavior is unchanged.
+
 ## 0.4.321
 
 - Point Project synchronization and the README/ROADMAP links at the `Protos Development` Project of the `protoslang` organization, which replaces the personal `guillermomolina` Project (`GITHUB036`, #1602).
