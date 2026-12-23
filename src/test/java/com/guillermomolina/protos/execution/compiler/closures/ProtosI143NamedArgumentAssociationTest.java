@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -187,9 +188,9 @@ class ProtosI143NamedArgumentAssociationTest {
         assertEquals(2, result.valueAt(1));
         assertEquals(30, result.valueAt(2));
         assertTrue(result.restValues().isEmpty());
-        assertEquals(
-                List.of(1, 2, 30),
-                result.boundSuppliedArgumentsForRuntime());
+        assertArrayEquals(
+                new Object[] {1, 2, 30},
+                result.placedArguments(parameters));
     }
 
     @Test
@@ -208,12 +209,12 @@ class ProtosI143NamedArgumentAssociationTest {
         assertFalse(result.isPresent(1));
         assertTrue(result.isPresent(2));
         assertTrue(result.restValues().isEmpty());
-        assertEquals(
-                List.of(
+        assertArrayEquals(
+                new Object[] {
                         ProtosNullValue.INSTANCE,
                         ProtosNullValue.INSTANCE,
-                        30),
-                result.boundSuppliedArgumentsForRuntime());
+                        30},
+                result.placedArguments(parameters));
     }
 
     @Test

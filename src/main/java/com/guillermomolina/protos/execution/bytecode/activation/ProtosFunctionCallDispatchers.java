@@ -434,6 +434,28 @@ final class ProtosFunctionCallDispatchers {
     }
 
     /**
+     * The general entry of a call without spread: {@code labels} is parallel
+     * to {@code supplied}, with null for a positional argument.
+     */
+    @TruffleBoundary
+    static Object callNamed(
+            Object callable, String[] labels, Object[] supplied, ProtosActivation caller) {
+        java.util.List<Object> positional = new java.util.ArrayList<>();
+        java.util.List<ProtosNamedArgumentAssociation.NamedValue> named =
+                new java.util.ArrayList<>();
+        for (int index = 0; index < supplied.length; index++) {
+            if (labels[index] == null) {
+                positional.add(supplied[index]);
+            } else {
+                named.add(new ProtosNamedArgumentAssociation.NamedValue(
+                        labels[index], supplied[index]));
+            }
+        }
+        return callNamedPacket(
+                callable, new ProtosPreparedCalls.NamedArgumentPacket(positional, named), caller);
+    }
+
+    /**
      * Shared selection and association for an already materialized
      * named packet; also re-entered for standard call/construct/init
      * forwarding.
@@ -580,42 +602,14 @@ final class ProtosFunctionCallDispatchers {
         ProtosNamedArgumentAssociation.Association association =
                 source.association();
 
-        java.util.List<Object> supplied =
-                association.boundSuppliedArgumentsForRuntime();
-
-        ProtosActivation activation;
-        if (!methodInvocation) {
-            activation = ProtosActivation.forClosureInvocation(
-                    selected,
-                    supplied,
-                    caller.prelude().orElse(null),
-                    caller.actorModuleState(),
-                    caller.currentModuleKey().orElse(null),
-                    caller.executionDomain());
-        } else {
-            activation = ProtosActivation.forImmediateMethodInvocation(
-                    selected,
-                    supplied,
-                    receiver,
-                    methodHome,
-                    caller.prelude().orElse(null),
-                    caller.actorModuleState(),
-                    caller.currentModuleKey().orElse(null),
-                    caller.executionDomain());
-        }
-
-        activation.installNamedParameterPresenceForRuntime(
-                association.parameterPresenceForRuntime());
-
-        if (caller.task().isPresent()) {
-            activation.attachTask(caller.task().orElseThrow());
-        } else {
-            activation.inheritDynamicControlState(caller);
-        }
-
-        // The same Context-local source CallTarget used by ,
-        // entered with an already published exact activation.
-        return callPublishedUncached(selected, activation);
+        Object[] placed =
+                association.placedArguments(selected.definition().parameters());
+        return callSelectedBodyUncached(
+                selected,
+                methodInvocation
+                        ? ProtosFrameArguments.methodCallArguments(receiver, methodHome, placed)
+                        : ProtosFrameArguments.functionCallArguments(placed),
+                caller);
     }
 
     /**

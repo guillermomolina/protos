@@ -21,6 +21,9 @@ import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.guillermomolina.protos.semantic.ast.CanonicalParameter;
+import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
+import com.oracle.truffle.api.nodes.ExplodeLoop;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -103,44 +106,85 @@ final class ProtosNamedArgumentAssociation {
         }
 
         /**
-         * I143: the presence of each declared non-rest parameter.
-         * The returned array cannot mutate this association.
+         * The supplied arguments of an ordinary call that binds the same
+         * parameters, up to the last supplied one. An earlier omitted
+         * parameter reads canonical null, unless it has a default: then its
+         * position holds Java null, which the callee observes as absent.
+         *
+         * <p>There is never a rest suffix: positional arguments that reach
+         * the rest parameter occupy every other one, so any name collides.
          */
-        boolean[] parameterPresenceForRuntime() {
-            return present.clone();
+        Object[] placedArguments(List<CanonicalParameter> parameters) {
+            int length = values.length;
+            while (length > 0 && !present[length - 1]) {
+                length--;
+            }
+            Object[] placed = new Object[length];
+            for (int index = 0; index < length; index++) {
+                if (present[index]) {
+                    placed[index] = values[index];
+                } else if (parameters.get(index).defaultValue().isEmpty()) {
+                    placed[index] = ProtosNullValue.INSTANCE;
+                }
+            }
+            return placed;
+        }
+    }
+
+    /**
+     * The association of one call site with one parameter list, independent of
+     * the argument values: for each supplied position, the source-order index
+     * of the argument that goes there, or what an omitted parameter holds.
+     */
+    static final class Placement {
+        private static final int ABSENT = -1;
+        private static final int NULL = -2;
+
+        @CompilationFinal(dimensions = 1)
+        private final int[] sources;
+
+        private Placement(int[] sources) {
+            this.sources = sources;
         }
 
-        /**
-         * The named-only invocation representation: ordinary formal
-         * positions followed by the positional rest suffix.
-         *
-         * <p>Missing positions contain canonical null as a transport
-         * value, but remain absent according to parameterPresenceForRuntime.
-         * Thus a supplied canonical null suppresses a default while a
-         * missing position does not.
-         *
-         * <p>Extra positionals without rest were already discarded by
-         * association, as permitted by D203. All their source effects
-         * have already occurred before this method is called.
-         */
-        List<Object> boundSuppliedArgumentsForRuntime() {
-            java.util.ArrayList<Object> supplied =
-                    new java.util.ArrayList<>(
-                            values.length + restValues.size());
-
-            for (int index = 0; index < values.length; index++) {
-                supplied.add(
-                        present[index]
-                                ? values[index]
-                                : ProtosNullValue.INSTANCE);
+        /** Null when the association is invalid. */
+        static Placement ofOrNull(String[] labels, List<CanonicalParameter> parameters) {
+            // The indices take the place of the values, so there is one
+            // definition of the association rules.
+            List<Integer> positional = new ArrayList<>();
+            List<NamedValue> named = new ArrayList<>();
+            for (int index = 0; index < labels.length; index++) {
+                if (labels[index] == null) {
+                    positional.add(index);
+                } else {
+                    named.add(new NamedValue(labels[index], index));
+                }
             }
-
-            for (Object restValue : restValues) {
-                supplied.add(java.util.Objects.requireNonNull(
-                        restValue, "rest positional value"));
+            Association association = associate(parameters, positional, named);
+            if (association == null) {
+                return null;
             }
+            Object[] placed = association.placedArguments(parameters);
+            int[] sources = new int[placed.length];
+            for (int index = 0; index < placed.length; index++) {
+                sources[index] = placed[index] == null ? ABSENT
+                        : placed[index] instanceof Integer source ? source : NULL;
+            }
+            return new Placement(sources);
+        }
 
-            return List.copyOf(supplied);
+        @ExplodeLoop
+        Object[] place(Object[] supplied) {
+            Object[] placed = new Object[sources.length];
+            for (int index = 0; index < sources.length; index++) {
+                int source = sources[index];
+                if (source >= 0) {
+                    placed[index] = supplied[source];
+                } else if (source == NULL) {
+                    placed[index] = ProtosNullValue.INSTANCE;
+                }
+            }
+            return placed;
         }
     }
 

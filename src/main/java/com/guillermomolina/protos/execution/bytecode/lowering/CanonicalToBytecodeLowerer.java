@@ -6947,7 +6947,7 @@ final class CanonicalToBytecodeLowerer {
 
             Runnable suppliedVector = null;
             java.util.List<Runnable> argumentValues = new java.util.ArrayList<>(arguments.size());
-            if (hasVectorArgument(arguments)) {
+            if (hasSpreadArgument(arguments)) {
                 Runnable vector = () -> spreadStager.stage(
                         builder, arguments, scratch, childResult, resumeValue);
                 if (shape == InvocationShape.CALL) {
@@ -6961,7 +6961,8 @@ final class CanonicalToBytecodeLowerer {
             } else {
                 for (CanonicalExpression argument : arguments) {
                     Runnable value = () -> emitInvocationOperandValue(
-                            builder, argument, scratch, childResult, resumeValue, stager);
+                            builder, suppliedArgumentExpression(argument),
+                            scratch, childResult, resumeValue, stager);
                     if (shape == InvocationShape.CALL) {
                         argumentValues.add(value);
                     } else {
@@ -6973,7 +6974,8 @@ final class CanonicalToBytecodeLowerer {
                 }
             }
             if (namedInvocation) {
-                emitDispatchedNamedCall(builder, callable, suppliedVector);
+                emitDispatchedNamedCall(
+                        builder, callable, arguments, argumentValues, suppliedVector);
             } else {
                 emitCallOperation(builder, false, callable, argumentValues, suppliedVector);
             }
@@ -8777,11 +8779,13 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /**
-     * D237 / one cold, name-bearing invocation.
+     * D237 / one name-bearing invocation.
      *
-     * The selected callable and the complete P,K packet are passed to
-     * the shared named dispatcher. It associates labels against the
-     * actually selected implementation. No named metadata enters the
+     * Without a spread, the values are supplied in source order beside the
+     * constant labels of the site. With one, the argument count is dynamic
+     * and the complete P,K packet is passed instead. Either operation
+     * associates the labels with the parameters of the implementation that is
+     * actually selected. No named metadata enters the
      * positional Call*Method operations or their invocation headers.
      * The enclosing invocation emitter owns the operand Block; the shared
      * dispatched-call composition runs after that Block has ended.
@@ -8789,15 +8793,30 @@ final class CanonicalToBytecodeLowerer {
     private void emitDispatchedNamedCall(
             ProtosBytecodeRootNodeGen.Builder builder,
             Runnable callable,
+            java.util.List<CanonicalExpression> arguments,
+            java.util.List<Runnable> argumentValues,
             Runnable suppliedVector) {
-        if (suppliedVector == null) {
-            throw new AssertionError(
-                    "named invocation requires an evaluated argument vector");
+        if (suppliedVector != null) {
+            builder.beginCallNamedSpreadMethod();
+            callable.run();
+            suppliedVector.run();
+            builder.endCallNamedSpreadMethod();
+            return;
         }
 
-        builder.beginCallNamedMethod();
+        String[] labels = new String[arguments.size()];
+        for (int index = 0; index < labels.length; index++) {
+            if (arguments.get(index) instanceof CanonicalNamedArgument named) {
+                labels[index] = named.name();
+            }
+        }
+        builder.beginCallNamedMethod(labels);
         callable.run();
-        suppliedVector.run();
+        builder.beginCollectClosureCallArguments();
+        for (Runnable argumentValue : argumentValues) {
+            argumentValue.run();
+        }
+        builder.endCollectClosureCallArguments();
         builder.endCallNamedMethod();
     }
 
