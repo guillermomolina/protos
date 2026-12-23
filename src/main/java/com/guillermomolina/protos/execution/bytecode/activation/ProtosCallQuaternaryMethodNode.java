@@ -39,7 +39,6 @@ import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.PropertyGetter;
 import com.oracle.truffle.api.object.Shape;
-import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 
 /**
  * Protos Bytecode DSL: the {@code CallQuaternaryMethod} operation, a call
@@ -113,13 +112,12 @@ abstract class ProtosCallQuaternaryMethodNode extends Node {
             @Cached("classifyReturnHome(cachedCallable, calleeRootOrNull(cachedTarget))")
                     ProtosFunctionCallDispatchers.ReturnHomeMode cachedHomeMode,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
-            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,
-            @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
+            @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareAuthoritiesNode prepareAuthorities) {
         Object[] arguments = ProtosFrameArguments.dispatchedCall4(
                 null, ProtosFrameArguments.functionCallMarker(),
                 null, null, null, a0, a1, a2, a3);
         Object outcome = ProtosFunctionCallDispatchers.invokeCachedClosure(
-                frame, inliningTarget, cachedHomeMode, prepareTask, suspensionPresence, invoke,
+                frame, inliningTarget, cachedHomeMode, prepareAuthorities, invoke,
                 callNode, cachedCallee, callable, arguments, null);
         // The cached effective root's compilation-final proof: a proven body
         // never yields a suspended outcome, so no terminal classification.

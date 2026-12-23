@@ -57,7 +57,9 @@ final class ProtosFrameArguments {
      * [7...] supplied positional arguments
      * Slots 5 and 6 are written before the callee is entered: the Prelude
      * from the invoked Closure, otherwise from the caller, and the control
-     * owner from the caller.
+     * owner from the caller. Every constructor of an unpublished header
+     * writes the Closure's own Prelude, so slot 5 alone answers the effective
+     * one, and a child invocation copies both slots from its caller's header.
      * No B5 argument array or wrapper is retained by another invocation.
      * Publication of this invocation replaces only its own slot 0.
      */
@@ -276,28 +278,6 @@ final class ProtosFrameArguments {
         if (task != null && returnHome.isMaterialized()
                 && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
             returnHome.bindOwnerTaskForRuntime(task);
-        }
-    }
-
-    /**
-     * PLAT070: binds the home owned by the compact or published invocation in {@code arguments}
-     * to {@code task} before a Task-owned entry runs it, without materializing an activation.
-     */
-    static void bindOwnedReturnHomeForTaskEntry(Object[] arguments, ProtosTask task) {
-        Object first = arguments[CLOSURE_INDEX];
-        if (first instanceof ProtosActivation published) {
-            published.attachTask(task);
-            return;
-        }
-        if (first instanceof ProtosClosureValue closure
-                && arguments.length > RETURN_HOME_INDEX
-                && arguments[RETURN_HOME_INDEX] instanceof ProtosReturnHome home) {
-            ProtosTask entryTask = isFunctionCall(arguments)
-                    ? inheritInvocationTask(arguments, task) : admittedCompactTask(arguments);
-            if (!isFunctionCall(arguments) && task != null && entryTask != task) {
-                throw new IllegalArgumentException("method Task entry requires its exact Task-owning caller");
-            }
-            bindOwnedReturnHome(closure, home, entryTask, !isFunctionCall(arguments));
         }
     }
 
@@ -558,7 +538,15 @@ final class ProtosFrameArguments {
         arguments[METHOD_HOME_INDEX] = methodHome;
     }
 
-    /** Writes the dispatcher-owned header slots. */
+    /**
+     * The Task this invocation inherits: its dynamic-control owner in slot 6,
+     * written by {@link #prepareExecutionAuthorities}, when that is a Task.
+     */
+    static ProtosTask transportedTask(Object[] arguments) {
+        return arguments[CONTROL_INDEX] instanceof ProtosTask task ? task : null;
+    }
+
+    /** Writes the dispatcher-owned header slots, the Closure's own Prelude included. */
     static void completeDispatchedHeader(
             Object[] arguments,
             ProtosClosureValue closure,
@@ -567,6 +555,7 @@ final class ProtosFrameArguments {
         arguments[CLOSURE_INDEX] = closure;
         arguments[CALLER_INDEX] = callerReference;
         arguments[RETURN_HOME_INDEX] = Objects.requireNonNull(returnHome, "returnHome");
+        arguments[PRELUDE_INDEX] = closure.preludeOrNullForRuntime();
     }
 
     /** The receiver slot value of an unbound function call. */
@@ -1215,9 +1204,8 @@ final class ProtosFrameArguments {
 
     /**
      * Reads the running root's admitted arguments without publishing an
-     * activation: the published activation's Prelude, otherwise the invoked
-     * Closure's own Prelude, otherwise the effective Prelude position written
-     * before entry. Null means the invocation has none. Any other header
+     * activation: the published activation's Prelude, otherwise the effective
+     * Prelude position written before entry. Null means the invocation has none. Any other header
      * leaves compiled code for the general accessor.
      */
     static ProtosPrelude admittedPreludeOrNull(Object[] arguments) {
@@ -1233,9 +1221,7 @@ final class ProtosFrameArguments {
     }
 
     private static ProtosPrelude effectivePrelude(Object[] arguments) {
-        ProtosPrelude own =
-                ((ProtosClosureValue) arguments[CLOSURE_INDEX]).preludeOrNullForRuntime();
-        return own != null ? own : (ProtosPrelude) arguments[PRELUDE_INDEX];
+        return (ProtosPrelude) arguments[PRELUDE_INDEX];
     }
 
     /**
@@ -1276,13 +1262,8 @@ final class ProtosFrameArguments {
     /** The dynamic-control owner of an exact caller Activation, or null. */
     private static Object controlOwnerFor(Object callerReference) {
         return callerReference instanceof ProtosActivation caller
-                ? activationControlOwner(caller)
+                ? caller.dynamicControlOwnerForRuntime()
                 : null;
-    }
-
-    /* Four write-once field reads of the caller's own activation; inlined into call preparation. */
-    private static Object activationControlOwner(ProtosActivation activation) {
-        return activation.dynamicControlOwnerForRuntime();
     }
 
     /**
@@ -1297,29 +1278,43 @@ final class ProtosFrameArguments {
             ProtosClosureValue closure,
             Object[] callerFrameArguments,
             Object explicitCaller) {
-        if (explicitCaller instanceof ProtosActivation caller) {
-            arguments[PRELUDE_INDEX] = preludeFor(closure, caller);
-            arguments[CONTROL_INDEX] = activationControlOwner(caller);
+        prepareExecutionAuthorities(
+                arguments, closure, callerFrameArguments, explicitCaller,
+                null, InlinedConditionProfile.getUncached());
+    }
+
+    /**
+     * {@link #prepareExecutionAuthorities(Object[], ProtosClosureValue, Object[], Object)}
+     * of a call site, which profiles whether its own invocation is published.
+     * The caller frame is an admitted root's, so argument 0 alone tells the
+     * published form from the compact header (see {@link
+     * #isUnmaterializedCompactCall}).
+     */
+    static void prepareExecutionAuthorities(
+            Object[] arguments,
+            ProtosClosureValue closure,
+            Object[] callerFrameArguments,
+            Object explicitCaller,
+            Node inliningTarget,
+            InlinedConditionProfile publishedCaller) {
+        ProtosActivation caller;
+        if (explicitCaller instanceof ProtosActivation exact) {
+            caller = exact;
+        } else if (callerFrameArguments == null) {
+            return;
+        } else if (publishedCaller.profile(
+                inliningTarget, hasPublishedActivation(callerFrameArguments))) {
+            caller = publishedActivation(callerFrameArguments);
+        } else {
+            ProtosPrelude own = closure.preludeOrNullForRuntime();
+            arguments[PRELUDE_INDEX] = own != null ? own : callerFrameArguments[PRELUDE_INDEX];
+            // The control position always holds the caller's effective owner,
+            // its explicit Task included, so it is copied without a type test.
+            arguments[CONTROL_INDEX] = callerFrameArguments[CONTROL_INDEX];
             return;
         }
-        if (callerFrameArguments == null) {
-            return;
-        }
-        if (hasPublishedActivation(callerFrameArguments)) {
-            ProtosActivation caller = publishedActivation(callerFrameArguments);
-            arguments[PRELUDE_INDEX] = preludeFor(closure, caller);
-            arguments[CONTROL_INDEX] = activationControlOwner(caller);
-            return;
-        }
-        if (callerFrameArguments.length < HEADER_LENGTH
-                || !(callerFrameArguments[CLOSURE_INDEX] instanceof ProtosClosureValue)) {
-            return;
-        }
-        ProtosPrelude own = closure.preludeOrNullForRuntime();
-        arguments[PRELUDE_INDEX] = own != null ? own : effectivePrelude(callerFrameArguments);
-        // The control position always holds the caller's effective owner,
-        // its explicit Task included, so it is copied without a type test.
-        arguments[CONTROL_INDEX] = callerFrameArguments[CONTROL_INDEX];
+        arguments[PRELUDE_INDEX] = preludeFor(closure, caller);
+        arguments[CONTROL_INDEX] = caller.dynamicControlOwnerForRuntime();
     }
 
     /**
@@ -1690,58 +1685,25 @@ final class ProtosFrameArguments {
      * Any other header leaves compiled code for the general accessor.
      */
     static ProtosTask admittedCompactTask(Object[] arguments) {
-        return admittedCompactTask(
-                arguments, null, null, null, null, null);
-    }
-
-    static ProtosTask admittedCompactTask(
-            Object[] arguments,
-            Node inliningTarget,
-            InlinedConditionProfile explicitTaskPresence,
-            InlinedConditionProfile publishedActivationPresence,
-            InlinedConditionProfile closureHeaderPresence,
-            InlinedConditionProfile callerActivationPresence) {
-        boolean published = hasPublishedActivation(arguments);
-        if (publishedActivationPresence != null
-                ? publishedActivationPresence.profile(inliningTarget, published)
-                : published) {
+        if (hasPublishedActivation(arguments)) {
             return publishedActivation(arguments).taskForRuntime();
         }
-        if (arguments.length >= HEADER_LENGTH) {
-            Object first = arguments[CLOSURE_INDEX];
-            boolean sourceClosure = first instanceof ProtosClosureValue;
-            if (closureHeaderPresence != null
-                    ? closureHeaderPresence.profile(inliningTarget, sourceClosure)
-                    : sourceClosure) {
-                // Slot 2 holds a ProtosTask only for a function call: a
-                // method call stores its ProtosObjectValue methodHome there,
-                // so the type test alone identifies an explicit Task.
-                Object explicit = arguments[TASK_INDEX];
-                boolean hasExplicitTask = explicit instanceof ProtosTask;
-
-                if (explicitTaskPresence != null
-                        ? explicitTaskPresence.profile(inliningTarget, hasExplicitTask)
-                        : hasExplicitTask) {
-                    return (ProtosTask) explicit;
-                }
-
-                // Slot 2 holds a ProtosTask only for a function call: a
-                // method call stores its ProtosObjectValue methodHome there,
-                // so its owning Task is the dynamic-control owner in slot 6.
-                if (arguments[RECEIVER_INDEX] != DIRECT_CLOSURE_CALL
-                        && arguments[CONTROL_INDEX] instanceof ProtosTask task) {
-                    return task;
-                }
-
-                Object caller = arguments[CALLER_INDEX];
-                boolean hasCallerActivation = caller instanceof ProtosActivation;
-                if (callerActivationPresence != null
-                        ? callerActivationPresence.profile(inliningTarget, hasCallerActivation)
-                        : hasCallerActivation) {
-                    return ((ProtosActivation) caller).taskForRuntime();
-                }
-                return null;
+        if (arguments.length >= HEADER_LENGTH
+                && arguments[CLOSURE_INDEX] instanceof ProtosClosureValue) {
+            // Slot 2 holds a ProtosTask only for a function call: a method
+            // call stores its ProtosObjectValue methodHome there, so the type
+            // test alone identifies an explicit Task, and its owning Task is
+            // the dynamic-control owner in slot 6.
+            if (arguments[TASK_INDEX] instanceof ProtosTask explicit) {
+                return explicit;
             }
+            if (arguments[RECEIVER_INDEX] != DIRECT_CLOSURE_CALL
+                    && arguments[CONTROL_INDEX] instanceof ProtosTask task) {
+                return task;
+            }
+            return arguments[CALLER_INDEX] instanceof ProtosActivation caller
+                    ? caller.taskForRuntime()
+                    : null;
         }
         CompilerDirectives.transferToInterpreter();
         return compactTask(arguments);

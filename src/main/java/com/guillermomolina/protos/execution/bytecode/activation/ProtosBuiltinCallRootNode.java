@@ -73,6 +73,8 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     private final ProtosBytecodeRootNode.CallerNeeds callerNeeds;
     /* Classified once from the declaration; see StructuredNativeInvocation.mayBeStructured. */
     private final boolean mayBeStructured;
+    /* Whether the declaration can carry a canonical Integer arithmetic body. */
+    private final boolean mayBeCanonicalArithmetic;
     @Child private ProtosBuiltinKernelNode kernel;
     @Child private StructuredCallNode structuredCall;
 
@@ -81,6 +83,8 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         this.declaration = Objects.requireNonNull(declaration, "declaration");
         this.mayBeStructured =
                 ProtosPreparedCalls.StructuredNativeInvocation.mayBeStructured(declaration);
+        this.mayBeCanonicalArithmetic =
+                ProtosStandardIntegerProtocol.declaresCanonicalArithmetic(declaration);
         this.callerNeeds = declaration.kernelFactoryOrNull() == null
                 ? null
                 : new ProtosBytecodeRootNode.CallerNeeds();
@@ -95,6 +99,15 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         return callerNeeds != null
                 && callerNeeds.lacks(
                         ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
+    }
+
+    /**
+     * Whether a Closure entering this root can satisfy {@link
+     * ProtosStandardIntegerProtocol#isCanonicalArithmetic}; a false answer
+     * spares every other builtin that per-call test.
+     */
+    final boolean mayBeCanonicalArithmetic() {
+        return mayBeCanonicalArithmetic;
     }
 
     final void requestCallerNeed(int need) {
@@ -124,7 +137,8 @@ final class ProtosBuiltinCallRootNode extends RootNode {
             closure = (ProtosClosureValue) arguments[1];
         } else {
             closure = ProtosFrameArguments.compactClosure(arguments);
-            if (!ProtosFrameArguments.isFunctionCall(arguments)
+            if (mayBeCanonicalArithmetic
+                    && !ProtosFrameArguments.isFunctionCall(arguments)
                     && ProtosStandardIntegerProtocol.isCanonicalArithmetic(closure)) {
                 ProtosPrelude prelude = ProtosFrameArguments.admittedPreludeOrNull(arguments);
                 var operation = ProtosStandardIntegerProtocol.canonicalOperationForSelection(
