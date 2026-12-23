@@ -9758,6 +9758,23 @@ final class CanonicalToBytecodeLowerer {
         emitLookup(builder, lookup, false);
     }
 
+    /* The physical read of a Closure binding the analysis proved PRESENT. */
+    private void emitDirectBindingLoad(
+            ProtosBytecodeRootNodeGen.Builder builder, CanonicalBindingIdentity identity) {
+        ScopedAccess scoped = scopedAccessOrNull(identity);
+        if (scoped != null) {
+            emitLoadScoped(builder, scoped);
+            return;
+        }
+        MaterializedAccess materialized =
+                enclosingRegionStorageOrNull(identity) == null ? materializedAccessOrNull(identity) : null;
+        if (materialized != null) {
+            emitLoadMaterialized(builder, materialized);
+            return;
+        }
+        builder.emitLoadLocal(ownLocalOrNull(identity));
+    }
+
     /**
      * emits exactly one access for a bare read, selected at
      * lowering time from the site's static resolution and its run-time access
@@ -9863,6 +9880,16 @@ final class CanonicalToBytecodeLowerer {
                     return;
                 }
             }
+        }
+        CanonicalBindingIdentity enclosing =
+                currentRootAnalysis == null ? null : currentRootAnalysis.enclosingBindingOrNull(lookup);
+        if (enclosing != null) {
+            // The member while it is PRESENT, else the enclosing binding's own storage.
+            builder.beginLoadMemberOrEnclosing(attributeName(lookup.name()));
+            emitCurrentActivation(builder);
+            emitDirectBindingLoad(builder, enclosing);
+            builder.endLoadMemberOrEnclosing();
+            return;
         }
         boolean compact = usesCompactLexicalSelection(lookup.name(), lookup);
         boolean prepare = !compact

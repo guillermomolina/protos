@@ -732,8 +732,11 @@ class CanonicalBindingAnalyzerTest {
                 CanonicalBindingResolution.Candidate.class, analysis.resolutionOf(read).orElseThrow());
         assertSame(analysis.scopeOf(object).orElseThrow(), candidate.identity().owner());
         assertEquals(CanonicalBindingAnalysis.LexicalAccess.PRESENCE_CHECKED, analysis.accessOf(read));
-        assertTrue(analysis.scopeOf(closure).orElseThrow().requiresLexicalView());
-        assertTrue(analysis.scopeOf(object).orElseThrow().requiresEnclosingFrameView());
+        assertSame(
+                analysis.scopeOf(closure).orElseThrow().identity("name"),
+                analysis.enclosingBindingOrNull(read));
+        assertFalse(analysis.scopeOf(closure).orElseThrow().requiresLexicalView());
+        assertFalse(analysis.scopeOf(object).orElseThrow().requiresEnclosingFrameView());
     }
 
     @Test
@@ -770,7 +773,7 @@ class CanonicalBindingAnalyzerTest {
     }
 
     @Test
-    void s1cLNestedObjectBodiesAllRecordTheEnclosingFrameView() {
+    void nestedObjectBodiesReadTheEnclosingBindingWithoutAView() {
         CanonicalSequence program =
                 canonicalizeProgram("((name) => { outer: { inner: { name: name }\n tag: 1 }\n outer })");
         CanonicalClosure closure = assertInstanceOf(CanonicalClosure.class, program.expressions().get(0));
@@ -781,9 +784,32 @@ class CanonicalBindingAnalyzerTest {
 
         CanonicalBindingAnalysis analysis = CanonicalBindingAnalyzer.analyzeModule(program);
 
+        assertFalse(analysis.scopeOf(closure).orElseThrow().requiresLexicalView());
+        assertFalse(analysis.scopeOf(inner).orElseThrow().requiresEnclosingFrameView());
+        assertFalse(analysis.scopeOf(outer).orElseThrow().requiresEnclosingFrameView());
+    }
+
+    @Test
+    void memberReadCapturedByANestedClosureUsesTheScopeFrame() {
+        CanonicalSequence program = canonicalizeProgram("((name) => { () => { d: { name: name }\n d } })");
+        CanonicalClosure outer = assertInstanceOf(CanonicalClosure.class, program.expressions().get(0));
+
+        CanonicalLexicalScope scope =
+                CanonicalBindingAnalyzer.analyzeModule(program).scopeOf(outer).orElseThrow();
+
+        assertTrue(scope.needsCell("name"));
+        assertFalse(scope.requiresLexicalView());
+    }
+
+    @Test
+    void memberReadBehindAnObservedContextKeepsLiveSelection() {
+        CanonicalSequence program =
+                canonicalizeProgram("((name) => { c: context\n d: { name: name }\n d })");
+        CanonicalClosure closure = assertInstanceOf(CanonicalClosure.class, program.expressions().get(0));
+
+        CanonicalBindingAnalysis analysis = CanonicalBindingAnalyzer.analyzeModule(program);
+
         assertTrue(analysis.scopeOf(closure).orElseThrow().requiresLexicalView());
-        assertTrue(analysis.scopeOf(inner).orElseThrow().requiresEnclosingFrameView());
-        assertTrue(analysis.scopeOf(outer).orElseThrow().requiresEnclosingFrameView());
     }
 
     @Test

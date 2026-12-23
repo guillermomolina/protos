@@ -126,11 +126,22 @@ final class CanonicalBindingAnalyzer {
             new IdentityHashMap<>();
     private final Map<CanonicalAssign, CanonicalBindingAnalysis.LexicalAccess> assignAccesses =
             new IdentityHashMap<>();
+    /*
+     * Reads of a member that may still be ABSENT, in walk order, with the
+     * resolution of the same name outside the object under construction.
+     */
+    private final List<EnclosingRead> enclosingReads = new ArrayList<>();
+    private final Map<CanonicalLookup, CanonicalBindingIdentity> enclosingBindings =
+            new IdentityHashMap<>();
     /* callback literals of standard constructs, walked as inline regions. */
     private final java.util.Set<CanonicalClosure> inlineCallbackLiterals =
             java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     private final java.util.Set<Object> presenceCheckedCreates =
             java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+
+    private record EnclosingRead(
+            CanonicalLookup lookup, CanonicalBindingResolution.CapturedResolved resolution) {}
+
     /*
      * Creation-site presence is determined within its genuine lexical
      * owner. A contextual callback is a separate Closure activation.
@@ -184,7 +195,8 @@ final class CanonicalBindingAnalyzer {
                 assignAccesses,
                 presenceCheckedCreates,
                 lookupSites,
-                assignSites);
+                assignSites,
+                enclosingBindings);
     }
 
     // ---- Phase 1: order-independent same-scope declaration discovery ----
@@ -284,6 +296,7 @@ final class CanonicalBindingAnalyzer {
             case CanonicalLookup lookup -> {
                 lookupResolutions.put(lookup, resolve(lookup.name(), scope));
                 lookupSites.put(lookup, scope);
+                recordEnclosingResolution(lookup, scope);
             }
             case CanonicalLiteral ignored -> {}
             case CanonicalIntrinsic intrinsic -> {
@@ -521,8 +534,14 @@ final class CanonicalBindingAnalyzer {
      * that must apply the ordinary ':' presence rules.
      */
     private void finishLexicalAccessPlan() {
+        planEnclosingBindings();
         for (Map.Entry<CanonicalLookup, CanonicalBindingResolution> entry : lookupResolutions.entrySet()) {
             CanonicalLexicalScope site = lookupSites.get(entry.getKey());
+            if (enclosingBindings.containsKey(entry.getKey())) {
+                // Both possible owners are known, so no scope is selected by name.
+                lookupAccesses.put(entry.getKey(), lexicalAccessOf(entry.getValue(), site));
+                continue;
+            }
             lookupAccesses.put(
                     entry.getKey(),
                     planSite(entry.getValue(), site, entry.getKey().name()));
@@ -538,6 +557,51 @@ final class CanonicalBindingAnalyzer {
             if (creation.scope().kind() == CanonicalLexicalScope.Kind.CLOSURE
                     && (creation.alreadyEstablished() || creation.scope().observesContext())) {
                 presenceCheckedCreates.add(entry.getKey());
+            }
+        }
+    }
+
+    /*
+     * A read in an object body of a member the body has not established yet
+     * selects that member when it is PRESENT, else the enclosing lexical
+     * binding. The enclosing resolution is taken at this program point, where
+     * its establishment is known. Capture is classified later, only for the
+     * reads that use it.
+     */
+    private void recordEnclosingResolution(CanonicalLookup lookup, CanonicalLexicalScope site) {
+        String name = lookup.name();
+        if (site.kind() != CanonicalLexicalScope.Kind.OBJECT_BODY
+                || !site.declaresName(name)
+                || site.isEstablished(name)) {
+            return;
+        }
+        int depth = 1;
+        for (CanonicalLexicalScope scope = site.outwardScope();
+                scope != null;
+                scope = scope.outwardScope(), depth++) {
+            if (scope.declaresName(name)) {
+                if (scope.kind() == CanonicalLexicalScope.Kind.CLOSURE && scope.isEstablished(name)) {
+                    enclosingReads.add(new EnclosingRead(
+                            lookup,
+                            new CanonicalBindingResolution.CapturedResolved(scope.identity(name), depth)));
+                }
+                return;
+            }
+        }
+    }
+
+    /*
+     * Keeps the enclosing bindings proven to be the PRESENT nearest binding
+     * outside the object under construction. Every other read keeps live
+     * lexical selection.
+     */
+    private void planEnclosingBindings() {
+        for (EnclosingRead read : enclosingReads) {
+            CanonicalLexicalScope site = lookupSites.get(read.lookup());
+            if (lexicalAccessOf(read.resolution(), site) == CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
+                CanonicalBindingIdentity identity = read.resolution().identity();
+                classifyClosureCapture(identity, site);
+                enclosingBindings.put(read.lookup(), identity);
             }
         }
     }

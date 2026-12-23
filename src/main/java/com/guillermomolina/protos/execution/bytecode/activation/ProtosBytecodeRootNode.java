@@ -6206,6 +6206,33 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
+    /**
+     * A bare read in an object body of a member that may still be ABSENT: the
+     * member of the object under construction while it is PRESENT, else the
+     * enclosing lexical binding, whose value is the second operand.
+     */
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = String.class, name = "name")
+    public static final class LoadMemberOrEnclosing {
+        @Specialization
+        public static Object perform(
+                String name,
+                ProtosActivation construction,
+                Object enclosing,
+                @Cached DynamicObject.GetNode getNode) {
+            ProtosObjectValue object = construction.context();
+            Object member = object.usesObjectStorageForRuntime()
+                    ? getNode.execute(object, name, null)
+                    : independentMemberOrNull(object, name);
+            return member == null ? enclosing : ProtosNumericValueSupport.guestValue(member);
+        }
+
+        @TruffleBoundary
+        private static Object independentMemberOrNull(ProtosObjectValue object, String name) {
+            return object.readLocalSlot(name).orElse(null);
+        }
+    }
+
     /** Lexical selection from an explicitly evaluated activation. */
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = ProtosNamedLexicalAccess.class, name = "access")
