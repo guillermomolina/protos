@@ -9,7 +9,7 @@
  * ACCOMPANYING THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT
  * ACCOMPANY THE CONTENTS OF THIS FILE, A COPY OF THE LICENSE MAY ALSO BE
  * OBTAINED AT THE FOLLOWING WEB SITE:
- * https://github.com/guillermomolina/protos
+ * https://github.com/protoslang/protos
  *
  * Software distributed under the License is distributed on an "AS IS" basis,
  * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License
