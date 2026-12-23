@@ -156,6 +156,14 @@ public final class ProtosArrayValue extends ProtosObjectValue {
             return elements[index];
         }
 
+        /* Boxes a primitive generation, outside compiled code. */
+        @TruffleBoundary
+        private void copyBoxedInto(Object[] target, int offset) {
+            for (int index = 0; index < length; index++) {
+                target[offset + index] = get(index);
+            }
+        }
+
         private long getLong(int index) {
             return longElements[index];
         }
@@ -509,6 +517,20 @@ public final class ProtosArrayValue extends ProtosObjectValue {
 
     public int indexedSize() {
         return indexedGeneration.size();
+    }
+
+    /**
+     * Copies the current elements into {@code target} from {@code offset} on.
+     * The copy is complete on return, so no snapshot is published and the
+     * next write to this Array needs no detached generation.
+     */
+    public void copyElementsInto(Object[] target, int offset) {
+        Object[] objects = indexedGeneration.elements;
+        if (objects != null) {
+            System.arraycopy(objects, 0, target, offset, objects.length);
+        } else {
+            indexedGeneration.copyBoxedInto(target, offset);
+        }
     }
 
     public boolean hasLongStorageForRuntime() {

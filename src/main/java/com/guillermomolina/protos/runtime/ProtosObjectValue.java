@@ -732,13 +732,13 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
 
     /**
      * {@link #createLocalSlotCanonical} for an object whose installed binding
-     * authority is its own storage: the same validations, presence query and
-     * write, without the installation step.
+     * authority is its own storage: the same validations, then the presence
+     * query and the write as one property access, without the installation
+     * step.
      */
     public void createOwnStorageLocalSlotCanonical(
             String canonicalName,
             Object value,
-            DynamicObject.GetNode getNode,
             DynamicObject.PutNode putNode) {
         Objects.requireNonNull(canonicalName, "name");
         Objects.requireNonNull(value, "value");
@@ -754,10 +754,9 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
             throw new IllegalStateException(
                     "cached slot creation requires the object authority");
         }
-        if (authority.containsBindingCanonical(canonicalName, getNode)) {
+        if (!authority.putBindingCanonicalIfAbsent(canonicalName, value, putNode)) {
             throw new IllegalStateException("local slot already exists: " + canonicalName);
         }
-        authority.putBindingCanonical(canonicalName, value, putNode);
         localSlotCreated(canonicalName);
     }
 
