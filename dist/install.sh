@@ -226,9 +226,11 @@ protos_install_tags_descending() {
 }
 
 # Parse the exact public release envelope. No downloaded data is evaluated
-# as shell code. Only validated, selected Native fields are emitted.
-protos_install_manifest_native() {
-    awk -v wanted_tag="$2" -v host_os="$3" -v host_arch="$4" '
+# as shell code. Only validated fields of the selected flavor are emitted.
+# The Native host arguments are ignored for the portable flavor.
+protos_install_manifest_select() {
+    awk -v wanted_tag="$2" -v flavor="$3" \
+        -v host_os="$4" -v host_arch="$5" '
         function hex_digest(value) {
             return length(value) == 64 &&
                    value ~ /^[0123456789abcdef]+$/
@@ -291,10 +293,16 @@ protos_install_manifest_native() {
 
                     if (kind == "portable-jvm") {
                         portable_count++
+
+                        if (flavor == "portable") {
+                            selected_count++
+                            selected_prefix = prefix
+                        }
                     } else if (kind == "native") {
                         native_count++
 
-                        if (data[prefix "target_os"] == host_os &&
+                        if (flavor == "native" &&
+                            data[prefix "target_os"] == host_os &&
                             data[prefix "target_arch"] == host_arch) {
                             selected_count++
                             selected_prefix = prefix
@@ -312,6 +320,38 @@ protos_install_manifest_native() {
             }
 
             p = selected_prefix
+
+            if (!invalid && flavor == "portable") {
+                expected_archive = "protos-" version "-posix-jvm.zip"
+
+                if (data[p "role"] != "compatibility-fallback" ||
+                    data[p "distribution_format"] != \
+                        "protos-portable-posix-jvm-v1" ||
+                    data[p "external_java_required"] != "true" ||
+                    data[p "platform_identity"] != "portable-posix-jvm" ||
+                    data[p "archive"] != expected_archive ||
+                    data[p "checksum"] != expected_archive ".sha256" ||
+                    !hex_digest(data[p "archive_sha256"]) ||
+                    !hex_digest(data[p "checksum_sha256"]) ||
+                    data[p "java_feature"] !~ /^[0-9]+$/ ||
+                    missing_or_invalid(data[p "java_distribution"])) {
+                    invalid = 1
+                }
+
+                if (!invalid) {
+                    print "RELEASE_TAG=" wanted_tag
+                    print "RELEASE_VERSION=" version
+                    print "SOURCE_REVISION=" data["source_revision"]
+                    print "PORTABLE_ARCHIVE=" data[p "archive"]
+                    print "PORTABLE_SHA256=" data[p "archive_sha256"]
+                    print "CHECKSUM_FILE=" data[p "checksum"]
+                    print "CHECKSUM_SHA256=" data[p "checksum_sha256"]
+                    print "PLATFORM=" data[p "platform_identity"]
+                    print "JAVA_FEATURE=" data[p "java_feature"]
+                    print "JAVA_DISTRIBUTION=" data[p "java_distribution"]
+                }
+                exit
+            }
 
             if (!invalid) {
                 expected_archive = "protos-" version "-native-" \
@@ -414,23 +454,67 @@ protos_install_glibc_compatible() {
     '
 }
 
+protos_install_flavor_label() {
+    case "$1" in
+        portable) printf '%s\n' 'Portable JVM' ;;
+        *) printf '%s\n' 'Native' ;;
+    esac
+}
+
+# The managed identity of an installed tree carries its flavor: vX.Y.Z is
+# Native and vX.Y.Z-jvm is Portable JVM. SNAPSHOT installations are Native.
+protos_install_tag_flavor() {
+    case "$1" in
+        *-jvm) printf '%s\n' portable ;;
+        *) printf '%s\n' native ;;
+    esac
+}
+
+# A flavor is never switched or kept implicitly while Portable JVM is active.
+protos_install_check_flavor_choice() {
+    if [ "$(protos_install_tag_flavor "$1")" = portable ] &&
+       [ "$protos_install_flavor_explicit" != yes ]; then
+        protos_install_error \
+            "active installation $1 is Portable JVM; pass --portable to keep it or --native to switch"
+        return 1
+    fi
+    return 0
+}
+
 # Validate the ZIP entry names before any member is extracted.
 protos_install_archive_layout() {
     vi_zip=$1
     vi_root=$2
     vi_work=$3
+    vi_flavor=$4
+    vi_label=$(protos_install_flavor_label "$vi_flavor")
 
     if ! unzip -Z1 "$vi_zip" > "$vi_work/entries.txt" 2>/dev/null; then
-        protos_install_error "cannot read Native ZIP entry names"
+        protos_install_error "cannot read $vi_label ZIP entry names"
         return 1
     fi
 
     if ! unzip -Z -l "$vi_zip" > "$vi_work/permissions.txt" 2>/dev/null; then
-        protos_install_error "cannot read Native ZIP entry types"
+        protos_install_error "cannot read $vi_label ZIP entry types"
         return 1
     fi
 
-    vi_layout=$(awk -v prefix="$vi_root/" '
+    vi_layout=$(awk -v prefix="$vi_root/" -v flavor="$vi_flavor" '
+        # Portable JARs exist only as the product JAR and the flat runtime
+        # plane; the portable tree never carries a Native executable, which
+        # its launcher would prefer over the JVM.
+        function forbidden(name, relative) {
+            if (flavor != "portable") {
+                return name ~ /[.]jar$/
+            }
+            relative = substr(name, length(prefix) + 1)
+            if (relative == "lib/protos.jar" ||
+                relative ~ /^lib\/runtime\/[^\/]+[.]jar$/) {
+                return 0
+            }
+            return relative ~ /[.]jar$/ || relative ~ /^(lib|libexec)\//
+        }
+
         {
             name = $0
             count++
@@ -442,13 +526,16 @@ protos_install_archive_layout() {
                 name ~ /\/\// ||
                 name ~ /(^|\/)[.][.]?(\/|$)/ ||
                 name ~ /(^|\/)(target|[.]git)(\/|$)/ ||
-                name ~ /[.]jar$/ ||
+                forbidden(name) ||
                 (name in seen)) {
                 invalid = 1
             }
 
             seen[name] = 1
 
+            if (index(name, prefix "lib/runtime/") == 1) {
+                has_runtime = 1
+            }
             if (index(name, prefix "protos/lib/") == 1) {
                 has_lib = 1
             }
@@ -462,7 +549,8 @@ protos_install_archive_layout() {
 
         END {
             required[1] = prefix "bin/protos"
-            required[2] = prefix "libexec/protos-native"
+            required[2] = prefix (flavor == "portable" ? \
+                "lib/protos.jar" : "libexec/protos-native")
             required[3] = prefix "LICENSE.TXT"
             required[4] = prefix "README.md"
             required[5] = prefix "SOURCE.txt"
@@ -474,6 +562,10 @@ protos_install_archive_layout() {
                 if (!(required[i] in seen)) {
                     invalid = 1
                 }
+            }
+
+            if (flavor == "portable" && !has_runtime) {
+                invalid = 1
             }
 
             if (!has_lib || !has_tools || !has_tests || count < 11) {
@@ -489,11 +581,11 @@ protos_install_archive_layout() {
     ' "$vi_work/entries.txt")
 
     if [ "$vi_layout" != PASS ]; then
-        protos_install_error "unsafe or incomplete Native ZIP layout"
+        protos_install_error "unsafe or incomplete $vi_label ZIP layout"
         return 1
     fi
 
-    # Official Native ZIPs contain regular files only. Comparing listing
+    # Official ZIPs contain regular files only. Comparing listing
     # counts also rejects ambiguous newline-containing entry names.
     vi_entry_count=$(wc -l < "$vi_work/entries.txt")
     vi_regular_count=$(awk '
@@ -512,23 +604,25 @@ protos_install_archive_layout() {
 
     if [ "$vi_entry_count" != "$vi_regular_count" ]; then
         protos_install_error \
-            "Native ZIP contains non-regular, ambiguous, or unsafe entries"
+            "$vi_label ZIP contains non-regular, ambiguous, or unsafe entries"
         return 1
     fi
 
     if ! unzip -tqq "$vi_zip" >/dev/null 2>&1; then
-        protos_install_error "Native ZIP integrity or CRC validation failed"
+        protos_install_error "$vi_label ZIP integrity or CRC validation failed"
         return 1
     fi
 
     return 0
 }
 
-# Download only the Native member named by the validated release manifest.
+# Download only the member named by the validated release manifest.
 protos_install_verify_download() {
     vi_work=$1
     vi_tag=$2
     vi_selection=$3
+    vi_flavor=$4
+    vi_label=$(protos_install_flavor_label "$vi_flavor")
 
     for vi_tool in sha256sum cmp unzip wc; do
         if ! command -v "$vi_tool" >/dev/null 2>&1; then
@@ -538,9 +632,9 @@ protos_install_verify_download() {
     done
 
     vi_archive=$(printf '%s\n' "$vi_selection" |
-        awk -F= '$1 == "NATIVE_ARCHIVE" {print $2}')
+        awk -F= '$1 ~ /^(NATIVE|PORTABLE)_ARCHIVE$/ {print $2}')
     vi_archive_sha=$(printf '%s\n' "$vi_selection" |
-        awk -F= '$1 == "NATIVE_SHA256" {print $2}')
+        awk -F= '$1 ~ /^(NATIVE|PORTABLE)_SHA256$/ {print $2}')
     vi_checksum=$(printf '%s\n' "$vi_selection" |
         awk -F= '$1 == "CHECKSUM_FILE" {print $2}')
     vi_checksum_sha=$(printf '%s\n' "$vi_selection" |
@@ -558,7 +652,7 @@ protos_install_verify_download() {
 
     if ! curl -fsSL --connect-timeout 10 --max-time 60 \
         -o "$vi_work/$vi_checksum" "$vi_base/$vi_checksum"; then
-        protos_install_error "cannot download Native checksum"
+        protos_install_error "cannot download $vi_label checksum"
         return 1
     fi
 
@@ -566,7 +660,7 @@ protos_install_verify_download() {
         awk '{print $1}')
 
     if [ "$vi_actual_checksum_sha" != "$vi_checksum_sha" ]; then
-        protos_install_error "Native checksum-file SHA-256 mismatch"
+        protos_install_error "$vi_label checksum-file SHA-256 mismatch"
         return 1
     fi
 
@@ -574,13 +668,13 @@ protos_install_verify_download() {
         "$vi_archive_sha" "$vi_archive" > "$vi_work/expected.sha256"
 
     if ! cmp -s "$vi_work/expected.sha256" "$vi_work/$vi_checksum"; then
-        protos_install_error "Native checksum-file content mismatch"
+        protos_install_error "$vi_label checksum-file content mismatch"
         return 1
     fi
 
     if ! curl -fsSL --connect-timeout 10 --max-time 300 \
         -o "$vi_work/$vi_archive" "$vi_base/$vi_archive"; then
-        protos_install_error "cannot download Native ZIP"
+        protos_install_error "cannot download $vi_label ZIP"
         return 1
     fi
 
@@ -588,26 +682,30 @@ protos_install_verify_download() {
         awk '{print $1}')
 
     if [ "$vi_actual_archive_sha" != "$vi_archive_sha" ]; then
-        protos_install_error "Native ZIP SHA-256 mismatch"
+        protos_install_error "$vi_label ZIP SHA-256 mismatch"
         return 1
     fi
 
-    vi_root=${vi_archive%.zip}
+    if [ "$vi_flavor" = portable ]; then
+        vi_root="protos-$vi_version"
+    else
+        vi_root=${vi_archive%.zip}
+    fi
 
     if ! protos_install_archive_layout \
-        "$vi_work/$vi_archive" "$vi_root" "$vi_work"; then
+        "$vi_work/$vi_archive" "$vi_root" "$vi_work" "$vi_flavor"; then
         return 1
     fi
 
     if ! unzip -p "$vi_work/$vi_archive" \
         "$vi_root/SOURCE.txt" > "$vi_work/source.txt"; then
-        protos_install_error "cannot read Native SOURCE.txt"
+        protos_install_error "cannot read $vi_label SOURCE.txt"
         return 1
     fi
 
     if ! unzip -p "$vi_work/$vi_archive" \
         "$vi_root/RUNTIME.txt" > "$vi_work/runtime.txt"; then
-        protos_install_error "cannot read Native RUNTIME.txt"
+        protos_install_error "cannot read $vi_label RUNTIME.txt"
         return 1
     fi
 
@@ -620,13 +718,36 @@ protos_install_verify_download() {
         "release_tag=$vi_tag"; do
         if ! grep -Fx -- "$vi_required_source" \
             "$vi_work/source.txt" >/dev/null; then
-            protos_install_error "Native SOURCE.txt identity mismatch"
+            protos_install_error "$vi_label SOURCE.txt identity mismatch"
             return 1
         fi
     done
     if ! protos_install_unambiguous_source "$vi_work/source.txt" "$vi_tag"; then
-        protos_install_error "Native SOURCE.txt identity is ambiguous"
+        protos_install_error "$vi_label SOURCE.txt identity is ambiguous"
         return 1
+    fi
+
+    if [ "$vi_flavor" = portable ]; then
+        vi_java_feature=$(printf '%s\n' "$vi_selection" |
+            sed -n 's/^JAVA_FEATURE=//p')
+        vi_java_distribution=$(printf '%s\n' "$vi_selection" |
+            sed -n 's/^JAVA_DISTRIBUTION=//p')
+
+        for vi_required_runtime in \
+            "distribution_format=protos-portable-posix-jvm-v1" \
+            "java_feature=$vi_java_feature" \
+            "java_distribution=$vi_java_distribution"; do
+            if ! grep -Fx -- "$vi_required_runtime" \
+                "$vi_work/runtime.txt" >/dev/null; then
+                protos_install_error "$vi_label RUNTIME.txt identity mismatch"
+                return 1
+            fi
+        done
+
+        printf '%s\n' 'PORTABLE_CHECKSUM_VERIFIED=PASS'
+        printf '%s\n' 'PORTABLE_ARCHIVE_VERIFIED=PASS'
+        printf '%s\n' 'PORTABLE_LAYOUT_VERIFIED=PASS'
+        return 0
     fi
 
     vi_target_os=$(printf '%s\n' "$vi_platform" |
@@ -703,7 +824,7 @@ protos_install_validate_local_native() {
     fi
 
     ln_root=${ln_name%.zip}
-    if ! protos_install_archive_layout "$ln_zip" "$ln_root" "$ln_work"; then
+    if ! protos_install_archive_layout "$ln_zip" "$ln_root" "$ln_work" native; then
         return 1
     fi
 
@@ -859,7 +980,7 @@ protos_install_validate_local_native() {
 # one. Bare vX.Y.Z-SNAPSHOT tags remain recognized for earlier installations.
 protos_install_tag_kind() {
     awk -v tag="$1" 'BEGIN {
-        if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+$/) {
+        if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+(-jvm)?$/) {
             print "official"
         } else if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+-SNAPSHOT$/) {
             print "snapshot"
@@ -870,7 +991,8 @@ protos_install_tag_kind() {
     }'
 }
 
-# Compare the requested release with the currently active release.
+# Compare the requested release with the currently active release. The
+# numeric conversion ignores a -jvm suffix, so flavors compare by version.
 # A normal installation never silently downgrades.
 protos_install_version_order() {
     awk -v active="$1" -v requested="$2" '
@@ -1065,12 +1187,38 @@ protos_install_safe_path_env() {
     return 0
 }
 
-# Activate only after the complete, verified Native tree passes both smokes.
+# The portable launcher alone decides whether the caller's Java runtime is the
+# exact supported one; relay its diagnosis and the declared requirement.
+protos_install_report_runtime() {
+    if [ "$2" != portable ]; then
+        return 0
+    fi
+    printf '%s\n' "$3" >&2
+    rr_java=$(sed -n 's/^java_distribution=//p' "$1/RUNTIME.txt")
+    printf 'protos-install: Portable JVM requires %s; select it with PROTOS_JAVA, JAVA_HOME or PATH\n' \
+        "$rr_java" >&2
+}
+
+# The tree carries the executables of its own flavor and no other.
+protos_install_launchable() {
+    if [ ! -x "$1/bin/protos" ]; then
+        return 1
+    fi
+    if [ "$2" = portable ]; then
+        [ -f "$1/lib/protos.jar" ] && [ ! -e "$1/libexec" ]
+    else
+        [ -x "$1/libexec/protos-native" ]
+    fi
+}
+
+# Activate only after the complete, verified tree passes both smokes.
 protos_install_activate_version() {
     pa_work=$1
     pa_tag=$2
     pa_selection=$3
     pa_channel=${4:-official}
+    pa_flavor=$(protos_install_tag_flavor "$pa_tag")
+    pa_label=$(protos_install_flavor_label "$pa_flavor")
     case "$pa_channel" in
         official|snapshot) ;;
         *)
@@ -1181,6 +1329,9 @@ protos_install_activate_version() {
                 "active SNAPSHOT requires explicit rollback or uninstall before official upgrade"
             return 1
         fi
+        if ! protos_install_check_flavor_choice "$pa_active"; then
+            return 1
+        fi
         if [ "$pa_channel" = official ]; then
             pa_order=$(protos_install_version_order "$pa_active" "$pa_tag")
             if [ "$pa_order" = downgrade ]; then
@@ -1192,10 +1343,14 @@ protos_install_activate_version() {
     fi
 
     pa_archive=$(printf '%s\n' "$pa_selection" |
-        awk -F= '$1 == "NATIVE_ARCHIVE" {print $2}')
+        awk -F= '$1 ~ /^(NATIVE|PORTABLE)_ARCHIVE$/ {print $2}')
     pa_version=$(printf '%s\n' "$pa_selection" |
         awk -F= '$1 == "RELEASE_VERSION" {print $2}')
-    pa_root=${pa_archive%.zip}
+    if [ "$pa_flavor" = portable ]; then
+        pa_root="protos-$pa_version"
+    else
+        pa_root=${pa_archive%.zip}
+    fi
     pa_version_dir="$pa_versions/$pa_tag"
     pa_created=no
 
@@ -1216,7 +1371,7 @@ protos_install_activate_version() {
         fi
         if ! unzip -p "$pa_work/$pa_archive" "$pa_root/SHA256SUMS" \
             > "$pa_work/archive-sha256sums"; then
-            protos_install_error "cannot read verified Native inventory"
+            protos_install_error "cannot read verified $pa_label inventory"
             return 1
         fi
         if [ -L "$pa_version_dir/SOURCE.txt" ] ||
@@ -1234,9 +1389,15 @@ protos_install_activate_version() {
             return 1
         fi
         if [ "$pa_channel" = snapshot ] &&
-           ! protos_install_audit_native_tree "$pa_version_dir" "$pa_tag"; then
+           ! protos_install_audit_tree "$pa_version_dir" "$pa_tag"; then
             protos_install_error \
                 "existing SNAPSHOT identity differs; refusing to overwrite"
+            return 1
+        fi
+        if [ "$pa_flavor" = portable ] &&
+           ! protos_install_audit_tree "$pa_version_dir" "$pa_tag"; then
+            protos_install_error \
+                "existing Portable JVM tree failed its full audit; refusing to overwrite"
             return 1
         fi
     else
@@ -1256,7 +1417,7 @@ protos_install_activate_version() {
 
         if ! unzip -q "$pa_work/$pa_archive" -d "$pa_stage"; then
             rm -r -- "$pa_stage"
-            protos_install_error "cannot extract verified Native ZIP"
+            protos_install_error "cannot extract verified $pa_label ZIP"
             return 1
         fi
 
@@ -1267,22 +1428,31 @@ protos_install_activate_version() {
         if [ -L "$pa_candidate" ] || [ ! -d "$pa_candidate" ] ||
            ! chmod -R u+rwX,go+rX,go-w -- "$pa_candidate"; then
             rm -r -- "$pa_stage"
-            protos_install_error "cannot set Native distribution permissions"
+            protos_install_error "cannot set $pa_label distribution permissions"
             return 1
         fi
 
-        if [ ! -x "$pa_candidate/bin/protos" ] ||
-           [ ! -x "$pa_candidate/libexec/protos-native" ]; then
+        if ! protos_install_launchable "$pa_candidate" "$pa_flavor"; then
             rm -r -- "$pa_stage"
-            protos_install_error "extracted Native executables are not executable"
+            protos_install_error "extracted $pa_label executables are not executable"
+            return 1
+        fi
+
+        if [ "$pa_flavor" = portable ] &&
+           ! protos_install_audit_tree "$pa_candidate" "$pa_tag"; then
+            rm -r -- "$pa_stage"
+            protos_install_error \
+                "extracted Portable JVM tree failed its internal checksum audit"
             return 1
         fi
 
         pa_version_output=$("$pa_candidate/bin/protos" --version 2>&1)
 
         if [ "$?" -ne 0 ]; then
+            protos_install_report_runtime "$pa_candidate" "$pa_flavor" \
+                "$pa_version_output"
             rm -r -- "$pa_stage"
-            protos_install_error "Native --version smoke failed"
+            protos_install_error "$pa_label --version smoke failed"
             return 1
         fi
 
@@ -1290,7 +1460,7 @@ protos_install_activate_version() {
             *"$pa_version"*) ;;
             *)
                 rm -r -- "$pa_stage"
-                protos_install_error "Native --version identity mismatch"
+                protos_install_error "$pa_label --version identity mismatch"
                 return 1
                 ;;
         esac
@@ -1298,7 +1468,7 @@ protos_install_activate_version() {
         if ! "$pa_candidate/bin/protos" \
             -e 'print("I131 install smoke")' >/dev/null; then
             rm -r -- "$pa_stage"
-            protos_install_error "Native -e smoke failed"
+            protos_install_error "$pa_label -e smoke failed"
             return 1
         fi
 
@@ -1306,7 +1476,7 @@ protos_install_activate_version() {
         if [ -e "$pa_version_dir" ] || [ -L "$pa_version_dir" ] ||
            ! mv -T -- "$pa_candidate" "$pa_version_dir"; then
             rm -r -- "$pa_stage"
-            protos_install_error "cannot finalize versioned Native tree"
+            protos_install_error "cannot finalize versioned $pa_label tree"
             return 1
         fi
 
@@ -1318,30 +1488,30 @@ protos_install_activate_version() {
     fi
 
     # Recheck an existing version as well. It is never overwritten.
-    if [ ! -x "$pa_version_dir/bin/protos" ] ||
-       [ ! -x "$pa_version_dir/libexec/protos-native" ]; then
-        protos_install_error "installed Native version is incomplete"
+    if ! protos_install_launchable "$pa_version_dir" "$pa_flavor"; then
+        protos_install_error "installed $pa_label version is incomplete"
         return 1
     fi
 
     pa_check=$("$pa_version_dir/bin/protos" --version 2>&1)
 
     if [ "$?" -ne 0 ]; then
-        protos_install_error "installed Native version failed --version"
+        protos_install_report_runtime "$pa_version_dir" "$pa_flavor" "$pa_check"
+        protos_install_error "installed $pa_label version failed --version"
         return 1
     fi
 
     case "$pa_check" in
         *"$pa_version"*) ;;
         *)
-            protos_install_error "installed Native version identity mismatch"
+            protos_install_error "installed $pa_label version identity mismatch"
             return 1
             ;;
     esac
 
     if ! "$pa_version_dir/bin/protos" \
         -e 'print("I131 install smoke")' >/dev/null; then
-        protos_install_error "installed Native version failed -e"
+        protos_install_error "installed $pa_label version failed -e"
         return 1
     fi
 
@@ -1377,7 +1547,7 @@ protos_install_activate_version() {
     return 0
 }
 
-# A wrapper contains only a validated numeric tag and resolves the Native
+# A wrapper contains only a validated managed tag and resolves the
 # distribution by its actual, versioned directory.
 protos_install_write_wrapper() {
     ww_bin=$1
@@ -1404,10 +1574,10 @@ protos_install_write_wrapper() {
         "if protos_root=\$(CDPATH= cd -- \"$ww_escaped\" && pwd -P); then" \
         '    exec "$protos_root/bin/protos" "$@"' \
         'else' \
-        '    printf "%s\n" "protos: installed Native version is unavailable" >&2' \
+        '    printf "%s\n" "protos: installed version is unavailable" >&2' \
         '    false' \
         'fi' > "$ww_tmp"); then
-        protos_install_error "cannot write managed Native wrapper"
+        protos_install_error "cannot write managed wrapper"
         return 1
     fi
 
@@ -1432,6 +1602,7 @@ protos_install_known_source_identity() {
     ks_tag=$2
     ks_version=${ks_tag#v}
     ks_version=${ks_version%%+*}
+    ks_version=${ks_version%-jvm}
 
     case "$ks_tag" in
         *-SNAPSHOT|*-SNAPSHOT+*)
@@ -1443,7 +1614,7 @@ protos_install_known_source_identity() {
             ks_kind=public-prerelease
             ks_public=true
             ks_version_key=release_version
-            if ! grep -Fx -- "release_tag=$ks_tag" \
+            if ! grep -Fx -- "release_tag=v$ks_version" \
                 "$ks_dir/SOURCE.txt" >/dev/null; then
                 return 1
             fi
@@ -1459,6 +1630,14 @@ protos_install_known_source_identity() {
             return 1
         fi
     done
+
+    if [ "$(protos_install_tag_flavor "$ks_tag")" = portable ]; then
+        if [ -L "$ks_dir/RUNTIME.txt" ] || [ ! -f "$ks_dir/RUNTIME.txt" ] ||
+           ! grep -Fx -- "distribution_format=protos-portable-posix-jvm-v1" \
+               "$ks_dir/RUNTIME.txt" >/dev/null; then
+            return 1
+        fi
+    fi
 
     protos_install_unambiguous_source "$ks_dir/SOURCE.txt" "$ks_tag"
 }
@@ -1494,12 +1673,11 @@ protos_install_unambiguous_source() {
     ' "$1"
 }
 
-# Verify a complete, unmodified official Native installation.
+# Verify a complete, unmodified installation of either flavor.
 # This function never removes installed files.
-protos_install_audit_native_tree() {
+protos_install_audit_tree() {
     av_dir=$1
     av_tag=$2
-    av_version=${av_tag#v}
 
     if [ -L "$av_dir" ] || [ ! -d "$av_dir" ] ||
        [ -L "$av_dir/SOURCE.txt" ] ||
@@ -1570,7 +1748,7 @@ protos_install_audit_native_tree() {
     [ "$av_result" = yes ]
 }
 
-# Offline lifecycle operations never call GitHub and never download a JAR.
+# Offline lifecycle operations never call GitHub or download anything.
 # Uninstall intentionally retains versioned trees for safe recovery.
 protos_install_offline_manage() {
     om_mode=$1
@@ -1766,7 +1944,7 @@ protos_install_offline_manage() {
 
         om_target="$om_versions/$om_tag"
         if ! protos_install_trusted_path "$om_target" ||
-           ! protos_install_audit_native_tree "$om_target" "$om_tag"; then
+           ! protos_install_audit_tree "$om_target" "$om_tag"; then
             protos_install_error "refusing unverified version $om_tag"
             return 1
         fi
@@ -1873,11 +2051,12 @@ protos_install_offline_manage() {
     om_version_dir="$om_root/versions/$om_tag"
     om_version=${om_tag#v}
     om_version=${om_version%%+*}
+    om_version=${om_version%-jvm}
+    om_flavor=$(protos_install_tag_flavor "$om_tag")
 
     if [ -L "$om_version_dir" ] ||
        [ ! -d "$om_version_dir" ] ||
-       [ ! -x "$om_version_dir/bin/protos" ] ||
-       [ ! -x "$om_version_dir/libexec/protos-native" ]; then
+       ! protos_install_launchable "$om_version_dir" "$om_flavor"; then
         protos_install_error "requested rollback version is not installed"
         return 1
     fi
@@ -1895,15 +2074,23 @@ protos_install_offline_manage() {
     fi
 
     if [ "$(protos_install_tag_kind "$om_tag")" = snapshot ] &&
-       ! protos_install_audit_native_tree "$om_version_dir" "$om_tag"; then
+       ! protos_install_audit_tree "$om_version_dir" "$om_tag"; then
         protos_install_error \
             "rollback SNAPSHOT failed full Native tree audit"
+        return 1
+    fi
+    if [ "$om_flavor" = portable ] &&
+       ! protos_install_audit_tree "$om_version_dir" "$om_tag"; then
+        protos_install_error \
+            "rollback Portable JVM version failed its full tree audit"
         return 1
     fi
 
     om_version_output=$("$om_version_dir/bin/protos" --version 2>&1)
 
     if [ "$?" -ne 0 ]; then
+        protos_install_report_runtime "$om_version_dir" "$om_flavor" \
+            "$om_version_output"
         protos_install_error "rollback version failed --version"
         return 1
     fi
@@ -1939,6 +2126,11 @@ protos_install_main() {
     local_native=
     requested_prefix=
     prefix_supplied=no
+    protos_install_flavor=native
+    protos_install_flavor_explicit=no
+
+    # The portable launcher's exact runtime gate is never bypassed here.
+    unset PROTOS_ALLOW_UNSUPPORTED_RUNTIME
 
     # Created paths never depend on the caller's umask; modes that matter
     # (staging, wrapper, published tree) are also set explicitly.
@@ -1976,6 +2168,17 @@ protos_install_main() {
                 ;;
             --remove-version)
                 mode=remove_version
+                shift
+                ;;
+            --native|--portable)
+                if [ "$protos_install_flavor_explicit" = yes ] &&
+                   [ "$protos_install_flavor" != "${1#--}" ]; then
+                    protos_install_error \
+                        "--native and --portable are mutually exclusive"
+                    return 1
+                fi
+                protos_install_flavor=${1#--}
+                protos_install_flavor_explicit=yes
                 shift
                 ;;
             --prefix)
@@ -2017,15 +2220,19 @@ protos_install_main() {
     if [ "$mode" = help ]; then
         printf '%s\n' \
             'Usage: sh install.sh --list-releases' \
-            '       sh install.sh --inspect [--tag vMAJOR.MINOR.PATCH] [--prefix PATH]' \
-            '       sh install.sh --verify-download [--tag vMAJOR.MINOR.PATCH]' \
-            '       sh install.sh [--tag vMAJOR.MINOR.PATCH] [--prefix PATH]' \
-            '       sh install.sh --rollback --tag vMAJOR.MINOR.PATCH [--prefix PATH]' \
+            '       sh install.sh --inspect [--native|--portable] [--tag vMAJOR.MINOR.PATCH] [--prefix PATH]' \
+            '       sh install.sh --verify-download [--native|--portable] [--tag vMAJOR.MINOR.PATCH]' \
+            '       sh install.sh [--native|--portable] [--tag vMAJOR.MINOR.PATCH] [--prefix PATH]' \
+            '       sh install.sh --rollback --tag INSTALLED_VERSION [--prefix PATH]' \
             '       sh install.sh --uninstall [--prefix PATH]' \
             '       sh install.sh --list-installed [--prefix PATH]' \
             '       sh install.sh --inspect --local-native /absolute/path.zip [--prefix PATH]' \
             '       sh install.sh --local-native /absolute/path.zip [--prefix PATH]' \
-            '       sh install.sh --remove-version --tag vMAJOR.MINOR.PATCH [--prefix PATH]'
+            '       sh install.sh --remove-version --tag INSTALLED_VERSION [--prefix PATH]' \
+            '' \
+            'Native is the default. --portable selects the Portable JVM distribution,' \
+            'which needs the exact external GraalVM shown by --inspect --portable.' \
+            'INSTALLED_VERSION is a version shown by --list-installed.'
         return 0
     fi
 
@@ -2033,7 +2240,24 @@ protos_install_main() {
         mode=install
     fi
 
+    if [ "$protos_install_flavor_explicit" = yes ]; then
+        case "$mode" in
+            install|inspect|verify) ;;
+            *)
+                protos_install_error \
+                    "--native and --portable apply only to install, --inspect and --verify-download"
+                return 1
+                ;;
+        esac
+    fi
+
     if [ -n "$local_native" ]; then
+        if [ "$protos_install_flavor" = portable ]; then
+            protos_install_error "--local-native cannot be combined with --portable"
+            return 1
+        fi
+        # A local Native archive is itself an explicit Native selection.
+        protos_install_flavor_explicit=yes
         if [ -n "$pinned_tag" ]; then
             protos_install_error "--local-native cannot be combined with --tag"
             return 1
@@ -2190,6 +2414,10 @@ protos_install_main() {
         fi
     else
         for required_tool in uname getconf; do
+            if [ "$required_tool" = getconf ] &&
+               [ "$protos_install_flavor" = portable ]; then
+                continue
+            fi
             if ! command -v "$required_tool" >/dev/null 2>&1; then
                 protos_install_error "missing required command: $required_tool"
                 return 1
@@ -2208,6 +2436,23 @@ protos_install_main() {
 
     if [ "$mode" = install ]; then
         for required_tool in flock mv chmod mkdir rmdir sed find; do
+            if ! command -v "$required_tool" >/dev/null 2>&1; then
+                protos_install_error "missing required command: $required_tool"
+                return 1
+            fi
+        done
+
+        # Report an ambiguous flavor before downloading. Activation repeats
+        # this check under the lock.
+        if [ -f "$protos_install_bin_dir/protos" ] &&
+           ! protos_install_check_flavor_choice "$(sed -n \
+               's/^# PROTOS_VERSION=//p' "$protos_install_bin_dir/protos")"; then
+            return 1
+        fi
+    fi
+
+    if [ "$protos_install_flavor" = portable ] && [ "$mode" != list ]; then
+        for required_tool in sed sort; do
             if ! command -v "$required_tool" >/dev/null 2>&1; then
                 protos_install_error "missing required command: $required_tool"
                 return 1
@@ -2285,13 +2530,6 @@ protos_install_main() {
         return 1
     fi
 
-    if ! command -v uname >/dev/null 2>&1 ||
-       ! command -v getconf >/dev/null 2>&1; then
-        rm -r -- "$workdir"
-        protos_install_error "uname and getconf are required"
-        return 1
-    fi
-
     host_system=$(uname -s)
     host_arch=$(uname -m)
 
@@ -2301,17 +2539,21 @@ protos_install_main() {
         return 1
     fi
 
-    reported_glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null)
+    # The glibc and architecture contract belongs to Native only.
+    host_glibc=
+    if [ "$protos_install_flavor" = native ]; then
+        reported_glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null)
 
-    case "$reported_glibc" in
-        "glibc "*) host_glibc=${reported_glibc#glibc } ;;
-        *)
-            rm -r -- "$workdir"
-            protos_install_error \
-                "cannot identify glibc; musl and unknown libc are unsupported"
-            return 1
-            ;;
-    esac
+        case "$reported_glibc" in
+            "glibc "*) host_glibc=${reported_glibc#glibc } ;;
+            *)
+                rm -r -- "$workdir"
+                protos_install_error \
+                    "cannot identify glibc; musl and unknown libc are unsupported"
+                return 1
+                ;;
+        esac
+    fi
 
     selected_tag=
     selected=
@@ -2330,9 +2572,23 @@ protos_install_main() {
             return 1
         fi
 
-        candidate_selection=$(protos_install_manifest_native \
-            "$workdir/RELEASE_MANIFEST.txt" \
-            "$candidate_tag" linux "$host_arch")
+        candidate_selection=$(protos_install_manifest_select \
+            "$workdir/RELEASE_MANIFEST.txt" "$candidate_tag" \
+            "$protos_install_flavor" linux "$host_arch")
+
+        # Portable has no host-specific variants: an unusable manifest is an
+        # error, never a reason to select an older release.
+        if [ "$protos_install_flavor" = portable ]; then
+            if [ -z "$candidate_selection" ]; then
+                rm -r -- "$workdir"
+                protos_install_error \
+                    "release $candidate_tag has no valid Portable JVM artifact"
+                return 1
+            fi
+            selected_tag=$candidate_tag
+            selected=$candidate_selection
+            break
+        fi
 
         if [ -z "$candidate_selection" ]; then
             if [ -n "$pinned_tag" ]; then
@@ -2381,15 +2637,20 @@ protos_install_main() {
 
     if [ "$mode" = verify ] || [ "$mode" = install ]; then
         if ! protos_install_verify_download \
-            "$workdir" "$selected_tag" "$selected"; then
+            "$workdir" "$selected_tag" "$selected" \
+            "$protos_install_flavor"; then
             rm -r -- "$workdir"
             return 1
         fi
     fi
 
     if [ "$mode" = install ]; then
+        installed_tag=$selected_tag
+        if [ "$protos_install_flavor" = portable ]; then
+            installed_tag="$selected_tag-jvm"
+        fi
         if ! protos_install_activate_version \
-            "$workdir" "$selected_tag" "$selected"; then
+            "$workdir" "$installed_tag" "$selected"; then
             rm -r -- "$workdir"
             return 1
         fi
@@ -2404,7 +2665,9 @@ protos_install_main() {
     fi
 
     printf '%s\n' "$selected"
-    printf 'HOST_GLIBC=%s\n' "$host_glibc"
+    if [ "$protos_install_flavor" = native ]; then
+        printf 'HOST_GLIBC=%s\n' "$host_glibc"
+    fi
     printf '%s\n' 'INSPECTION=PASS'
 
     rm -r -- "$workdir"
