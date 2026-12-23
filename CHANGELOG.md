@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.319
+
+- When a Pull Request's own commit is missing locally, the integration evidence verifier now suggests `git fetch origin refs/pull/<N>/head`. Plain `git fetch origin` cannot obtain that commit once the merged branch is deleted.
+- Correct the Standard Library documentation provenance repository named in the distribution guide to `protoslang/protos`.
+
 ## 0.4.318
 
 - PERF085: creating a binding in an object body or module now has one specialization per storage state (deferred frame authority, own storage, first slot, general). A site compiles only the states it has observed, and Context materialization and the other general creations run outside compiled code. A 25-slot object literal compiles to 27.6 KB instead of 182 KB.
