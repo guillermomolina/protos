@@ -1209,14 +1209,20 @@ final class ProtosFrameArguments {
      * activation: the published activation's Prelude, otherwise the effective
      * Prelude position written before entry. Null means the invocation has none. Any other header
      * leaves compiled code for the general accessor.
+     *
+     * <p>Slot 0 is read once, so that the published case needs no second type
+     * check. The compiler may move such a check out of a loop whose exit has
+     * not run yet, where it contradicts the check of the compact case.
      */
     static ProtosPrelude admittedPreludeOrNull(Object[] arguments) {
-        if (hasPublishedActivation(arguments)) {
-            return publishedActivation(arguments).preludeOrNullForRuntime();
-        }
-        if (arguments.length >= HEADER_LENGTH
-                && arguments[CLOSURE_INDEX] instanceof ProtosClosureValue) {
-            return effectivePrelude(arguments);
+        if (arguments.length > CLOSURE_INDEX) {
+            Object owner = arguments[CLOSURE_INDEX];
+            if (owner instanceof ProtosActivation activation) {
+                return activation.preludeOrNullForRuntime();
+            }
+            if (owner instanceof ProtosClosureValue && arguments.length >= HEADER_LENGTH) {
+                return effectivePrelude(arguments);
+            }
         }
         CompilerDirectives.transferToInterpreter();
         return preludeOrNull(arguments);
