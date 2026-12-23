@@ -293,9 +293,7 @@ final class ProtosPerf039WhileOnceCensusTest {
                             .filter(argument -> argument.getKind()
                                     == Instruction.Argument.Kind.LOCAL_OFFSET)
                             .forEach(argument -> clearedOffsets.add(argument.asLocalOffset()));
-                } else if (instructionName.equals("c.LoadAndClearTempLocal")
-                        || instructionName.startsWith(
-                                "c.RequireCanonicalBooleanResultFromLocal")) {
+                } else if (instructionName.equals("c.LoadAndClearTempLocal")) {
                     for (Instruction.Argument argument : instruction.getArguments()) {
                         if (argument.getKind() == Instruction.Argument.Kind.CONSTANT
                                 && argument.asConstant()
@@ -306,8 +304,8 @@ final class ProtosPerf039WhileOnceCensusTest {
                     }
                 }
             }
-            assertTrue(numericOffsets.containsKey("numericResult"),
-                    () -> caseName + " must own numericResult temporaries: " + numericOffsets);
+            assertFalse(numericOffsets.containsKey("numericResult"),
+                    () -> caseName + " numeric results need no temporaries: " + numericOffsets);
             for (var entry : numericOffsets.entrySet()) {
                 for (int offset : entry.getValue()) {
                     assertTrue(clearedOffsets.contains(offset),

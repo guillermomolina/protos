@@ -441,8 +441,8 @@ final class ProtosI115RFactorialCaptureTest {
             /*
              * Unified Boolean control: the inline ifTrue body shares the
              * frame, so n and result are LOCALs (n bound by the grouped
-             * copy); '>' is RichCompareGt whose result is validated by
-             * RequireCanonicalBooleanResult and feeds the native branch; the
+             * copy); '>' is RichCompareGt, which answers a canonical
+             * Boolean and feeds the native branch; the
              * inline body computes '*' and stores result into its local.
              */
             int bind = indexStartingWith(names, "c.CopySuppliedArguments");
@@ -451,23 +451,22 @@ final class ProtosI115RFactorialCaptureTest {
             assertTrue(bind == 2, "Missing parameter binding: " + names);
             assertTrue(indexStartingWith(names, "c.CreateScopeFrame") < 0, names.toString());
             for (String required : List.of(
-                    "c.RichCompareGt", "c.RequireCanonicalBooleanResult", "c.NumberMultiply")) {
+                    "c.RichCompareGt", "c.NumberMultiply")) {
                 assertEquals(1, names.stream().filter(
                                 name -> name.startsWith(required)).count(),
                         "Missing unified operation " + required + ": " + names);
             }
             int compare = indexStartingWith(names, "c.RichCompareGt");
-            int condition = indexStartingWith(names, "c.RequireCanonicalBooleanResult");
             int branch = -1;
-            for (int index = condition + 1; index < names.size(); index++) {
+            for (int index = compare + 1; index < names.size(); index++) {
                 if (names.get(index).startsWith("branch.false")) {
                     branch = index;
                     break;
                 }
             }
             int multiply = indexStartingWith(names, "c.NumberMultiply");
-            assertTrue(bind < compare && compare < condition
-                            && condition < branch && branch < multiply,
+            assertTrue(bind < compare && compare < branch
+                            && branch < multiply,
                     "native control order: " + names);
             // I217: NumberMultiply writes the product into result's local itself.
             assertTrue(names.get(names.size() - 1).equals("return"), names.toString());
@@ -872,7 +871,7 @@ final class ProtosI115RFactorialCaptureTest {
             List<String> computeNames = compute.getBytecodeNode().getInstructionsAsList()
                     .stream().map(ProtosInstructionNames::of).toList();
             assertTrue(computeNames.stream().anyMatch(
-                            name -> name.startsWith("c.RequireCanonicalBooleanResult")),
+                            name -> name.startsWith("branch.false")),
                     "ifTrue is native control flow in compute: " + computeNames);
             assertTrue(computeNames.stream().noneMatch(
                             name -> name.startsWith("c.CreateClosure")),
@@ -1215,19 +1214,18 @@ final class ProtosI115RFactorialCaptureTest {
                 countStartingWith(names, "c.CallUnaryMethod"),
                 "one recursive CallUnaryMethod plus the guarded fallbacks: " + names);
         int compare = indexStartingWith(names, "c.RichCompareGt");
-        int condition = indexStartingWith(names, "c.RequireCanonicalBooleanResult");
-        assertTrue(condition > compare,
-                "the comparison result is the validated control condition: " + names);
-        // The validated comparison result feeds the native branch without a
-        // second CanonicalControlCondition.
+        assertTrue(indexStartingWith(names, "c.RequireCanonicalBooleanResult") < 0,
+                "the comparison answers a canonical Boolean itself: " + names);
+        // The comparison result feeds the native branch without a separate
+        // CanonicalControlCondition.
         int branch = -1;
-        for (int index = condition + 1; index < names.size(); index++) {
+        for (int index = compare + 1; index < names.size(); index++) {
             if (names.get(index).startsWith("branch.false")) {
                 branch = index;
                 break;
             }
         }
-        assertTrue(branch > condition, "native conditional branch: " + names);
+        assertTrue(branch > compare, "native conditional branch: " + names);
         int global = indexStartingWith(names, "c.ReadGlobal");
         int multiply = indexStartingWith(names, "c.NumberMultiply");
         assertTrue(global > branch && multiply > global,

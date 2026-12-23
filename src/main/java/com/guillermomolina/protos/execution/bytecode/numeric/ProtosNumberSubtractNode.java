@@ -18,9 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
-import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
-import com.oracle.truffle.api.bytecode.LocalAccessor;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
 import com.oracle.truffle.api.dsl.Bind;
@@ -40,55 +38,38 @@ import com.oracle.truffle.api.nodes.Node;
  * <p>The generic specialization never replaces the primitive ones. It
  * re-checks the selection: a standard selection completes with the existing
  * numeric kernels; any other selection invokes the selected implementation
- * through {@link ProtosNumericOverloadNode}, whose result (including a
- * suspended invocation) is the exact result of this operation. The
+ * through {@link ProtosNumericOverloadNode}, whose result is the exact result of this operation. The
  * {@code terminal} constant states whether the site is the terminal
  * invocation of its root.
- *
- * <p>The operation writes a completed result to its constant destination.
- * A pending result is retained in the private {@code outcome} local;
- * the operation answers whether continuation composition is required.
  */
 @GenerateUncached
 @GenerateInline(false)
 @ConstantOperand(type = boolean.class, name = "terminal")
-@ConstantOperand(type = LocalAccessor.class, name = "outcome")
-@ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosNumberSubtractNode extends ProtosNumberSubtractFastPathsBase {
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)", replaces = "doLL")
-    @StoreBytecodeIndex
-    static boolean doLLOvf(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            long left, long right,
+    static Object doLLOvf(VirtualFrame frame, boolean terminal, long left, long right,
             @Bind Node node,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                subtractOrPromote(frame, node, left, right), frame, bytecode);
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return subtractOrPromote(frame, node, left, right);
     }
 
     @Fallback
     @StoreBytecodeIndex
     @InliningCutoff
-    static boolean doGeneric(
+    static Object doGeneric(
             VirtualFrame frame,
             boolean terminal,
-            LocalAccessor outcome,
-            LocalAccessor commitDestination,
             Object left,
             Object right,
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Cached ProtosNumericOverloadNode overload,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
+            @Cached ProtosNumericOverloadNode overload) {
         if (selection.execute(frame, SELECTOR, left)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                    genericSubtract(root, frame, node, left, right), frame, bytecode);
+            return genericSubtract(root, frame, node, left, right);
         }
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination, overload.execute(frame, terminal, SELECTOR, left, right,
-                root, bytecode, bytecode.getBytecodeIndex(frame)), frame, bytecode);
+        return overload.execute(frame, terminal, SELECTOR, left, right, root);
     }
 }

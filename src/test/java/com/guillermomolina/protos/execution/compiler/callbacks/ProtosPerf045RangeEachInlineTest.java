@@ -2874,12 +2874,14 @@ final class ProtosPerf045RangeEachInlineTest {
             assertEquals(0, named(module.runRoot().getBytecodeNode().getInstructionsAsList(),
                     "RangeIterationNext").size());
             assertEquals(0, count(names, "c.StoreAndTestContinuation"),
-                    () -> "numeric and indexed producers store their own results: " + names);
+                    () -> "no producer stores its result separately: " + names);
             for (String operation : List.of("NumberAdd", "BinarySubscript", "GetLen")) {
                 assertEquals(1, count(names, "c." + operation),
                         () -> "one direct operation, without a duplicated sum body: " + names);
-                assertCompositionGuardedByCompletion(
-                        module.runRoot().getBytecodeNode().getInstructionsAsList(), operation);
+                if (!operation.startsWith("Number")) {
+                    assertCompositionGuardedByCompletion(
+                            module.runRoot().getBytecodeNode().getInstructionsAsList(), operation);
+                }
             }
             // Numeric for converges on the standard Range construction and
             // iteration operations, each owning its own selection.
@@ -3264,10 +3266,8 @@ final class ProtosPerf045RangeEachInlineTest {
         assertTrue(producer >= 0, () -> names.toString());
         assertFalse(names.get(producer + 1).startsWith("c.StoreAndTestContinuation"),
                 () -> operation + " stores its own result without a separate store: " + names);
-        // The outcome is first; arithmetic also carries its commit destination.
         List<LocalAccessor> outcomes = localAccessors(instructions.get(producer));
-        assertEquals(names.get(producer).startsWith("c.Number") ? 2 : 1,
-                outcomes.size(),
+        assertEquals(1, outcomes.size(),
                 () -> names.get(producer) + " constant LocalAccessors: " + outcomes);
         LocalAccessor outcome = outcomes.get(0);
         // I217: the result is complete, so the producer's answer is discarded and no guarded
@@ -3415,31 +3415,21 @@ final class ProtosPerf045RangeEachInlineTest {
     /** A captured assignment stores the completed numeric result in its scope frame. */
     public static void assertProducerCommitsCapturedCell(
             List<Instruction> listed, String operation) {
-        GuardedComposition guarded = guardedComposition(listed, operation);
-        List<Instruction> instructions = guarded.instructions();
-        List<String> names = guarded.names();
-        int producer = guarded.producer();
-        List<LocalAccessor> operands = localAccessors(instructions.get(producer));
-        assertEquals(2, operands.size(), "outcome and completed result destination");
-        assertTrue(sameLocal(operands.get(1), guarded.outcome()),
-                "the numeric producer completes into its result temporary");
+        List<Instruction> instructions = logicalInstructions(listed);
+        List<String> names = instructions.stream().map(ProtosInstructionNames::of).toList();
+        int producer = indexAfter(names, "c." + operation, -1);
+        assertTrue(producer >= 0, () -> names.toString());
+        assertEquals(0, localAccessors(instructions.get(producer)).size(),
+                "the numeric producer answers its value on the operand stack");
         List<Object> booleans = instructions.get(producer).getArguments().stream()
                 .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT)
                 .map(Instruction.Argument::asConstant).filter(Boolean.class::isInstance).toList();
         assertEquals(List.of(false), booleans, "the numeric producer is nonterminal");
-        int completion = guarded.completion();
-        assertTrue(isOperation(names.get(completion), "LoadAndClearTempLocal"),
-                () -> "completion releases the numeric result: " + names);
-        List<LocalAccessor> completed = localAccessors(instructions.get(completion));
-        assertEquals(1, completed.size());
-        assertTrue(sameLocal(completed.get(0), guarded.outcome()));
-        int store = completion + 1;
+        int store = producer + 1;
         assertTrue(isOperation(names.get(store), "StoreScoped"),
-                () -> "the completed result is stored in the captured binding: " + names);
+                () -> "the result is stored directly in the captured binding: " + names);
         List<LocalAccessor> scopes = localAccessors(instructions.get(store));
         assertEquals(1, scopes.size(), "one scope-frame base");
-        assertFalse(sameLocal(scopes.get(0), guarded.outcome()),
-                "the scope frame is distinct from the numeric result");
         SourceSection assignment = instructions.get(store).getSourceSection();
         assertTrue(assignment != null, "the scope store retains assignment provenance");
         assertTrue(assignment.getCharacters().toString().contains("="), "whole assignment span");

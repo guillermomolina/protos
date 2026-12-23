@@ -21,7 +21,6 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
-import com.oracle.truffle.api.bytecode.LocalAccessor;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
 import com.oracle.truffle.api.dsl.Bind;
@@ -40,114 +39,87 @@ import com.oracle.truffle.api.nodes.Node;
  * original receiver under the caller's Prelude. The generic specialization
  * re-checks the selection: a standard selection completes with the existing
  * numeric kernels; any other selection invokes the selected implementation
- * through {@link ProtosNumericOverloadNode}, whose result (including a
- * suspended invocation) is the exact result of this operation.
- *
- * <p>The operation writes a completed result to its constant destination.
- * A pending result is retained in the private {@code outcome} local;
- * the operation answers whether continuation composition is required.
+ * through {@link ProtosNumericOverloadNode}, whose result is the exact result of this operation.
  */
 @GenerateUncached
 @GenerateInline(false)
 @ConstantOperand(type = boolean.class, name = "terminal")
-@ConstantOperand(type = LocalAccessor.class, name = "outcome")
-@ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosNumberDivideNode extends Node {
     static final String SELECTOR = "/";
 
-    abstract boolean execute(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            Object left, Object right);
+    abstract Object execute(VirtualFrame frame, boolean terminal, Object left, Object right);
 
-    @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
+    /* An exact quotient; a Fraction, MIN/-1 or a zero divisor rewrites to doLLGeneral. */
+    @Specialization(guards = "selection.execute(frame, SELECTOR, left)",
+            rewriteOn = ArithmeticException.class)
+    static long doLL(VirtualFrame frame, boolean terminal, long left, long right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        if (!isExact(left, right)) {
+            throw new ArithmeticException();
+        }
+        return left / right;
+    }
+
+    @Specialization(guards = "selection.execute(frame, SELECTOR, left)", replaces = "doLL")
     @StoreBytecodeIndex
-    static boolean doLL(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            long left, long right,
+    static Object doLLGeneral(VirtualFrame frame, boolean terminal, long left, long right,
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        if (right != 0L && (left != Long.MIN_VALUE || right != -1L)
-                && left % right == 0L) {
-            long result = left / right;
-            commitDestination.setLong(bytecode, frame, result);
-            return false;
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        if (isExact(left, right)) {
+            return left / right;
         }
         // No truncation: Fraction, MIN/-1 and zero take the exact factory path.
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                divideIntegers(root, frame, node, left, right), frame, bytecode);
+        return divideIntegers(root, frame, node, left, right);
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
-    @StoreBytecodeIndex
-    static boolean doDD(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            double left, double right,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        double result = left / right;
-        commitDestination.setDouble(bytecode, frame, result);
-        return false;
+    static double doDD(VirtualFrame frame, boolean terminal, double left, double right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return left / right;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
-    @StoreBytecodeIndex
-    static boolean doDL(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            double left, long right,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        double result = left / right;
-        commitDestination.setDouble(bytecode, frame, result);
-        return false;
+    static double doDL(VirtualFrame frame, boolean terminal, double left, long right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return left / right;
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
-    @StoreBytecodeIndex
-    static boolean doLD(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            long left, double right,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        double result = left / right;
-        commitDestination.setDouble(bytecode, frame, result);
-        return false;
+    static double doLD(VirtualFrame frame, boolean terminal, long left, double right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return left / right;
     }
 
     @Fallback
     @StoreBytecodeIndex
     @InliningCutoff
-    static boolean doGeneric(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            Object left, Object right,
+    static Object doGeneric(VirtualFrame frame, boolean terminal, Object left, Object right,
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Cached ProtosNumericOverloadNode overload,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
+            @Cached ProtosNumericOverloadNode overload) {
         if (!selection.execute(frame, SELECTOR, left)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                    overload.execute(frame, terminal, SELECTOR, left, right,
-                    root, bytecode, bytecode.getBytecodeIndex(frame)), frame, bytecode);
+            return overload.execute(frame, terminal, SELECTOR, left, right, root);
         }
         Object receiver = ProtosNumericValueSupport.guestValue(left);
         Object argument = ProtosNumericValueSupport.guestValue(right);
         if (ProtosNumericValueSupport.isCurrentInteger(receiver)
                 && ProtosNumericValueSupport.isCurrentInteger(argument)) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination, divideIntegers(root, frame, node, receiver, argument),
-                    frame, bytecode);
+            return divideIntegers(root, frame, node, receiver, argument);
         }
         if (isFloatOperand(receiver) && isFloatOperand(argument)
                 && (ProtosNumericValueSupport.isCurrentFloat(receiver)
                         || ProtosNumericValueSupport.isCurrentFloat(argument))) {
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                    floatValue(receiver) / floatValue(argument), frame, bytecode);
+            return floatValue(receiver) / floatValue(argument);
         }
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                ProtosNumericOperationSupport.arithmetic(root, frame, left, SELECTOR, right),
-                frame, bytecode);
+        return ProtosNumericOperationSupport.arithmetic(root, frame, left, SELECTOR, right);
+    }
+
+    private static boolean isExact(long left, long right) {
+        return right != 0L && (left != Long.MIN_VALUE || right != -1L)
+                && left % right == 0L;
     }
 
     @InliningCutoff
@@ -173,10 +145,5 @@ abstract class ProtosNumberDivideNode extends Node {
 
     static ProtosBytecodeRootNode rootOf(Node node) {
         return (ProtosBytecodeRootNode) BytecodeNode.get(node).getBytecodeRootNode();
-    }
-
-    /* The bytecode node executing this operation, resolved from the proxied node. */
-    static BytecodeNode bytecodeOf(Node node) {
-        return BytecodeNode.get(node);
     }
 }

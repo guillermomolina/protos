@@ -20,9 +20,7 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
-import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
-import com.oracle.truffle.api.bytecode.LocalAccessor;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
 import com.oracle.truffle.api.dsl.Bind;
@@ -43,72 +41,50 @@ import com.oracle.truffle.api.nodes.Node;
  * <p>The generic specialization never replaces the primitive ones. It
  * re-checks the selection: a standard selection completes with the existing
  * numeric kernels; any other selection invokes the selected implementation
- * through {@link ProtosNumericOverloadNode}, whose result (including a
- * suspended invocation) is the exact result of this operation. The
+ * through {@link ProtosNumericOverloadNode}, whose result is the exact result of this operation. The
  * {@code terminal} constant states whether the site is the terminal
  * invocation of its root.
- *
- * <p>The operation writes a completed result to its constant destination.
- * A pending result is retained in the private {@code outcome} local;
- * the operation answers whether continuation composition is required.
  */
 @GenerateUncached
 @GenerateInline(false)
 @ConstantOperand(type = boolean.class, name = "terminal")
-@ConstantOperand(type = LocalAccessor.class, name = "outcome")
-@ConstantOperand(type = LocalAccessor.class, name = "commitDestination")
 @OperationProxy.Proxyable(allowUncached = true, storeBytecodeIndex = false)
 abstract class ProtosNumberAddNode extends ProtosNumberAddFastPathsBase {
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)", replaces = "doLL")
-    @StoreBytecodeIndex
-    static boolean doLLOvf(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            long left, long right,
+    static Object doLLOvf(VirtualFrame frame, boolean terminal, long left, long right,
             @Bind Node node,
-            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination, addOrPromote(frame, node, left, right), frame, bytecode);
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection) {
+        return addOrPromote(frame, node, left, right);
     }
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
-    @StoreBytecodeIndex
-    static boolean doStrings(VirtualFrame frame, boolean terminal, LocalAccessor outcome,
-            LocalAccessor commitDestination,
-            ProtosStringValue left, ProtosStringValue right,
+    static Object doStrings(VirtualFrame frame, boolean terminal, ProtosStringValue left, ProtosStringValue right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
-            @Shared("concat") @Cached TruffleString.ConcatNode concat,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                ProtosStringValue.concatenateForRuntime(left, right, concat), frame, bytecode);
+            @Shared("concat") @Cached TruffleString.ConcatNode concat) {
+        return ProtosStringValue.concatenateForRuntime(left, right, concat);
     }
 
     @Fallback
     @StoreBytecodeIndex
     @InliningCutoff
-    static boolean doGeneric(
+    static Object doGeneric(
             VirtualFrame frame,
             boolean terminal,
-            LocalAccessor outcome,
-            LocalAccessor commitDestination,
             Object left,
             Object right,
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Shared("concat") @Cached TruffleString.ConcatNode concat,
-            @Cached ProtosNumericOverloadNode overload,
-            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
+            @Cached ProtosNumericOverloadNode overload) {
         if (selection.execute(frame, SELECTOR, left)) {
             if (left instanceof ProtosStringValue stringLeft
                     && right instanceof ProtosStringValue stringRight) {
-                return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                        ProtosStringValue.concatenateForRuntime(stringLeft, stringRight, concat), frame, bytecode);
+                return ProtosStringValue.concatenateForRuntime(stringLeft, stringRight, concat);
             }
-            return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination,
-                    genericAdd(root, frame, node, left, right), frame, bytecode);
+            return genericAdd(root, frame, node, left, right);
         }
-        return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(commitDestination, overload.execute(frame, terminal, SELECTOR, left, right,
-                root, bytecode, bytecode.getBytecodeIndex(frame)), frame, bytecode);
+        return overload.execute(frame, terminal, SELECTOR, left, right, root);
     }
 }

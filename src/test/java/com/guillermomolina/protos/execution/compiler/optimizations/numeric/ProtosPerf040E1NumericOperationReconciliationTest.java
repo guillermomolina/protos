@@ -2294,12 +2294,9 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
     }
 
     /*
-     * Each numeric operation carries its outcome LocalAccessor; arithmetic
-     * also carries a commit cell. No StoreAndTestContinuation follows it. A guarding
-     * branch.false leads to the existing composition, whose IsContinuation
-     * reads the same local and whose resumption writes it back; the
-     * completed path releases that same local. A terminal arithmetic site
-     * may instead discard its answer (pop) and return the stored value.
+     * Each numeric operation answers its value on the operand stack: it
+     * carries no result local, and neither a discarded answer nor a reload
+     * follows it. A terminal arithmetic result flows directly to the return.
      */
     private static void assertProducerOwnsItsResult(
             ProtosBytecodeRootNode root, String where, boolean terminal) {
@@ -2317,76 +2314,23 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
                 continue;
             }
             producers++;
-            List<com.oracle.truffle.api.bytecode.LocalAccessor> outcomes =
-                    instructions.get(i).getArguments().stream()
-                            .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT)
-                            .map(Instruction.Argument::asConstant)
-                            .filter(com.oracle.truffle.api.bytecode.LocalAccessor.class::isInstance)
-                            .map(com.oracle.truffle.api.bytecode.LocalAccessor.class::cast)
-                            .toList();
-            assertEquals(names.get(i).startsWith("c.Number") ? 2 : 1, outcomes.size(),
-                    () -> where + " outcome and optional commit locals: " + names);
-            boolean directCommit = instructions.get(i).getArguments().stream()
-                    .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT)
-                    .map(Instruction.Argument::asConstant).filter(Boolean.class::isInstance)
-                    .reduce((first, last) -> last).orElse(Boolean.FALSE).equals(Boolean.TRUE)
-                    && names.get(i).startsWith("c.Number") && outcomes.size() == 2
-                    && !outcomes.get(0).toString().equals(outcomes.get(1).toString());
-            if (directCommit) {
-                ProtosPerf045RangeEachInlineTest.assertProducerCommitsCapturedCell(
-                        instructions, names.get(i).substring(2).split("\\$")[0]);
-            }
-            String outcome = outcomes.get(0).toString();
-            boolean directLocal = outcomes.size() == 2
-                    && !directCommit
-                    && !outcome.equals(outcomes.get(1).toString());
-
-
-            int offset = Integer.parseInt(outcome.replaceAll(".*localOffset=(-?\\d+).*", "$1"));
-            // I217: every producer's answer is discarded; its result is complete.
-            assertTrue(names.get(i + 1).startsWith("pop"),
-                    () -> where + " answer is discarded: " + names);
-            if (terminal && names.get(i + 2).startsWith("load.local")
-                    && readsOffset(instructions.get(i + 2), offset)) {
-                // Terminal: the stored result is returned.
-                continue;
-            }
-            int check = i + 2;
-            for (int j = check; j < names.size()
-                    && !names.get(j).startsWith("c.Number")
-                    && !names.get(j).startsWith("c.RichCompare"); j++) {
-                String candidate = names.get(j);
-                assertFalse(candidate.startsWith("c.IsContinuation")
-                                || candidate.startsWith("c.ResumeDispatchedContinuation"),
-                        () -> where + " composes a continuation: " + names);
-            }
-            long releases = 0;
-            for (int j = check; j < names.size(); j++) {
-                if ((names.get(j).startsWith("c.LoadAndClearTempLocal")
-                                || names.get(j).startsWith("c.RequireCanonicalBooleanResultFromLocal")
-                                || directCommit && names.get(j).startsWith("c.StoreScoped"))
-                        && instructions.get(j).getArguments().stream().anyMatch(argument ->
-                                argument.getKind() == Instruction.Argument.Kind.CONSTANT
-                                        && outcome.equals(String.valueOf(argument.asConstant())))) {
-                    releases++;
-                }
-            }
-            // A producer committing to a cell leaves nothing to release; otherwise its result
-            // local is either the final destination or released once by its consumer.
-            long found = releases;
-            if (directCommit) {
-                assertEquals(0L, found, () -> where + " completed result released as owned: " + names);
-            } else {
-                assertTrue(found <= 1L, () -> where + " completed result released at most once: " + names);
+            assertTrue(instructions.get(i).getArguments().stream()
+                            .noneMatch(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT
+                                    && argument.asConstant()
+                                            instanceof com.oracle.truffle.api.bytecode.LocalAccessor),
+                    () -> where + " carries a result local: " + names);
+            String next = names.get(i + 1);
+            assertFalse(next.startsWith("pop") || next.startsWith("c.LoadAndClearTempLocal"),
+                    () -> where + " does not answer its value directly: " + names);
+            if (terminal && names.get(i).startsWith("c.Number")) {
+                assertTrue(next.startsWith("c.EpilogForReturn") || next.startsWith("return"),
+                        () -> where + " terminal result does not flow to the return: " + names);
             }
         }
+        assertFalse(names.stream().anyMatch(name -> name.startsWith("c.IsContinuation")
+                        || name.startsWith("c.ResumeDispatchedContinuation")),
+                () -> where + " composes a continuation: " + names);
         assertTrue(producers > 0, () -> where + " has a numeric operation: " + names);
-    }
-
-    private static boolean readsOffset(Instruction instruction, int offset) {
-        return instruction.getArguments().stream()
-                .anyMatch(argument -> argument.getKind() == Instruction.Argument.Kind.LOCAL_OFFSET
-                        && argument.asLocalOffset() == offset);
     }
 
     @Test
@@ -2657,6 +2601,12 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             for (Method method : specializations) {
                 assertOverflowGeneralizationOnly(node, method, specializations);
             }
+            if (node == ProtosNumberDivideNode.class) {
+                for (String name : List.of("doLL", "doLLGeneral", "doDD", "doDL", "doLD")) {
+                    assertStandardSelectionGuard(node, specializations.stream()
+                            .filter(m -> m.getName().equals(name)).findFirst().orElseThrow());
+                }
+            }
             if (overflowGeneralizes(node)) {
                 assertTrue(specializations.stream().anyMatch(m -> m.getName().equals("doLLOvf")
                                 && m.getDeclaringClass() == node),
@@ -2685,25 +2635,32 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
                 || node == ProtosNumberMultiplyNode.class;
     }
 
+    /* The long x long specialization that replaces the primitive doLL, or null. */
+    private static String longGeneralization(Class<?> node) {
+        if (overflowGeneralizes(node)) {
+            return "doLLOvf";
+        }
+        return node == ProtosNumberDivideNode.class ? "doLLGeneral" : null;
+    }
+
     private static void assertOverflowGeneralizationOnly(
             Class<?> node, Method method, List<Method> specializations) {
         Specialization specialization = method.getAnnotation(Specialization.class);
         String where = node.getSimpleName() + "." + method.getName();
-        boolean arithmetic = overflowGeneralizes(node);
+        String generalization = longGeneralization(node);
+        boolean arithmetic = generalization != null;
 
         if (arithmetic && method.getName().equals("doLL")) {
             assertEquals(List.of(ArithmeticException.class),
                     Arrays.asList(specialization.rewriteOn()), where);
             assertEquals(0, specialization.replaces().length, where);
-            // The specialization stores its long result in the outcome local
-            // and answers only the Boolean continuation status.
-            assertSame(boolean.class, method.getReturnType(), where + " must answer its status");
+            assertSame(long.class, method.getReturnType(), where + " must answer its value");
             assertGuestLongOperands(method, where);
             return;
         }
         assertEquals(0, specialization.rewriteOn().length, where);
-        assertSame(boolean.class, method.getReturnType(), where + " must answer its status");
-        if (!arithmetic || !method.getName().equals("doLLOvf")) {
+        assertFalse(method.getReturnType() == void.class, where + " must answer its value");
+        if (!arithmetic || !method.getName().equals(generalization)) {
             assertEquals(0, specialization.replaces().length, where);
             return;
         }
@@ -2713,32 +2670,27 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
                 .findFirst()
                 .orElseThrow();
         // The generalization accepts exactly the replaced signature (frame,
-        // terminal constant, outcome local, operands, the shared selection
-        // guard node and the bound BytecodeNode); it additionally binds its
-        // node to reach the caller's numeric factory.
+        // terminal constant, operands and the shared selection guard node);
+        // it additionally binds its node, and for the quotient its root, to
+        // reach the caller's numeric factory.
         List<Class<?>> replaced = Arrays.asList(primitive.getParameterTypes());
         List<Class<?>> signature = new ArrayList<>(Arrays.asList(method.getParameterTypes()));
         assertTrue(signature.remove(com.oracle.truffle.api.nodes.Node.class), where);
+        signature.remove(ProtosBytecodeRootNode.class);
         assertEquals(replaced, signature, where);
-        assertTrue(signature.contains(com.oracle.truffle.api.bytecode.BytecodeNode.class), where);
-        assertSame(boolean.class, method.getReturnType(), where);
+        assertSame(Object.class, method.getReturnType(), where);
         assertGuestLongOperands(method, where);
     }
 
     /*
      * Operand layout shared by every arithmetic fast path:
-     * (frame, terminal, outcome, commitDestination, left, right, ...).
+     * (frame, terminal, left, right, ...).
      */
-    private static final int OUTCOME = 2;
-    private static final int LEFT_OPERAND = 4;
+    private static final int LEFT_OPERAND = 2;
 
     private static void assertGuestLongOperands(Method method, String where) {
         Class<?>[] parameters = method.getParameterTypes();
         assertTrue(parameters.length > LEFT_OPERAND + 1, where);
-        assertSame(com.oracle.truffle.api.bytecode.LocalAccessor.class, parameters[OUTCOME],
-                where + " outcome local");
-        assertSame(com.oracle.truffle.api.bytecode.LocalAccessor.class, parameters[LEFT_OPERAND - 1],
-                where + " commit destination local");
         assertSame(long.class, parameters[LEFT_OPERAND], where + " left operand");
         assertSame(long.class, parameters[LEFT_OPERAND + 1], where + " right operand");
     }
@@ -2750,11 +2702,9 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
         String where = node.getSimpleName() + "." + name;
         Class<?>[] parameters = method.getParameterTypes();
         assertTrue(parameters.length > LEFT_OPERAND + 1, where);
-        assertSame(com.oracle.truffle.api.bytecode.LocalAccessor.class, parameters[OUTCOME],
-                where + " outcome local");
         assertSame(left, parameters[LEFT_OPERAND], where + " left operand");
         assertSame(right, parameters[LEFT_OPERAND + 1], where + " right operand");
-        assertSame(boolean.class, method.getReturnType(), where + " status");
+        assertSame(double.class, method.getReturnType(), where + " value");
     }
 
     /* Every primitive fast path stays behind the standard numeric selection guard. */
@@ -2786,12 +2736,11 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             assertEquals(1, occurrences(activeSource, "@Fallback"), node.getSimpleName());
             assertTrue(activeSource.contains(
                     "@Fallback\n    @StoreBytecodeIndex\n    @InliningCutoff\n"
-                            + "    static boolean doGeneric("),
+                            + (node.getSimpleName().startsWith("ProtosRichCompare")
+                                    ? "    static boolean doGeneric(" : "    static Object doGeneric(")),
                     node.getSimpleName());
-            // One constant result destination per operation proxy.
-            assertEquals(1, occurrences(activeSource,
-                            "@ConstantOperand(type = LocalAccessor.class, name = \"outcome\")"),
-                    node.getSimpleName());
+            // The operation answers its value; no result destination exists.
+            assertFalse(activeSource.contains("LocalAccessor"), node.getSimpleName());
             int fallback = activeSource.indexOf("@Fallback");
             assertTrue(activeSource.lastIndexOf("@Specialization") < fallback,
                     node.getSimpleName() + ": the fallback follows every specialization");
@@ -2803,7 +2752,7 @@ final class ProtosPerf040E1NumericOperationReconciliationTest {
             assertFalse(activeSource.contains("MISS"), node.getSimpleName());
             String remaining = activeSource.replace("replaces = \"doLL\"", "");
             assertFalse(remaining.contains("replaces ="), node.getSimpleName());
-            if (overflowGeneralizes(node)) {
+            if (longGeneralization(node) != null) {
                 assertEquals(1, occurrences(activeSource, "replaces = \"doLL\""),
                         node.getSimpleName());
             } else {
