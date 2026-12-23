@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.326
+
+- PERF086: reading a prelude name such as `Array` or `Math` from a program that runs on a shared Engine, as the CLI does, goes through a cached property node on the prelude scope. It no longer takes a lookup by name outside compiled code on every read. Shadowing by nearer scopes stays live.
+
 ## 0.4.325
 
 - Skip closed Issues that are already `Done` during full Project reconciliation, so it finishes within the workflow time limit (`GITHUB036`, #1602).
