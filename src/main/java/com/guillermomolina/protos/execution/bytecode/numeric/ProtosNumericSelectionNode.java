@@ -233,40 +233,6 @@ public abstract class ProtosNumericSelectionNode extends Node {
         return standard;
     }
 
-    /*
-     * A String receiver whose selected chain has a mutable owner, such as the
-     * root Object that holds the canonical equality. As for a SmallInteger
-     * receiver, the selection is checked structurally on each execution and
-     * the selected location's final-value assumption invalidates the entry
-     * when the slot is rewritten in place, so the standard classification is
-     * computed once instead of on every execution.
-     */
-    @Specialization(
-            excludeForUncached = true,
-            guards = {
-                "isSingleContext()",
-                "selector == cachedSelector",
-                "prelude == cachedPrelude",
-                "selection != null",
-                "selection.isValid()",
-                "standard"
-            },
-            assumptions = "selectionAssumption",
-            limit = "3")
-    static boolean doMutableString(
-            VirtualFrame frame,
-            String selector,
-            ProtosStringValue receiver,
-            @Bind("prelude(frame)") ProtosPrelude prelude,
-            @Cached("selector") String cachedSelector,
-            @Cached("prelude") ProtosPrelude cachedPrelude,
-            @Cached("selectNumeric(prototype(receiver, cachedPrelude), cachedSelector)")
-                    ProtosValueLookup.StructuralSelection selection,
-            @Cached("finalAssumption(selection)") Assumption selectionAssumption,
-            @Cached(value = "stableStandard(cachedSelector, receiver, selection, cachedPrelude)") boolean standard) {
-        return true;
-    }
-
     @Specialization(
             excludeForUncached = true,
             guards = {
