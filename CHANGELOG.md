@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.363
+
+- BUG066: `Context.close()` no longer hangs when a Task left behind by an earlier
+  host call has pending TCP work. The close now waits until the cleanup of that
+  Task, such as closing its listener or connection, has finished.
+
 ## 0.4.362
 
 - **Incompatible embedding change:** `Context.eval` no longer waits for Tasks that the evaluated source starts and does not observe. It now follows the same rules as `Value.execute`: the pending work runs only while a later `eval` or `execute` is waiting for a Future, and is cancelled when the Context closes (D311).
