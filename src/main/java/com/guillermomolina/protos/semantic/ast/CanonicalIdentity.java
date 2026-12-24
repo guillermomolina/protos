@@ -30,4 +30,11 @@ public record CanonicalIdentity(
         Objects.requireNonNull(right, "right");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalIdentity that
+                && left.equalsSemantic(that.left)
+                && right.equalsSemantic(that.right);
+    }
 }

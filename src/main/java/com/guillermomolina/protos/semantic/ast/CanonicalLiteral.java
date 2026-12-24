@@ -35,4 +35,11 @@ public record CanonicalLiteral(Kind kind, String value, SourceSpan span)
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalLiteral that
+                && kind == that.kind
+                && value.equals(that.value);
+    }
 }

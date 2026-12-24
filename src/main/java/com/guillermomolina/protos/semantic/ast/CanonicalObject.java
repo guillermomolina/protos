@@ -44,4 +44,11 @@ public record CanonicalObject(
         }
         return java.util.Collections.unmodifiableSet(names);
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalObject that
+                && CanonicalSemantics.equalOptionals(parent, that.parent)
+                && body.equalsSemantic(that.body);
+    }
 }

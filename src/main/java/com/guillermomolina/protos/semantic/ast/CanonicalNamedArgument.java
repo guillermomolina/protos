@@ -42,4 +42,11 @@ public record CanonicalNamedArgument(
             throw new IllegalArgumentException("empty argument label");
         }
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalNamedArgument that
+                && name.equals(that.name)
+                && expression.equalsSemantic(that.expression);
+    }
 }

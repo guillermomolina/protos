@@ -22,6 +22,7 @@ import com.guillermomolina.protos.analysis.ProtosSourceLayoutView;
 import com.guillermomolina.protos.analysis.ProtosStaticAnalysisCore;
 import com.guillermomolina.protos.analysis.ProtosStaticParseResult;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
+import com.guillermomolina.protos.semantic.Canonicalizer;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -35,6 +36,11 @@ import java.util.function.Consumer;
  * the exact original snapshot text is returned unchanged with an inert
  * failure reason. Successfully parsed source is formatted by the exact
  * bundled TOOL010 policy through {@link ProtosFormatterToolBootstrap}.</p>
+ *
+ * <p>The formatted text is admitted only after it is parsed again, without
+ * executing it, and shown to keep the canonical meaning and the source facts
+ * of the original. Otherwise the original text is returned with a failure
+ * reason. A check that cannot be completed is reported as an exception.</p>
  */
 public final class ProtosWholeDocumentFormatter {
 
@@ -107,13 +113,54 @@ public final class ProtosWholeDocumentFormatter {
         ProtosSourceLayoutView sourceLayout =
                 analysis.sourceLayout(snapshot);
 
-        return Result.success(
+        String formatted =
                 ProtosFormatterToolBootstrap.formatStructural(
                         coreRoot,
                         formatterToolRoot,
                         standardLibraryResolver,
                         sourceLayout,
                         processObserver,
-                        runtimeHost));
+                        runtimeHost);
+
+        ProtosDocumentSnapshot candidate =
+                new ProtosDocumentSnapshot(
+                        snapshot.documentId(),
+                        snapshot.version(),
+                        formatted);
+
+        if (analysis.parse(candidate)
+                instanceof ProtosStaticParseResult.Failed failed) {
+            return Result.failure(
+                    snapshot.characters(),
+                    "formatted source is not valid: " + failed.message());
+        }
+
+        ProtosSourceLayoutView candidateLayout =
+                analysis.sourceLayout(candidate);
+
+        Canonicalizer canonicalizer = new Canonicalizer();
+        if (!canonicalizer.canonicalize(sourceLayout.program())
+                .equalsSemantic(
+                        canonicalizer.canonicalize(
+                                candidateLayout.program()))) {
+            return Result.failure(
+                    snapshot.characters(),
+                    "formatting would change the meaning of the source");
+        }
+
+        if (!ProtosFormatterToolBootstrap.preservesSource(
+                coreRoot,
+                formatterToolRoot,
+                standardLibraryResolver,
+                sourceLayout,
+                candidateLayout,
+                processObserver,
+                runtimeHost)) {
+            return Result.failure(
+                    snapshot.characters(),
+                    "formatting would not preserve the source");
+        }
+
+        return Result.success(formatted);
     }
 }

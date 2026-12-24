@@ -27,4 +27,11 @@ public record CanonicalMember(CanonicalExpression receiver, String name, SourceS
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalMember that
+                && receiver.equalsSemantic(that.receiver)
+                && name.equals(that.name);
+    }
 }

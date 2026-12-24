@@ -19,7 +19,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.analysis.ProtosSourceLayoutView;
 import com.guillermomolina.protos.runtime.ProtosEnvironmentValue;
-import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
@@ -28,6 +27,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -48,6 +48,10 @@ public final class ProtosFormatterToolBootstrap {
     private static final String EXPECTED_TOOL_ID = "TOOL010";
     private static final String SOURCE_LAYOUT_SLOT =
             "formatterSourceLayout";
+    private static final String ORIGINAL_LAYOUT_SLOT =
+            "formatterOriginalLayout";
+    private static final String CANDIDATE_LAYOUT_SLOT =
+            "formatterCandidateLayout";
 
     /** D242 bundled formatter SOURCE entry {@code Verify.protos}. */
     private static final String VERIFY_SOURCE = "Verify";
@@ -57,6 +61,9 @@ public final class ProtosFormatterToolBootstrap {
 
     /** D242 bundled formatter SOURCE entry {@code FormatStructural.protos}. */
     private static final String FORMAT_STRUCTURAL_SOURCE = "FormatStructural";
+
+    /** Bundled formatter SOURCE entry {@code PreservesSource.protos}. */
+    private static final String PRESERVES_SOURCE_SOURCE = "PreservesSource";
 
     private ProtosFormatterToolBootstrap() {}
 
@@ -83,19 +90,19 @@ public final class ProtosFormatterToolBootstrap {
             Consumer<ProtosProcessRuntime> processObserver,
             ProtosPolyglotRuntimeHost runtimeHost)
             throws IOException {
-        OperationResult result =
+        ProtosExecutionOutcome outcome =
                 execute(
                         coreRoot,
                         formatterToolRoot,
                         standardLibraryResolver,
                         VERIFY_SOURCE,
-                        null,
+                        Map.of(),
                         processObserver,
                         runtimeHost);
 
-        if (result.outcome().state()
+        if (outcome.state()
                         != ProtosExecutionOutcome.State.COMPLETED
-                || !(result.outcome().value()
+                || !(outcome.value()
                         instanceof ProtosStringValue toolId)
                 || !EXPECTED_TOOL_ID.equals(toolId.value())) {
             throw new IOException(
@@ -113,26 +120,26 @@ public final class ProtosFormatterToolBootstrap {
             throws IOException {
         Objects.requireNonNull(sourceLayout, "sourceLayout");
 
-        OperationResult result =
+        ProtosExecutionOutcome outcome =
                 execute(
                         coreRoot,
                         formatterToolRoot,
                         standardLibraryResolver,
                         ACCEPT_SOURCE_LAYOUT_SOURCE,
-                        sourceLayout,
+                        Map.of(SOURCE_LAYOUT_SLOT, sourceLayout),
                         processObserver,
                         runtimeHost);
 
-        if (result.outcome().state()
+        if (outcome.state()
                 != ProtosExecutionOutcome.State.COMPLETED) {
             throw new IOException(
                     "bundled TOOL010 source-layout operation did not complete"
                             + "; state="
-                            + result.outcome().state()
+                            + outcome.state()
                             + "; error="
-                            + result.outcome().error()
+                            + outcome.error()
                             + "; trace="
-                            + result.outcome()
+                            + outcome
                                     .failureDiagnosticTrace()
                                     .orElse(null));
         }
@@ -148,30 +155,30 @@ public final class ProtosFormatterToolBootstrap {
             throws IOException {
         Objects.requireNonNull(sourceLayout, "sourceLayout");
 
-        OperationResult result =
+        ProtosExecutionOutcome outcome =
                 execute(
                         coreRoot,
                         formatterToolRoot,
                         standardLibraryResolver,
                         FORMAT_STRUCTURAL_SOURCE,
-                        sourceLayout,
+                        Map.of(SOURCE_LAYOUT_SLOT, sourceLayout),
                         processObserver,
                         runtimeHost);
 
-        if (result.outcome().state()
+        if (outcome.state()
                         != ProtosExecutionOutcome.State.COMPLETED
-                || !(result.outcome().value()
+                || !(outcome.value()
                         instanceof ProtosStringValue formatted)) {
             throw new IOException(
                     "bundled TOOL010 structural formatter did not return String"
                             + "; state="
-                            + result.outcome().state()
+                            + outcome.state()
                             + "; value="
-                            + result.outcome().value()
+                            + outcome.value()
                             + "; error="
-                            + result.outcome().error()
+                            + outcome.error()
                             + "; trace="
-                            + result.outcome()
+                            + outcome
                                     .failureDiagnosticTrace()
                                     .orElse(null));
         }
@@ -179,12 +186,60 @@ public final class ProtosFormatterToolBootstrap {
         return formatted.value();
     }
 
-    private static OperationResult execute(
+    /**
+     * Asks the bundled preservation policy whether {@code candidate} keeps every source fact of
+     * {@code original}. A policy that cannot decide is a failure, never a negative answer.
+     */
+    static boolean preservesSource(
+            Path coreRoot,
+            Path formatterToolRoot,
+            ProtosModuleResolver standardLibraryResolver,
+            ProtosSourceLayoutView original,
+            ProtosSourceLayoutView candidate,
+            Consumer<ProtosProcessRuntime> processObserver,
+            ProtosPolyglotRuntimeHost runtimeHost)
+            throws IOException {
+        Objects.requireNonNull(original, "original");
+        Objects.requireNonNull(candidate, "candidate");
+
+        ProtosExecutionOutcome outcome =
+                execute(
+                        coreRoot,
+                        formatterToolRoot,
+                        standardLibraryResolver,
+                        PRESERVES_SOURCE_SOURCE,
+                        Map.of(
+                                ORIGINAL_LAYOUT_SLOT, original,
+                                CANDIDATE_LAYOUT_SLOT, candidate),
+                        processObserver,
+                        runtimeHost);
+
+        if (outcome.state()
+                        != ProtosExecutionOutcome.State.COMPLETED
+                || !(outcome.value() instanceof Boolean preserved)) {
+            throw new IOException(
+                    "bundled TOOL010 preservation policy did not return Boolean"
+                            + "; state="
+                            + outcome.state()
+                            + "; value="
+                            + outcome.value()
+                            + "; error="
+                            + outcome.error()
+                            + "; trace="
+                            + outcome
+                                    .failureDiagnosticTrace()
+                                    .orElse(null));
+        }
+
+        return preserved;
+    }
+
+    private static ProtosExecutionOutcome execute(
             Path coreRoot,
             Path formatterToolRoot,
             ProtosModuleResolver standardLibraryResolver,
             String operationSource,
-            ProtosSourceLayoutView sourceLayout,
+            Map<String, ProtosSourceLayoutView> layouts,
             Consumer<ProtosProcessRuntime> processObserver,
             ProtosPolyglotRuntimeHost runtimeHost)
             throws IOException {
@@ -198,6 +253,7 @@ public final class ProtosFormatterToolBootstrap {
         Objects.requireNonNull(
                 operationSource,
                 "operationSource");
+        Objects.requireNonNull(layouts, "layouts");
         Objects.requireNonNull(
                 processObserver,
                 "processObserver");
@@ -243,25 +299,21 @@ public final class ProtosFormatterToolBootstrap {
 
             processObserver.accept(process);
 
-            ProtosObjectValue bridgedSourceLayout = null;
-            if (sourceLayout != null) {
+            for (Map.Entry<String, ProtosSourceLayoutView> layout : layouts.entrySet()) {
                 if (bootstrap.activation()
                         .context()
-                        .hasLocalSlot(SOURCE_LAYOUT_SLOT)) {
+                        .hasLocalSlot(layout.getKey())) {
                     throw new IOException(
                             "TOOL010 source-layout bootstrap slot already exists");
                 }
 
-                bridgedSourceLayout =
-                        ProtosSourceLayoutToolBridge.project(
-                                sourceLayout,
-                                toolPrelude);
-
                 bootstrap.activation()
                         .context()
                         .createLocalSlot(
-                                SOURCE_LAYOUT_SLOT,
-                                bridgedSourceLayout);
+                                layout.getKey(),
+                                ProtosSourceLayoutToolBridge.project(
+                                        layout.getValue(),
+                                        toolPrelude));
             }
 
             // D242: the host selects the exact SOURCE entry identity; the entry imports the
@@ -273,9 +325,7 @@ public final class ProtosFormatterToolBootstrap {
                             toolResolver.entryModule(operationSource),
                             bootstrap.activation());
 
-            return new OperationResult(
-                    outcome,
-                    bridgedSourceLayout);
+            return outcome;
         } catch (IOException failure) {
             throw failure;
         } catch (RuntimeException failure) {
@@ -310,13 +360,5 @@ public final class ProtosFormatterToolBootstrap {
                 return captured.equals(query);
             }
         };
-    }
-
-    private record OperationResult(
-            ProtosExecutionOutcome outcome,
-            ProtosObjectValue bridgedSourceLayout) {
-        private OperationResult {
-            Objects.requireNonNull(outcome, "outcome");
-        }
     }
 }

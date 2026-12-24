@@ -31,4 +31,12 @@ public record CanonicalClosure(
         Objects.requireNonNull(body, "body");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalClosure that
+                && CanonicalSemantics.equalLists(
+                        parameters, that.parameters, CanonicalParameter::equalsSemantic)
+                && body.equalsSemantic(that.body);
+    }
 }

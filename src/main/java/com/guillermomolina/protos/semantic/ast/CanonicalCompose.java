@@ -26,4 +26,10 @@ public record CanonicalCompose(CanonicalExpression object, SourceSpan span)
         Objects.requireNonNull(object, "object");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalCompose that
+                && object.equalsSemantic(that.object);
+    }
 }

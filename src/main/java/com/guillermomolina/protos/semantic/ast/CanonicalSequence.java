@@ -27,4 +27,10 @@ public record CanonicalSequence(List<CanonicalExpression> expressions, SourceSpa
         expressions = List.copyOf(Objects.requireNonNull(expressions, "expressions"));
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalSequence that
+                && CanonicalSemantics.equalLists(expressions, that.expressions, CanonicalExpression::equalsSemantic);
+    }
 }

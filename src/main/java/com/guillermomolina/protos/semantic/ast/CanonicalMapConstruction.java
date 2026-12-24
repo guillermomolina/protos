@@ -42,5 +42,17 @@ public record CanonicalMapConstruction(
             Objects.requireNonNull(value, "value");
             Objects.requireNonNull(span, "span");
         }
+
+        /** Compares two entries as {@link CanonicalExpression#equalsSemantic} does. */
+        public boolean equalsSemantic(Entry that) {
+            return key.equalsSemantic(that.key) && value.equalsSemantic(that.value);
+        }
+    }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalMapConstruction that
+                && factory.equalsSemantic(that.factory)
+                && CanonicalSemantics.equalLists(entries, that.entries, Entry::equalsSemantic);
     }
 }

@@ -40,4 +40,12 @@ public record CanonicalCall(
         arguments = List.copyOf(Objects.requireNonNull(arguments, "arguments"));
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalCall that
+                && receiver.equalsSemantic(that.receiver)
+                && CanonicalSemantics.equalLists(arguments, that.arguments, CanonicalExpression::equalsSemantic)
+                && arrayLiteral == that.arrayLiteral;
+    }
 }

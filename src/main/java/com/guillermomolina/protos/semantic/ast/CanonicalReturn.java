@@ -26,4 +26,10 @@ public record CanonicalReturn(CanonicalExpression value, SourceSpan span)
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalReturn that
+                && value.equalsSemantic(that.value);
+    }
 }
