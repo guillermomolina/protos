@@ -35,6 +35,15 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.539] - 2026-12-24
+
+### D311-A+P — Work started by host-initiated RootActor entries
+
+- `concurrency/FUTURES_AND_TASKS.md` §29, "Suspendible host-initiated RootActor entries" (HOST-FUT-1): every host evaluation of a standard Polyglot embedding, including the first, is now stated to be a host-initiated entry under the same rules as the invocation of an extracted Closure. It creates no implicit Task. Rules 1–9 are unchanged.
+- New rule 10: returning or failing neither waits for nor cancels asynchronous work the entry started, and between host entries no guest code of the RootActor executes except required termination cleanup. Eligible work, including I/O completions, advances only while an entry is suspended, so a Future may stay pending indefinitely.
+- `semantics/MODULES.md` (Host-initiated evaluations in an embedded RootActor) and `io/PROCESS_IO.md` (Standard Polyglot embedding bootstrap and authority) refer to those rules.
+- **Compatibility:** an evaluation no longer completes work it does not observe, and a failed evaluation no longer guarantees cleanup of its pending Tasks before the Error reaches the host. If the Process terminates while an evaluation is suspended, the evaluation does not resume and its own `ensure` cleanup does not run. An evaluation nested in a synchronous callback cannot suspend. Program files, `-e`, the CLI REPL, RootActor message services and spawned Actors are unchanged.
+
 ## [0.1.538] - 2026-12-24
 
 ### D307-C — Default capabilities for trusted local CLI programs
