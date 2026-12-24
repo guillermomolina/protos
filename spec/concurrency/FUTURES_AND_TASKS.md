@@ -438,14 +438,20 @@ The following rules apply:
 6. Suspension of the entry neither cancels nor otherwise affects the observed
    Future, whose terminal outcome remains governed by §28; other waiters are
    unaffected.
-7. While the entry is suspended, the RootActor's Actor-local exclusivity is
-   preserved: no other Protos code executes concurrently in the RootActor's
-   mutable domain. Whether a further host entry may run in the RootActor while
-   an earlier one is suspended follows the unsafe-concurrent-entry rule of
-   `../io/PROCESS_IO.md`; this section grants no additional interleaving.
-   Other Actors and isolated parallel work continue to make independent
-   progress as their own rules permit, including work that terminalizes the
-   observed Future.
+7. A suspended entry retains exclusive custody of host entry into the
+   RootActor: a further host entry attempted before it completes or is
+   terminated remains subject to the unsafe-concurrent-entry rule of
+   `../io/PROCESS_IO.md`. It releases execution exclusivity of its suspended
+   guest segment only: other eligible guest segments of the same RootActor,
+   including the producer of the observed Future, may execute, one at a time
+   and under ordinary Actor-local exclusivity. The existing weak-fairness rules
+   apply under their ordinary prerequisites; no latency bound, execution order
+   or preemption is introduced (`ACTORS.md` §24D). Actor-local mutable state may
+   therefore change between the suspension and the resumption, as across any
+   other explicit suspension point. No other guest segment of the RootActor
+   executes concurrently with the resumed entry. Other Actors and isolated
+   parallel work continue to make independent progress as their own rules
+   permit.
 8. An Error that escapes the entry's outermost dynamic handler boundary,
    including one signaled by a resumed observation, follows the fatal RootActor
    rule of `ACTORS.md` §24C and §32.
@@ -453,13 +459,10 @@ The following rules apply:
    starts task-backed asynchronous work, that task belongs to the root
    asynchronous scope of the RootActor incarnation (§24). Returning a Future
    from the entry neither waits for its terminal state nor closes its
-   ownership. Rule 7 is unchanged: while a suspended entry retains RootActor
-   exclusivity, no task of the same RootActor executes ordinary Protos code;
-   there is no automatic reentry, implicit yield of the RootActor to another
-   task, or auxiliary task created to avoid blocking. If the entry waits on a
-   Future whose producer needs another task of the same RootActor to run, the
-   general exclusivity rules continue to apply and no progress of that task is
-   promised.
+   ownership. Tasks of the same RootActor may execute while the entry is
+   suspended only as rule 7 permits. An entry yields the RootActor only at an
+   explicit suspension point that actually suspends, and no auxiliary task is
+   created to represent the entry or its wait.
 
 Illustrative cases (descriptive, not Protos syntax):
 
@@ -470,9 +473,10 @@ Illustrative cases (descriptive, not Protos syntax):
   terminates, the pending task receives a cancellation request and termination
   waits for its unwind and cleanup.
 - **Suspended entry.** A host entry starts a RootActor task and then calls
-  `value()` on its Future. The entry suspends while retaining RootActor
-  exclusivity, so that task does not execute concurrently in the RootActor and
-  no progress is promised through implicit reentry or scheduling.
+  `value()` on its Future. The entry suspends, the task becomes able to execute
+  in the RootActor, and its completion makes the entry eligible to resume. The
+  resumed entry observes any Actor-local state the task changed. Another host
+  entry attempted meanwhile is still rejected.
 
 This section standardizes no host thread, carrier, lock, waiter structure,
 task representation, or continuation mechanism; an implementation may block
@@ -488,9 +492,8 @@ arrives through a terminal or through a stream or programmatic route. It is
 independent of
 "Suspendible host-initiated RootActor entries" above (HOST-FUT-1) and of
 "Actor initialization suspension" below: it neither grants nor receives their
-permissions, and it does not change rules 1–9 of HOST-FUT-1, in particular
-rules 7 and 9, which continue to govern standard Polyglot embedding entries
-exactly as written. Input authority of the CLI REPL is owned by
+permissions, and rules 1–9 of HOST-FUT-1 continue to govern standard Polyglot
+embedding entries. Input authority of the CLI REPL is owned by
 `../io/PROCESS_IO.md` §22 and §25; its recovery boundary by `ACTORS.md` §24C;
 its lexical context by `../semantics/MODULES.md`.
 
@@ -551,12 +554,12 @@ its lexical context by `../semantics/MODULES.md`.
     admission; no live guest value, Error object or continuation is retained by
     the presentation.
 
-Unlike HOST-FUT-1 rule 7, a suspended submitted unit does not retain RootActor
-exclusivity against other segments of the same RootActor; unlike Actor
-initialization suspension, the persistent REPL does not execute the Actor
-service-initialization sequence and introduces no READY cutover. This subsection standardizes no host thread,
-lock, scheduler, waiter structure, Task representation or continuation
-mechanism.
+Like a suspended host entry (HOST-FUT-1 rule 7), a suspended submitted unit does
+not retain RootActor exclusivity against other segments of the same RootActor.
+Unlike Actor initialization suspension, the persistent REPL does not execute the
+Actor service-initialization sequence and introduces no READY cutover. This
+subsection standardizes no host thread, lock, scheduler, waiter structure, Task
+representation or continuation mechanism.
 
 ### Actor initialization suspension
 

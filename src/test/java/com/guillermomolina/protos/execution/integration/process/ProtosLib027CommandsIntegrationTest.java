@@ -314,10 +314,9 @@ final class ProtosLib027CommandsIntegrationTest {
     }
 
     /**
-     * The Java process backend cannot verify a terminal category: every wait is an IOError. A
-     * synchronous host entry keeps RootActor exclusivity while it suspends, so the run and its
-     * producer live in a separate holder Actor that receives the grant explicitly at creation;
-     * the host entry only awaits that Actor's reply.
+     * The Java process backend cannot verify a terminal category: every wait is an IOError. The
+     * run and its producer live in a separate holder Actor that receives the grant explicitly at
+     * creation; the host entry only awaits that Actor's reply.
      */
     @Test
     void unverifiedEmbeddingProviderReportsWaitIOErrors() {

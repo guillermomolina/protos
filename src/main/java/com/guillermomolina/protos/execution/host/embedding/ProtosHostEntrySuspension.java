@@ -49,9 +49,9 @@ import java.util.function.Supplier;
  * exist: the wait returns into the same frames, and the terminal outcome is projected through the
  * ordinary §29 rules.
  *
- * <p>The waiting host thread still holds the RootActor entry, so RootActor exclusivity and the
- * unsafe-concurrent-entry rejection are unchanged. While blocked it dispatches the RootActor's own
- * runnable work (which may be what terminalizes the Future) and otherwise parks in a
+ * <p>The waiting host thread still holds the RootActor entry, so another host entry is rejected.
+ * Only the suspended segment gives up execution (rule 7): while blocked, this thread dispatches the
+ * RootActor's own runnable work (which may be what terminalizes the Future) and otherwise parks in a
  * Truffle-interruptible region, so a cancelling Context close interrupts it. Process termination
  * or Context finalization ends the wait: the observer is removed, no guest code resumes, and the
  * host observes termination. The observed Future is never cancelled by this.

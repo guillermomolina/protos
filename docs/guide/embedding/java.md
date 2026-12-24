@@ -123,7 +123,11 @@ evaluations change the selected module context.
 
 **Suspension**: a Closure called through `execute()` may call `value()` on a
 pending Future; the call suspends and `execute()` returns only the final result
-or failure.
+or failure. While it is suspended, other Tasks of the same RootActor may run,
+one at a time, including the one that completes the Future. Module bindings and
+other mutable objects may therefore have changed when `value()` returns: read
+them again instead of relying on values read before the call. Another host entry
+attempted from a different Java thread meanwhile is still rejected.
 
 **Closing the Context** terminates the Process, revokes Process-local authority,
 and joins the Process's Actor carrier threads. No guest code runs after that.

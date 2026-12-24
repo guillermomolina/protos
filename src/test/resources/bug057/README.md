@@ -55,10 +55,10 @@ These resources and the related tests serve distinct purposes:
   producer Task is cancelled and its cleanup runs exactly once. These tests have
   not yet been executed; the cleanup-only admission concern remains open until
   they are validated.
-- **Standard embedding characterization pending D299.**
-  `ProtosHostEntryFutureSuspensionTest` characterizes same-RootActor dispatch
-  during a suspended standard Polyglot entry. It is governed by HOST-FUT-1, not
-  by D298-C2-R1, and its classification is unchanged pending D299.
+- **Standard embedding acceptance under D299-C.**
+  `ProtosHostEntryFutureSuspensionTest` requires same-RootActor progress during
+  a suspended standard Polyglot entry. It is governed by HOST-FUT-1 rule 7, not
+  by D298-C2-R1.
 
 THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
 ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
