@@ -125,7 +125,7 @@ class ProtosForeignProviderRegistryTest {
             assertTrue(context.isClosedForTesting());
             assertEquals(0, host.activeContextCountForTesting());
             assertFalse(host.actorCarrierSubstrateInitializedForTesting());
-            assertFalse(host.networkHostInitializedForTesting());
+            assertFalse(host.networkProvisionedForTesting());
         }
         assertEquals(0, factoryCalls.get());
     }

@@ -116,7 +116,7 @@ final class ProtosClockAuthorityTest {
         try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
             owned = host.provisionHostClock(prelude);
             assertFalse(owned.retiredForRuntime());
-            assertFalse(host.networkHostInitializedForTesting());
+            assertFalse(host.networkProvisionedForTesting());
         }
         assertTrue(owned.retiredForRuntime());
         assertFalse(independent.retiredForRuntime());

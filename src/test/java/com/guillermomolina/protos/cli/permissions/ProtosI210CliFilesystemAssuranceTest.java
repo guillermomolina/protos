@@ -389,7 +389,7 @@ final class ProtosI210CliFilesystemAssuranceTest {
         assertEquals(List.of("published"), entries(root));
         assertEquals("new", Files.readString(root.resolve("published")));
 
-        Result none = runOn(cli, new byte[0], "-e", "print(context.hasSlot(\"filesystem\"))");
+        Result none = runOn(cli, new byte[0], "--restricted", "-e", "print(context.hasSlot(\"filesystem\"))");
         assertEquals(0, none.code(), none.stderr());
         assertEquals("false\n", none.stdout());
         assertEquals(List.of("published"), entries(root));

@@ -441,7 +441,7 @@ smoke: () => {
     check("empty source", Lexer.lex("", maxScalars: 0, maxPieces: 1).pieces.size() == 1)
     check("bom preserved", Lexer.lex("'\u{FEFF}'").pieces[0].lexeme == "\u{FEFF}")
     check("separate results", Lexer.lex("a").pieces !== Lexer.lex("a").pieces)
-    // This fixture runs without grants: the ordinary capability bindings are
+    // This fixture runs with --restricted: the ordinary capability bindings are
     // genuinely absent, and lexing still works.
     check("no filesystem authority", !context.hasSlot("filesystem"))
     check("no network authority", !context.hasSlot("network"))

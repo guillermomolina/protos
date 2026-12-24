@@ -280,7 +280,7 @@ final class ProtosI194CliFilesystemModeTest {
 
     @Test
     void noGrantMeansNoBindingAndNoNotice() {
-        Result absent = run("-e", "filesystem");
+        Result absent = run("--restricted", "-e", "filesystem");
         assertEquals(1, absent.code());
         assertTrue(absent.stderr().startsWith("Error:"), absent.stderr());
         assertFalse(absent.stderr().contains(WARNING));

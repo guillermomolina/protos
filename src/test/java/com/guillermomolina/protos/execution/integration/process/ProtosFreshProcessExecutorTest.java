@@ -285,7 +285,7 @@ final class ProtosFreshProcessExecutorTest {
             assertEquals(ProtosExecutionOutcome.State.FAILED, outcome.state());
             assertNull(outcome.value());
             assertNotNull(outcome.error());
-            assertFalse(runtimeHost.networkHostInitializedForTesting());
+            assertFalse(runtimeHost.networkProvisionedForTesting());
         }
     }
 

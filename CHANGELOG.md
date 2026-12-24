@@ -16,6 +16,15 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.357
+
+- **Incompatible security default:** a local program started with `protos <file>`, `-e`, the REPL, `run` or `debug` and no permission option now receives `filesystem` over the invocation directory, `network`, `resolver`, `entropy`, `clock`, `timing` and `execution`. Run only code you trust; none of these options is an operating-system sandbox (I219, D307-C).
+- Added `--restricted`, which grants none of those capabilities and can be combined with `--allow-...` options. Naming any of those `--allow-...` options, as existing commands do, still grants only what is listed.
+- `--service` programs, bundled Tools and Java embeddings receive no default. `--allow-library`, `--foreign-provider-path` and `--inspect` remain explicit.
+- **Migration:** add `--restricted` to commands that rely on capabilities being absent. A program that declares a top-level slot named like one of these capabilities, such as `clock:`, must rename it or run with `--restricted`.
+
+- Granting `network` to a program run by the standalone launcher or the Test Tool no longer opens a selector or starts a poller thread until the program first connects or listens (I219).
+
 ## 0.4.356
 
 - Calls to different Closures that share the same code now check the language and

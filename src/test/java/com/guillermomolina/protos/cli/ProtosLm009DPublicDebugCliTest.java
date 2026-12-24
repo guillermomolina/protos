@@ -100,7 +100,8 @@ final class ProtosLm009DPublicDebugCliTest {
                                                                             "application-out", "application-err"
                                                                         }
                                                                         : new String[] {
-                                                                            "debug", source.toString(),
+                                                                            "debug", "--restricted",
+                                                                            source.toString(),
                                                                             "application-out", "application-err"
                                                                         },
                                                                 InputStream.nullInputStream(),
@@ -512,6 +513,29 @@ final class ProtosLm009DPublicDebugCliTest {
                     diagnostics.toString(StandardCharsets.UTF_8).contains("PROTOS_DEBUG_READY"),
                     arguments::toString);
         }
+    }
+
+    /** I219 / D307-C: debug applies the same default, and {@code --restricted} suppresses it. */
+    @Test
+    void debugReceivesTheDefaultGrantsUnlessRestricted(@TempDir Path work) throws Exception {
+        Path source = Files.writeString(work.resolve("defaults.protos"), """
+                initial: context
+                all: initial.hasSlot("filesystem") && initial.hasSlot("network") &&
+                    initial.hasSlot("resolver") && initial.hasSlot("entropy") &&
+                    initial.hasSlot("clock") && initial.hasSlot("timing") &&
+                    initial.hasSlot("execution")
+                any: initial.hasSlot("filesystem") || initial.hasSlot("network") ||
+                    initial.hasSlot("resolver") || initial.hasSlot("entropy") ||
+                    initial.hasSlot("clock") || initial.hasSlot("timing") ||
+                    initial.hasSlot("execution")
+                if(all) { print("debug-all") }
+                if(!any) { print("debug-none") }
+                """);
+        assertEquals(0, debugToTermination(
+                List.of("debug", source.toString()), List.of("debug-all")).exitCode());
+        assertEquals(0, debugToTermination(
+                List.of("debug", "--restricted", source.toString()),
+                List.of("debug-none")).exitCode());
     }
 
     private record DebugRun(int exitCode, String diagnostics) {}

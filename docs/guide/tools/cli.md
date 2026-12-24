@@ -12,11 +12,11 @@ The dispatch code is
 
 | Command | What it does | Guide |
 |---|---|---|
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <file> [args...]` | Runs one source file | below |
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] -e <source> [args...]` | Runs one source String | below |
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]]` | Starts the interactive REPL | below |
-| `protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
-| `protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
+| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <file> [args...]` | Runs one source file | below |
+| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] -e <source> [args...]` | Runs one source String | below |
+| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]]` | Starts the interactive REPL | below |
+| `protos run [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
+| `protos debug [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
 | `protos format [<file>]` | Prints the canonical formatting of one document | below |
 | `protos lint [--output text\|json] [--fail-on-warning] [<file>]` | Reports parser errors and lint warnings without running code | below |
 | `protos language-server` | Starts the Language Server Protocol service on stdin/stdout | [Language server](language-server.md) |
@@ -36,6 +36,57 @@ the library only when the program imports `ffi:<alias>`; see the
 [FFM provider guide](../interop/ffm-provider.md#native-image-integrated-provider).
 `--inspect` may precede only `<file>`, `-e`, or the REPL; see
 [Inspection](#inspection) below.
+
+## Permissions of a local program
+
+**A program you start from the command line is trusted by default.** Running
+`protos app.protos`, `protos -e ...`, the REPL, `protos run Main` or
+`protos debug app.protos` without any permission option gives its initial
+module these capabilities:
+
+| Slot | Authority |
+|---|---|
+| `filesystem` | Read and write in the directory where you invoked `protos`, recursively |
+| `network`, `resolver` | TCP connections and listeners; host name lookup |
+| `execution` | Launching other programs with your user account |
+| `entropy`, `clock`, `timing` | Secure random bytes, wall-clock time, monotonic time |
+
+> **Changed default.** Earlier releases granted none of these unless you asked.
+> Run code you do not trust in an isolated account, container or virtual
+> machine: neither the default, a shorter list nor `--restricted` is an
+> operating-system sandbox.
+
+You can choose less:
+
+```sh
+protos app.protos                                  # all of the above
+protos --allow-network app.protos                  # only network
+protos --restricted app.protos                     # none of them
+protos --restricted --allow-clock app.protos       # only clock
+```
+
+- Any of `--allow-filesystem`, `--allow-network`, `--allow-resolver`,
+  `--allow-entropy`, `--allow-clock`, `--allow-timing` and `--allow-execution`
+  replaces the default with exactly the capabilities you list.
+- `--restricted` starts from none. It takes no value, may be given once, and
+  goes before the entry (for `run` and `debug`, before or after the
+  subcommand). After the entry it is an ordinary application argument.
+- `--allow-library`, `--foreign-provider-path` and `--inspect` are always
+  explicit. They are not in the default and do not replace it.
+- A program started with `--service=<binding>` never receives the default: list
+  what it needs. `--restricted` is accepted there and changes nothing.
+- Bundled Tools (`test`, `package`, `format`, `lint`, `language-server`) and
+  programs embedded in Java do not receive the default.
+- Only the initial module receives the slots. Imported modules and Actors get a
+  capability only when your code passes it to them, where that is allowed.
+- Project files and environment variables cannot change these permissions.
+- If the current directory cannot be granted, `protos` says so on stderr and the
+  program starts without `filesystem`. A directory you named explicitly still
+  stops startup with exit code 1.
+
+A capability name is an ordinary slot of the initial module. A program that
+declares its own top-level `clock:`, `network:`, `timing:` and so on now finds
+that name taken: rename the declaration or run with `--restricted`.
 
 ### Cooperative standalone interruption
 
@@ -166,9 +217,10 @@ Ctrl-C cancels the current input.
 
 ### Explicit Resolver authority (`--allow-resolver`)
 
-`--allow-resolver` is a boolean flag, disabled by default. It grants only the
-initial application RootActor module's private `resolver` slot. Without the
-flag the slot is absent, never `null`. It grants name resolution, not TCP;
+`--allow-resolver` is a boolean flag. It grants only the
+initial application RootActor module's private `resolver` slot. When Resolver
+is not granted ([default permissions](#permissions-of-a-local-program)) the slot
+is absent, never `null`. The flag grants name resolution, not TCP;
 `--allow-network` grants TCP, not Resolver. Both may be selected independently
 of Filesystem, Entropy, Clock, inspection, foreign access and service mode.
 
@@ -209,8 +261,9 @@ See [networking](../library/networking.md) and the
 ### Explicit secure Entropy (`--allow-entropy`, D243-C / I157)
 
 `--allow-entropy` is an independent opt-in for the **initial RootActor
-module's** local `entropy` grant, not an ambient random source. Its default is
-**absent**, not `null`. It supplies only `entropy.bytes(count) -> Future<Bytes>`
+module's** local `entropy` grant, not an ambient random source. When Entropy is not granted
+([default permissions](#permissions-of-a-local-program)) the slot is
+**absent**, not `null`. The flag supplies only `entropy.bytes(count) -> Future<Bytes>`
 and `entropy.close() -> Future<entropy>`, not Network, Filesystem, Resolver,
 subprocess authority, inspection or foreign interop. No import or other flag
 can mint an Entropy grant. Application SOURCE and MODULE entries, REPL, `-e`,
@@ -251,7 +304,8 @@ See [the process/authority guide](../11-process-io-filesystems-and-authority.md#
 `--allow-network` and `--service=<binding>` are independent options;
 `--allow-entropy` is a third independent permission option.
 `--allow-network` provisions host TCP access only through the initial
-RootActor module's bootstrap-local `network` binding. The default is absent.
+RootActor module's bootstrap-local `network` binding. Naming it replaces the
+[default permissions](#permissions-of-a-local-program).
 It does **not** grant a DNS `resolver`, `filesystem`, foreign/native access,
 authority to imported modules or child Actors, or permissions to bundled Tools.
 It is not a per-host or per-port restriction. (After the `test` subcommand,
@@ -330,8 +384,11 @@ generate locks or install dependencies.
 
 `--allow-filesystem=<directory>` grants the initial RootActor module one
 bootstrap-local `filesystem` binding over exactly one existing host directory.
-Without the option there is no `filesystem` binding at all (the name is absent,
-not `null`), and no confinement machinery is started.
+Without any capability option, an ordinary program instead receives the
+directory in which `protos` was invoked, through the portable provider and
+without a notice ([default permissions](#permissions-of-a-local-program)). When
+no Filesystem is granted there is no `filesystem` binding at all (the name is
+absent, not `null`), and no confinement machinery is started.
 
 ```sh
 protos --allow-filesystem=./data app.protos
@@ -784,7 +841,7 @@ protos lint --fail-on-warning src/main.protos
 | `--foreign-provider-path` | Not available: no dynamic plugin loading | Available |
 | `--allow-library` | Available: integrated generic FFM provider, finite C signature set; OS-provided libraries | Available with an explicit provider JAR |
 | `--inspect` | Available | Available |
-| `--allow-network`, `--allow-resolver`, `--allow-entropy`, `--allow-clock`, `--allow-timing`, `--allow-filesystem=<dir>`, `--service` | Available | Available |
+| Default permissions, `--restricted`, `--allow-network`, `--allow-resolver`, `--allow-entropy`, `--allow-clock`, `--allow-timing`, `--allow-filesystem=<dir>`, `--service` | Available | Available |
 | `--allow-execution` | Accepted; child launch not yet verified on the Native executable | Available; `wait()` returns an `ExitStatus` (see below) |
 | Java embedding | Not available | Available through the standard Polyglot API ([guide](../embedding/java.md)) |
 
@@ -793,7 +850,7 @@ Download and installation are described in [Try Protos](../00-try-protos.md).
 ### Explicit wall-clock authority (`--allow-clock`, D253-C1 / I163)
 
 `--allow-clock` grants only the initial application RootActor module's private
-`clock` slot, absent by default. `clock.epochNanoseconds()` synchronously returns
+`clock` slot, absent when [not granted](#permissions-of-a-local-program). `clock.epochNanoseconds()` synchronously returns
 an exact Integer; it grants no Network, Entropy, Filesystem, Resolver or inspection.
 It is available for SOURCE, `-e`, REPL, debug, package/workspace run and services:
 
@@ -820,7 +877,7 @@ explains lifecycle and isolation.
 ### Explicit monotonic timing (`--allow-timing`)
 
 `--allow-timing` grants only the initial application RootActor module's private
-`timing` slot, absent by default. It is independent of `--allow-clock`: neither
+`timing` slot, absent when [not granted](#permissions-of-a-local-program). It is independent of `--allow-clock`: neither
 flag implies the other, and it grants no Network, Entropy, Filesystem, Resolver,
 execution or inspection authority. `timing.monotonicNanoseconds()` returns an
 exact Integer; `timing.atNanoseconds(deadline)` and
@@ -854,7 +911,8 @@ semantics, lifecycle and isolation.
 ### Explicit external OS execution (`--allow-execution`, D229-B1 / I166)
 
 `--allow-execution` grants only the initial application RootActor module's
-private `execution` slot, absent by default. `execution.start(executable,
+private `execution` slot, absent when
+[not granted](#permissions-of-a-local-program). `execution.start(executable,
 arguments, environment, workingDirectory)` launches one program directly. There
 is no shell: arguments are passed exactly, and the environment `Map` is the
 whole child environment. The flag grants no Filesystem, Network, Resolver,

@@ -105,18 +105,18 @@ public final class ProtosCli {
      */
     private boolean inspectionAuthorized = false;
 
-    /** Explicit D247 host Network grant for this application invocation only. */
+    /** Host Network grant of this application invocation only, selected or by default. */
     private boolean networkAuthorized = false;
     private boolean resolverAuthorized = false;
 
-    /** Explicit D243-C host Entropy grant for this application invocation only. */
+    /** Host Entropy grant of this application invocation only, selected or by default. */
     private boolean entropyAuthorized = false;
     private boolean clockAuthorized = false;
     private boolean timingAuthorized = false;
     private boolean executionAuthorized = false;
     /**
-     * Explicit D248-B host Filesystem grant for this application invocation only; reset by every
-     * dispatch, so it never persists into another {@link #run} invocation.
+     * Host Filesystem grant of this application invocation only, selected or by default; reset by
+     * every dispatch, so it never persists into another {@link #run} invocation.
      */
     private FilesystemGrant filesystemGrant = FilesystemGrant.NONE;
 
@@ -130,6 +130,9 @@ public final class ProtosCli {
             "--assure-filesystem-ordinary-access-profile";
     private static final String FILESYSTEM_ASSURANCE_PREFIX =
             FILESYSTEM_ASSURANCE_OPTION + "=";
+    /** Replaces the default application grants with only those the invocation selects. */
+    private static final String RESTRICTED_OPTION = "--restricted";
+    private static final String RESTRICTED_PREFIX = RESTRICTED_OPTION + "=";
     private static final String FILESYSTEM_DEFAULT_MIGRATION_WARNING =
             "protos: --allow-filesystem now selects portable confinement by default; use"
                     + " --filesystem-mode=reinforced to retain reinforced confinement."
@@ -219,6 +222,7 @@ public final class ProtosCli {
                             || value.startsWith("--allow-execution=")
                             || value.equals(ALLOW_LIBRARY_OPTION)
                             || isFilesystemOption(value)
+                            || isRestrictedOption(value)
                             || value.equals("--service")
                             || value.startsWith("--service="))) {
                 return usage(err, "application permissions and service mode are not available to bundled Tools");
@@ -283,6 +287,7 @@ public final class ProtosCli {
             boolean allowClock = false;
             boolean allowTiming = false;
             boolean allowExecution = false;
+            boolean restricted = false;
             Path grantedFilesystemRoot = null;
             // Provider-policy selection of the Filesystem grant; null means unspecified.
             String filesystemMode = null;
@@ -304,8 +309,18 @@ public final class ProtosCli {
                             || args[first].equals("--allow-execution")
                             || args[first].startsWith("--allow-execution=")
                             || isFilesystemOption(args[first])
+                            || isRestrictedOption(args[first])
                             || args[first].equals("--service")
                             || args[first].startsWith("--service="))) {
+                if (isRestrictedOption(args[first])) {
+                    String invalid = restrictedOptionError(args[first], restricted);
+                    if (invalid != null) {
+                        return usage(err, invalid);
+                    }
+                    restricted = true;
+                    first++;
+                    continue;
+                }
                 if (args[first].startsWith(FILESYSTEM_ASSURANCE_PREFIX)) {
                     return usage(err, FILESYSTEM_ASSURANCE_OPTION + " does not accept a value");
                 }
@@ -523,6 +538,7 @@ public final class ProtosCli {
                     && !args[0].equals("run")
                     && (allowResolver || allowNetwork
                             || allowEntropy || allowClock || allowTiming || allowExecution
+                            || restricted
                             || grantedFilesystemRoot != null
                             || filesystemMode != null
                             || ordinaryAccessProfileAssured
@@ -541,6 +557,7 @@ public final class ProtosCli {
                                             || value.startsWith("--allow-execution=")
                                             || value.equals(ALLOW_LIBRARY_OPTION)
                                             || isFilesystemOption(value)
+                                            || isRestrictedOption(value)
                                             || value.equals("--service")
                                             || value.startsWith("--service=")))) {
                 return usage(
@@ -550,6 +567,7 @@ public final class ProtosCli {
 
             if ((allowResolver || allowNetwork || allowEntropy || allowClock || allowTiming
                     || allowExecution
+                    || restricted
                     || grantedFilesystemRoot != null
                     || filesystemMode != null
                     || ordinaryAccessProfileAssured
@@ -574,6 +592,13 @@ public final class ProtosCli {
                 }
                 filesystemGrant = filesystemGrant(
                         grantedFilesystemRoot, filesystemMode, ordinaryAccessProfileAssured, err);
+                boolean applicationEntry =
+                        args.length == 0
+                                || args[0].equals("-e")
+                                || (!args[0].startsWith("-") && !SUBCOMMANDS.contains(args[0]));
+                if (applicationEntry && !restricted && requestedService == null) {
+                    selectDefaultGrantsUnlessSelected(invocationDirectory, err);
+                }
             }
             if (args.length == 0) {
                 if (requestedService != null) {
@@ -615,6 +640,7 @@ public final class ProtosCli {
                                 || args[entry].equals("--allow-execution")
                                 || args[entry].startsWith("--allow-execution=")
                                 || isFilesystemOption(args[entry])
+                                || isRestrictedOption(args[entry])
                                 || args[entry].equals("--service")
                                 || args[entry].startsWith("--service="))) {
                     if (isCooperativeInterruptOption(args[entry])) {
@@ -643,6 +669,12 @@ public final class ProtosCli {
                             return usage(err, invalid);
                         }
                         entry++;
+                    } else if (isRestrictedOption(args[entry])) {
+                        String invalid = restrictedOptionError(args[entry], restricted);
+                        if (invalid != null) {
+                            return usage(err, invalid);
+                        }
+                        restricted = true;
                     } else if (args[entry].startsWith(FILESYSTEM_ASSURANCE_PREFIX)) {
                         return usage(err, FILESYSTEM_ASSURANCE_OPTION + " does not accept a value");
                     } else if (args[entry].equals(FILESYSTEM_ASSURANCE_OPTION)) {
@@ -754,6 +786,9 @@ public final class ProtosCli {
                 }
                 filesystemGrant = filesystemGrant(
                         grantedFilesystemRoot, filesystemMode, ordinaryAccessProfileAssured, err);
+                if (!restricted && requestedService == null) {
+                    selectDefaultGrantsUnlessSelected(invocationDirectory, err);
+                }
                 if (args[0].equals("debug")) {
                     if (requestedService != null) {
                         return usage(err, "--service is not supported by debug");
@@ -846,6 +881,49 @@ public final class ProtosCli {
     private static boolean isCooperativeInterruptOption(String value) {
         return value.equals("--cooperative-interrupt")
                 || value.startsWith("--cooperative-interrupt=");
+    }
+
+    private static boolean isRestrictedOption(String value) {
+        return value.equals(RESTRICTED_OPTION) || value.startsWith(RESTRICTED_PREFIX);
+    }
+
+    /** The usage diagnostic of one {@code --restricted} occurrence, or {@code null} when valid. */
+    private static String restrictedOptionError(String option, boolean alreadyGiven) {
+        if (!option.equals(RESTRICTED_OPTION)) {
+            return RESTRICTED_OPTION + " accepts no value";
+        }
+        return alreadyGiven ? RESTRICTED_OPTION + " may be given only once" : null;
+    }
+
+    /**
+     * Applies the default grants of a local application entry ({@code PROCESS_IO.md}, Standalone
+     * CLI default application grants), unless this invocation selected any of those capabilities
+     * itself. The set is closed: a new capability joins it only by changing the specification.
+     * Callers exclude restricted invocations, services and bundled Tools.
+     */
+    private void selectDefaultGrantsUnlessSelected(Path invocationDirectory, PrintStream err) {
+        if (networkAuthorized
+                || resolverAuthorized
+                || entropyAuthorized
+                || clockAuthorized
+                || timingAuthorized
+                || executionAuthorized
+                || filesystemGrant.granted()) {
+            return;
+        }
+        networkAuthorized = true;
+        resolverAuthorized = true;
+        entropyAuthorized = true;
+        clockAuthorized = true;
+        timingAuthorized = true;
+        executionAuthorized = true;
+        filesystemGrant =
+                FilesystemGrant.portableDirectoryIfAvailable(
+                        invocationDirectory,
+                        reason ->
+                                err.println(
+                                        "protos: default filesystem grant is unavailable: "
+                                                + reason));
     }
 
     private static boolean isFilesystemGrantOption(String value) {
@@ -3887,6 +3965,14 @@ public final class ProtosCli {
                         + "  protos --cooperative-interrupt -e <source> [args...]\n"
                         + "  protos --cooperative-interrupt run <entry> [args...]\n"
                         + "  protos run --cooperative-interrupt <entry> [args...]\n\n"
+                        + "  protos --restricted [--allow-...] <file> [args...]\n\n"
+                        + "Permissions:\n"
+                        + "  A file, -e, REPL, run or debug program given no --allow-... capability option\n"
+                        + "  receives network, resolver, entropy, clock, timing, execution, and filesystem\n"
+                        + "  over the current directory, so run only code you trust with your user account.\n"
+                        + "  Any such option replaces that default with exactly the capabilities listed.\n"
+                        + "  --restricted starts from none. Neither is an operating-system sandbox.\n"
+                        + "  Services (--service) and bundled Tools never receive the default.\n\n"
                         + "Options:\n"
                         + "  --cooperative-interrupt (default off; valueless; executable SOURCE, -e or ordinary run only)\n"
                         + "      Select once before entry; for run, before or after the subcommand.\n"
@@ -3900,6 +3986,8 @@ public final class ProtosCli {
                         + "  --foreign-provider-path <paths> (before <file>, -e, REPL, or the run/debug entry)\n"
                         + "  --allow-library <alias>=<target> (repeatable; before <file>, -e, REPL, or the run/debug entry)\n"
                         + "  --inspect (before <file>, -e, or REPL)\n"
+                        + "  --restricted (no default capabilities; before <file>, -e, REPL or the run/debug\n"
+                        + "      entry; valueless, once; combines with --allow-... options)\n"
                         + "  --allow-resolver (initial application RootActor module only; name resolution, no TCP)\n"
                         + "  --allow-network (application RootActor only; no DNS or filesystem)\n"
                         + "  --allow-entropy (application RootActor only; no other authority)\n"
@@ -3994,8 +4082,8 @@ public final class ProtosCli {
                         + "--allow-filesystem=<dir> grants the application RootActor a "
                         + "filesystem capability over exactly one existing directory, "
                         + "recursively and confined to it; a relative <dir> resolves against "
-                        + "the current directory, and the directory is never created. Without "
-                        + "it there is no filesystem binding. It may be given once, before the "
+                        + "the current directory, and the directory is never created. It "
+                        + "may be given once, before the "
                         + "input; the same spelling after the input is an ordinary "
                         + "process.args() element. It is not available to bundled Tools and "
                         + "implies no Network, Resolver or inspection authority. "
@@ -4021,7 +4109,7 @@ public final class ProtosCli {
                         + "during publication and cleanup; Protos does not certify, detect or "
                         + "infer it. Reinforced mode alone does not enable safe publication. "
                         + "It grants no Entropy: publication still needs --allow-entropy.\n"
-                        + "--allow-resolver is default-off, independent of --allow-network and "
+                        + "--allow-resolver is independent of --allow-network and "
                         + "all other grants, and grants no TCP. Give it once before a SOURCE, "
                         + "-e, REPL, run or debug application entry, including SOURCE and MODULE "
                         + "services. It is unavailable to Tools, help and version. After the "

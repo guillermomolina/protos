@@ -258,6 +258,28 @@ final class ProtosStandaloneProcessBootstrapTest {
         }
     }
 
+    /** I219: a grant nobody asked for is reported once and omitted; the program still starts. */
+    @Test
+    void unavailableOptionalFilesystemIsReportedOnceAndAbsent(
+            @org.junit.jupiter.api.io.TempDir Path data) throws Exception {
+        List<String> reasons = new java.util.ArrayList<>();
+        try (ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            ProtosStandaloneProcessBootstrap.Result started =
+                    bootstrapWith(
+                            ProtosStandaloneHostedExecution.FilesystemGrant
+                                    .portableDirectoryIfAvailable(
+                                            data.resolve("missing"), reasons::add),
+                            runtimeHost);
+            assertFalse(started.activation().context().hasLocalSlot("filesystem"));
+            assertTrue(started.activation().context().hasLocalSlot("process"));
+            assertEquals(1, reasons.size());
+            assertTrue(reasons.getFirst().contains("cannot authorize Filesystem root"));
+            assertEquals(0, runtimeHost.processFilesystemCountForTesting());
+            assertFalse(java.nio.file.Files.exists(data.resolve("missing")));
+            started.process().requestTerminationForRuntime();
+        }
+    }
+
     @Test
     void missingGrantedFilesystemRootFailsBootstrapWithoutAProcess(
             @org.junit.jupiter.api.io.TempDir Path data) throws Exception {

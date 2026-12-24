@@ -22,7 +22,7 @@
 //     bin/protos protos/tutorials/12-system-resources/10-portable-paths.protos
 //
 // Opening, reading or creating what a Path names is a separate step that
-// always takes an explicitly granted `filesystem` (see lesson 11).
+// always takes a granted `filesystem` (see lesson 11).
 
 Paths: import("std:io/paths")
 Assertions: import("std:test/assertions")
@@ -64,5 +64,5 @@ Assertions.require(admit("notes/../../secret.txt") === null)
 Assertions.require(admit("/etc/passwd") === null)
 print(admit("notes/../../secret.txt") === null)  // true
 
-// Nothing above touched a Filesystem: the lesson was given none.
-print(context.hasSlot("filesystem"))         // false
+// Nothing above touched a Filesystem: the lesson also runs with --restricted,
+// which grants the program none.

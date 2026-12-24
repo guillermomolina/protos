@@ -20,7 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -61,12 +63,13 @@ final class ProtosNioNetworkProvisioningTest {
     @Test
     void runtimeHostNetworkProvisioningIsExplicitAndLazy() throws Exception {
         try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
-            assertFalse(host.networkHostInitializedForTesting());
+            assertFalse(host.networkProvisionedForTesting());
             ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
-            assertFalse(host.networkHostInitializedForTesting());
+            assertFalse(host.networkProvisionedForTesting());
 
             ProtosNetworkCapabilityValue network = host.provisionHostNetwork(prelude);
-            assertTrue(host.networkHostInitializedForTesting());
+            assertTrue(host.networkProvisionedForTesting());
+            assertNull(host.networkPollerForTesting(), "an unused grant starts no poller");
             assertSame(prelude.networkPrototype(), network.representedDelegationParent(prelude));
 
             // D223-A1: provisioning Network creates no Resolver authority or resolver backend.
@@ -78,10 +81,37 @@ final class ProtosNioNetworkProvisioningTest {
                         network,
                         bootstrap.activation().context().readLocalSlot("network").orElseThrow());
                 assertFalse(bootstrap.activation().context().hasLocalSlot("resolver"));
+                assertNull(host.networkPollerForTesting());
             } finally {
                 bootstrap.process().requestTerminationForRuntime();
             }
         }
+    }
+
+    @Test
+    void capabilitiesOfOneRuntimeHostShareThePollerOpenedByTheFirstUse() throws Exception {
+        ProtosNioHostIoPoller poller;
+        try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
+            ProtosPrelude firstPrelude = new ProtosCoreBootstrap().bootstrap(CORE);
+            ProtosPrelude secondPrelude = new ProtosCoreBootstrap().bootstrap(CORE);
+            ProtosNetworkCapabilityValue first = host.provisionHostNetwork(firstPrelude);
+            ProtosNetworkCapabilityValue second = host.provisionHostNetwork(secondPrelude);
+            assertSame(
+                    secondPrelude.networkPrototype(),
+                    second.representedDelegationParent(secondPrelude));
+            assertNull(host.networkPollerForTesting());
+
+            ProtosActivation firstActivation = firstPrelude.newModuleActivation();
+            closeAndAwait(listen(first, firstActivation), firstActivation);
+            poller = host.networkPollerForTesting();
+            assertNotNull(poller);
+
+            ProtosActivation secondActivation = secondPrelude.newModuleActivation();
+            closeAndAwait(listen(second, secondActivation), secondActivation);
+            assertSame(poller, host.networkPollerForTesting());
+        }
+        assertTrue(poller.isTerminatedForTesting());
+        assertFalse(poller.threadForTesting().isAlive());
     }
 
     @Test

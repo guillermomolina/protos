@@ -402,7 +402,7 @@ def validate_filesystem_grant(
 
     run_refused(
         "FILESYSTEM_NO_GRANT",
-        [str(launcher), "-e", "filesystem"],
+        [str(launcher), "--restricted", "-e", "filesystem"],
         cwd=cwd,
         env=env,
         expected_status=1,
@@ -801,8 +801,8 @@ def validate_native_ffm(
     marker_file = temp / "ffm-second-marker.txt"
     run_ffm_case(
         "FFM_TWO_LIBRARIES",
-        [str(launcher), *fixture_grants, str(FFM_CASES / "ffm-library-allowlist.protos"),
-         str(marker_file)],
+        [str(launcher), "--restricted", *fixture_grants,
+         str(FFM_CASES / "ffm-library-allowlist.protos"), str(marker_file)],
         cwd=cwd, env=env, expected_stdout=FFM_TWO_LIBRARIES_MARKER, exact_stdout=True,
     )
     try:

@@ -180,14 +180,15 @@ with status 0; any failed self-check signals `AssertionFailure`.
 
 The system/resource progression deliberately uses two execution hosts:
 `01-process-stream-output.protos` is a normal standalone-CLI lesson, while
-`02-filesystem-text-roundtrip.protos` requires an explicitly provisioned
-bootstrap-local `filesystem` capability. The standalone CLI provisions one only
-when asked, over a directory that must already exist
+`02-filesystem-text-roundtrip.protos` requires a bootstrap-local `filesystem`
+capability. Without permission options the standalone CLI grants the directory
+where you invoke it; prefer a disposable directory that already exists
 (`protos --allow-filesystem=<existing-directory> protos/tutorials/12-system-resources/02-filesystem-text-roundtrip.protos`);
 the LM006 system/resource integration harness also executes it with confined
-test storage. Without the explicit grant there is no `filesystem` binding: the
-capability is intentionally not made ambient for tutorial convenience. The
-lessons use the default portable provider of that grant;
+test storage. With `--restricted` there is no `filesystem` binding, and imported
+modules never receive it automatically; see
+[Permissions of a local program](../../docs/guide/tools/cli.md#permissions-of-a-local-program).
+The lessons use the portable provider;
 `--filesystem-mode=reinforced` selects kernel confinement on supported Linux
 hosts instead, with the same program and no fallback.
 
@@ -236,8 +237,8 @@ removed the temporary resources
 ```
 
 Both write through `std:io/process_streams`, check their results with assertions
-and exit with status 0. They contain no `print` call, so the print-based regression, which
-grants no Filesystem, does not launch them.
+and exit with status 0. They contain no `print` call, so the print-based
+regression does not launch them.
 
 The standalone CLI lesson
 [`12-system-resources/03-hmac-sha256.protos`](12-system-resources/03-hmac-sha256.protos)
@@ -344,8 +345,7 @@ is not a tutorial: the manual cookbook examples
 request through `std:http/url_client`),
 [`hostname-resolution.protos`](../examples/io/hostname-resolution.protos) and
 [`tls-client-over-tcp.protos`](../examples/io/tls-client-over-tcp.protos) need
-the independent `network` and `resolver` grants, which the standard CLI
-provides on request, for example
+the independent `network` and `resolver` grants, for example
 `bin/protos --allow-network --allow-resolver protos/examples/io/hostname-resolution.protos`.
 They contact real Internet hosts, so they depend on the host's connectivity
 and name service. Read the

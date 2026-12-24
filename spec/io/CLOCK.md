@@ -12,8 +12,8 @@ is insufficient.
 
 Clock authority is independent of Process, Filesystem, Network, Resolver,
 Entropy, inspection and foreign access. None implies or is implied by Clock.
-`PROCESS_IO.md` owns initial RootActor bootstrap placement and opt-in policy.
-Without explicit authorization the bootstrap-local `clock` slot is absent,
+`PROCESS_IO.md` owns initial RootActor bootstrap placement and grant policy.
+Without a host grant the bootstrap-local `clock` slot is absent,
 never a `null` placeholder. Importing code does not acquire Clock.
 
 ## 2. Synchronous observation

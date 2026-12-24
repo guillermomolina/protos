@@ -181,7 +181,7 @@ final class ProtosEntropyAuthorityTest {
                 host.provisionHostEntropy(prelude);
 
         assertEquals(2, host.provisionedEntropyCountForTesting());
-        assertFalse(host.networkHostInitializedForTesting());
+        assertFalse(host.networkProvisionedForTesting());
 
         ProtosStandaloneProcessBootstrap.Result process =
                 bootstrap(prelude, null, granted);

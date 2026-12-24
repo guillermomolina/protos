@@ -122,5 +122,5 @@ Assertions.require((progress.value() == 3) && (progress.maximum() == 4))
 empty: ProgressBar(0, 0)
 Assertions.require(empty.value() == 0)
 
-// Nothing was displayed and no capability was needed.
-print(context.hasSlot("filesystem"))         // false
+// Nothing was displayed and no capability was needed: the lesson also runs
+// with --restricted, which grants the program none.

@@ -385,10 +385,20 @@ public final class ProtosStandaloneHostedExecution {
      * @param ordinaryAccessProfileAssured explicit host assertion of the ordinary access profile
      *     and protected bindings documented by {@link FilesystemGrant#directoryWithOrdinaryAccessProfile(Path)}
      * @param portable whether the portable ordinary provider was explicitly selected
+     * @param unavailable receives the reason when an optional grant cannot be provisioned and is
+     *     therefore omitted, or {@code null} for a grant whose failure refuses the bootstrap
      */
     public record FilesystemGrant(
-            Path authorizedRoot, boolean ordinaryAccessProfileAssured, boolean portable) {
+            Path authorizedRoot,
+            boolean ordinaryAccessProfileAssured,
+            boolean portable,
+            Consumer<String> unavailable) {
         public static final FilesystemGrant NONE = new FilesystemGrant(null);
+
+        public FilesystemGrant(
+                Path authorizedRoot, boolean ordinaryAccessProfileAssured, boolean portable) {
+            this(authorizedRoot, ordinaryAccessProfileAssured, portable, null);
+        }
 
         public FilesystemGrant(Path authorizedRoot) {
             this(authorizedRoot, false);
@@ -410,6 +420,9 @@ public final class ProtosStandaloneHostedExecution {
                 throw new IllegalArgumentException(
                         "a portable Filesystem grant cannot assert the ordinary access profile");
             }
+            if (authorizedRoot == null && unavailable != null) {
+                throw new IllegalArgumentException("an optional Filesystem grant requires a Filesystem root");
+            }
             if (authorizedRoot != null && !authorizedRoot.isAbsolute()) {
                 throw new IllegalArgumentException("authorized Filesystem root must be absolute");
             }
@@ -429,6 +442,20 @@ public final class ProtosStandaloneHostedExecution {
         public static FilesystemGrant portableDirectory(Path authorizedRoot) {
             return new FilesystemGrant(
                     Objects.requireNonNull(authorizedRoot, "authorizedRoot"), false, true);
+        }
+
+        /**
+         * As {@link #portableDirectory}, for a grant the user did not request explicitly: when the
+         * directory cannot be provisioned, the program starts without {@code filesystem} and
+         * {@code unavailable} receives the reason once, before guest execution.
+         */
+        public static FilesystemGrant portableDirectoryIfAvailable(
+                Path authorizedRoot, Consumer<String> unavailable) {
+            return new FilesystemGrant(
+                    Objects.requireNonNull(authorizedRoot, "authorizedRoot"),
+                    false,
+                    true,
+                    Objects.requireNonNull(unavailable, "unavailable"));
         }
 
         /**
@@ -490,7 +517,8 @@ public final class ProtosStandaloneHostedExecution {
         /**
          * Selects the grant's provider exactly once: the portable ordinary provider for an
          * explicitly portable grant, otherwise the unchanged reinforced Linux provider. A provider
-         * failure refuses the grant; no other provider is ever attempted.
+         * failure refuses the grant, or omits an optional one after reporting it; no other provider
+         * is ever attempted.
          */
         static FilesystemProvisioning provision(FilesystemGrant grant)
                 throws FilesystemGrantProvisioningException {
@@ -512,12 +540,16 @@ public final class ProtosStandaloneHostedExecution {
                 return new FilesystemProvisioning(
                         reinforced, reinforced, new ProtosFilesystemValue());
             } catch (IOException | RuntimeException failure) {
-                throw new FilesystemGrantProvisioningException(
+                String reason =
                         "cannot authorize Filesystem root "
                                 + grant.authorizedRoot()
                                 + ": "
-                                + failure.getMessage(),
-                        failure);
+                                + failure.getMessage();
+                if (grant.unavailable() != null) {
+                    grant.unavailable().accept(reason);
+                    return NONE;
+                }
+                throw new FilesystemGrantProvisioningException(reason, failure);
             }
         }
 

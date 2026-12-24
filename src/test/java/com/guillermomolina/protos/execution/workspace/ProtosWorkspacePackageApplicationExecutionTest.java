@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -145,7 +146,7 @@ final class ProtosWorkspacePackageApplicationExecutionTest {
 
             assertEquals(ProtosExecutionOutcome.State.FAILED, outcome.state());
             assertNotNull(outcome.error());
-            assertFalse(runtimeHost.networkHostInitializedForTesting());
+            assertFalse(runtimeHost.networkProvisionedForTesting());
         }
         assertEquals("argument-value\nargument-value\n", stdout.utf8());
     }
@@ -157,13 +158,13 @@ final class ProtosWorkspacePackageApplicationExecutionTest {
         AtomicReference<ProtosProcessRuntime> observed = new AtomicReference<>();
 
         try (ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
-            assertFalse(runtimeHost.networkHostInitializedForTesting());
+            assertFalse(runtimeHost.networkProvisionedForTesting());
 
             ProtosExecutionOutcome outcome =
                     ProtosWorkspacePackageApplicationExecution.execute(
                             networkRequest(stdout),
                             process -> {
-                                assertTrue(runtimeHost.networkHostInitializedForTesting());
+                                assertTrue(runtimeHost.networkProvisionedForTesting());
                                 observed.set(process);
                             },
                             ProtosWorkspacePackageApplicationExecution.NetworkGrant.HOST_NETWORK,
@@ -176,7 +177,8 @@ final class ProtosWorkspacePackageApplicationExecutionTest {
                             ProtosNetworkCapabilityValue.class, result.indexedAt(0));
             Object applicationNetworkPrototype = result.indexedAt(1);
             assertSame(applicationNetworkPrototype, network.representedDelegationParent(null));
-            assertTrue(runtimeHost.networkHostInitializedForTesting());
+            assertTrue(runtimeHost.networkProvisionedForTesting());
+            assertNull(runtimeHost.networkPollerForTesting(), "an unused grant starts no poller");
         }
 
         assertEquals("argument-value\n", stdout.utf8());
