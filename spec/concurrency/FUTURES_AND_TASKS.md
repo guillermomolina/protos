@@ -397,6 +397,11 @@ operations; such waits are not explicit suspension points of guest code and
 are not governed by this subsection. This subsection standardizes no thread,
 carrier or continuation mechanism.
 
+In such a Process, `Closure.parallel(...)` returns an already terminal Future
+(`PARALLEL_EXECUTION.md` §71.7D), so observing that Future completes under
+rule 1. Suspension points inside the isolated computation are governed by this
+subsection.
+
 ### Suspendible host-initiated RootActor entries
 
 A host-initiated entry is a synchronous invocation of Protos code by the
