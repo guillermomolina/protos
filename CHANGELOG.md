@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.349
+
+- PERF085: Keep the operands of a conditional message to a receiver that is not
+  a Boolean on the operand stack. Functions with many conditionals use much
+  smaller frames.
+
 ## 0.4.348
 
 - New tests check that a closed Context and its objects are released while its
