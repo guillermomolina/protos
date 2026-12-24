@@ -5,7 +5,8 @@ Status: Draft
 Last updated: 2026-10-25
 
 This document is the primary normative owner of the Core Actor-domain semantics
-migrated from `docs/design/CONCURRENCY_DESIGN.md`.
+migrated from the now archived
+[`CONCURRENCY_DESIGN.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/CONCURRENCY_DESIGN.md).
 
 Legacy section numbers are intentionally retained during modularization so
 existing citations remain understandable. Compatibility headings left in the

@@ -91,4 +91,5 @@ Domain owners:
 - spec/concurrency/DISTRIBUTED_RUNTIME.md — Process/Node/Cluster/Group/
   distributed-runtime semantics.
 
-docs/design/CONCURRENCY_DESIGN.md is entirely non-normative.
+protoslang/protos-project-docs:docs/project/history/protos-docs-2026-11-15/docs/design/CONCURRENCY_DESIGN.md
+is entirely non-normative.

@@ -646,8 +646,7 @@ They never grant normative authority to the design document.
 When a design decision becomes language semantics:
 
 - update the real owning normative specification under `spec/`;
-- update every other normative owner genuinely affected by the decision;
-- record the change in a fragment under `spec/changelog/pending/` in the same commit (`spec/AGENTS.md`); and
-- update or annotate the design note so it no longer appears unresolved.
+- update every other normative owner genuinely affected by the decision; and
+- record the change in a fragment under `spec/changelog/pending/` in the same commit (`spec/AGENTS.md`).
 
 Never implement observable behavior directly from that document.

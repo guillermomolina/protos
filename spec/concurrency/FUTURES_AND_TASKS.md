@@ -5,8 +5,9 @@ Status: Draft
 Last updated: 2026-10-25
 
 This document is the primary normative owner of Core Future and task semantics
-that have been migrated out of `../PROTOS_LANGUAGE_SPEC.md` and
-`docs/design/CONCURRENCY_DESIGN.md`.
+that have been migrated out of `../PROTOS_LANGUAGE_SPEC.md` and the
+now archived
+[`CONCURRENCY_DESIGN.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/CONCURRENCY_DESIGN.md).
 
 During modularization, legacy section numbers are retained where useful so
 existing citations remain understandable. Compatibility headings left in the
