@@ -2956,6 +2956,73 @@ final class ProtosFormatterToolBootstrapTest {
     }
 
     @Test
+    void bug064PreservesCommentsAtBodyEdges() throws Exception {
+        List<String[]> cases = new ArrayList<>();
+        List<String> bodies = List.of(
+                "{\n    // first\n    y: 1\n}",
+                "{\n    // first\n    // second\n    y: 1\n    z: 2\n}",
+                "{\n\n    // first\n\n    // second\n\n    y: 1\n}",
+                "{\n    /* one\n two */\n    y: 1\n}",
+                "{ // opening\n    y: 1\n}",
+                "{ // opening\n\n    // own\n    y: 1\n}",
+                "{\n    y: 1 // tail\n}",
+                "{\n    y: 1\n    // last\n}",
+                "{\n    y: 1 // tail\n\n    // last\n\n}",
+                "{\n    // first\n    y: 1 // tail\n}",
+                "{\n    // only\n}",
+                "{ // only\n}",
+                "{ /* only */ }",
+                "{ /* first */ y: 1 /* last */ }",
+                "{ /* one\n two */\n    // own\n    y: 1\n}",
+                "{\n    y: 1\n    z: 2 /* last */ }",
+                "{\n    y: 1\n    z: 2 /* one\n two */\n}");
+        // One document per braced form keeps the number of guest runs small.
+        for (String prefix : List.of("f%d: () => ", "run(%d) ", "if(a%d) ", "x%d: ", "x%d: base ")) {
+            StringBuilder document = new StringBuilder();
+            for (int index = 0; index < bodies.size(); index++) {
+                document.append(String.format(prefix, index)).append(bodies.get(index)).append('\n');
+            }
+            String source = document.toString();
+            assertBoundaryPreservation(source, source);
+            cases.add(preservationCase(source, formatOnce(source, 4100L), true));
+        }
+        assertGuestPolicyBatch(cases);
+    }
+
+    @Test
+    void bug064PreservesNestedBodyEdgesAndNormalizesLayout() throws Exception {
+        String nested = "f: () => {\n"
+                + "    // outer\n"
+                + "    run(item) {\n"
+                + "        // inner\n"
+                + "        if(item > 2) { item = 3 } else {\n"
+                + "            item = 4 // tail\n"
+                + "        }\n"
+                + "        // inner end\n"
+                + "    }\n"
+                + "    // outer end\n"
+                + "}";
+        assertBoundaryPreservation(nested, nested + "\n");
+        assertBoundaryPreservation(
+                "f:()=>{\n\n\n  // note\n1}",
+                "f: () => {\n\n    // note\n    1\n}\n");
+        assertBoundaryPreservation(
+                "f:()=>{/* a */1\n2}",
+                "f: () => {\n    /* a */ 1\n    2\n}\n");
+    }
+
+    @Test
+    void bug064FormatsBundledPreservationPolicyWithItsComments() throws Exception {
+        String source = java.nio.file.Files.readString(TOOL_ROOT.resolve("Preservation.protos"));
+        String formatted = formatOnce(source, 4110L);
+        // The guest policy compares every comment and rebases `else` indexes,
+        // which count the NEWLINE tokens that formatting changes.
+        assertGuestPreservation(source, formatted, true);
+        assertEquals(canonicalOf(source, 4111L), canonicalOf(formatted, 4112L));
+        assertEquals(formatted, formatOnce(formatted, 4113L));
+    }
+
+    @Test
     void bug040CountsOnlySelectedRenderingsWhenWrapping() throws Exception {
         String[] sources = {
             "consume(\n"

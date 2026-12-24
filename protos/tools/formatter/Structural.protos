@@ -839,44 +839,213 @@ formatSequence: (sequence, level, layout) => {
     result
 }
 
-formatBracedSequence: (sequence, level, layout) => {
-    expressions: sequence.expressions
-    result: "{}"
+bodyEdgeComments: (boundaryKind, preceding, following, layout) => {
+    selected: Array()
 
-    if(expressions.size() > 0) {
-        multiline:
-            usesLogicalNewline(
-                expressions,
-                layout
-            )
-
-        if(multiline) {
-            result =
-                "{\n" +
-                indent(level + 1) +
-                formatSequence(
-                    sequence,
-                    level + 1,
-                    layout
-                ) +
-                "\n" +
-                indent(level) +
-                "}"
+    for(comment in layout.comments) {
+        if((comment.boundaryKind == boundaryKind) &&
+            (comment.preceding === preceding) &&
+            (comment.following === following)) {
+            selected = Array(...selected, comment)
         }
+    }
 
-        multiline.ifFalse(() => {
-            result =
-                "{ " +
-                formatSequence(
-                    sequence,
-                    level + 1,
-                    layout
-                ) +
-                " }"
-        })
+    selected
+}
+
+// OWN_LINE and END_OF_LINE comments both end their physical line.
+commentsBreakLine: (comments) => {
+    result: false
+
+    for(comment in comments) {
+        if(comment.placement != "EMBEDDED_BETWEEN_TOKENS") {
+            result = true
+        }
     }
 
     result
+}
+
+// Whether the first comment after an opening brace starts a new line. One
+// that ends the brace's line stays there. So does an embedded one directly
+// followed by an own-line comment: alone on a line it would become OWN_LINE.
+openingCommentStartsLine: (comments, multiline) => {
+    result: multiline
+
+    if(comments[0].placement == "END_OF_LINE") {
+        result = false
+    }
+
+    if((comments[0].placement == "EMBEDDED_BETWEEN_TOKENS") &&
+        (comments.size() > 1)) {
+        if(comments[1].placement == "OWN_LINE") {
+            result = false
+        }
+    }
+
+    result
+}
+
+formatBodyEdgeComments: (comments, startsLine, level, layout) => {
+    result: ""
+    lineBreak: startsLine
+    blankLine: false
+
+    for(comment in comments) {
+        ownLine: comment.placement == "OWN_LINE"
+        separator: " "
+
+        if(ownLine || lineBreak) {
+            separator = "\n"
+
+            if(blankLine || (ownLine && comment.blankLineBefore)) {
+                separator = "\n\n"
+            }
+
+            separator = separator + indent(level)
+        }
+
+        result = result + separator + layout.commentText(comment)
+        lineBreak = comment.placement != "EMBEDDED_BETWEEN_TOKENS"
+        blankLine = lineBreak && comment.blankLineAfter
+    }
+
+    result
+}
+
+// Separator between the last of these comments and the token that follows.
+separatorAfterComments: (comments, level) => {
+    last: comments[comments.size() - 1]
+    result: " "
+
+    if(last.placement != "EMBEDDED_BETWEEN_TOKENS") {
+        result = "\n"
+
+        if(last.blankLineAfter) {
+            result = "\n\n"
+        }
+
+        result = result + indent(level)
+    }
+
+    result
+}
+
+// Shared braces of Closure and Object bodies. formatItems renders the items
+// one level deeper. A comment that ends its line makes the body multiline.
+formatBracedBody: (owner, items, formatItems, level, layout) => {
+    result: "{}"
+
+    if(items.size() == 0) {
+        comments:
+            bodyEdgeComments(
+                "BRACED_BODY_EMPTY",
+                owner.path,
+                owner.path,
+                layout
+            )
+
+        if(comments.size() > 0) {
+            result =
+                "{" +
+                formatBodyEdgeComments(
+                    comments,
+                    openingCommentStartsLine(
+                        comments,
+                        commentsBreakLine(comments)
+                    ),
+                    level + 1,
+                    layout
+                ) +
+                separatorAfterComments(comments, level) +
+                "}"
+        }
+    } else {
+        before:
+            bodyEdgeComments(
+                "BRACED_BODY_BEFORE_FIRST",
+                owner.path,
+                items[0].path,
+                layout
+            )
+
+        after:
+            bodyEdgeComments(
+                "BRACED_BODY_AFTER_LAST",
+                items[items.size() - 1].path,
+                owner.path,
+                layout
+            )
+
+        multiline:
+            usesLogicalNewline(items, layout) ||
+            commentsBreakLine(before) ||
+            commentsBreakLine(after)
+
+        opening: " "
+        closing: " "
+
+        if(multiline) {
+            opening = "\n" + indent(level + 1)
+            closing = "\n" + indent(level)
+        }
+
+        if(before.size() > 0) {
+            opening =
+                formatBodyEdgeComments(
+                    before,
+                    openingCommentStartsLine(before, multiline),
+                    level + 1,
+                    layout
+                ) +
+                separatorAfterComments(before, level + 1)
+        }
+
+        if(after.size() > 0) {
+            last: after[after.size() - 1]
+
+            // A single-line embedded comment must keep the brace on its line
+            // to stay embedded. One that spans lines after the last item is
+            // embedded either way, so the brace keeps its canonical line.
+            keepsClosing:
+                (last.placement == "EMBEDDED_BETWEEN_TOKENS") &&
+                containsNewline(last.rawText) &&
+                (!commentsBreakLine(after))
+
+            if(!keepsClosing) {
+                closing = separatorAfterComments(after, level)
+            }
+
+            closing =
+                formatBodyEdgeComments(
+                    after,
+                    false,
+                    level + 1,
+                    layout
+                ) +
+                closing
+        }
+
+        result = "{" + opening + formatItems() + closing + "}"
+    }
+
+    result
+}
+
+formatBracedSequence: (sequence, level, layout) => {
+    formatBracedBody(
+        sequence,
+        sequence.expressions,
+        () => {
+            formatSequence(
+                sequence,
+                level + 1,
+                layout
+            )
+        },
+        level,
+        layout
+    )
 }
 
 formatObjectItem: (item, level, layout) => {
@@ -932,43 +1101,20 @@ formatObjectItems: (items, level, layout) => {
     result
 }
 
-formatObjectBody: (items, level, layout) => {
-    result: "{}"
-
-    if(items.size() > 0) {
-        multiline:
-            usesLogicalNewline(
-                items,
+formatObjectBody: (object, level, layout) => {
+    formatBracedBody(
+        object,
+        object.items,
+        () => {
+            formatObjectItems(
+                object.items,
+                level + 1,
                 layout
             )
-
-        if(multiline) {
-            result =
-                "{\n" +
-                indent(level + 1) +
-                formatObjectItems(
-                    items,
-                    level + 1,
-                    layout
-                ) +
-                "\n" +
-                indent(level) +
-                "}"
-        }
-
-        multiline.ifFalse(() => {
-            result =
-                "{ " +
-                formatObjectItems(
-                    items,
-                    level + 1,
-                    layout
-                ) +
-                " }"
-        })
-    }
-
-    result
+        },
+        level,
+        layout
+    )
 }
 
 formatParameter: (parameter, level, layout) => {
@@ -2262,7 +2408,7 @@ formatExpression = (node, level, layout) => {
     if(kind == "OBJECT") {
         body:
             formatObjectBody(
-                node.items,
+                node,
                 level,
                 layout
             )
@@ -2477,6 +2623,11 @@ formatBody: (sourceLayout) => {
                 (comment.placement == "END_OF_LINE") ||
                 (comment.placement == "OWN_LINE"))
 
+        bracedBodyComment:
+            (comment.boundaryKind == "BRACED_BODY_EMPTY") ||
+            (comment.boundaryKind == "BRACED_BODY_BEFORE_FIRST") ||
+            (comment.boundaryKind == "BRACED_BODY_AFTER_LAST")
+
         embeddedComment:
             (comment.boundaryKind == "NONE") &&
             (comment.placement == "EMBEDDED_BETWEEN_TOKENS") &&
@@ -2494,6 +2645,7 @@ formatBody: (sourceLayout) => {
             mapTableComment ||
             nonLocalReturnComment ||
             namedArgumentComment ||
+            bracedBodyComment ||
             embeddedComment).ifFalse(() => {
             Error().signal()
         })

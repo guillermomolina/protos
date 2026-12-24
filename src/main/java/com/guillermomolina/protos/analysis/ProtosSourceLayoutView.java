@@ -111,6 +111,9 @@ public final class ProtosSourceLayoutView {
         MAP_TABLE_AFTER_LAST_ENTRY,
         MAP_ENTRY_BEFORE_COLON,
         MAP_ENTRY_AFTER_COLON,
+        BRACED_BODY_EMPTY,
+        BRACED_BODY_BEFORE_FIRST,
+        BRACED_BODY_AFTER_LAST,
         NON_LOCAL_RETURN_OPERAND,
         NAMED_ARGUMENT_BEFORE_COLON,
         NAMED_ARGUMENT_AFTER_COLON,
@@ -985,6 +988,14 @@ public final class ProtosSourceLayoutView {
                                 structuralIndex);
             }
 
+            if (boundary.isEmpty()) {
+                boundary =
+                        bracedBodyCommentBoundary(
+                                occurrence.span(),
+                                tokenOccurrences,
+                                structuralIndex);
+            }
+
             if (boundary.isPresent()) {
                 ResolvedBoundary resolved =
                         boundary.orElseThrow();
@@ -1769,6 +1780,102 @@ public final class ProtosSourceLayoutView {
         }
 
         return Optional.empty();
+    }
+
+    /**
+     * Comments at the edges of a braced Closure or Object body. Ownership is
+     * decided from the code tokens on both sides of the comment, so a comment
+     * outside the body's own braces never matches. The body's Sequence, or
+     * the Object itself, is the owner on the side of the brace.
+     */
+    private static Optional<ResolvedBoundary>
+            bracedBodyCommentBoundary(
+                    SourceSpan comment,
+                    List<TokenOccurrence> tokenOccurrences,
+                    StructuralIndex structuralIndex) {
+        TokenOccurrence before = null;
+        TokenOccurrence after = null;
+        for (TokenOccurrence occurrence : tokenOccurrences) {
+            if (occurrence.token().type() == TokenType.NEWLINE) {
+                continue;
+            }
+            if (occurrence.span().endOffset() <= comment.startOffset()) {
+                before = occurrence;
+            } else if (occurrence.span().startOffset()
+                    >= comment.endOffset()) {
+                after = occurrence;
+                break;
+            }
+        }
+        if (before == null || after == null) {
+            return Optional.empty();
+        }
+
+        boolean afterOpen = before.token().type() == TokenType.LBRACE;
+        boolean beforeClose = after.token().type() == TokenType.RBRACE;
+        if (!afterOpen && !beforeClose) {
+            return Optional.empty();
+        }
+
+        for (StructuralNode structuralNode : structuralIndex.nodes) {
+            Object owner;
+            List<?> elements;
+            if (structuralNode.node() instanceof SurfaceClosure closure
+                    && !closure.expressionBody()) {
+                owner = closure.body();
+                elements = closure.body().expressions();
+            } else if (structuralNode.node()
+                    instanceof SurfaceObject object) {
+                owner = object;
+                elements = object.items();
+            } else {
+                continue;
+            }
+
+            boolean closesOwner =
+                    beforeClose
+                            && after.span().endOffset()
+                                    == structuralNode.span().endOffset();
+            Object preceding = owner;
+            Object following = owner;
+            CommentBoundaryKind kind;
+
+            if (elements.isEmpty()) {
+                if (!afterOpen || !closesOwner) {
+                    continue;
+                }
+                kind = CommentBoundaryKind.BRACED_BODY_EMPTY;
+            } else if (afterOpen
+                    && after.span().startOffset()
+                            == bodyElementSpan(elements.getFirst())
+                                    .startOffset()) {
+                kind = CommentBoundaryKind.BRACED_BODY_BEFORE_FIRST;
+                following = elements.getFirst();
+            } else if (closesOwner
+                    && before.span().endOffset()
+                            == bodyElementSpan(elements.getLast())
+                                    .endOffset()) {
+                kind = CommentBoundaryKind.BRACED_BODY_AFTER_LAST;
+                preceding = elements.getLast();
+            } else {
+                continue;
+            }
+
+            return Optional.of(
+                    new ResolvedBoundary(
+                            structuralIndex.pathOf(preceding).orElseThrow(),
+                            structuralIndex.pathOf(following).orElseThrow(),
+                            kind,
+                            Optional.empty()));
+        }
+
+        return Optional.empty();
+    }
+
+    private static SourceSpan bodyElementSpan(Object element) {
+        return element instanceof SurfaceObjectItem item
+                ? item.span()
+                : ((SurfaceExpression) element).span();
     }
 
     private static Optional<ResolvedBoundary> sequenceBoundary(
