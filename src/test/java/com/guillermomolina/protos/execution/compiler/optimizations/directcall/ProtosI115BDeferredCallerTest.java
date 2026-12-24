@@ -572,6 +572,63 @@ final class ProtosI115BDeferredCallerTest {
         });
     }
 
+    /**
+     * A callee that registers its caller need during the first call of a site leaves the
+     * site's inline cache entry usable: a caller compiled before the next call still finds it.
+     */
+    @Test
+    void registeringACallerNeedKeepsTheInlineCacheEntryOfTheRunningCall() throws Exception {
+        withCore(module -> {
+            evaluate("""
+                    callee: (value) => { context.hasSlot("value"); value }
+                    caller: () => { callee(9) }
+                    holder: { step: () => { context.hasSlot("value"); 9 } }
+                    sender: () => { holder.step() }
+                    """, "perf085-entry-define.protos", module);
+            for (List<String> pair : List.of(
+                    List.of("caller", "callee"), List.of("sender", "holder.step"))) {
+                String caller = pair.get(0);
+                ProtosBytecodeRootNode callee = (ProtosBytecodeRootNode)
+                        directTarget(closure(pair.get(1), module)).getRootNode();
+                enterCachedTier(caller, module);
+                assertFalse(callee.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
+                assertInteger(9, evaluate(caller + "()\n", "perf085-entry.protos", module));
+                assertTrue(callee.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
+
+                List<Node> first = directCalls(functionRoot(caller, module), callee);
+                assertEquals(1, first.size(), caller);
+                assertInteger(9, evaluate(caller + "()\n", "perf085-entry.protos", module));
+                List<Node> second = directCalls(functionRoot(caller, module), callee);
+                assertEquals(1, second.size(), caller);
+                assertSame(first.get(0), second.get(0), caller);
+            }
+        });
+    }
+
+    private static List<Node> directCalls(
+            ProtosBytecodeRootNode caller, ProtosBytecodeRootNode callee) {
+        List<Node> calls = new ArrayList<>();
+        // Operation nodes hang from their instructions, not from the root's children.
+        for (var instruction : caller.getBytecodeNode().getInstructionsAsList()) {
+            for (var argument : instruction.getArguments()) {
+                Node operation = argument.getKind()
+                                == com.oracle.truffle.api.bytecode.Instruction.Argument.Kind.NODE_PROFILE
+                        ? argument.asCachedNode() : null;
+                if (operation == null) {
+                    continue;
+                }
+                operation.accept(node -> {
+                    if (node instanceof com.oracle.truffle.api.nodes.DirectCallNode call
+                            && call.getCallTarget() == callee.getCallTarget()) {
+                        calls.add(node);
+                    }
+                    return true;
+                });
+            }
+        }
+        return calls;
+    }
+
     @Test
     void provenAndUnknownEntriesUseLegalCallerPayloads() throws Exception {
         withCore(module -> {

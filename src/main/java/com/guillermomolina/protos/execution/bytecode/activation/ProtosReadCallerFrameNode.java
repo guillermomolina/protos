@@ -110,7 +110,7 @@ final class ProtosReadCallerFrameNode {
 
         /*
          * Register the missing caller dependency and invalidate
-         * incoming direct-call assumptions for subsequent calls.
+         * the compiled callers that omitted it.
          */
         if (located.calleeRoot() instanceof ProtosBytecodeRootNode source) {
             source.requestCallerNeed(
