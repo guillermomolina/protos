@@ -640,7 +640,7 @@ final class ProtosI115BytesDirectOperationTest {
                     }
                 }
                 assertTrue(selectionNode != null, function);
-                var cacheField = selectionNode.getClass().getDeclaredField("bytesInheritedShared_cache");
+                var cacheField = selectionNode.getClass().getDeclaredField("representationInheritedShared_cache");
                 cacheField.setAccessible(true);
                 Object entry = cacheField.get(selectionNode);
                 assertTrue(entry != null, function + ": shared Bytes inherited selection installed");
