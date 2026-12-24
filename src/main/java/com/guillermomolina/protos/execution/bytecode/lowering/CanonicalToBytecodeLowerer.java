@@ -8779,7 +8779,7 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /**
-     * D237 / one name-bearing invocation.
+     * One name-bearing invocation.
      *
      * Without a spread, the values are supplied in source order beside the
      * constant labels of the site. With one, the argument count is dynamic

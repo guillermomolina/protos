@@ -941,7 +941,7 @@ final class ProtosFrameArguments {
     }
 
     /**
-     * D237 / presence of a supplied formal parameter.
+     * Presence of a supplied formal parameter.
      *
      * A call supplies a prefix of the parameters, except that a named call
      * may omit an earlier parameter that has a default: its position holds

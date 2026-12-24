@@ -2176,6 +2176,48 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /*
+     * The complete send selection of an indexed operation. The cached entry
+     * reuses the method selected for the receiver, as an ordinary send does.
+     */
+    @GenerateUncached
+    @GenerateInline(false)
+    abstract static class IndexedMethodSelectionNode extends Node {
+
+        abstract Object execute(
+                VirtualFrame frame, String selector, Object receiver, ProtosBytecodeRootNode root);
+
+        @Specialization(
+                guards = "selector == cachedSelector",
+                limit = "1",
+                excludeForUncached = true)
+        static Object doCached(
+                VirtualFrame frame,
+                String selector,
+                Object receiver,
+                ProtosBytecodeRootNode root,
+                @Cached("selector") String cachedSelector,
+                @Cached("toTruffleString(cachedSelector)") TruffleString cachedName,
+                @Cached ProtosExperimentalGetMethodNode getMethod) {
+            return getMethod.execute(frame, cachedName, false, receiver);
+        }
+
+        @Specialization(replaces = "doCached")
+        @InliningCutoff
+        static Object doGeneric(
+                VirtualFrame frame,
+                String selector,
+                Object receiver,
+                ProtosBytecodeRootNode root) {
+            return ProtosExperimentalGetMethodNode.select(
+                    receiver, selector, root, frame.getArguments());
+        }
+
+        static TruffleString toTruffleString(String selector) {
+            return TruffleString.fromJavaStringUncached(selector, TruffleString.Encoding.UTF_16);
+        }
+    }
+
+    /*
      * The generic path of BinarySubscript, SetItem and GetLen. When the
      * selected behavior is the standard one, the operands lie outside its
      * admitted lanes and the standard indexed Error is signaled. Otherwise
@@ -2193,16 +2235,16 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             Object receiver,
             Object[] callArguments,
             ProtosBytecodeRootNode root,
+            IndexedMethodSelectionNode methodSelection,
             ProtosFunctionCallDispatchers.CallNode call) {
         Object[] frameArguments = frame.getArguments();
-        if (StandardIndexedSelectionNode.selectsStandard(selector, receiver, frameArguments)) {
+        if (StandardIndexedSelectionNode.isStandardIndexedValue(receiver)
+                && StandardIndexedSelectionNode.selectsStandard(
+                        selector, receiver, frameArguments)) {
             throw indexedErrorOf(frameArguments);
         }
-        Object method = ProtosExperimentalGetMethodNode.select(
-                ProtosNumericValueSupport.guestValue(receiver),
-                selector,
-                root,
-                frameArguments);
+        Object method = methodSelection.execute(
+                frame, selector, ProtosNumericValueSupport.guestValue(receiver), root);
         return call.execute(frame, false, method, callArguments, null, root);
     }
 
@@ -5096,6 +5138,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object index,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
+                @Cached IndexedMethodSelectionNode methodSelection,
                 @Cached ProtosFunctionCallDispatchers.CallNode call,
                 @Bind BytecodeNode bytecode) {
             return StoreAndTestContinuation.storeResult(
@@ -5105,7 +5148,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                             null, ProtosFrameArguments.functionCallMarker(),
                             null, null, null,
                             ProtosNumericValueSupport.guestValue(index)),
-                    root, call), frame, bytecode);
+                    root, methodSelection, call), frame, bytecode);
         }
     }
 
@@ -5244,6 +5287,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object value,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
+                @Cached IndexedMethodSelectionNode methodSelection,
                 @Cached ProtosFunctionCallDispatchers.CallNode call,
                 @Bind BytecodeNode bytecode) {
             return StoreAndTestContinuation.storeResult(
@@ -5254,7 +5298,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                             null, null, null,
                             ProtosNumericValueSupport.guestValue(index),
                             ProtosNumericValueSupport.guestValue(value)),
-                    root, call), frame, bytecode);
+                    root, methodSelection, call), frame, bytecode);
         }
     }
 
@@ -6072,9 +6116,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
                 @Shared("stringSelection") @Cached ProtosNumericSelectionNode stringSelection,
+                @Shared("selectedMethod") @Cached IndexedMethodSelectionNode methodSelection,
                 @Shared("selectedCall") @Cached ProtosFunctionCallDispatchers.CallNode call,
                 @Bind BytecodeNode bytecode) {
-            return doSelected(outcome, string, frame, root, call, bytecode);
+            return doSelected(outcome, string, frame, root, methodSelection, call, bytecode);
         }
 
         @Specialization(guards = "selection.execute(frame, SELECTOR, array)")
@@ -6107,6 +6152,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object receiver,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
+                @Shared("selectedMethod") @Cached IndexedMethodSelectionNode methodSelection,
                 @Shared("selectedCall") @Cached ProtosFunctionCallDispatchers.CallNode call,
                 @Bind BytecodeNode bytecode) {
             return StoreAndTestContinuation.storeResult(
@@ -6115,7 +6161,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     ProtosFrameArguments.dispatchedCall0(
                             null, ProtosFrameArguments.functionCallMarker(),
                             null, null, null),
-                    root, call), frame, bytecode);
+                    root, methodSelection, call), frame, bytecode);
         }
     }
 
@@ -7660,7 +7706,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
 
     /**
-     * D237 / cold name-aware call with a spread, after operand evaluation.
+     * Cold name-aware call with a spread, after operand evaluation.
      *
      * The argument vector retains both positional values and source
      * labels. Only this operation freezes the P,K packet. Ordinary

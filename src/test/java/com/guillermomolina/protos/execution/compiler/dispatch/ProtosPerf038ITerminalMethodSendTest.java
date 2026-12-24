@@ -1113,7 +1113,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
                 assertInteger(i + 1, evaluate("run(right, " + (i + 1) + ")", "bytes-right.protos", module));
                 assertInteger(i + 1000, evaluate("run(stranger, " + i + ")", "bytes-stranger.protos", module));
             }
-            List<Object> entries = getMethodEntries("run", module, "doBytesInherited");
+            List<Object> entries = getMethodEntries("run", module, "doRepresentationInherited");
             assertEquals(2, entries.size(), "one entry per exact parent, shared by compatible receivers");
             for (Object entry : entries) {
                 var selection = inheritedSelection(entry);
@@ -1141,11 +1141,55 @@ final class ProtosPerf038ITerminalMethodSendTest {
             assertInteger(2, evaluate("run(right, 2)", "bytes-parent-restored.protos", module));
             evaluate("left.add: (value) => { value + 5000 }", "bytes-own-define.protos", module);
             assertInteger(5001, evaluate("run(left, 1)", "bytes-own-selected.protos", module));
-            assertFalse(getMethodEntries("run", module, "doBytesOwn").isEmpty());
+            assertFalse(getMethodEntries("run", module, "doRepresentationOwn").isEmpty());
             evaluate("left.add = (value) => { value + 6000 }", "bytes-own-replace.protos", module);
             assertInteger(6001, evaluate("run(left, 1)", "bytes-own-current.protos", module));
             evaluate("left.removeSlot(\"add\")", "bytes-own-remove.protos", module);
             assertInteger(3, evaluate("run(left, 3)", "bytes-own-restored.protos", module));
+        });
+    }
+
+    /** Maps and Arrays install cached entries by exact class, Shape and parent. */
+    @Test
+    void mapAndArraySelectionIsCachedByExactClass() throws Exception {
+        withCore(module -> {
+            evaluate("""
+                    factory: Map { describe: (n) => { n + 1000 } }
+                    list: Array { describe: (n) => { n + 2000 } }
+                    left: factory()
+                    right: factory()
+                    items: list()
+                    ordinary: factory {}
+                    run: (r, n) => { r.describe(n) }
+                    """, "representation-define.protos", module);
+            enterCachedTier("run", module);
+            assertInstanceOf(ProtosArrayValue.class, object("items", module));
+            assertSame(object("left", module).getShape(), object("ordinary", module).getShape(),
+                    "the Shape alone does not separate a Map from an ordinary object");
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                assertInteger(i + 1000, evaluate("run(left, " + i + ")", "representation-left.protos", module));
+                assertInteger(i + 1000, evaluate("run(right, " + i + ")", "representation-right.protos", module));
+                assertInteger(i + 2000, evaluate("run(items, " + i + ")", "representation-items.protos", module));
+                assertInteger(i + 1000, evaluate("run(ordinary, " + i + ")", "representation-ordinary.protos", module));
+            }
+            List<Object> entries = getMethodEntries("run", module, "doRepresentationInherited");
+            assertEquals(2, entries.size(), "one entry for both Maps and one for the Array");
+            for (Object entry : entries) {
+                var selection = inheritedSelection(entry);
+                assertTrue(selection.home() == object("factory", module)
+                        || selection.home() == object("list", module));
+            }
+            assertEquals(1, getMethodEntries("run", module, "doInherited").size(),
+                    "the ordinary object uses its own family");
+
+            evaluate("factory.describe = (n) => { n + 3000 }", "representation-replace.protos", module);
+            assertInteger(3001, evaluate("run(left, 1)", "representation-replaced.protos", module));
+            evaluate("left.describe: (n) => { n + 4000 }", "representation-own.protos", module);
+            assertInteger(4001, evaluate("run(left, 1)", "representation-own-left.protos", module));
+            assertInteger(3001, evaluate("run(right, 1)", "representation-own-right.protos", module));
+            assertFalse(getMethodEntries("run", module, "doRepresentationOwn").isEmpty());
+            evaluate("left.removeSlot(\"describe\")", "representation-remove.protos", module);
+            assertInteger(3001, evaluate("run(left, 1)", "representation-restored.protos", module));
         });
     }
 
@@ -1172,7 +1216,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
                     assertInteger(2001, evaluate("run(heir, 1)", "bytes-family-inherited.protos", module));
                     assertInteger(1, evaluate("run(bytes, 1)", "bytes-family-bytes.protos", module));
                 }
-                assertEquals(1, getMethodEntries("run", module, "doBytesInherited").size());
+                assertEquals(1, getMethodEntries("run", module, "doRepresentationInherited").size());
                 assertEquals(1, getMethodEntries("run", module, "doOwn").size());
                 assertEquals(1, getMethodEntries("run", module, "doInherited").size());
             });
