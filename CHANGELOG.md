@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.361
+
+- Keep a `#!` line first in Protos-owned source files, with the APL notice
+  immediately after it, and move the `#!` line of `scripts/native-test.sh` and
+  `scripts/native-generate-init-args.sh` to the first line, where it takes
+  effect.
+
 ## 0.4.360
 
 - In a standard Polyglot embedding, `Context.eval` and `Value.execute` are now rejected once
