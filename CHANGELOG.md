@@ -16,6 +16,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.347
+
+- `Closure.parallel(...)` now works in a standard Polyglot embedding whose host
+  permits guest thread creation, where every admitted job previously failed with
+  a generic `Error`. Jobs run on bounded carriers owned by the Context and joined
+  when it closes. Embeddings that deny guest thread creation and standalone
+  execution are unchanged (BUG063).
+
 ## 0.4.346
 
 - Function calls keep their local variables alive after returning only when a

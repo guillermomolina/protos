@@ -18,6 +18,7 @@ package com.guillermomolina.protos.runtime.process;
 
 import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosActorScheduler;
+import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import java.util.Objects;
 import java.util.Arrays;
@@ -222,6 +223,32 @@ public interface ProtosProcessExecutionHost {
      */
     default boolean permitsGuestThreadsForRuntime() {
         return true;
+    }
+
+    /** The carriers one execution host owns for isolated parallel jobs. */
+    interface ParallelCarriers {
+        /**
+         * Accepts {@code job} for a carrier entered in the owning Context.
+         *
+         * @throws java.util.concurrent.RejectedExecutionException when no carrier can take it
+         */
+        void execute(Runnable job);
+
+        /** Removes and returns an accepted job no carrier has taken, or {@code null}. */
+        Runnable pollQueued();
+
+        /** Registers the running root Task of a job, so closing the host can cancel it. */
+        void begin(ProtosTask root);
+
+        void end(ProtosTask root);
+    }
+
+    /**
+     * Returns the carriers of this host's isolated parallel jobs. Jobs of a host that
+     * returns empty use the shared carriers, which enter through {@link #callForRuntime}.
+     */
+    default Optional<ParallelCarriers> parallelCarriersForRuntime() {
+        return Optional.empty();
     }
 
     /**
