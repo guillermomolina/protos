@@ -773,14 +773,16 @@ final class ProtosFunctionCallDispatchers {
          * invocation role, so no ReturnHome mode is cached here; the general invocation selects
          * the home per call from the actual Closure and B5 arguments.
          *
-         * No separate phase guard: effectiveTargetForAdmissionOrNull answers a target only when
-         * the plan's activation root, whose CallTarget it is, is admissible now, so equality
-         * with the cached target already proves the cached root's phase.
+         * Admission checks the language and phase of the plan once, when the entry is created. A
+         * hit compares only the plan's own target: a CallTarget belongs to one language, so
+         * equality with the cached target proves the plan's language. The phase can change after
+         * admission, so it is checked on every call, on the constant cached root.
          */
         @Specialization(
                 guards = {
-                    "effectiveTarget != null",
-                    "effectiveTarget == cachedTarget"
+                    "cachedTarget != null",
+                    "preparedTarget == cachedTarget",
+                    "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
                 limit = "3",
                 replaces = "callFunctionCached")
@@ -793,9 +795,9 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosBytecodeRootNode root,
                 ProtosLanguageContext enteredContext,
-                @Bind("effectiveTargetForAdmissionOrNull(closure, enteredContext)")
-                        RootCallTarget effectiveTarget,
-                @Cached("effectiveTarget") RootCallTarget cachedTarget,
+                @Bind("preparedTargetOrNull(closure)") RootCallTarget preparedTarget,
+                @Cached("effectiveTargetForAdmissionOrNull(closure, enteredContext)")
+                        RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
                 @Bind("calleeRootOrNull(cachedTarget)")
                         ProtosBytecodeRootNode cachedCallee,
@@ -885,6 +887,10 @@ final class ProtosFunctionCallDispatchers {
         @Idempotent
         static boolean isSingleContext() {
             return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static RootCallTarget preparedTargetOrNull(ProtosClosureValue closure) {
+            return ProtosClosureCallPreparation.preparedTargetOrNull(closure);
         }
 
         static RootCallTarget effectiveTargetForAdmissionOrNull(
