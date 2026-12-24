@@ -530,7 +530,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @CompilationFinal private transient LexicalFrameLayout lexicalFrameLayout;
 
     @CompilationFinal private transient boolean lexicalFrameEverEscaped;
-    private final ConditionProfile publishedClosureFrameProfile =
+    private final ConditionProfile escapedClosureFrameProfile =
             ConditionProfile.create();
 
     /*
@@ -1386,9 +1386,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * A published Closure activation can outlive its physical root.
-     * Preserve its live lexical frame on normal or exceptional departure.
-     * Compact calls without a published activation stay unmaterialized.
+     * The lexical scope of a published Closure activation can outlive its
+     * physical root. Preserve its live frame on normal or exceptional
+     * departure only when that scope has escaped: an activation published
+     * just to carry this invocation's state to a callee leaves no reader of
+     * its bindings, so its frame stays unmaterialized, like a compact call's.
      */
     private void retainPublishedClosureFrameOnExit(
             VirtualFrame frame,
@@ -1397,13 +1399,16 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         if (lexicalFrameLayout == null) {
             return;
         }
-        if (publishedClosureFrameProfile.profile(
-                ProtosFrameArguments.hasPublishedActivation(frame.getArguments()))) {
+        Object[] arguments = frame.getArguments();
+        if (escapedClosureFrameProfile.profile(
+                ProtosFrameArguments.hasPublishedActivation(arguments)
+                        && ProtosFrameArguments.publishedActivation(arguments)
+                                .lexicalScopeEscapedForRuntime())) {
             retainEscapedClosureFrame(
                     frame,
                     bytecode,
                     bytecodeIndex,
-                    ProtosFrameArguments.publishedActivation(frame.getArguments()));
+                    ProtosFrameArguments.publishedActivation(arguments));
         }
     }
 

@@ -892,6 +892,89 @@ final class ProtosI115PublishedLexicalContextTest {
         });
     }
 
+    @Test
+    void publishedActivationWhoseScopeNeverEscapedRetainsNoFrameView() throws Exception {
+        withFixture(f -> {
+            ProtosClosureValue normal = closure(f, "(() => { x: 7\n x })");
+            ProtosClosureValue failing = closure(f, "(() => { x: 7\n Error().signal() })");
+            for (int repeat = 0; repeat < 4; repeat++) {
+                ProtosActivation returned = publishedCompactInvocation(f, normal);
+                assertEquals(7L, enter(normal, returned));
+                assertFalse(returned.lexicalScopeEscapedForRuntime());
+                assertNull(returned.publishedClosureLexicalAuthorityForRuntime());
+
+                ProtosActivation thrown = publishedCompactInvocation(f, failing);
+                assertThrows(ProtosSignalException.class, () -> enter(failing, thrown));
+                assertFalse(thrown.lexicalScopeEscapedForRuntime());
+                assertNull(thrown.publishedClosureLexicalAuthorityForRuntime());
+            }
+        });
+    }
+
+    @Test
+    void capturedEnvironmentKeepsItsBindingsAfterNormalAndExceptionalExit() throws Exception {
+        withFixture(f -> {
+            ProtosClosureValue normal = closure(f, "(() => { x: 7\n x })");
+            ProtosClosureValue failing = closure(f, "(() => { x: 7\n Error().signal() })");
+            for (int repeat = 0; repeat < 4; repeat++) {
+                // An unescaped exit first, so the site has seen both states.
+                assertEquals(7L, execute(f, normal));
+                ProtosActivation returned = publishedCompactInvocation(f, normal);
+                ProtosLexicalEnvironment afterReturn = returned.lexicalEnvironmentForClosureCapture();
+                assertEquals(7L, enter(normal, returned));
+                assertLiveAfterExit(returned, afterReturn);
+
+                ProtosActivation thrown = publishedCompactInvocation(f, failing);
+                ProtosLexicalEnvironment afterThrow = thrown.lexicalEnvironmentForClosureCapture();
+                assertThrows(ProtosSignalException.class, () -> enter(failing, thrown));
+                assertLiveAfterExit(thrown, afterThrow);
+            }
+        });
+    }
+
+    @Test
+    void existingContextKeepsItsBindingsAfterNormalAndExceptionalExit() throws Exception {
+        withFixture(f -> {
+            for (String body : List.of("x", "Error().signal()")) {
+                ProtosClosureValue closure = closure(f, "(() => { x: 7\n " + body + " })");
+                ProtosActivation activation = invocation(f, closure);
+                ProtosObjectValue context = activation.context();
+                if (body.equals("x")) {
+                    assertEquals(7L, enter(closure, activation));
+                } else {
+                    assertThrows(ProtosSignalException.class, () -> enter(closure, activation));
+                }
+                assertSame(context, activation.context());
+                assertEquals(7L, local(context, "x"));
+                context.assignLocalSlot("x", 8L);
+                assertEquals(8L, local(context, "x"));
+            }
+        });
+    }
+
+    /* The activation an ordinary guest call publishes: its Context is still deferred. */
+    private static ProtosActivation publishedCompactInvocation(
+            Fixture fixture, ProtosClosureValue closure) {
+        ProtosActivation activation = ProtosFrameArguments.activation(
+                ProtosCompactCallTestSupport.compactDirectClosureCall(
+                        closure, fixture.module, null, new Object[0]));
+        assertNull(activation.materializedContextOrNullForRuntime());
+        return activation;
+    }
+
+    private static Object enter(ProtosClosureValue closure, ProtosActivation activation) {
+        return closure.executionPlan().orElseThrow().executeBytecodeActivationForTesting(activation);
+    }
+
+    private static void assertLiveAfterExit(
+            ProtosActivation activation, ProtosLexicalEnvironment environment) {
+        assertNotNull(activation.publishedClosureLexicalAuthorityForRuntime());
+        assertTrue(environment.isDeferredForRuntime());
+        assertEquals(7L, environment.readLocalSlotForRuntime("x").orElseThrow());
+        environment.assignLocalSlotForRuntime("x", 8L);
+        assertEquals(8L, local(environment.context(), "x"));
+    }
+
     /* Instruction names without the custom-operation prefix and quickening suffix. */
     private static List<String> operations(BytecodeNode node) {
         return node.getInstructionsAsList().stream()
