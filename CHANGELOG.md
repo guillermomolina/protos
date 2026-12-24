@@ -16,6 +16,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.355
+
+- BUG063: `Closure.parallel(...)` now works in embeddings that do not permit
+  guest thread creation. The isolated job runs inside the call, which returns an
+  already terminal Future (D308-B2). A job that would actually suspend fails
+  with an `Error` instead of an internal host exception, and a cancelling
+  Context close interrupts a running job.
+
 ## 0.4.354
 
 - PERF085: A call site keeps its inline cache entry when the called function

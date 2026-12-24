@@ -29,6 +29,7 @@ import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.guillermomolina.protos.runtime.ProtosSemanticTransferRecord;
 import com.guillermomolina.protos.runtime.ProtosSemanticTransferValue;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleSafepoint;
 import java.util.*;
 import java.util.concurrent.*;
@@ -87,8 +88,16 @@ public final class ProtosParallelRuntime {
 
     private ProtosParallelRuntime(){}
 
-    /** The execution host a P domain was placed under, or null when it is not a placed P domain. */
-    static ProtosProcessExecutionHost placementHostOrNull(ProtosActorExecutionDomain domain){
+    /**
+     * The execution host of the Process that {@code domain} belongs to, or null when it has none.
+     * A P domain has no Actor; its host is the one it was placed under.
+     */
+    @TruffleBoundary
+    static ProtosProcessExecutionHost executionHostOrNull(ProtosActorExecutionDomain domain){
+        ProtosActor actor=domain.currentActorForRuntime().orElse(null);
+        if(actor!=null)return actor.processForRuntime()
+                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
+                .orElse(null);
         PPlacement placement=PlacementRegistry.DOMAINS.get(domain);
         return placement==null?null:placement.host();
     }
@@ -114,6 +123,7 @@ public final class ProtosParallelRuntime {
                 // Input rejection is synchronous: no Future or P work is admitted (§71.13).
                 throw new ProtosSignalException(nonParallel(a));
             }
+            if(runsInsideInvocation(snapshot.executionHost))return terminalFuture(snapshot);
             return ownedFuture(a,c->submit(snapshot,c));
         }));
     }
@@ -208,6 +218,35 @@ public final class ProtosParallelRuntime {
         }catch(RuntimeException inconsistency){return Outcome.fail(ProtosCoreErrors.newError(caller));}
     }
 
+    /** Whether the host forbids guest threads, so a job runs inside the call that submits it. */
+    private static boolean runsInsideInvocation(ProtosProcessExecutionHost host){
+        return host!=null&&!host.permitsGuestThreadsForRuntime();
+    }
+
+    /**
+     * Runs the job to its end on the calling thread and answers its already terminal Future. The
+     * Future has no producer Task: nothing is left to schedule, cancel or wait for. A failure is
+     * the Future's outcome, while a JVM Error, including the one that cancels a Context,
+     * propagates through the call.
+     */
+    @TruffleBoundary
+    private static ProtosFutureValue terminalFuture(Snapshot s){
+        ProtosActivation caller=s.caller;
+        ProtosFutureValue f=new ProtosFutureValue(caller.prelude().orElseThrow().futurePrototype(),caller.executionDomain());
+        if(caller.executionDomain().actorTerminationBegunForRuntime()){
+            // Work of a terminating Actor starts cancelled.
+            f.cancelTerminal();
+            return f;
+        }
+        Outcome o;
+        try{o=runInline(s);}
+        catch(RuntimeException hostFailure){o=Outcome.fail(ProtosCoreErrors.newError(caller));}
+        if(o.semanticRecords)o=materializeOutcome(o,caller);
+        if(o.error!=null)f.fail((ProtosObjectValue)o.error);
+        else f.resolve(o.value,caller);
+        return f;
+    }
+
     private static void submit(Runnable r){executor().execute(r);}
     private static void submit(Snapshot s,Completion c){
         ProtosProcessExecutionHost.ParallelCarriers carriers=carriers(s.executionHost);
@@ -223,20 +262,21 @@ public final class ProtosParallelRuntime {
 
     /**
      * Drives a job whose thread is entered in its Context for the whole job, helping the host's
-     * queued jobs. The wait is Truffle-interruptible, so a cancelling Context close ends it.
+     * queued jobs when it has {@code carriers} (nullable). The wait is Truffle-interruptible, so a
+     * cancelling Context close ends it.
      */
     private static void dispatchEntered(ProtosActorExecutionDomain d,ProtosTask root,
             ProtosProcessExecutionHost.ParallelCarriers carriers){
-        carriers.begin(root);
+        if(carriers!=null)carriers.begin(root);
         try{
             while(!terminal(root)){
                 if(d.dispatchOne())continue;
-                Runnable helped=carriers.pollQueued();
+                Runnable helped=carriers==null?null:carriers.pollQueued();
                 if(helped!=null){helped.run();continue;}
                 TruffleSafepoint.setBlockedThreadInterruptible(null,
                         waiting->waiting.awaitHostEntryWakeupForRuntime(()->terminal(root)),d);
             }
-        }finally{carriers.end(root);}
+        }finally{if(carriers!=null)carriers.end(root);}
     }
 
     private static boolean terminal(ProtosTask task){
@@ -300,7 +340,7 @@ public final class ProtosParallelRuntime {
                 ProtosInvocation.executeInTaskForRuntime(local.callable,local.args,creator,t);
             });
             ProtosProcessExecutionHost.ParallelCarriers carriers=carriers(s.executionHost);
-            if(carriers!=null)dispatchEntered(d,root,carriers);
+            if(carriers!=null||runsInsideInvocation(s.executionHost))dispatchEntered(d,root,carriers);
             else d.dispatchUntilTerminal(root,()->{
                 Runnable helper=executor().getQueue().poll();if(helper==null)return false;helper.run();return true;
             });
@@ -324,15 +364,6 @@ public final class ProtosParallelRuntime {
         }finally{PlacementRegistry.DOMAINS.remove(d);}
     }
 
-    private static ProtosProcessExecutionHost executionHost(ProtosActivation caller){
-        PPlacement placement=PlacementRegistry.DOMAINS.get(caller.executionDomain());
-        if(placement!=null)return placement.host();
-        return caller.executionDomain().currentActorForRuntime()
-                .flatMap(ProtosActor::processForRuntime)
-                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
-                .orElse(null);
-    }
-
     /**
      * Caller-side P snapshot. {@code semanticRecords} marks a detached graph carrying PLAT051
      * semantic transfer records; only such a snapshot pays the worker-side materialization copy.
@@ -347,7 +378,7 @@ public final class ProtosParallelRuntime {
             TransferMemo memo=new TransferMemo(false);
             Object c=Transfer.copy(callable,caller,memo);
             ArrayList<Object> a=new ArrayList<>();for(Object v:args)a.add(Transfer.copy(v,caller,memo));
-            return new Snapshot(c,a,caller,executionHost(caller),memo.semanticRecords);
+            return new Snapshot(c,a,caller,executionHostOrNull(caller.executionDomain()),memo.semanticRecords);
         }
         /** Destination stage: one more P copy in the worker domain that materializes every record once. */
         Snapshot materializedIn(ProtosActivation destination){

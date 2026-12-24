@@ -98,12 +98,7 @@ public final class ProtosStandardFutureProtocol {
      * thread creation, so an actual suspension signals an Error instead of waiting.
      */
     private static boolean rejectsSuspension(ProtosActivation activation) {
-        return activation.executionDomain()
-                .currentActorForRuntime()
-                .flatMap(ProtosActor::processForRuntime)
-                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
-                .map(host -> !host.permitsGuestThreadsForRuntime())
-                .orElse(false);
+        return ProtosBytecodeTaskExecution.deniesGuestThreads(activation.executionDomain());
     }
 
     /*

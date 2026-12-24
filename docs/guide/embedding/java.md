@@ -171,7 +171,11 @@ The Context's own Polyglot permissions bound what Protos may do:
 - **Threads.** `Actor.spawn` needs `allowCreateThread(true)` to run the new
   Actor. In a Context that forbids thread creation, `Actor.spawn` still returns
   an `ActorRef`, but the incarnation terminates and later requests fail as
-  ordinary Future failures.
+  ordinary Future failures. `closure.parallel(...)` works in both cases, but
+  without thread creation the job runs inside the call on the calling thread:
+  the call returns only when the job has ended, its Future is already terminal,
+  and jobs do not run in parallel. A job that would have to suspend fails with
+  an `Error`.
 
 None of these optional bootstrap-local slots is injected into later host
 entries. Entropy is non-transferable to another Actor or to P; use an
