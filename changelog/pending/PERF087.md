@@ -1,0 +1,2 @@
+- Local programs start faster on the JVM: the native support for launching other programs, granted by default, is now loaded by the first `execution.start` instead of at every startup (D320). If it cannot be loaded, that `start` fails with `IOError`. `--allow-execution` still loads it at startup.
+- On a system without that support, a program that selects no capability now starts without `execution` and gets a notice on stderr instead of failing to start.

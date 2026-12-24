@@ -18,7 +18,9 @@ package com.guillermomolina.protos.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.io.TempDir;
  * selection replaces it, and {@code --restricted} suppresses it. Default grants of {@code run} and
  * {@code debug} are covered with their own launch fixtures.
  */
+@org.junit.jupiter.api.parallel.Isolated
 final class ProtosCliDefaultGrantsTest {
     private static final List<String> CAPABILITIES =
             List.of("filesystem", "network", "resolver", "entropy", "clock", "timing", "execution");
@@ -275,6 +278,78 @@ final class ProtosCliDefaultGrantsTest {
                 run("--allow-filesystem=" + directory.resolve("missing"), "-e", "print(\"ran\")");
         assertEquals(1, result.code());
         assertEquals("", result.stdout());
+    }
+
+    /** PERF087 / D320-A: only the default grant leaves loading its provider to the first launch. */
+    @Test
+    void aProviderThatCannotLoadFailsTheFirstDefaultLaunchOrTheExplicitStart() throws Exception {
+        assumeTrue(System.getProperty("os.name").equals("Linux"), "the provider requires Linux");
+        // The packaged library is extracted there, so loading it fails.
+        List<String> noTemporaryDirectory =
+                List.of("-Djava.io.tmpdir=" + directory.resolve("missing"));
+        String program =
+                """
+                print(context.hasSlot("execution"))
+                print(IOError.handle(() => {
+                    execution.start("/bin/true", [], Map(), null).value()
+                    "launched"
+                }, (error) => { "io-error" }))
+                """;
+        var byDefault =
+                ProtosI211StandaloneInterruptionTest.executable(
+                        directory, noTemporaryDirectory, "-e", program);
+        assertEquals(0, byDefault.code(), byDefault.stderr());
+        assertTrue(byDefault.stdout().endsWith("true\nio-error\n"), byDefault.stdout());
+        assertFalse(byDefault.stderr().contains("protos:"), byDefault.stderr());
+
+        var explicit =
+                ProtosI211StandaloneInterruptionTest.executable(
+                        directory, noTemporaryDirectory, "--allow-execution", "-e", program);
+        assertNotEquals(0, explicit.code(), explicit.stderr());
+        assertTrue(explicit.stderr().contains("no native process provider"), explicit.stderr());
+        assertFalse(explicit.stdout().contains("true\n"), explicit.stdout());
+    }
+
+    @Test
+    void theDefaultGrantLaunchesPrograms() {
+        assumeTrue(Files.isExecutable(Path.of("/bin/true")), "/bin/true is required");
+        assertSilentOutput(
+                "0\n",
+                run(
+                        "-e",
+                        "print(execution.start(\"/bin/true\", [], Map(), null).value()"
+                                + ".wait().value().exitCode())"));
+    }
+
+    /** Changes {@code os.name} only around the selection; the engine also reads that property. */
+    @Test
+    void anUnsupportedSystemOmitsOnlyTheDefaultExecution() throws Exception {
+        ProtosCli cli = new ProtosCli();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        var select =
+                ProtosCli.class.getDeclaredMethod(
+                        "selectDefaultGrantsUnlessSelected", Path.class, PrintStream.class);
+        select.setAccessible(true);
+        String system = System.getProperty("os.name");
+        System.setProperty("os.name", "Unsupported");
+        try {
+            select.invoke(cli, directory.toAbsolutePath(), new PrintStream(err));
+        } finally {
+            System.setProperty("os.name", system);
+        }
+        assertEquals("NONE", grant(cli, "applicationExecutionGrant"));
+        assertEquals("HOST_CLOCK", grant(cli, "applicationClockGrant"));
+        assertEquals(
+                "protos: default execution grant is unavailable: "
+                        + "the native process provider requires Linux"
+                        + System.lineSeparator(),
+                err.toString(StandardCharsets.UTF_8));
+    }
+
+    private static String grant(ProtosCli cli, String accessor) throws Exception {
+        var method = ProtosCli.class.getDeclaredMethod(accessor);
+        method.setAccessible(true);
+        return method.invoke(cli).toString();
     }
 
     @Test

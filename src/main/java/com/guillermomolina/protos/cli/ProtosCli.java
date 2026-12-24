@@ -17,6 +17,7 @@
 package com.guillermomolina.protos.cli;
 
 import com.guillermomolina.protos.execution.ProtosBuiltinDeclaration;
+import com.guillermomolina.protos.execution.ProtosPosixProcessHandler;
 
 import com.guillermomolina.protos.analysis.ProtosDocumentSnapshot;
 import com.guillermomolina.protos.analysis.ProtosStaticMemberCompletionSite;
@@ -114,6 +115,8 @@ public final class ProtosCli {
     private boolean clockAuthorized = false;
     private boolean timingAuthorized = false;
     private boolean executionAuthorized = false;
+    /** The execution grant comes only from the default, so its provider loads on first use. */
+    private boolean executionGrantedByDefault = false;
     /**
      * Host Filesystem grant of this application invocation only, selected or by default; reset by
      * every dispatch, so it never persists into another {@link #run} invocation.
@@ -272,6 +275,7 @@ public final class ProtosCli {
         clockAuthorized = false;
         timingAuthorized = false;
         executionAuthorized = false;
+        executionGrantedByDefault = false;
         filesystemGrant = FilesystemGrant.NONE;
         try {
             // Relative grant roots resolve against the invocation directory, captured once here.
@@ -916,7 +920,14 @@ public final class ProtosCli {
         entropyAuthorized = true;
         clockAuthorized = true;
         timingAuthorized = true;
-        executionAuthorized = true;
+        String executionUnavailable = ProtosPosixProcessHandler.unavailableReason();
+        if (executionUnavailable == null) {
+            executionAuthorized = true;
+            executionGrantedByDefault = true;
+        } else {
+            err.println(
+                    "protos: default execution grant is unavailable: " + executionUnavailable);
+        }
         filesystemGrant =
                 FilesystemGrant.portableDirectoryIfAvailable(
                         invocationDirectory,
@@ -3172,9 +3183,14 @@ public final class ProtosCli {
         return timingAuthorized ? TimingGrant.HOST_TIMING : TimingGrant.NONE;
     }
 
-    /** Independent of every other grant; only an explicit --allow-execution selects it. */
+    /** Independent of every other grant; --allow-execution or the default set selects it. */
     private ExecutionGrant applicationExecutionGrant() {
-        return executionAuthorized ? ExecutionGrant.HOST_EXECUTION : ExecutionGrant.NONE;
+        if (!executionAuthorized) {
+            return ExecutionGrant.NONE;
+        }
+        return executionGrantedByDefault
+                ? ExecutionGrant.HOST_EXECUTION_LOADED_ON_FIRST_START
+                : ExecutionGrant.HOST_EXECUTION;
     }
 
     /** D243-C independent selection; bundled Tools never select HOST_ENTROPY. */

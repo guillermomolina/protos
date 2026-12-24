@@ -27,7 +27,6 @@ import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.TruffleLanguage;
 import com.oracle.truffle.api.source.Source;
-import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Path;
@@ -113,12 +112,12 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
             OutputStream err,
             Runnable closedCallback,
             boolean inspectionAuthorized) {
-        return open(engine, in, out, err, closedCallback, inspectionAuthorized, false);
+        return open(engine, in, out, err, closedCallback, inspectionAuthorized, null);
     }
 
     /**
-     * As above; {@code processCreationAuthorized} additionally permits native process creation
-     * in this Context only, for a Process that holds an explicitly selected execution grant. It
+     * As above; a non-null {@code processProvider} additionally permits native process creation
+     * through it in this Context only, for a Process that holds an execution grant. It
      * does not widen the source-readability IO access, all access or any other permission. Every
      * Context opened here permits thread creation, for the stack-preserving Task threads.
      */
@@ -130,7 +129,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
             OutputStream err,
             Runnable closedCallback,
             boolean inspectionAuthorized,
-            boolean processCreationAuthorized) {
+            ProtosPosixProcessHandler processProvider) {
         Objects.requireNonNull(in, "in");
         Objects.requireNonNull(out, "out");
         Objects.requireNonNull(err, "err");
@@ -153,12 +152,8 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
         if (inspectionAuthorized) {
             builder.option("protos.Inspect", "true");
         }
-        if (processCreationAuthorized) {
-            try {
-                builder.processHandler(new ProtosPosixProcessHandler());
-            } catch (IOException unavailable) {
-                throw new IllegalStateException("the authorized Process has no native process provider", unavailable);
-            }
+        if (processProvider != null) {
+            builder.processHandler(processProvider);
             builder.allowCreateProcess(true);
         }
         Context context = builder.build();
@@ -167,7 +162,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
             context.initialize(ProtosLanguage.ID);
             ProtosPolyglotExecutionContext host =
                     new ProtosPolyglotExecutionContext(
-                            context, sourceReadability, closedCallback, processCreationAuthorized);
+                            context, sourceReadability, closedCallback, processProvider != null);
             /*
              * The wrapper is bound to its Context's ProtosLanguageContext once, so bounded
              * Context-local platform services such as PLAT022 admission reach this wrapper on any

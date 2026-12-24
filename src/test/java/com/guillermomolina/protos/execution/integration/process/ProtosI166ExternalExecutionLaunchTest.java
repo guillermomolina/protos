@@ -166,6 +166,34 @@ final class ProtosI166ExternalExecutionLaunchTest {
     }
 
     @Test
+    void deferredProviderLoadsItsLibraryOnceOnTheFirstStart() throws Exception {
+        assumeProgram("/bin/true");
+        var provider = ProtosPosixProcessHandler.loadingOnFirstStart(null);
+        org.junit.jupiter.api.Assertions.assertFalse(provider.nativeLibraryLoadedForTesting());
+        for (int launch = 0; launch < 2; launch++) {
+            Process child = provider.start(nativeCommand(List.of("/bin/true"), "/", java.util.Map.of()));
+            assertEquals(0, child.waitFor());
+            child.getInputStream().close();
+            child.getErrorStream().close();
+            child.getOutputStream().close();
+            org.junit.jupiter.api.Assertions.assertTrue(provider.nativeLibraryLoadedForTesting());
+        }
+    }
+
+    @Test
+    void deferredProviderFailsEachStartWhoseLibraryCannotLoad(@TempDir Path directory)
+            throws IOException {
+        var before = childIds();
+        var provider = ProtosPosixProcessHandler.loadingOnFirstStart(directory.resolve("missing.so"));
+        var command = nativeCommand(List.of("/bin/true"), "/", java.util.Map.of());
+        for (int launch = 0; launch < 2; launch++) {
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    IOException.class, () -> provider.start(command));
+        }
+        assertNoNewChild(before);
+    }
+
+    @Test
     void nativeProviderRejectsMergedOrInheritedStreamsBeforeCreation() throws IOException {
         ProtosPosixProcessHandler provider = new ProtosPosixProcessHandler();
         var pipe = org.graalvm.polyglot.io.ProcessHandler.Redirect.PIPE;

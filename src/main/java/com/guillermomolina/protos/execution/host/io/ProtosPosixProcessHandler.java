@@ -51,21 +51,12 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
     private static final String RESOURCE = "/META-INF/protos/native/libprotos_posix_process.so";
     private static final int CHUNK_BYTES = 8192;
 
-    private final Arena libraryArena = Arena.ofAuto();
-    private final SymbolLookup symbols;
+    /** The explicit host library, or null for the packaged one. */
+    private final Path selectedLibrary;
     private final List<Path> searchDirectories;
     private final Path defaultDirectory = Path.of("").toAbsolutePath();
-    private final MethodHandle start;
-    private final MethodHandle poll;
-    private final MethodHandle signal;
-    private final MethodHandle read;
-    private final MethodHandle write;
-    private final MethodHandle close;
-    private final MethodHandle release;
-    private final MethodHandle wifexited;
-    private final MethodHandle wifsignaled;
-    private final MethodHandle wexitstatus;
-    private final MethodHandle wtermsig;
+    /** Guarded by this; null until loaded. A failed load is not retained. */
+    private NativeLibrary nativeLibrary;
 
     /** Loads the packaged host library; failure never falls back to the JDK process provider. */
     @TruffleBoundary
@@ -79,67 +70,136 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
      */
     @TruffleBoundary
     public ProtosPosixProcessHandler(Path library) throws IOException {
-        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).equals("linux")) {
-            throw new IOException("the native process provider requires Linux");
+        this(library, false);
+    }
+
+    private ProtosPosixProcessHandler(Path library, boolean loadOnFirstStart) throws IOException {
+        String unavailable = unavailableReason(library);
+        if (unavailable != null) {
+            throw new IOException(unavailable);
         }
-        Path extracted = null;
-        try {
-            if (library == null) {
-                try (InputStream resource = ProtosPosixProcessHandler.class.getResourceAsStream(RESOURCE)) {
-                    if (resource == null) {
-                        throw new IOException("the packaged native process provider is missing");
-                    }
-                    extracted = Files.createTempFile("protos-process-", ".so");
-                    Files.copy(resource, extracted, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    library = extracted;
-                }
-            }
-            symbols = SymbolLookup.libraryLookup(library.toAbsolutePath(), libraryArena);
-            start = bind("protos_process_start", FunctionDescriptor.of(
-                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
-                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-            poll = bind("protos_process_poll", FunctionDescriptor.of(
-                    ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-            signal = bind("protos_process_signal", FunctionDescriptor.of(
-                    ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
-            read = bind("protos_process_read", FunctionDescriptor.of(
-                    ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
-                    ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-            write = bind("protos_process_write", FunctionDescriptor.of(
-                    ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-            close = bind("protos_process_close", FunctionDescriptor.of(
-                    ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
-            release = bind("protos_process_release", FunctionDescriptor.of(
-                    ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-            wifexited = bind("protos_process_wifexited", FunctionDescriptor.of(
-                    ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
-            wifsignaled = bind("protos_process_wifsignaled", FunctionDescriptor.of(
-                    ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
-            wexitstatus = bind("protos_process_wexitstatus", FunctionDescriptor.of(
-                    ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
-            wtermsig = bind("protos_process_wtermsig", FunctionDescriptor.of(
-                    ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
-        } catch (RuntimeException | LinkageError unavailable) {
-            throw new IOException("the native process provider could not be initialized", unavailable);
-        } finally {
-            // Linux keeps the loaded mapping alive after unlink; no extraction directory survives.
-            if (extracted != null) {
-                Files.deleteIfExists(extracted);
-            }
-        }
+        selectedLibrary = library;
         String path = System.getenv("PATH");
         List<Path> directories = new ArrayList<>();
         for (String entry : (path == null ? "/bin:/usr/bin" : path).split(":", -1)) {
             directories.add(defaultDirectory.resolve(entry).normalize());
         }
         searchDirectories = List.copyOf(directories);
+        if (!loadOnFirstStart) {
+            nativeLibrary();
+        }
+    }
+
+    /**
+     * A provider that loads its library, the packaged one when {@code library} is null, on the
+     * first {@link #start}. A load failure then fails that launch before any child exists.
+     */
+    @TruffleBoundary
+    static ProtosPosixProcessHandler loadingOnFirstStart(Path library) throws IOException {
+        return new ProtosPosixProcessHandler(library, true);
+    }
+
+    /**
+     * Why this host cannot use the packaged provider, or {@code null} when nothing excludes it.
+     * Only checks what needs no library load, so a {@code null} result does not promise one.
+     */
+    @TruffleBoundary
+    public static String unavailableReason() {
+        return unavailableReason(null);
+    }
+
+    private static String unavailableReason(Path library) {
+        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).equals("linux")) {
+            return "the native process provider requires Linux";
+        }
+        if (library == null && ProtosPosixProcessHandler.class.getResource(RESOURCE) == null) {
+            return "the packaged native process provider is missing";
+        }
+        return null;
     }
 
     @TruffleBoundary
-    private MethodHandle bind(String name, FunctionDescriptor descriptor) throws IOException {
-        MemorySegment symbol = symbols.find(name)
-                .orElseThrow(() -> new IOException("native process symbol is missing: " + name));
-        return Linker.nativeLinker().downcallHandle(symbol, descriptor);
+    private synchronized NativeLibrary nativeLibrary() throws IOException {
+        if (nativeLibrary == null) {
+            nativeLibrary = new NativeLibrary(selectedLibrary);
+        }
+        return nativeLibrary;
+    }
+
+    synchronized boolean nativeLibraryLoadedForTesting() {
+        return nativeLibrary != null;
+    }
+
+    /** The loaded library and its functions; every child keeps it reachable. */
+    private static final class NativeLibrary {
+        private final Arena libraryArena = Arena.ofAuto();
+        private final SymbolLookup symbols;
+        private final MethodHandle start;
+        private final MethodHandle poll;
+        private final MethodHandle signal;
+        private final MethodHandle read;
+        private final MethodHandle write;
+        private final MethodHandle close;
+        private final MethodHandle release;
+        private final MethodHandle wifexited;
+        private final MethodHandle wifsignaled;
+        private final MethodHandle wexitstatus;
+        private final MethodHandle wtermsig;
+
+        private NativeLibrary(Path library) throws IOException {
+            Path extracted = null;
+            try {
+                if (library == null) {
+                    try (InputStream resource =
+                            ProtosPosixProcessHandler.class.getResourceAsStream(RESOURCE)) {
+                        if (resource == null) {
+                            throw new IOException("the packaged native process provider is missing");
+                        }
+                        extracted = Files.createTempFile("protos-process-", ".so");
+                        Files.copy(resource, extracted, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        library = extracted;
+                    }
+                }
+                symbols = SymbolLookup.libraryLookup(library.toAbsolutePath(), libraryArena);
+                start = bind("protos_process_start", FunctionDescriptor.of(
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+                poll = bind("protos_process_poll", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+                signal = bind("protos_process_signal", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+                read = bind("protos_process_read", FunctionDescriptor.of(
+                        ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+                        ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+                write = bind("protos_process_write", FunctionDescriptor.of(
+                        ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+                close = bind("protos_process_close", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+                release = bind("protos_process_release", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+                wifexited = bind("protos_process_wifexited", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+                wifsignaled = bind("protos_process_wifsignaled", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+                wexitstatus = bind("protos_process_wexitstatus", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+                wtermsig = bind("protos_process_wtermsig", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+            } catch (RuntimeException | LinkageError unavailable) {
+                throw new IOException("the native process provider could not be initialized", unavailable);
+            } finally {
+                // Linux keeps the loaded mapping alive after unlink; no extraction directory survives.
+                if (extracted != null) {
+                    Files.deleteIfExists(extracted);
+                }
+            }
+        }
+
+        private MethodHandle bind(String name, FunctionDescriptor descriptor) throws IOException {
+            MemorySegment symbol = symbols.find(name)
+                    .orElseThrow(() -> new IOException("native process symbol is missing: " + name));
+            return Linker.nativeLinker().downcallHandle(symbol, descriptor);
+        }
     }
 
     @Override
@@ -187,8 +247,9 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
             throw new IOException("the process working directory must be absolute");
         }
 
+        NativeLibrary library = nativeLibrary();
         // Allocate the Process, streams and status cell before the native commitment frontier.
-        NativeProcess child = new NativeProcess();
+        NativeProcess child = new NativeProcess(library);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment argv = arena.allocate(ValueLayout.ADDRESS, arguments.size() + 1L);
             MemorySegment envp = arena.allocate(ValueLayout.ADDRESS, environment.size() + 1L);
@@ -216,7 +277,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
             MemorySegment error = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment createdPid = arena.allocate(ValueLayout.JAVA_LONG);
             // The single creating call also yields the fork identity; no later query exists.
-            child.handle = (MemorySegment) start.invokeExact(argv, envp, cwd, error, createdPid);
+            child.handle = (MemorySegment) library.start.invokeExact(argv, envp, cwd, error, createdPid);
             child.hostPid = createdPid.get(ValueLayout.JAVA_LONG, 0);
             int launchError = error.get(ValueLayout.JAVA_INT, 0);
             if (child.handle.equals(MemorySegment.NULL)) {
@@ -268,7 +329,8 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
         }
     }
 
-    private final class NativeProcess extends Process {
+    private static final class NativeProcess extends Process {
+        private final NativeLibrary library;
         private volatile MemorySegment handle = MemorySegment.NULL;
         private final MemorySegment status = Arena.ofAuto().allocate(ValueLayout.JAVA_INT);
         private final NativeInput stdout = new NativeInput(this, 1);
@@ -280,6 +342,10 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
         private int exitCode;
         private boolean terminalVerified;
         private int closedStreams;
+
+        private NativeProcess(NativeLibrary library) {
+            this.library = library;
+        }
 
         @Override
         public InputStream getInputStream() {
@@ -331,7 +397,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
         @TruffleBoundary
         private boolean observeExit() {
             try {
-                int result = reaped ? 1 : (int) poll.invokeExact(handle, status);
+                int result = reaped ? 1 : (int) library.poll.invokeExact(handle, status);
                 if (result < 0) {
                     throw new IllegalStateException("native child supervision failed (errno " + -result + ")");
                 }
@@ -345,17 +411,17 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
                      * normal exit keeps WEXITSTATUS (0..255); a signal termination is the
                      * negated WTERMSIG. Any other status publishes no terminal result.
                      */
-                    if ((int) wifexited.invokeExact(rawStatus) != 0) {
-                        exitCode = (int) wexitstatus.invokeExact(rawStatus);
+                    if ((int) library.wifexited.invokeExact(rawStatus) != 0) {
+                        exitCode = (int) library.wexitstatus.invokeExact(rawStatus);
                         terminalVerified = true;
-                    } else if ((int) wifsignaled.invokeExact(rawStatus) != 0) {
-                        exitCode = -(int) wtermsig.invokeExact(rawStatus);
+                    } else if ((int) library.wifsignaled.invokeExact(rawStatus) != 0) {
+                        exitCode = -(int) library.wtermsig.invokeExact(rawStatus);
                         terminalVerified = exitCode < 0;
                     }
                     reaped = true;
                 }
                 if (closedStreams == 7 && !handle.equals(MemorySegment.NULL)) {
-                    int released = (int) release.invokeExact(handle);
+                    int released = (int) library.release.invokeExact(handle);
                     if (released < 0) {
                         throw new IllegalStateException("native child state could not be released");
                     }
@@ -388,7 +454,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
                 return;
             }
             try {
-                int result = (int) ProtosPosixProcessHandler.this.signal.invokeExact(handle, number);
+                int result = (int) library.signal.invokeExact(handle, number);
                 if (result < 0) {
                     throw new IllegalStateException("native child termination request failed (errno " + -result + ")");
                 }
@@ -406,11 +472,11 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
                 return;
             }
             try {
-                int result = (int) close.invokeExact(handle, stream);
+                int result = (int) library.close.invokeExact(handle, stream);
                 // The Linux descriptor is released even when close reports an error.
                 closedStreams |= bit;
                 if (closedStreams == 7 && reaped) {
-                    int released = (int) release.invokeExact(handle);
+                    int released = (int) library.release.invokeExact(handle);
                     if (released < 0) {
                         throw new IOException("native child state could not be released");
                     }
@@ -429,7 +495,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
         }
     }
 
-    private final class NativeInput extends InputStream {
+    private static final class NativeInput extends InputStream {
         private final NativeProcess owner;
         private final int stream;
         private boolean closed;
@@ -459,7 +525,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
             try (Arena arena = Arena.ofConfined()) {
                 int count = Math.min(length, CHUNK_BYTES);
                 MemorySegment buffer = arena.allocate(count);
-                long result = (long) ProtosPosixProcessHandler.this.read.invokeExact(
+                long result = (long) owner.library.read.invokeExact(
                         owner.handle, stream, buffer, (long) count);
                 if (result < 0) {
                     throw new IOException("native process stream read failed (errno " + -result + ")");
@@ -488,7 +554,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
         }
     }
 
-    private final class NativeOutput extends OutputStream {
+    private static final class NativeOutput extends OutputStream {
         private final NativeProcess owner;
         private boolean closed;
 
@@ -517,7 +583,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
                     MemorySegment.copy(bytes, offset, buffer, ValueLayout.JAVA_BYTE, 0, chunk);
                     int written = 0;
                     while (written < chunk) {
-                        long result = (long) ProtosPosixProcessHandler.this.write.invokeExact(
+                        long result = (long) owner.library.write.invokeExact(
                                 owner.handle, buffer.asSlice(written), (long) (chunk - written));
                         if (result <= 0) {
                             throw new IOException("native process stream write failed (result " + result + ")");
