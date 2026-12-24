@@ -280,7 +280,8 @@ An implementation must respect both the socket authorization and the effective
 thread policy. When guest thread creation is not permitted, the implementation
 must not introduce hidden threads that execute guest code; explicit suspension
 in such a Process follows `../concurrency/FUTURES_AND_TASKS.md` §29,
-"Suspension in a Process without guest thread creation". Host-only threads or
+"Suspension in a Process without guest thread creation", and isolated parallel
+work follows `../concurrency/PARALLEL_EXECUTION.md` §71.7D. Host-only threads or
 equivalent backend machinery remain under Process and Context custody, never
 execute guest code, and are retired by Process termination. An unused Network
 capability creates no poller, worker, or network resource. After termination,

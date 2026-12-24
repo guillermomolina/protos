@@ -602,6 +602,46 @@ fairness. Such an extension is not implied by Core's internal scheduler.
 
 This closes the former open ledger item `NUMA-aware scheduling`.
 
+### 71.7D P execution in a Process without guest thread creation
+
+This subsection is the normative owner of D308-B2. It applies to a Process
+whose host does not permit guest thread creation (`../io/PROCESS_IO.md`,
+Embedding network grant and thread policy). In such a Process the
+implementation has no other thread on which P work may execute, so a P
+computation executes within the invocation that submits it:
+
+1. Receiver validation, input formation and the logical input snapshot are
+   unchanged and complete first. `NonParallelValue` input rejection remains
+   synchronous and precedes any P execution (§71.13).
+2. The computation then executes in its own fresh isolated P domain, under
+   every isolation, projection, effect and authority rule of this section, until
+   it is terminal, including its P-local structured children. Only then does
+   `parallel(...)` return.
+3. The invocation returns a fresh Future that is already terminal. A failure of
+   the computation, including a result or Error that cannot cross back, is the
+   Future's outcome and is never signaled by the `parallel(...)` invocation
+   itself. Observing that Future does not suspend.
+4. An explicit suspension point inside the computation that would actually
+   suspend follows `FUTURES_AND_TASKS.md` §29, "Suspension in a Process without
+   guest thread creation". Nested P follows this subsection recursively, so
+   observing the result of nested P does not suspend.
+5. A cancellation request already recorded on the computation when it would
+   start is observed at the first-execution boundary of §71.8. The submitting
+   execution cannot request cancellation through the result Future before the
+   computation is terminal, because it does not yet hold that Future.
+6. Execution within the submitting invocation is not a suspension of the
+   caller and is not a scheduling point of its Actor: no other code of that
+   Actor executes meanwhile. A computation that never terminates prevents the
+   invocation from returning.
+
+Applicability is fixed by the host's thread policy for the lifetime of the
+Process. Core defines no operation to query it. Except for the difference in
+progress stated in rules 5 and 6 and the suspension rule of rule 4, the outcome
+of the computation is the same as in a Process that permits guest threads
+(§71.12). This subsection does not apply to a Process that permits guest
+threads; there, whether P work executes inline remains an implementation choice
+under §71.7.
+
 ### 71.8 Failure and Cancellation
 
 Failure of an isolated parallel computation fails its result Future

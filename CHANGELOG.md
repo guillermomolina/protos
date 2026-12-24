@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.345
+
+- Specify `Closure.parallel(...)` for hosts that do not permit guest thread
+  creation: the isolated computation runs within the call, which returns an
+  already terminal Future. Specification only; the runtime does not implement
+  it yet and such embeddings still return a failed Future (D308).
+
 ## 0.4.344
 
 - PLAT084: Method calls and indexed reads, writes and `size` on Maps and other

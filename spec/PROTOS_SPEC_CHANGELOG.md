@@ -35,6 +35,13 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.536] - 2026-12-24
+
+### D308-B2 — Isolated parallel execution without guest thread creation
+
+- `concurrency/PARALLEL_EXECUTION.md` adds §71.7D: in a Process whose host does not permit guest thread creation, `Closure.parallel(...)` executes the isolated computation within the submitting invocation and returns a fresh, already terminal Future. Input snapshot and synchronous `NonParallelValue` rejection are unchanged, failures remain the Future's outcome, nested P follows the same rule, and an actual suspension inside the computation follows D306-A. The caller cannot cancel the computation while it runs, and a computation that never terminates prevents the invocation from returning. Processes that permit guest threads are unaffected.
+- `concurrency/FUTURES_AND_TASKS.md` §29 and `io/PROCESS_IO.md` §22 (Embedding network grant and thread policy) reference the new rule.
+
 ## [0.1.535] - 2026-12-23
 
 ### LIB036 — Shifted vertical selection, Ctrl accelerators and overlay inset
