@@ -1884,13 +1884,49 @@ class ProtosSourceLayoutViewTest {
                                 17L,
                                 source));
 
-        assertEquals(2, view.commentAttachments().size());
-        for (ProtosSourceLayoutView.CommentAttachment attachment
-                : view.commentAttachments()) {
-            assertEquals(
-                    ProtosSourceLayoutView.CommentBoundaryKind.NONE,
-                    attachment.boundaryKind());
-        }
+        assertEquals(
+                List.of(
+                        ProtosSourceLayoutView.CommentBoundaryKind.BRACED_BODY_AFTER_LAST,
+                        ProtosSourceLayoutView.CommentBoundaryKind.NONE),
+                view.commentAttachments().stream()
+                        .map(ProtosSourceLayoutView.CommentAttachment::boundaryKind)
+                        .toList());
+    }
+
+    @Test
+    void bug064CommentsAtBodyEdgesAttachToTheirOwnBraces() {
+        assertBodyEdges("f: () => {\n    // a\n    1 // b\n}",
+                "BRACED_BODY_BEFORE_FIRST program/expression[0]/value/body"
+                        + " -> program/expression[0]/value/body/expression[0]",
+                "BRACED_BODY_AFTER_LAST program/expression[0]/value/body/expression[0]"
+                        + " -> program/expression[0]/value/body");
+        assertBodyEdges("x: { /* a */ y: 1 /* b */ }",
+                "BRACED_BODY_BEFORE_FIRST program/expression[0]/value"
+                        + " -> program/expression[0]/value/item[0]",
+                "BRACED_BODY_AFTER_LAST program/expression[0]/value/item[0]"
+                        + " -> program/expression[0]/value");
+        assertBodyEdges("f() { // a\n}\n{ /* b */ }",
+                "BRACED_BODY_EMPTY program/expression[0]/argument[0]/expression/body"
+                        + " -> program/expression[0]/argument[0]/expression/body",
+                "BRACED_BODY_EMPTY program/expression[1] -> program/expression[1]");
+        assertBodyEdges("{ /* a */ { b } /* c */ }",
+                "BRACED_BODY_BEFORE_FIRST program/expression[0]"
+                        + " -> program/expression[0]/item[0]",
+                "BRACED_BODY_AFTER_LAST program/expression[0]/item[0]"
+                        + " -> program/expression[0]");
+    }
+
+    private void assertBodyEdges(String source, String... expected) {
+        assertEquals(
+                List.of(expected),
+                core.sourceLayout(
+                                new ProtosDocumentSnapshot("memory:bug064-edges", 1L, source))
+                        .commentAttachments().stream()
+                        .map(attachment -> attachment.boundaryKind()
+                                + " " + attachment.preceding().orElseThrow()
+                                + " -> " + attachment.following().orElseThrow())
+                        .toList(),
+                source);
     }
 
     private void assertContextualWhileHeaderComments(
