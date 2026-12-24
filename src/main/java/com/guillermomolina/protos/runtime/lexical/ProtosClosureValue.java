@@ -596,18 +596,17 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         return java.util.Optional.ofNullable(executionPlan);
     }
 
+    void closureSlotCreated(String name) {
+        com.guillermomolina.protos.execution.ProtosCoreMethodAssumptions
+                .onClosureSlotCreated(this, name);
+    }
+
     /**
      * I115-A: exactly the currently prepared execution plan, or {@code null}
      * when none is prepared yet. Never runs the rematerializer, synchronizes,
      * or projects to another Context, so reading it cannot make a deferred
      * plan eager.
      */
-    @Override
-    void localSlotCreated(String name) {
-        com.guillermomolina.protos.execution.ProtosCoreMethodAssumptions
-                .onClosureSlotCreated(this, name);
-    }
-
     public ProtosClosureExecutionPlan preparedExecutionPlanOrNullForRuntime() {
         return executionPlan;
     }

@@ -89,14 +89,7 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
         }
     }
 
-    static final class CallState implements ProtosIoStepWait.State {
-        private final ProtosIoStepWait stepWait;
-
-        @Override
-        public ProtosIoStepWait stepWait() {
-            return stepWait;
-        }
-
+    static final class CallState extends ProtosIoStepWait.State {
         private final ProtosIoOperation operation;
         private final ProtosBufferedByteIo writer;
         private final Object target;
@@ -113,8 +106,8 @@ public final class ProtosBufferedByteWriterCPrimeExecution {
                 boolean writeFirst,
                 int pendingLength,
                 Object[] firstArguments) {
+            super(operation);
             this.operation = Objects.requireNonNull(operation, "operation");
-            this.stepWait = new ProtosIoStepWait(operation);
             this.writer = Objects.requireNonNull(writer, "writer");
             this.target = Objects.requireNonNull(target, "target");
             this.writeFirst = writeFirst;

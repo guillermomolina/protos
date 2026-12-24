@@ -101,14 +101,7 @@ public final class ProtosBufferedByteReaderCPrimeExecution {
         }
     }
 
-    static final class CallState implements ProtosIoStepWait.State {
-        private final ProtosIoStepWait stepWait;
-
-        @Override
-        public ProtosIoStepWait stepWait() {
-            return stepWait;
-        }
-
+    static final class CallState extends ProtosIoStepWait.State {
         private final ProtosIoOperation operation;
         private final ProtosBufferedByteIo reader;
         private final Object target;
@@ -120,8 +113,8 @@ public final class ProtosBufferedByteReaderCPrimeExecution {
                 ProtosBufferedByteIo reader,
                 Object target,
                 Object[] arguments) {
+            super(operation);
             this.operation = Objects.requireNonNull(operation, "operation");
-            this.stepWait = new ProtosIoStepWait(operation);
             this.reader = Objects.requireNonNull(reader, "reader");
             this.target = Objects.requireNonNull(target, "target");
             // Already an independent validated snapshot owned by this state; never written.
