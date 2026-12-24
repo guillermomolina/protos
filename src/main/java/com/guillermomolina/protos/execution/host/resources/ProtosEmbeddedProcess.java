@@ -435,9 +435,27 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
      * entry, or {@code null} for a nested same-thread re-entry (whose escaping Error still has an
      * enclosing guest handler boundary). A concurrent entry from another thread is rejected, never
      * queued; a terminated Process admits nothing.
+     *
+     * <p>An outermost entry is a new RootActor turn, so none begins once RootActor termination has
+     * begun, even while the Process still runs ({@code ACTORS.md} §24A). A nested entry belongs to
+     * a turn that was already executing, which termination does not preempt.
      */
     @TruffleBoundary
     Thread enterRootActor() {
+        Thread token = enterForBindingRead();
+        if (token != null && !hostEntryMayRun()) {
+            exitRootActor(token);
+            throw rootActorTerminating();
+        }
+        return token;
+    }
+
+    /**
+     * Takes the RootActor custody of {@link #enterRootActor} for a host read of the binding scope.
+     * It executes no guest code, so a terminating RootActor of a live Process still admits it.
+     */
+    @TruffleBoundary
+    Thread enterForBindingRead() {
         Thread current = Thread.currentThread();
         if (entryOwner.get() == current) {
             requireLive();
@@ -456,7 +474,10 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         return current;
     }
 
-    /** Leaves an entry admitted by {@link #enterRootActor}; {@code token} is its result. */
+    /**
+     * Leaves an entry admitted by {@link #enterRootActor} or {@link #enterForBindingRead}; {@code
+     * token} is its result.
+     */
     @TruffleBoundary
     void exitRootActor(Thread token) {
         if (--entryDepth == 0) {
@@ -515,8 +536,11 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         rootActor.executionDomain().swapHostEntryExtentForRuntime(previous);
     }
 
-    /** Whether a suspended host entry may still resume guest code (§29 rule 5). */
-    boolean hostEntryMayResume() {
+    /**
+     * Whether an outermost host entry may begin ({@code ACTORS.md} §24A) or, once suspended, resume
+     * guest code ({@code FUTURES_AND_TASKS.md} §29 rule 5).
+     */
+    boolean hostEntryMayRun() {
         if (stopped) {
             return false;
         }
@@ -554,6 +578,13 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
     private static ProtosEmbeddingException terminated() {
         return new ProtosEmbeddingException(
                 "the Protos Process of this Context has terminated; it is not recreated");
+    }
+
+    @TruffleBoundary
+    private static ProtosEmbeddingException rootActorTerminating() {
+        return new ProtosEmbeddingException(
+                "the Protos RootActor of this Context is terminating or has terminated; it admits"
+                        + " no new host entry");
     }
 
     /**

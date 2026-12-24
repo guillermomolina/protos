@@ -164,7 +164,7 @@ final class ProtosHostEntrySuspension {
             }
             while (true) {
                 // Liveness first: a terminated entry never resumes, even when ready (§29 rule 5).
-                if (!embedding.hostEntryMayResume()) {
+                if (!embedding.hostEntryMayRun()) {
                     throw new ProtosExecutionAbandoned();
                 }
                 if (dependency.isReady()) {
@@ -179,7 +179,7 @@ final class ProtosHostEntrySuspension {
                                 waiting.awaitHostEntryWakeupForRuntime(
                                         () ->
                                                 dependency.isReady()
-                                                        || !embedding.hostEntryMayResume()),
+                                                        || !embedding.hostEntryMayRun()),
                         domain);
             }
         } finally {
