@@ -16,6 +16,17 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.353
+
+- Point the remaining concurrency design references in the agent
+  instructions, the documentation index and the specification to the archived
+  documents in `protos-project-docs`. No normative change.
+- Remove the instruction to update the archived concurrency design note from
+  `AGENTS.work/DESIGN.md`.
+
+- Point the concurrency design reference in `AGENTS.work/DESIGN.md` to its
+  archived location in `protos-project-docs`.
+
 ## 0.4.352
 
 - BUG058: Creating a slot no longer leaves a virtual call in compiled code. Roots
