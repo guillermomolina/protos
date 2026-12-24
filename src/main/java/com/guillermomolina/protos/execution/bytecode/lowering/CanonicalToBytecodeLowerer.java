@@ -8130,34 +8130,35 @@ final class CanonicalToBytecodeLowerer {
             OperandStager stager,
             boolean primitiveCarrierResult) {
         builder.beginBlock();
-        BytecodeLocal method = builder.createLocal("conditionalMethod", null);
-        java.util.List<BytecodeLocal> argumentValues = new java.util.ArrayList<>(arguments.size());
-        java.util.List<BytecodeLocal> createdArguments = new java.util.ArrayList<>(arguments.size());
-        for (int index = 0; index < arguments.size(); index++) {
-            CanonicalExpression argument = arguments.get(index);
-            BytecodeLocal known = evaluated == null ? null : evaluated.get(index);
-            if (known != null) {
-                argumentValues.add(known);
-                continue;
+        emitDispatchedCall(builder, () -> {
+            // The operands stay on the stack only until the invocation consumes them.
+            builder.beginBlock();
+            java.util.List<Runnable> argumentValues = new java.util.ArrayList<>(arguments.size());
+            for (int index = 0; index < arguments.size(); index++) {
+                CanonicalExpression argument = arguments.get(index);
+                BytecodeLocal known = evaluated == null ? null : evaluated.get(index);
+                if (known != null) {
+                    argumentValues.add(() -> builder.emitLoadLocal(known));
+                    continue;
+                }
+                builder.beginBindStackValue();
+                if (argument instanceof CanonicalClosure closure
+                        && inlineRegionLiteral(closure)) {
+                    emitDeclaredCallback(builder, closure);
+                } else {
+                    emitInvocationOperandValue(
+                            builder, argument, scratch, childResult, resumeValue, stager);
+                }
+                StackValue argumentValue = builder.endBindStackValue();
+                argumentValues.add(() -> builder.emitLoadStackValue(argumentValue));
             }
-            BytecodeLocal value = builder.createLocal("conditionalArgument", null);
-            createdArguments.add(value);
-            if (argument instanceof CanonicalClosure closure
-                    && inlineRegionLiteral(closure)) {
-                emitDeclaredCallbackToLocal(builder, closure, value);
-            } else {
-                stageOperand(builder, argument, value, scratch, childResult, resumeValue, stager);
-            }
-            argumentValues.add(value);
-        }
-        // D237: selection after the argument packet.
-        emitGetMethod(builder, selector, receiver, method);
-        emitDispatchedCall(builder, method, argumentValues, null,
-                childResult, result, resumeValue, primitiveCarrierResult);
-        for (BytecodeLocal argument : createdArguments) {
-            builder.emitClearLocal(argument);
-        }
-        builder.emitClearLocal(method);
+            // The method is selected after every argument has been evaluated.
+            emitCallOperation(
+                    builder, false,
+                    () -> emitGetMethod(builder, selector, () -> builder.emitLoadLocal(receiver)),
+                    argumentValues, null);
+            builder.endBlock();
+        }, childResult, result, resumeValue, primitiveCarrierResult);
         builder.endBlock();
     }
 
@@ -11811,12 +11812,18 @@ final class CanonicalToBytecodeLowerer {
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalClosure callback,
             BytecodeLocal target) {
-        ProtosClosureExecutionPlanCell plan = bytecodeClosurePlan(builder, callback);
         builder.beginStoreLocal(target);
+        emitDeclaredCallback(builder, callback);
+        builder.endStoreLocal();
+    }
+
+    /* As above, leaving the Closure as the value of the expression. */
+    private void emitDeclaredCallback(
+            ProtosBytecodeRootNodeGen.Builder builder, CanonicalClosure callback) {
+        ProtosClosureExecutionPlanCell plan = bytecodeClosurePlan(builder, callback);
         builder.beginMaterializeDeclaredCallback(callback, plan);
         emitCurrentActivation(builder);
         builder.endMaterializeDeclaredCallback();
-        builder.endStoreLocal();
     }
 
     /* Whether {@code closure} is the callback literal of a standard construct of this root. */
