@@ -35,6 +35,15 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.537] - 2026-12-24
+
+### D299-C — Cooperative suspension of host-initiated RootActor entries
+
+- `concurrency/FUTURES_AND_TASKS.md` §29, "Suspendible host-initiated RootActor entries" (HOST-FUT-1): rule 7 now makes a suspended entry retain exclusive custody of host entry while releasing execution exclusivity of its suspended guest segment only, so other eligible segments of the same RootActor, including the producer of the observed Future, may execute serially under the existing weak-fairness rules. Actor-local state may change between suspension and resumption. Rule 9 drops the exclusion of same-RootActor tasks and keeps the absence of an implicit Task and the root asynchronous scope; the illustrative case is updated. Rules 1–6 and 8 are unchanged.
+- The persistent CLI REPL subsection of §29 updates its comparison with HOST-FUT-1; REPL behavior is unchanged. Actor initialization suspension remains exclusive.
+- `concurrency/ACTORS.md` §24C refers to that rule for work of the root asynchronous scope while an entry is suspended.
+- **Compatibility:** embedded code can no longer assume that RootActor state is unchanged across a `value()` that suspends. Rejection of concurrent host entries and synchronous foreign callbacks are unchanged.
+
 ## [0.1.536] - 2026-12-24
 
 ### D308-B2 — Isolated parallel execution without guest thread creation
