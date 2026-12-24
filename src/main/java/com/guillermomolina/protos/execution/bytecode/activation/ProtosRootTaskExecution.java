@@ -95,7 +95,11 @@ public final class ProtosRootTaskExecution {
         // The first segment runs directly; only later runnable re-entries use the Actor queue.
         ProtosTask rootTask = domain.runFreshRootTaskDirectly(continuation, association);
 
-        domain.dispatchUntilTerminal(rootTask, () -> false);
+        if (languageContext != null) {
+            domain.dispatchEnteredUntilTerminal(rootTask);
+        } else {
+            domain.dispatchUntilTerminal(rootTask, () -> false);
+        }
 
         return switch (rootTask.state()) {
             case COMPLETED ->

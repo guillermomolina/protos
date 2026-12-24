@@ -280,4 +280,57 @@ final class ProtosEmbeddingLifecycleTest {
             assertEquals(1, other.getBindings(ProtosLanguage.ID).getMember("a").asInt());
         }
     }
+
+    /** Two Tasks that wait for each other, so nothing but a cancelling close ends them. */
+    private static final String DEADLOCK =
+            """
+            box: { other: null }
+            never: (() => { box.other.value() }).future()
+            box.other = (() => { never.value() }).future()
+            """;
+
+    /** BUG065: an evaluation waits for its structured Tasks in an interruptible way. */
+    @Test
+    void cancellingCloseEndsAnEvaluationThatWaitsForTasksThatNeverFinish() throws Exception {
+        Context context = builder().allowCreateThread(true).build();
+        assertCancellingCloseEnds(
+                context, () -> context.eval(ProtosLanguage.ID, DEADLOCK + "0"));
+    }
+
+    @Test
+    void cancellingCloseEndsAHostCallThatWaitsForTasksThatNeverFinish() throws Exception {
+        Context context = builder().allowCreateThread(true).build();
+        context.eval(
+                ProtosLanguage.ID, "run: () => {\n" + DEADLOCK + "never.value()\n}\n0");
+        Value run = context.getBindings(ProtosLanguage.ID).getMember("run");
+        assertCancellingCloseEnds(context, run::execute);
+    }
+
+    /** Every wait is bounded, so a regression fails instead of hanging the suite. */
+    private static void assertCancellingCloseEnds(Context context, Runnable entry)
+            throws Exception {
+        AtomicReference<Throwable> ended = new AtomicReference<>();
+        Thread caller =
+                new Thread(
+                        () -> {
+                            try {
+                                entry.run();
+                            } catch (Throwable thrown) {
+                                ended.set(thrown);
+                            }
+                        });
+        caller.setDaemon(true);
+        caller.start();
+        // Long enough to reach the wait, which cannot end by itself.
+        caller.join(1_000);
+        assertTrue(caller.isAlive(), () -> "ended early with " + ended.get());
+
+        CompletableFuture.runAsync(() -> context.close(true)).get(10, TimeUnit.SECONDS);
+
+        caller.join(5_000);
+        assertFalse(caller.isAlive());
+        assertTrue(
+                ended.get() instanceof PolyglotException cancelled && cancelled.isCancelled(),
+                () -> "ended with " + ended.get());
+    }
 }
