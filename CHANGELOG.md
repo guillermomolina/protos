@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.359
+
+- BUG065: `Context.close(true)` now stops a `Context.eval` that is waiting for
+  Tasks that never finish. The evaluation ends as cancelled and the close
+  returns.
+
 ## 0.4.358
 
 - BUG064: The formatter now accepts comments at the edges of Closure and Object

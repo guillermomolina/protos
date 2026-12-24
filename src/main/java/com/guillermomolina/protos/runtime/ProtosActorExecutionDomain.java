@@ -17,6 +17,7 @@
 package com.guillermomolina.protos.runtime;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -532,9 +533,104 @@ public final class ProtosActorExecutionDomain {
         }
     }
 
-    public void dispatchUntilTerminal(ProtosTask root,java.util.function.BooleanSupplier helper) {
-        Objects.requireNonNull(root);Objects.requireNonNull(helper);
-        while(true){ProtosTask.State s=root.state();if(s==ProtosTask.State.COMPLETED||s==ProtosTask.State.FAILED||s==ProtosTask.State.CANCELLED)return;if(dispatchOne()||helper.getAsBoolean())continue;synchronized(this){s=root.state();if(s==ProtosTask.State.COMPLETED||s==ProtosTask.State.FAILED||s==ProtosTask.State.CANCELLED)return;if(!runnable.isEmpty()||!targetedRuntimeCompletions.isEmpty())continue;try{wait();}catch(InterruptedException e){Thread.currentThread().interrupt();root.requestCancellation();}}}
+    /**
+     * Drives this domain until {@code root} is terminal, on a thread that is not entered in a
+     * Context or whose Context is never cancelled. An interrupt of the waiting thread requests the
+     * cancellation of {@code root}.
+     */
+    public void dispatchUntilTerminal(ProtosTask root, BooleanSupplier helper) {
+        Objects.requireNonNull(root, "root");
+        Objects.requireNonNull(helper, "helper");
+        while (!isTerminal(root)) {
+            if (dispatchOne() || helper.getAsBoolean()) {
+                continue;
+            }
+            synchronized (this) {
+                awaitRootWork(root);
+            }
+        }
+    }
+
+    /**
+     * Drives this domain until {@code root} is terminal, on a thread entered in its Context. The
+     * wait is a Truffle safepoint, so a cancelling Context close ends it. An interrupt of the
+     * waiting thread by the host still requests the cancellation of {@code root}.
+     */
+    @TruffleBoundary
+    public void dispatchEnteredUntilTerminal(ProtosTask root) {
+        Objects.requireNonNull(root, "root");
+        SafepointWakeup wakeup = null;
+        while (!isTerminal(root)) {
+            if (dispatchOne()) {
+                continue;
+            }
+            if (wakeup == null) {
+                wakeup = new SafepointWakeup();
+            }
+            TruffleSafepoint.getCurrent()
+                    .setBlocked(
+                            null,
+                            wakeup,
+                            requested -> awaitRootWorkOrSafepoint(root, requested),
+                            wakeup,
+                            null,
+                            null);
+        }
+    }
+
+    private static boolean isTerminal(ProtosTask task) {
+        return switch (task.state()) {
+            case COMPLETED, FAILED, CANCELLED -> true;
+            default -> false;
+        };
+    }
+
+    /** Waits once, under this monitor, unless {@code root} is terminal or work is queued. */
+    private void awaitRootWork(ProtosTask root) {
+        if (isTerminal(root) || !runnable.isEmpty() || !targetedRuntimeCompletions.isEmpty()) {
+            return;
+        }
+        try {
+            wait();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            root.requestCancellation();
+        }
+    }
+
+    /** {@link #awaitRootWork}, reporting a requested safepoint as Truffle expects. */
+    private synchronized void awaitRootWorkOrSafepoint(ProtosTask root, SafepointWakeup wakeup)
+            throws InterruptedException {
+        if (!wakeup.requested) {
+            awaitRootWork(root);
+        }
+        if (wakeup.requested) {
+            throw new InterruptedException();
+        }
+    }
+
+    /**
+     * Wakes a blocked root wait for a safepoint without interrupting its thread, so that a thread
+     * interrupt always comes from the host and keeps its meaning as a cancellation request.
+     */
+    private final class SafepointWakeup implements TruffleSafepoint.Interrupter {
+        /* Guarded by the domain monitor. */
+        private boolean requested;
+
+        @Override
+        public void interrupt(Thread waiting) {
+            synchronized (ProtosActorExecutionDomain.this) {
+                requested = true;
+                ProtosActorExecutionDomain.this.notifyAll();
+            }
+        }
+
+        @Override
+        public void resetInterrupted() {
+            synchronized (ProtosActorExecutionDomain.this) {
+                requested = false;
+            }
+        }
     }
 
     /**
