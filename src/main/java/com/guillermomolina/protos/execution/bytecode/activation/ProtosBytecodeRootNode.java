@@ -564,8 +564,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @CompilationFinal private transient boolean guestExceptionCrossed;
 
     /* demand-driven caller transport. An effective callee root
-     * requests an optional exact caller Activation, and its Assumption
-     * invalidates incoming PICs whenever the monotonic needs change. No
+     * requests an optional exact caller Activation. Callers read the current
+     * needs on every call; compiled callers fold them and are invalidated
+     * when they change, while their inline cache entries stay. No
      * ancestral B5 array is retained.
      */
     static final int NEEDS_EXACT_ACTIVATION = 1;
@@ -597,16 +598,26 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         .createAssumption("Protos root caller needs");
 
         boolean has(int need) {
-            return stable.isValid() && (registered & need) == need;
+            return (current() & need) == need;
+        }
+
+        /* Whether no part of {@code need} was ever registered. */
+        boolean lacks(int need) {
+            return (current() & need) == 0;
         }
 
         /*
-         * Fail-closed absence: true only while the stability Assumption is
-         * valid and no part of {@code need} was ever registered. A change is published together with the
-         * invalidation of the stability Assumption consumed by callers.
+         * The registered needs. Compiled code that folds them depends on the
+         * stability Assumption. A replaced Assumption is seen here only when
+         * the compilation races with a registration, and is then retried.
          */
-        boolean lacks(int need) {
-            return stable.isValid() && (registered & need) == 0;
+        private int current() {
+            if (CompilerDirectives.inCompiledCode()
+                    && CompilerDirectives.isPartialEvaluationConstant(this)
+                    && !stable.isValid()) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+            }
+            return registered;
         }
 
         Assumption stability() {
@@ -683,9 +694,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * Whether a direct call site that cached this exact root may leave the
      * caller's Task untransported. Requires the static capability together
      * with the non-suspension and unobservable-ReturnHome proofs of this
-     * same root, no registered exact-activation caller need (consumers hold
-     * callerNeedsStability(), so a later publication or materialization
-     * deoptimizes them before the next omitted transport) and no enabled
+     * same root, no registered exact-activation caller need (compiled
+     * consumers depend on callerNeedsStability(), so a later publication or
+     * materialization deoptimizes them before the next omitted transport) and no enabled
      * trace probe. A materialized activation of an invocation entered this
      * way still recovers its exact caller, and therefore the caller's Task,
      * through the ordinary cold caller recovery.

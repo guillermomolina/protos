@@ -712,10 +712,7 @@ final class ProtosFunctionCallDispatchers {
                     "cachedTarget != null",
                     "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
-                assumptions = {
-                    "cachedClosure.codeStableAssumptionForRuntime()",
-                    "calleeRootOrNull(cachedTarget).callerNeedsStability()"
-                },
+                assumptions = "cachedClosure.codeStableAssumptionForRuntime()",
                 limit = "3")
         static Object callFunctionCached(
                 VirtualFrame frame,
@@ -785,7 +782,6 @@ final class ProtosFunctionCallDispatchers {
                     "effectiveTarget != null",
                     "effectiveTarget == cachedTarget"
                 },
-                assumptions = "calleeRootOrNull(cachedTarget).callerNeedsStability()",
                 limit = "3",
                 replaces = "callFunctionCached")
         static Object callFunctionCachedCt(
@@ -823,7 +819,6 @@ final class ProtosFunctionCallDispatchers {
                     "cachedTarget != null",
                     "phaseAdmissible(calleeRootOrNull(cachedTarget))"
                 },
-                assumptions = "calleeRootOrNull(cachedTarget).callerNeedsStability()",
                 limit = "3",
                 replaces = "callFunctionCached")
         static Object callFunctionCachedTemplate(
