@@ -364,9 +364,11 @@ run_resolver_case() {
     fi
 }
 
-run_resolver_case FILE_ABSENT 0 $'false\nfalse' "${resolver_source}"
+run_resolver_case FILE_DEFAULT 0 $'true\ntrue\ntrue' "${resolver_source}"
+run_resolver_case FILE_ABSENT 0 $'false\nfalse' --restricted "${resolver_source}"
 run_resolver_case FILE_ONLY 0 $'true\nfalse\ntrue' --allow-resolver "${resolver_source}"
-run_resolver_case EVAL_ABSENT 0 $'false\nfalse' -e "${resolver_probe}"
+run_resolver_case EVAL_DEFAULT 0 $'true\ntrue\ntrue' -e "${resolver_probe}"
+run_resolver_case EVAL_ABSENT 0 $'false\nfalse' --restricted -e "${resolver_probe}"
 run_resolver_case EVAL_ONLY 0 $'true\nfalse\ntrue' --allow-resolver -e "${resolver_probe}"
 run_resolver_case NETWORK_ONLY 0 $'false\ntrue' --allow-network -e "${resolver_probe}"
 run_resolver_case BOTH 0 $'true\ntrue\ntrue' --allow-network --allow-resolver -e "${resolver_probe}"
@@ -391,13 +393,14 @@ run_resolver_case VERSION 2 '' --allow-resolver --version
 resolver_args='print(context.hasSlot("resolver"))
 print(process.args().size())
 print(process.args().at(0))'
-run_resolver_case EVAL_ARGUMENT 0 $'false\n1\n--allow-resolver' -e "${resolver_args}" --allow-resolver
+run_resolver_case EVAL_ARGUMENT 0 $'false\n1\n--allow-resolver' --restricted -e "${resolver_args}" --allow-resolver
 printf '%s\n' "${resolver_args}" >"${resolver_source}"
-run_resolver_case FILE_ARGUMENT 0 $'false\n1\n--allow-resolver' "${resolver_source}" --allow-resolver
+run_resolver_case FILE_ARGUMENT 0 $'false\n1\n--allow-resolver' --restricted "${resolver_source}" --allow-resolver
 run_resolver_case CLEAN_ARGS 0 $'true\n1\n--allow-resolver' --allow-resolver "${resolver_source}" --allow-resolver
 
-# External OS execution (EXTERNAL_PROCESS.md): denied by default, granted only by
-# --allow-execution to the RootActor, never inherited by spawned Actors, launching
+# External OS execution (EXTERNAL_PROCESS.md): granted to the RootActor by default or
+# by --allow-execution, absent with --restricted or when only other capabilities are
+# named, never inherited by spawned Actors, launching
 # directly with real stream EOF, and a child left running is reclaimed at close.
 # No ExitStatus is asserted: the decorated Process exposes no verified terminal category.
 execution_failures=0
@@ -440,7 +443,8 @@ run_execution_case() {
     fi
 }
 
-run_execution_case DEFAULT_DENIED 0 'false' -e "${execution_probe}"
+run_execution_case DEFAULT_GRANTED 0 'true' -e "${execution_probe}"
+run_execution_case RESTRICTED_DENIED 0 'false' --restricted -e "${execution_probe}"
 run_execution_case OTHERS_DENIED 0 'false' --allow-clock --allow-entropy -e "${execution_probe}"
 run_execution_case GRANTED 0 'true' --allow-execution -e "${execution_probe}"
 run_execution_case SPAWNED_NOT_INHERITED 0 'false' --allow-execution "${execution_spawn}"
@@ -553,7 +557,7 @@ repeated: (chunk, count) => {
 }
 cat: Commands.command("/bin/cat", [], Map(), null)
 '
-run_execution_case COMMANDS_IMPORT_DENIED 0 $'false\n2' -e "${execution_commands_helpers}
+run_execution_case COMMANDS_IMPORT_DENIED 0 $'false\n2' --restricted -e "${execution_commands_helpers}
 print(context.hasSlot(\"execution\"))
 print(Commands.slotNames().size())"
 if [[ -x /bin/echo ]]; then
@@ -700,8 +704,8 @@ print(\"started\")"
     fi
 fi
 
-# Monotonic Timing (TIMING.md): denied by default, granted only by --allow-timing
-# independently of --allow-clock, observed at runtime (never at image build), with
+# Monotonic Timing (TIMING.md): granted by default or by --allow-timing, absent with
+# --restricted, independent of --allow-clock, observed at runtime (never at image build), with
 # elapsed and pending one-shot timers, deadline observation, observer cancellation,
 # explicit same-Process spawn provisioning and termination cleanup of a distant timer.
 # The external timeout of a case is the harness bound, not a Timing semantic.
@@ -743,7 +747,8 @@ run_timing_case() {
     fi
 }
 
-run_timing_case DEFAULT_DENIED 0 'false' -e "${timing_probe}"
+run_timing_case DEFAULT_GRANTED 0 'true' -e "${timing_probe}"
+run_timing_case RESTRICTED_DENIED 0 'false' --restricted -e "${timing_probe}"
 run_timing_case CLOCK_DOES_NOT_IMPLY_TIMING 0 'false' --allow-clock -e "${timing_probe}"
 run_timing_case GRANTED 0 'true' --allow-timing -e "${timing_probe}"
 run_timing_case OPERATIONS 0 $'true\ntrue\ntrue\ntrue\ntrue\ntrue' --allow-timing -e "${timing_operations}"
@@ -843,16 +848,18 @@ if [[ "${fs_probe_status}" -ne 0 ]]; then
         echo "NATIVE_I155_CASE_FAILURE=FAIL_CLOSED_EFFECT" >&2
         fs_failures=$((fs_failures + 1))
     fi
-    # The grant must also stay absent without the option on such a platform.
-    run_fs_case NO_GRANT 1 "" -e 'filesystem'
+    # The grant must also stay absent with --restricted on such a platform.
+    run_fs_case NO_GRANT 1 "" --restricted -e 'filesystem'
 else
-    run_fs_case NO_GRANT 1 "" -e 'filesystem'
+    run_fs_case DEFAULT_GRANT 0 "filesystem-default" -e 'filesystem
+print("filesystem-default")'
+    run_fs_case NO_GRANT 1 "" --restricted -e 'filesystem'
     run_fs_case EVAL_WRITE_READ 0 "native-granted" "--allow-filesystem=${fs_root}" -e "${fs_write_read}"
     rm -f "${fs_root}/nested/note.txt"
     run_fs_case SOURCE_WRITE_READ 0 "native-granted" "--allow-filesystem=${fs_root}" "${fs_source}"
     run_fs_case PERSISTENCE 0 "native-granted" "--allow-filesystem=${fs_root}" -e "${fs_read_note}"
     run_fs_case TREE_OPERATIONS 0 "entries-b.txt:regular-empty" "--allow-filesystem=${fs_root}" -e "${fs_tree}"
-    run_fs_case POST_ENTRY_ARGUMENT 1 "" -e 'filesystem' "--allow-filesystem=${fs_root}"
+    run_fs_case POST_ENTRY_ARGUMENT 1 "" --restricted -e 'filesystem' "--allow-filesystem=${fs_root}"
     run_fs_case DUPLICATE 2 "" "--allow-filesystem=${fs_root}" "--allow-filesystem=${fs_root}" -e 'null'
     run_fs_case BARE 2 "" --allow-filesystem -e 'null'
     run_fs_case EMPTY 2 "" "--allow-filesystem=" -e 'null'
@@ -1316,7 +1323,7 @@ PY_R1
         echo "NATIVE_I170_CASE_FAILURE=R1_PUBLIC_API_PREPARATION" >&2
         ffm_failures=$((ffm_failures + 1))
     fi
-    run_ffm_case TWO_LIBRARIES 0 'FFM-LIBRARY-ALLOWLIST-PASS' \
+    run_ffm_case TWO_LIBRARIES 0 'FFM-LIBRARY-ALLOWLIST-PASS' --restricted \
         --allow-library "first=${tmp_dir}/libffi_test.so" \
         --allow-library "second=${tmp_dir}/libffi_second.so" \
         "${ffm_cases_dir}/ffm-library-allowlist.protos" "${tmp_dir}/i170-second-marker.txt"
