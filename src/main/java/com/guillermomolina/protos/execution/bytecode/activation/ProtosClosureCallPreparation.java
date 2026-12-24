@@ -78,6 +78,16 @@ final class ProtosClosureCallPreparation {
     }
 
     /**
+     * The target of the prepared plan of {@code closure}, whatever its language and phase, or
+     * null when no plan is prepared; a deferred plan is never prepared here. It only identifies
+     * the plan's executable: a caller may enter it only after admission.
+     */
+    static RootCallTarget preparedTargetOrNull(ProtosClosureValue closure) {
+        ProtosClosureExecutionPlan plan = closure.preparedExecutionPlanOrNullForRuntime();
+        return plan == null ? null : plan.bytecodeActivationTargetForComposition();
+    }
+
+    /**
      * The effective target of a source Closure for target-keyed dispatch admission when its
      * prepared plan is owned by {@code language} and admissible for the current publication
      * phase, read directly from the actual plan; otherwise null. A deferred plan is never
