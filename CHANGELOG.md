@@ -16,6 +16,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.358
+
+- BUG064: The formatter now accepts comments at the edges of Closure and Object
+  bodies: before the first element, after the last one, on the line of the
+  opening brace, and in a body that contains only comments. A comment that
+  ends its line keeps the body on several lines. The same positions in Map
+  tables still leave the document unformatted.
+
 ## 0.4.357
 
 - **Incompatible security default:** a local program started with `protos <file>`, `-e`, the REPL, `run` or `debug` and no permission option now receives `filesystem` over the invocation directory, `network`, `resolver`, `entropy`, `clock`, `timing` and `execution`. Run only code you trust; none of these options is an operating-system sandbox (I219, D307-C).
