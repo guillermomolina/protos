@@ -40,8 +40,9 @@ import java.util.function.Supplier;
  * PLAT054-3E2 suspension of an outermost standard-embedding host entry ({@code
  * FUTURES_AND_TASKS.md} §29, Suspendible host-initiated RootActor entries, HOST-FUT-1).
  *
- * <p>The entry stays on its Task-free call path: the compact direct call, or, for a Closure without
- * a compact target, the shared entry root ({@link #executeSelected}). Nothing here is allocated
+ * <p>The entry stays on its Task-free call path: the module body of a host evaluation, the compact
+ * direct call, or, for a Closure without a compact target, the shared entry root ({@link
+ * #executeSelected}). Nothing here is allocated
  * unless an explicit suspension point actually finds its prerequisite pending: the domain only
  * records the {@link HostEntryExtent} of the running entry. A pending {@code Future.value()} then
  * registers one ordinary Future observer atomically with the pending-state check and waits in
@@ -102,7 +103,7 @@ final class ProtosHostEntrySuspension {
     }
 
     /**
-     * The wait of a Task its host caller drives, such as the root Task of a host evaluation, when
+     * The wait of a Task its host caller drives, such as the root Task of a program file, when
      * the Task has no stack-preserving thread: it waits on the host thread itself, which keeps the
      * stack, dispatching the domain's other work meanwhile, exactly like a host entry. A pending
      * cancellation of the Task is honored first. Another Task of a Process without guest threads
@@ -164,7 +165,7 @@ final class ProtosHostEntrySuspension {
             }
             while (true) {
                 // Liveness first: a terminated entry never resumes, even when ready (§29 rule 5).
-                if (!embedding.hostEntryMayResume()) {
+                if (!embedding.hostEntryMayRun()) {
                     throw new ProtosExecutionAbandoned();
                 }
                 if (dependency.isReady()) {
@@ -179,7 +180,7 @@ final class ProtosHostEntrySuspension {
                                 waiting.awaitHostEntryWakeupForRuntime(
                                         () ->
                                                 dependency.isReady()
-                                                        || !embedding.hostEntryMayResume()),
+                                                        || !embedding.hostEntryMayRun()),
                         domain);
             }
         } finally {

@@ -24,6 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.runtime.ProtosActor;
+import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -198,6 +201,269 @@ final class ProtosEmbeddingLifecycleTest {
         }
     }
 
+    /** I220: work an evaluation starts and does not observe runs only while a later entry waits. */
+    @Test
+    void anEvaluationNeitherWaitsForNorCancelsTheTasksItStarts() {
+        try (Context context = builder().build()) {
+            Value result =
+                    context.eval(
+                            ProtosLanguage.ID,
+                            """
+                            state: { count: 0 }
+                            (() => { state.count = state.count + 1 }).future()
+                            read: () => state.count
+                            waiting: () => (() => 7).future().value()
+                            5
+                            """);
+            assertEquals(5, result.asInt());
+            Value bindings = context.getBindings(ProtosLanguage.ID);
+            Value read = bindings.getMember("read");
+            Value waiting = bindings.getMember("waiting");
+            ProtosActorExecutionDomain domain = embedded(context).rootExecutionDomain();
+            assertEquals(1, domain.liveTaskCount(), "only the started Task, no root Task");
+            assertEquals(0, read.execute().asInt(), "the Task has not run");
+
+            context.eval(ProtosLanguage.ID, "0");
+            assertEquals(0, read.execute().asInt(), "an evaluation that never waits runs no Task");
+
+            assertEquals(7, waiting.execute().asInt());
+            assertEquals(1, read.execute().asInt(), "it ran while the entry waited");
+            assertEquals(0, domain.liveTaskCount());
+        }
+    }
+
+    /** I220: the first and later evaluations suspend like any other host entry, without a Task. */
+    @Test
+    void everyEvaluationWaitsForTheFutureItObserves() {
+        String source = "work: (() => { 41 }).future()\nwork.value() + 1";
+        try (Context context = builder().build()) {
+            for (int index = 0; index < 2; index++) {
+                assertEquals(42, context.eval(ProtosLanguage.ID, source).asInt());
+                ProtosActorExecutionDomain domain = embedded(context).rootExecutionDomain();
+                assertEquals(0, domain.liveTaskCount());
+                assertEquals(
+                        ProtosActorExecutionDomain.HostEntryExtent.NONE,
+                        domain.hostEntryExtentForRuntime());
+            }
+        }
+    }
+
+    /** I220: an evaluation nested in another host entry is a synchronous callback. */
+    @Test
+    void aNestedEvaluationCannotSuspend() {
+        String waiting = "(() => { 1 }).future().value()";
+        try (Context context = builder().build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            ProtosEmbeddedProcess process = embedded(context);
+            Thread token = process.enterRootActor();
+            try {
+                assertThrows(
+                        PolyglotException.class, () -> context.eval(ProtosLanguage.ID, waiting));
+                assertTrue(process.isLive(), "a nested Error does not fail the RootActor");
+                assertEquals(
+                        ProtosActorExecutionDomain.HostEntryExtent.NONE,
+                        process.rootExecutionDomain().hostEntryExtentForRuntime());
+            } finally {
+                process.exitRootActor(token);
+            }
+            assertEquals(1, context.eval(ProtosLanguage.ID, waiting).asInt());
+        }
+    }
+
+    /** One evaluation, on its own thread, that waits for two Tasks waiting for each other. */
+    private static final class EndlessEvaluation {
+        final CompletableFuture<Throwable> ended = new CompletableFuture<>();
+        final ProtosEmbeddedProcess process;
+
+        EndlessEvaluation(Context context) {
+            context.eval(ProtosLanguage.ID, "0");
+            process = embedded(context);
+            Thread thread =
+                    new Thread(
+                            () -> {
+                                try {
+                                    context.eval(
+                                            ProtosLanguage.ID,
+                                            """
+                                            box: { other: null }
+                                            never: (() => { box.other.value() }).future()
+                                            box.other = (() => { never.value() }).future()
+                                            never.value()
+                                            """);
+                                    ended.complete(null);
+                                } catch (Throwable failure) {
+                                    ended.complete(failure);
+                                }
+                            },
+                            "endless-evaluation");
+            thread.setDaemon(true);
+            thread.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (process.rootExecutionDomain().liveTaskCount() != 2
+                    || thread.getState() != Thread.State.WAITING) {
+                assertFalse(ended.isDone(), "the evaluation ended before waiting");
+                assertTrue(System.nanoTime() < deadline, "the evaluation did not wait");
+                Thread.onSpinWait();
+            }
+        }
+    }
+
+    @Test
+    void cancellingCloseEndsAnEvaluationThatWaitsForever() throws Exception {
+        Context context = builder().allowCreateThread(true).build();
+        EndlessEvaluation evaluation = new EndlessEvaluation(context);
+
+        // Bounded by the test: a close that never returns fails here instead of hanging.
+        CompletableFuture.runAsync(() -> context.close(true)).get(10, TimeUnit.SECONDS);
+
+        Throwable failure = evaluation.ended.get(5, TimeUnit.SECONDS);
+        assertTrue(
+                failure instanceof PolyglotException cancelled && cancelled.isCancelled(),
+                "ended with " + failure);
+        assertFalse(evaluation.process.isLive());
+    }
+
+    /** HOST-FUT-1 rule 5: a suspended evaluation never resumes after Process termination. */
+    @Test
+    void processTerminationEndsAnEvaluationThatWaits() throws Exception {
+        ProtosProcessRuntime process;
+        try (Context context = builder().allowCreateThread(true).build()) {
+            EndlessEvaluation evaluation = new EndlessEvaluation(context);
+            process = evaluation.process.processForTesting();
+            process.requestTerminationForRuntime();
+
+            Throwable failure = evaluation.ended.get(5, TimeUnit.SECONDS);
+            assertTrue(
+                    failure instanceof PolyglotException terminated && !terminated.isCancelled(),
+                    "ended with " + failure);
+            assertEquals(
+                    ProtosProcessRuntime.LifecycleState.TERMINATING,
+                    process.lifecycleState(),
+                    "the two Tasks still owe their cancellation cleanup");
+        }
+        assertEquals(ProtosProcessRuntime.LifecycleState.TERMINATED, process.lifecycleState());
+    }
+
+    /** BUG067: neither kind of host entry begins; a rejected one runs no guest code. */
+    private static void assertNoNewHostEntry(Context context, Value touch) {
+        for (int index = 0; index < 2; index++) {
+            for (PolyglotException rejected :
+                    new PolyglotException[] {
+                        assertThrows(PolyglotException.class, touch::execute),
+                        assertThrows(
+                                PolyglotException.class,
+                                () -> context.eval(ProtosLanguage.ID, "1 + 1"))
+                    }) {
+                assertTrue(
+                        rejected.getMessage().contains("admits no new host entry"),
+                        rejected.getMessage());
+            }
+        }
+        assertEquals(
+                0,
+                context.getBindings(ProtosLanguage.ID).getMember("touched").asInt(),
+                "bindings stay readable and no rejected entry ran");
+    }
+
+    /** BUG067: a RootActor may stop while its Process keeps running ({@code ACTORS.md} §24A). */
+    @Test
+    void aStoppedRootActorAdmitsNoNewHostEntry() {
+        ProtosProcessRuntime process;
+        try (Context context = builder().build()) {
+            context.eval(
+                    ProtosLanguage.ID,
+                    """
+                    touched: 0
+                    touch: () => { touched = touched + 1 }
+                    stop: () => {
+                        Actor.current().stop()
+                        5
+                    }
+                    0
+                    """);
+            Value bindings = context.getBindings(ProtosLanguage.ID);
+            Value touch = bindings.getMember("touch");
+            process = embedded(context).processForTesting();
+
+            assertEquals(5, bindings.getMember("stop").execute().asInt(), "the turn completes");
+
+            assertEquals(
+                    ProtosActor.LifecycleState.TERMINATED,
+                    process.rootActorForRuntime().lifecycleState());
+            assertEquals(ProtosProcessRuntime.LifecycleState.RUNNING, process.lifecycleState());
+            assertNoNewHostEntry(context, touch);
+        }
+        assertEquals(ProtosProcessRuntime.LifecycleState.TERMINATED, process.lifecycleState());
+    }
+
+    /** BUG067: pending cleanup keeps the RootActor terminating; it still runs at close. */
+    @Test
+    void aTerminatingRootActorAdmitsNoNewHostEntryAndStillCleansUp() {
+        ProtosProcessRuntime process;
+        ProtosObjectValue module;
+        try (Context context = builder().allowCreateThread(true).build()) {
+            context.eval(
+                    ProtosLanguage.ID,
+                    """
+                    touched: 0
+                    cleaned: false
+                    touch: () => { touched = touched + 1 }
+                    box: { other: null }
+                    start: () => {
+                        first: (() => {
+                            (() => { box.other.value() }).ensure(() => { cleaned = true })
+                        }).future()
+                        box.other = (() => { first.value() }).future()
+                        (() => 1).future().value()
+                    }
+                    stop: () => {
+                        Actor.current().stop()
+                        5
+                    }
+                    0
+                    """);
+            Value bindings = context.getBindings(ProtosLanguage.ID);
+            Value touch = bindings.getMember("touch");
+            ProtosEmbeddedProcess embedded = embedded(context);
+            process = embedded.processForTesting();
+            module = embedded.selectedModuleContext().orElseThrow();
+            assertEquals(1, bindings.getMember("start").execute().asInt());
+            assertEquals(2, embedded.rootExecutionDomain().liveTaskCount());
+
+            assertEquals(5, bindings.getMember("stop").execute().asInt(), "the turn completes");
+
+            assertEquals(
+                    ProtosActor.LifecycleState.TERMINATING,
+                    process.rootActorForRuntime().lifecycleState());
+            assertNoNewHostEntry(context, touch);
+            assertEquals(false, module.readLocalSlot("cleaned").orElseThrow());
+        }
+        assertEquals(ProtosProcessRuntime.LifecycleState.TERMINATED, process.lifecycleState());
+        assertEquals(true, module.readLocalSlot("cleaned").orElseThrow(), "ensure cleanup ran");
+    }
+
+    /** BUG067: a callback inside a turn that was already executing is not a new turn. */
+    @Test
+    void aNestedEntryStillRunsAfterTheRootActorStops() {
+        try (Context context = builder().build()) {
+            context.eval(
+                    ProtosLanguage.ID,
+                    "one: () => { 1 }\nstop: () => {\n    Actor.current().stop()\n    5\n}\n0");
+            Value bindings = context.getBindings(ProtosLanguage.ID);
+            Value one = bindings.getMember("one");
+            Value stop = bindings.getMember("stop");
+            ProtosEmbeddedProcess process = embedded(context);
+            Thread token = process.enterRootActor();
+            try {
+                assertEquals(5, stop.execute().asInt());
+                assertEquals(1, one.execute().asInt());
+            } finally {
+                process.exitRootActor(token);
+            }
+            assertThrows(PolyglotException.class, one::execute);
+        }
+    }
+
     @Test
     void programsWithoutActorsCreateNoCarrierSubstrate() {
         try (Context context = builder().allowCreateThread(true).build()) {
@@ -289,12 +555,13 @@ final class ProtosEmbeddingLifecycleTest {
             box.other = (() => { never.value() }).future()
             """;
 
-    /** BUG065: an evaluation waits for its structured Tasks in an interruptible way. */
+    /** BUG065: a cancelling close interrupts an evaluation that waits for Tasks. */
     @Test
     void cancellingCloseEndsAnEvaluationThatWaitsForTasksThatNeverFinish() throws Exception {
         Context context = builder().allowCreateThread(true).build();
         assertCancellingCloseEnds(
-                context, () -> context.eval(ProtosLanguage.ID, DEADLOCK + "0"));
+                context,
+                () -> context.eval(ProtosLanguage.ID, DEADLOCK + "never.value()"));
     }
 
     @Test

@@ -23,7 +23,7 @@ To supply your own Protos modules from Java, continue with
 | Standard Context construction, `eval`, bindings, `Value.execute` | Implemented and accepted (I086 / PLAT054) on the portable JVM runtime |
 | Core packaged inside `protos.jar` (no `protos.CoreRoot`, no language home) | Implemented and accepted (PLAT054-3C) |
 | Java scalar arguments to Protos Closures | Implemented: `Byte`, `Short`, `Integer`, `Long`, `String` only |
-| Suspending `Future.value()` inside a host-invoked Closure | Implemented (PLAT054-3E2) |
+| Suspending `Future.value()` inside an evaluation or a host-invoked Closure | Implemented (PLAT054-3E2) |
 | Default `filesystem` / `network` slots | Only when the Context grants file / socket access (PLAT054-3E3, 3E4) |
 | Explicit `clock` (`protos.AllowClock`) | Only with explicit `true`; default `false` (D253-C1 / I163) |
 | Explicit `timing` (`protos.AllowTiming`) | Only with explicit `true`; default `false`; independent of `protos.AllowClock` |
@@ -121,13 +121,30 @@ evaluations change the selected module context.
   `BigInteger`, collections, lambdas, arbitrary objects) is rejected before any
   guest code runs. That rejection is not fatal to the Process.
 
-**Suspension**: a Closure called through `execute()` may call `value()` on a
-pending Future; the call suspends and `execute()` returns only the final result
-or failure. While it is suspended, other Tasks of the same RootActor may run,
+**Suspension**: a source run by `eval`, or a Closure called through `execute()`,
+may call `value()` on a pending Future; the call suspends, and the host receives
+only the final result or failure. While it is suspended, other Tasks of the same RootActor may run,
 one at a time, including the one that completes the Future. Module bindings and
 other mutable objects may therefore have changed when `value()` returns: read
 them again instead of relying on values read before the call. Another host entry
-attempted from a different Java thread meanwhile is still rejected.
+attempted from a different Java thread meanwhile is still rejected. An `eval` or
+`execute()` made from Java code that Protos itself called cannot suspend: waiting
+for a pending Future there signals an Error.
+
+**Work you do not wait for**: `eval` and `execute()` return without waiting for
+the Tasks they started. That work does not continue while Java is outside Protos;
+it advances only while a later `eval` or `execute()` is waiting for a Future, and
+closing the Context cancels what is left. To get a result, wait for it in the
+same source:
+
+```java
+context.eval("protos", "(() => { work() }).future()");          // may never run
+context.eval("protos", "(() => { work() }).future().value()");  // runs, then returns
+```
+
+Use `Future.all(...).value()` to wait for several. For work that must progress on
+its own, use a spawned Actor or the [RootActor message
+service](#hosting-a-rootactor-message-service).
 
 **Closing the Context** terminates the Process, revokes Process-local authority,
 and joins the Process's Actor carrier threads. No guest code runs after that.
@@ -341,6 +358,7 @@ Authority](../11-process-io-filesystems-and-authority.md#the-rootactor-service-e
 | Every later `eval` fails after an Error | An unhandled Error escaping a host entry terminates the RootActor and the Process; it is never restarted. Handle Errors in Protos (`Error.handle(...)`) when the Process must survive |
 | `filesystem` is not bound | The Context was not granted file access |
 | `entropy` is not bound | `protos.AllowEntropy` is absent or `false`; socket and broad host permissions do not authorize Entropy |
+| A Future started by `eval` never completes | Nothing waited for it. Call `value()`, in that source or in a later entry |
 | Spawned Actor never answers | The Context was built without `allowCreateThread(true)` |
 | Concurrent `eval` from two Java threads fails | Unsafe concurrent entry into the same RootActor is rejected, not serialized |
 
