@@ -16,6 +16,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.352
+
+- BUG058: Creating a slot no longer leaves a virtual call in compiled code. Roots
+  that create slots compile again under the strict compilation audit, which
+  treats such calls as errors.
+- BUG058: The buffered and text I/O drivers no longer leave a virtual call in
+  compiled code when they check, resume or keep a pending wait.
+
 ## 0.4.351
 
 - I177: `protos format` and editor formatting now verify the formatted text

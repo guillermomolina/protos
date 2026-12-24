@@ -106,14 +106,7 @@ public final class ProtosTextWriterCPrimeExecution {
         }
     }
 
-    static final class CallState implements ProtosIoStepWait.State {
-        private final ProtosIoStepWait stepWait;
-
-        @Override
-        public ProtosIoStepWait stepWait() {
-            return stepWait;
-        }
-
+    static final class CallState extends ProtosIoStepWait.State {
         private final ProtosIoOperation operation;
         private final Object target;
         private final String selector;
@@ -127,8 +120,8 @@ public final class ProtosTextWriterCPrimeExecution {
                 String selector,
                 Object[] arguments,
                 Completion completion) {
+            super(operation);
             this.operation = Objects.requireNonNull(operation, "operation");
-            this.stepWait = new ProtosIoStepWait(operation);
             this.completion = Objects.requireNonNull(completion, "completion");
             this.target = Objects.requireNonNull(target, "target");
             this.selector = Objects.requireNonNull(selector, "selector");

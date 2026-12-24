@@ -114,15 +114,14 @@ public final class ProtosTextReaderCPrimeExecution {
         }
     }
 
-    static final class CallState implements ProtosIoStepWait.State {
+    static final class CallState extends ProtosIoStepWait.State {
         private final ProtosIoOperation operation;
         private final ProtosTextReader reader;
         private final Object source;
-        private final ProtosIoStepWait stepWait;
 
         CallState(ProtosIoOperation operation, ProtosTextReader reader, Object source) {
+            super(operation);
             this.operation = Objects.requireNonNull(operation, "operation");
-            this.stepWait = new ProtosIoStepWait(operation);
             this.reader = Objects.requireNonNull(reader, "reader");
             this.source = Objects.requireNonNull(source, "source");
         }
@@ -183,11 +182,6 @@ public final class ProtosTextReaderCPrimeExecution {
                 return ProtosBytecodeIoOperationExecution.awaitInPlace(operation, leaf);
             }
             return wait;
-        }
-
-        @Override
-        public ProtosIoStepWait stepWait() {
-            return stepWait;
         }
 
         Advance applyLowerOutcome(LowerOutcome outcome) {

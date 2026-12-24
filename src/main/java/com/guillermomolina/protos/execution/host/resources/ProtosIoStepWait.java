@@ -27,9 +27,20 @@ import java.util.Objects;
  * again, whose first action resumes the kept wait. Confined to the operation's domain owner.
  */
 final class ProtosIoStepWait {
-    /** The step state of one driver call, carried as the root's entry state. */
-    interface State {
-        ProtosIoStepWait stepWait();
+    /**
+     * The step state of one driver call, carried as the root's entry state. The kept wait is read
+     * through a final method, so the step operations shared by every driver call it directly.
+     */
+    abstract static class State {
+        private final ProtosIoStepWait stepWait;
+
+        State(ProtosIoOperation operation) {
+            this.stepWait = new ProtosIoStepWait(operation);
+        }
+
+        final ProtosIoStepWait stepWait() {
+            return stepWait;
+        }
     }
 
     private final ProtosIoOperation operation;

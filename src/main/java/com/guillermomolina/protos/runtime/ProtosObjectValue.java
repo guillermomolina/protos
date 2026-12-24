@@ -643,10 +643,16 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
     }
 
     /*
-     * hook after a local slot is created; a Closure reports a slot of a
-     * standard loop selector to the language's core method Assumptions.
+     * After a local slot is created, a Closure reports a slot of a standard
+     * loop selector to the language's core method Assumptions. The test on the
+     * final class keeps the call direct in compiled code, whatever
+     * representation the receiver has.
      */
-    void localSlotCreated(String name) {}
+    private void localSlotCreated(String name) {
+        if (this instanceof ProtosClosureValue closure) {
+            closure.closureSlotCreated(name);
+        }
+    }
 
     /**
      * Backend-only {@link #createLocalSlot(String, Object)} for an object whose
