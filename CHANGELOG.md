@@ -16,6 +16,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.354
+
+- PERF085: A call site keeps its inline cache entry when the called function
+  asks for its exact caller for the first time. Before, the entry died during
+  that call, so a caller compiled before its next call was compiled as if the
+  call had never run and its code was thrown away on reaching it. No observable
+  behavior changes.
+
 ## 0.4.353
 
 - Point the remaining concurrency design references in the agent
