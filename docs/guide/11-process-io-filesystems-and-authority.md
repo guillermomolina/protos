@@ -14,7 +14,7 @@
 
 Begin with the [system-resource lessons](../../protos/tutorials/12-system-resources/).
 Run the process-output lesson first; for the filesystem round trip, grant an
-existing directory explicitly as described in the
+existing disposable directory as described in the
 [tutorial overview](../../protos/tutorials/README.md). Use
 [the launcher table](#what-each-launcher-grants) to check which capabilities
 your execution host supplies.
@@ -176,9 +176,12 @@ Imported modules likewise do not receive the initial Filesystem automatically.
 This lets an embedder or tool give a program exactly the namespace authority it
 needs without turning filesystem access into ambient global state.
 
-The standalone application CLI never grants a Filesystem merely because the
-launcher itself could read the source file. Since D248-B it grants one only as
-an explicit hosting choice, `--allow-filesystem=<directory>`; see
+The standalone application CLI is such a host. It trusts the local program you
+start: without any permission option it grants the directory in which `protos`
+was invoked, together with the other common capabilities (see
+[Permissions of a local program](tools/cli.md#permissions-of-a-local-program)).
+With `--restricted` it grants none, and `--allow-filesystem=<directory>` selects
+another directory; see
 [Explicit standalone Filesystem grant](#explicit-standalone-filesystem-grant-d248-b).
 Bundled tools may receive specifically confined Filesystem capabilities
 because their launcher contract grants them explicitly, and never receive the
@@ -190,8 +193,8 @@ CLI grant.
 and `debug`) is a decision of whoever starts the Process, exactly like a Java
 host choosing to provision a capability. It does not change the Process/Actor
 authority model: the capability is still one bootstrap-local `filesystem`
-binding of the RootActor's initial module, it is still absent without the
-option, and nothing propagates it automatically.
+binding of the RootActor's initial module, it is absent when no Filesystem is
+granted, and nothing propagates it automatically.
 
 The capability's namespace is the selected, already existing host directory,
 recursively. `Path.relative()` names it, and every Path is resolved below it
@@ -316,7 +319,8 @@ and the [`std:io/files` reference](library/io.md#confined-file-and-tree-operatio
 
 `Files.createTemporaryFile(filesystem, parent, entropy)` and
 `Files.createTemporaryDirectory(filesystem, parent, entropy)` additionally
-require an explicitly supplied Entropy grant (`--allow-entropy`). They attempt
+require an Entropy grant (given by default to a local command-line program, or
+with `--allow-entropy`). They attempt
 one exclusive creation with a name containing exactly 32 lowercase hexadecimal
 characters from 16 random bytes; optional `prefix:` and `suffix:` must preserve
 one portable component. A collision fails without retrying. The File operation
@@ -354,7 +358,8 @@ before any guest code runs instead of starting without the binding.
 ## External OS execution is a separate authority
 
 Launching an operating-system program is not part of `process`. It needs its
-own grant, `execution`, which the host provisions only on explicit request:
+own grant, `execution`. The command line includes it in the default permissions
+of a local program; these commands grant it alone:
 
 ```sh
 protos --allow-execution app.protos
@@ -1692,15 +1697,20 @@ Process. For the D247-C CLI interface (older releases do not provide these optio
 
 | Launcher | `process` | `filesystem` | `network` | `resolver` | `entropy` | `clock` | `timing` |
 |---|---|---|---|---|---|---|---|
-| `protos file.protos`, `protos -e`, REPL, `protos debug file.protos` | Bound | Only with `--allow-filesystem=<dir>` | Only with `--allow-network` | Only with `--allow-resolver` | Only with `--allow-entropy` | Only with `--allow-clock` | Only with `--allow-timing` |
-| `protos run <entry>` (including MODULE service), SOURCE service | Bound | Only with `--allow-filesystem=<dir>` | Only with `--allow-network` | Only with `--allow-resolver` | Only with `--allow-entropy` | Only with `--allow-clock` | Only with `--allow-timing` |
+| `protos file.protos`, `protos -e`, REPL, `protos run <entry>`, `protos debug file.protos`, with no permission option | Bound | The invocation directory | Bound | Bound | Bound | Bound | Bound |
+| The same with `--restricted` or any capability option | Bound | Only with `--allow-filesystem=<dir>` | Only with `--allow-network` | Only with `--allow-resolver` | Only with `--allow-entropy` | Only with `--allow-clock` | Only with `--allow-timing` |
+| SOURCE or MODULE service (`--service=<binding>`) | Bound | Only with `--allow-filesystem=<dir>` | Only with `--allow-network` | Only with `--allow-resolver` | Only with `--allow-entropy` | Only with `--allow-clock` | Only with `--allow-timing` |
 | Java Polyglot embedding (portable JVM only) | Bound | Only when the Context allows file access | Only when the Context allows socket access | Not bound | Only with `protos.AllowEntropy=true` | Only with `protos.AllowClock=true` | Only with `protos.AllowTiming=true` |
 | Bundled Tools | Bound | Only confined capabilities that the Tool's launcher contract grants | Not bound | Not bound | Not bound | Not bound | Not bound |
 | Java host with explicitly selected capabilities | Bound | As selected | As selected | Only if explicitly granted | Only if explicitly granted | Only if explicitly granted | Only if explicitly granted |
 | `ProtosRootActorServiceSession.open` (RootActor message-service entry) | Bound | Only with a `FilesystemGrant` directory | Only with `NetworkGrant.HOST_NETWORK` | Only with `ResolverGrant.HOST_RESOLVER` | Only with `EntropyGrant.HOST_ENTROPY` | Only with `ClockGrant.HOST_CLOCK` | Only with `TimingGrant.HOST_TIMING` |
 
 The Native and portable JVM command lines use the same explicit CLI authority
-contract. `--allow-network` grants only initial TCP authority,
+contract. `execution` follows the same rows as `timing`: bound by default for an
+ordinary command-line program, otherwise only with `--allow-execution`, and never
+for a service that does not list it. Naming any capability option replaces the
+default with exactly the options given ([details](tools/cli.md#permissions-of-a-local-program)).
+`--allow-network` grants only initial TCP authority,
 `--allow-filesystem=<dir>` grants only one confined Filesystem, and
 `--allow-entropy` grants only the independent secure-byte capability. None of
 these flags implies another. `--allow-resolver` independently grants only name
@@ -2154,9 +2164,9 @@ same.
    capability; imports do not receive it automatically.
 3. `filesystem` is a separate optional bootstrap capability and cannot be
    recovered from Process.
-4. The standalone application CLI does not grant a Filesystem merely because
-   the launcher can read source; only explicit `--allow-filesystem=<dir>`
-   grants one, confined to that existing directory.
+4. The standalone application CLI grants the invocation directory to a local
+   program that selects no permission; `--restricted` grants no Filesystem and
+   `--allow-filesystem=<dir>` grants that existing directory instead.
 5. Process capability delegation to another Actor is explicit; Process has no
    Core P-transfer contract.
 6. `process.args()` returns a frozen ordinary Array with stable content; the

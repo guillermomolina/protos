@@ -37,7 +37,8 @@ Keep three situations apart:
 - **Path operations** (`std:io/paths`, Core `Path`) are lexical: they never
   acquire, read or check a Filesystem.
 - **Application Filesystem authority** exists only when the host grants it,
-  for example `--allow-filesystem=<dir>` for a program, which binds a
+  by default the invocation directory of a local command-line program, or the one
+  selected with `--allow-filesystem=<dir>`, which binds a
   writable `filesystem` confined to that directory. The same API is served by
   the default portable provider or, with `--filesystem-mode=reinforced`, by
   the kernel-confined Linux provider; see the

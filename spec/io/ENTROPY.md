@@ -16,7 +16,7 @@ create a separate Future model, I/O scheduler or general cryptography API.
 Secure entropy is a separately host-provisioned, live resource capability. The
 host may grant one concrete `Entropy` capability to the initial RootActor module
 of a Process, exposing it under the exact local name `entropy`. The grant is
-optional and explicit: without it, the slot is **absent**, not present with
+an optional host decision: without it, the slot is **absent**, not present with
 `null` as its value. Possession of the grant authorizes precisely the operations
 of that grant; it does not authorize any other host capability.
 
@@ -37,7 +37,9 @@ Entropy is independent of Process, Filesystem, Network, Resolver, socket and
 thread authorization, source/package loading, inspection, foreign interop and
 the choice between direct and RootActor message-service bootstrap modes. No
 combination of those permissions implies Entropy. The host's independent
-explicit grant is required in each Process or embedding Context.
+grant is required in each Process or embedding Context; the default policy of the
+standalone CLI (`PROCESS_IO.md`, Standalone CLI default application grants) is such a
+grant.
 
 ## 2. Public protocol
 

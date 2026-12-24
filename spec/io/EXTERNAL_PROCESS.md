@@ -23,9 +23,9 @@ member.
 External execution is a separately host-provisioned, live resource capability.
 The host may grant one concrete execution capability to the initial RootActor
 module of a Process, exposing it under the local name `execution`. The grant is
-optional and explicit: without it, the slot is **absent**, not present with
-`null` as its value. No default grant exists in the standalone CLI or in
-standard embedding (see Host grant selection below).
+an optional host decision: without it, the slot is **absent**, not present with
+`null` as its value. Standard embedding has no default grant; the standalone CLI
+has the published default described under Host grant selection below.
 
 Possession of the grant authorizes precisely the launch operation of that grant
 under its host policy. It authorizes no other host capability. A grant may be
@@ -50,7 +50,7 @@ source/package loading and imports, inspection, foreign interop and providers,
 `Actor.spawn`, and the choice between direct and RootActor message-service
 bootstrap modes. No combination of those permissions implies an execution
 grant, and an execution grant implies none of them. Each Process or embedding
-Context requires its own explicit host grant.
+Context requires its own host grant.
 
 **Confinement of a Protos Filesystem is not confinement of an external OS
 child.** A child operates under the native authority the host grants it, not
@@ -62,15 +62,16 @@ Protos execution authority and the host's effective native permissions are
 distinct. A host-runtime permission that merely allows the host to create
 native processes (for example, a language-embedding framework's
 process-creation option) is neither a Protos grant nor sufficient to provision
-one; it may only be a host precondition for a grant the host separately and
-explicitly provisions.
+one; it may only be a host precondition for a grant the host separately
+provisions.
 
 **Host grant selection.** The standard host-side selections of the grant are:
 
-- standalone CLI: `--allow-execution`;
+- standalone CLI: `--allow-execution`, or the default of an ordinary local
+  application that selects no capability (`PROCESS_IO.md`, Standalone CLI default application grants);
 - polyglot embedding: the Context option `protos.AllowExecution`.
 
-Both selections are disabled by default. No other existing option, flag or
+The embedding option is disabled by default. No other existing option, flag or
 permission grants execution implicitly: in particular `allowCreateProcess`,
 `allowAllAccess`, `allowIO`, native access, FFM, and Filesystem, Network or any
 other Protos or host permission do not by themselves provision the Protos

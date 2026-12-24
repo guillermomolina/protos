@@ -26,7 +26,7 @@ sleep instruction, periodic timer or hidden Task.
 Timing authority is independent of Process, Filesystem, Network, Resolver,
 Entropy, Clock, external execution, inspection and foreign access. None
 implies or is implied by Timing. `PROCESS_IO.md` owns initial RootActor
-bootstrap placement and opt-in policy. Without explicit authorization the
+bootstrap placement and grant policy. Without a host grant the
 bootstrap-local `timing` slot is absent, never a `null` placeholder. Importing
 code does not acquire Timing.
 

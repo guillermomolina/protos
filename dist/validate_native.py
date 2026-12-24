@@ -402,7 +402,7 @@ def validate_filesystem_grant(
 
     run_refused(
         "FILESYSTEM_NO_GRANT",
-        [str(launcher), "-e", "filesystem"],
+        [str(launcher), "--restricted", "-e", "filesystem"],
         cwd=cwd,
         env=env,
         expected_status=1,

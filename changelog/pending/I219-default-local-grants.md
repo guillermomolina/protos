@@ -1,0 +1,4 @@
+- **Incompatible security default:** a local program started with `protos <file>`, `-e`, the REPL, `run` or `debug` and no permission option now receives `filesystem` over the invocation directory, `network`, `resolver`, `entropy`, `clock`, `timing` and `execution`. Run only code you trust; none of these options is an operating-system sandbox (I219, D307-C).
+- Added `--restricted`, which grants none of those capabilities and can be combined with `--allow-...` options. Naming any of those `--allow-...` options, as existing commands do, still grants only what is listed.
+- `--service` programs, bundled Tools and Java embeddings receive no default. `--allow-library`, `--foreign-provider-path` and `--inspect` remain explicit.
+- **Migration:** add `--restricted` to commands that rely on capabilities being absent. A program that declares a top-level slot named like one of these capabilities, such as `clock:`, must rename it or run with `--restricted`.

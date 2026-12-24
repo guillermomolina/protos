@@ -55,13 +55,13 @@ final class ProtosCliEntropyOptionTest {
     }
 
     @Test
-    void entropyIsAbsentWithoutExplicitGrant() {
-        Result denied = run("-e", "entropy");
+    void entropyIsAbsentWhenRestricted() {
+        Result denied = run("--restricted", "-e", "entropy");
         assertEquals(1, denied.code());
         assertTrue(denied.stderr().startsWith("Error:"),
                 denied.stderr());
 
-        Result absent = run("-e", "print(context.hasSlot(\"entropy\"))");
+        Result absent = run("--restricted", "-e", "print(context.hasSlot(\"entropy\"))");
         assertEquals(0, absent.code(), absent.stderr());
         assertEquals("false\n", absent.stdout());
     }
@@ -128,7 +128,7 @@ final class ProtosCliEntropyOptionTest {
         Files.writeString(
                 source, "print(context.hasSlot(\"entropy\"))\n");
 
-        Result denied = run(source.toString());
+        Result denied = run("--restricted", source.toString());
         assertEquals(0, denied.code(), denied.stderr());
         assertEquals("false\n", denied.stdout());
 
@@ -151,7 +151,7 @@ final class ProtosCliEntropyOptionTest {
                 "context.hasSlot(\"entropy\")\n:quit\n"
                         .getBytes(StandardCharsets.UTF_8);
 
-        Result denied = runWithInput(commands);
+        Result denied = runWithInput(commands, "--restricted");
         assertEquals(0, denied.code(), denied.stderr());
         assertTrue(denied.stdout().contains("false"),
                 denied.stdout());

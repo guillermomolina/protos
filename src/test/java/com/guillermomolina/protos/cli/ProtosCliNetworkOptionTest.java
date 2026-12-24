@@ -55,7 +55,7 @@ final class ProtosCliNetworkOptionTest {
 
     @Test
     void explicitNetworkIsAvailableToExpressionEntryOnlyWhenAuthorized() {
-        Result denied = run("-e", "network");
+        Result denied = run("--restricted", "-e", "network");
         assertEquals(1, denied.code());
         assertTrue(denied.stderr().startsWith("Error:"), denied.stderr());
 
@@ -100,7 +100,7 @@ final class ProtosCliNetworkOptionTest {
         assertEquals(0, allowed.code(), allowed.stderr());
         assertEquals("true\n", allowed.stdout());
 
-        Result denied = run(entry.toString());
+        Result denied = run("--restricted", entry.toString());
         assertEquals(1, denied.code());
         assertTrue(denied.stderr().startsWith("Error:"), denied.stderr());
 
@@ -121,7 +121,7 @@ final class ProtosCliNetworkOptionTest {
         assertTrue(allowed.stdout().contains("true"), allowed.stdout());
 
         Result denied = runWithInput(
-                "network\n:quit\n".getBytes(StandardCharsets.UTF_8));
+                "network\n:quit\n".getBytes(StandardCharsets.UTF_8), "--restricted");
 
         assertEquals(0, denied.code());
         assertTrue(denied.stderr().contains("Error:"), denied.stderr());

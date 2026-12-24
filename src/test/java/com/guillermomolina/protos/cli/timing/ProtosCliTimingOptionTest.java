@@ -48,15 +48,15 @@ final class ProtosCliTimingOptionTest {
     }
 
     @Test
-    void absentByDefaultAndResetWhenTheCliInstanceIsReused() {
+    void absentWhenRestrictedAndResetWhenTheCliInstanceIsReused() {
         ProtosCli cli = new ProtosCli();
         Result granted = runWithCli(cli, new byte[0], "--allow-timing", "-e", PROBE);
         assertEquals(0, granted.code(), granted.stderr());
         assertEquals("true\n", granted.stdout());
-        Result denied = runWithCli(cli, new byte[0], "-e", PROBE);
+        Result denied = runWithCli(cli, new byte[0], "--restricted", "-e", PROBE);
         assertEquals(0, denied.code(), denied.stderr());
         assertEquals("false\n", denied.stdout());
-        Result absent = run("-e", "timing");
+        Result absent = run("--restricted", "-e", "timing");
         assertEquals(1, absent.code());
         assertTrue(absent.stderr().startsWith("Error:"), absent.stderr());
     }
@@ -98,7 +98,7 @@ final class ProtosCliTimingOptionTest {
         Result granted = run("--allow-timing", source.toString(), "x");
         assertEquals(0, granted.code(), granted.stderr());
         assertEquals("true\nx\n", granted.stdout());
-        Result argument = run(source.toString(), "--allow-timing");
+        Result argument = run("--restricted", source.toString(), "--allow-timing");
         assertEquals(0, argument.code(), argument.stderr());
         assertEquals("false\n--allow-timing\n", argument.stdout());
 

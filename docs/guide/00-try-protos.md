@@ -317,6 +317,11 @@ and run:
 protos hello.protos
 ```
 
+A program you run this way is trusted: it can read and write in the current
+directory, use the network and launch other programs. To run it with fewer
+permissions, for example none with `protos --restricted hello.protos`, see
+[Permissions of a local program](tools/cli.md#permissions-of-a-local-program).
+
 Open a `.protos` file in VS Code and use the Protos debugging support provided
 by the official extension.
 

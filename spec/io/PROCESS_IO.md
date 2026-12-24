@@ -71,7 +71,7 @@ proxies may denote authority into it.
 
 Filesystem authority remains separate from Process authority. When the host grants the initial program a default Core Filesystem capability, before the first source expression it provisions an additional local slot named `filesystem` on the same initial `moduleContext`. When no default filesystem authority is granted, that slot is absent rather than bound to `null`. The slot is bootstrap-local, not prelude/global state, an intrinsic, import side effect, or service locator; imported modules do not receive it automatically and Process possession alone cannot recover it. Additional/restricted Filesystem capabilities may be supplied explicitly. Filesystem capabilities have no Core P-transfer contract and cross Actor boundaries only through an explicit Actor-safe proxy/delegation contract; otherwise ordinary non-transferable-capability rules apply. Path and Encoding carry no such authority.
 
-**Standalone application Filesystem grant (D280-P2).** A standalone application host may grant that default Filesystem over exactly one existing host directory selected before guest execution. The host also selects, exactly once and before guest execution, the provider policy of that one grant: the portable policy is an ordinary controlled-namespace writable authorization (`FILESYSTEM.md` §20.1) and is the standalone CLI default when a directory is granted without an explicit mode; the reinforced policy is a provider that remains confined under concurrent namespace changes and whose platform requirements, when unmet, refuse the grant before guest execution. Neither policy falls back to the other, neither creates authority when no directory is granted, and neither is inherited by imported modules, package preflight, other Actors or other Processes. Selecting a policy changes no other rule of this section and does not change the Embedding filesystem grant below.
+**Standalone application Filesystem grant (D280-P2).** A standalone application host may grant that default Filesystem over exactly one existing host directory selected before guest execution. The host also selects, exactly once and before guest execution, the provider policy of that one grant: the portable policy is an ordinary controlled-namespace writable authorization (`FILESYSTEM.md` §20.1) and is the standalone CLI default when a directory is granted without an explicit mode; the reinforced policy is a provider that remains confined under concurrent namespace changes and whose platform requirements, when unmet, refuse the grant before guest execution. Neither policy falls back to the other, neither creates authority when no directory is granted, and neither is inherited by imported modules, package preflight, other Actors or other Processes. Selecting a policy changes no other rule of this section and does not change the Embedding filesystem grant below. An ordinary standalone CLI application that selects no capability receives a portable grant over the invocation directory; see Standalone CLI default application grants.
 
 **Standalone application Filesystem ordinary-access-profile assurance.** A standalone application host may additionally assert, for that one reinforced grant only, the explicit immutable host ordinary-access-profile assurance defined by `FILESYSTEM.md` §20.5, which remains the sole owner of the conditions, admission, effects and outcomes of safe publication. In the standalone CLI the assertion is the single valueless option `--assure-filesystem-ordinary-access-profile`, default off, given at most once. It is admitted only for ordinary application execution (SOURCE, `-e`, REPL, `run`, `debug`, and SOURCE and MODULE services) and only together with `--allow-filesystem=<directory>` and an explicit `--filesystem-mode=reinforced`; the reinforced policy without the option carries no assurance, and no grant carries it by default. It is recognized only in the option region before the application entry; for `run` and `debug` the regions before and after the subcommand are merged before any dependency between options is checked, and one occurrence in each region is a duplicate. Arguments after the entry are application data in `process.args()` and never assert anything. The assurance is bound immutably to that exact grant and is the host's statement, not a certification: it is never inferred from the directory, its path, permissions, ownership, metadata, mode, provider, package or guest argument, and it is not transferred to package preflight, resolution or materialization authority, imported modules, other Actors or other Processes. It is independent of Entropy: it grants no Entropy, and its validity does not depend on the presence of the independently granted Entropy capability. A valued form, a repeated occurrence, a missing root, a missing or non-reinforced mode, or use with a bundled Tool, help or version is a launcher usage error with exit status 2 before provisioning or guest execution. A reinforced grant that cannot be provisioned is an application bootstrap failure with exit status 1 before guest execution. Neither failure falls back to another policy, to an unassured grant or to absence of the grant.
 
@@ -683,25 +683,26 @@ Filesystem authority or by source/package loading authority.
 contract; `NETWORK.md` owns their networking semantics while the concurrency
 specifications own boundary behavior.
 
-The standalone CLI `--allow-network` application permission grants this slot
-only to the initial application RootActor module and is unavailable to bundled
-Tools. The external-project Test Tool Case grant below is a distinct Tool
+The standalone CLI grants this slot, through the `--allow-network` application
+permission or by default (Standalone CLI default application grants),
+only to the initial application RootActor module and never to bundled Tools. The external-project Test Tool Case grant below is a distinct Tool
 option, not this application permission.
 
 ### Root resolver capability provisioning (D223-A1)
 
 D223-A1 keeps name-resolution authority separate from Process, Filesystem and
-Network authority. When the host explicitly grants the initial program a
+Network authority. When the host independently grants the initial program a
 `Resolver` capability (`NETWORK.md` §14), before the first source expression it
 provisions an additional local slot named `resolver` on the same initial
-`moduleContext`. Without that explicit grant the slot is absent rather than
+`moduleContext`. Without that grant the slot is absent rather than
 bound to `null`. The grant is separately optional: each of `filesystem`,
 `network` and `resolver` may be present or absent independently, and the
 existing `process`, `filesystem`, `network` and `resources` slots are
 unchanged.
 
-The standalone CLI recognizes the boolean `--allow-resolver` flag, disabled
-by default and independent of Network and every other grant. It grants only
+The standalone CLI recognizes the boolean `--allow-resolver` flag, independent
+of Network and every other grant; an application that selects no capability may
+also receive Resolver by default (Standalone CLI default application grants). The flag grants only
 the private `resolver` slot of the initial application RootActor module for
 direct SOURCE, `-e`, REPL, `run`, `debug`, SOURCE services and package MODULE
 services. It is unavailable to bundled Tools, help and version invocations.
@@ -764,7 +765,7 @@ error classification above:
 ### Root entropy capability provisioning (D243-C)
 
 Entropy is a live, narrow, independently host-granted capability whose contract
-is owned by `ENTROPY.md`. When and only when the host explicitly grants it to
+is owned by `ENTROPY.md`. When and only when the host grants it to
 the initial RootActor, the host installs the local slot `entropy` on that
 initial SOURCE or MODULE's private `moduleContext` before the first source
 expression. Without the grant, the slot is **absent**, not bound to `null`.
@@ -779,8 +780,9 @@ Resolver, permission to import SOURCE/MODULE code, socket/file/thread access,
 foreign interop and inspection do not imply entropy authorization. Nor does
 Entropy confer any of those permissions.
 
-In the standalone CLI the explicit `--allow-entropy` selection is independent
-of `--allow-network`, service mode and other grants. In standard Java Polyglot
+In the standalone CLI the `--allow-entropy` selection is independent
+of `--allow-network`, service mode and other grants; without any selection,
+Standalone CLI default application grants apply. In standard Java Polyglot
 embedding, only an explicit enabled `protos.AllowEntropy` option grants it;
 that option defaults to `false` and is not implied by `allowAllAccess`,
 `allowIO`, file, socket or thread permission. The Context's first initial
@@ -795,13 +797,14 @@ although completed generated Bytes are ordinary data (`ENTROPY.md` §4).
 ### Root Clock capability provisioning (D253-C1)
 
 `CLOCK.md` owns the independently host-granted synchronous Clock protocol.
-Only when explicitly authorized, the host installs the genuine grant as the
+Only when the host authorizes it, the host installs the genuine grant as the
 local slot `clock` before the first expression of the initial RootActor SOURCE
 or MODULE. In a MODULE it belongs to the private initializer context, never
 implicitly to the public module object. This applies to both direct-entry and
 message-service bootstrap. Without authorization the slot is absent.
 
-The CLI selects `--allow-clock` independently. Standard Polyglot embedding
+The CLI selects `--allow-clock` independently; without any selection,
+Standalone CLI default application grants apply. Standard Polyglot embedding
 selects `protos.AllowClock`, default `false`; `allowAllAccess`, host access,
 `allowIO`, file/socket/native access, inspection and `protos.AllowEntropy` do
 not imply it. Clock grants none of those permissions. Later host evaluations,
@@ -811,7 +814,7 @@ preserves the grant; Process/Context termination or host revocation retires it.
 ### Root Timing capability provisioning (D269-F2)
 
 `TIMING.md` owns the independently host-granted monotonic Timing protocol.
-Only when explicitly authorized, the host installs the genuine grant as the
+Only when the host authorizes it, the host installs the genuine grant as the
 local slot `timing` before the first expression of the initial RootActor SOURCE
 or MODULE. In a MODULE it belongs to the private initializer context, never
 implicitly to the public module object. This applies to both direct-entry and
@@ -820,7 +823,8 @@ to `null`. The slot is installed once per Process incarnation: later host
 evaluations and the resumption of a suspended initialization never duplicate
 it.
 
-The CLI selects `--allow-timing` independently. Standard Polyglot embedding
+The CLI selects `--allow-timing` independently; without any selection,
+Standalone CLI default application grants apply. Standard Polyglot embedding
 selects `protos.AllowTiming`, default `false`; `allowAllAccess`, host access,
 `allowIO`, file/socket/native access, host thread creation, inspection,
 `protos.AllowClock` and `protos.AllowEntropy` do not imply it. Timing grants
@@ -853,7 +857,7 @@ is acquired for unadmitted work, and no new authority or delegation is added.
 ### Root external execution capability provisioning (D229-B1)
 
 `EXTERNAL_PROCESS.md` owns the independently host-granted external OS execution
-capability. Only when the host explicitly grants it to the initial RootActor,
+capability. Only when the host grants it to the initial RootActor,
 the host installs the genuine grant as the local slot `execution` before the
 first expression of the initial RootActor SOURCE or MODULE. In a MODULE it
 belongs to the private initializer context, never implicitly to the public
@@ -869,9 +873,10 @@ Clock and Timing authority, socket/file/thread or host-process-creation permissi
 import authority, foreign interop and inspection do not imply it, and it
 implies none of them.
 
-The standalone CLI selects the grant with `--allow-execution`. Standard
-Polyglot embedding selects it with the explicit option `protos.AllowExecution`.
-Both default to `false`. No generic host permission suffices: in particular
+The standalone CLI selects the grant with `--allow-execution`; without any
+selection, Standalone CLI default application grants apply. Standard
+Polyglot embedding selects it only with the explicit option
+`protos.AllowExecution`, which defaults to `false`. No generic host permission suffices: in particular
 `allowCreateProcess`, `allowAllAccess`, `allowIO`, native access, FFM,
 `protos.AllowEntropy`, `protos.AllowClock`, `protos.AllowTiming` and the Filesystem, Network and
 Resolver selections do not imply it. Selecting it never widens the native
@@ -884,6 +889,67 @@ it. Later host evaluations, imports and spawned Actors receive no automatic
 Process termination revokes the grant and every child and endpoint access
 derived from it, under §28 and `EXTERNAL_PROCESS.md` §8. Revocation affects no
 independent grant of another Process or Context.
+
+### Standalone CLI default application grants (D307-C)
+
+The standalone `protos` command line trusts the local program its user starts.
+Its published default policy is itself a host grant, decided by the launcher
+before guest execution; it adds no ambient authority to the language.
+
+**Default.** An ordinary application invocation (direct SOURCE file, `-e`,
+REPL, `run` or `debug`) that selects no capability of this set receives all of
+them, as if each had been granted individually:
+
+- `filesystem`, over the directory in which `protos` was invoked, with the
+  portable policy;
+- `network`, `resolver`, `entropy`, `clock`, `timing` and `execution`.
+
+The set is closed. A capability introduced later is not granted by default
+unless this section is changed to include it.
+
+**Explicit selection.** Selecting any capability of the set, with
+`--allow-filesystem=<directory>`, `--allow-network`, `--allow-resolver`,
+`--allow-entropy`, `--allow-clock`, `--allow-timing` or `--allow-execution`,
+replaces the default: the application receives exactly the capabilities it
+lists. `--filesystem-mode` and
+`--assure-filesystem-ordinary-access-profile` keep requiring an explicit
+`--allow-filesystem=<directory>`; neither applies to the default Filesystem.
+`--allow-library`, `--foreign-provider-path` and `--inspect` remain explicit,
+are never part of the default and do not replace it.
+
+**`--restricted`.** This option suppresses the default. Alone it grants no
+capability of the set; combined with explicit selections it grants exactly
+those. It is valueless, is given at most once and is recognized only before the
+application entry; for `run` and `debug` the regions before and after the
+subcommand are one region. After the entry it is an application argument. A
+valued form, a repetition, or use with a bundled Tool, help or version is a
+usage error with exit status 2 before provisioning or guest execution.
+
+**Services and other hosts.** An application started with
+`--service=<binding>` never receives the default; it receives only what is
+explicitly selected. `--restricted` is accepted there and has no additional
+effect. Bundled Tools, the Test Tool's Cases and every embedding likewise
+receive no default from this section and keep their own contracts.
+
+**Unavailable default capability.** If the host cannot provision a capability
+that was granted only by default, the launcher reports it on standard error
+before guest execution, leaves that slot absent and starts the program with the
+rest. An explicitly selected capability that cannot be provisioned still
+refuses the bootstrap with exit status 1. Neither case substitutes another
+provider or a different directory. The default Filesystem emits no notice about
+its provider policy.
+
+**Reach.** Default grants follow the same rules as explicit ones: they are slots
+of the RootActor's initial module only. Imported modules, other Actors, isolated
+P, other Processes, and package preflight, resolution and materialization do not
+receive them. Source text, a project manifest or lock, any other project file
+and environment variables can neither enable, widen nor suppress this policy;
+only the command line selects it.
+
+Neither the default, an explicit selection nor `--restricted` is a sandbox. They
+determine which Protos capabilities the application receives, not the
+operating-system authority of the process that hosts it; untrusted programs
+require isolation established outside Protos.
 
 ### Host grants and trusted native libraries (D259-B2+A)
 
@@ -920,6 +986,8 @@ resolver capability provisioning, Root entropy capability provisioning, Root Clo
 Selecting the message-service entry is not itself a grant. In particular it is
 not authorization to grant Network, Resolver, Entropy, Clock, Timing or external execution, it creates no capability that the
 host policy would not otherwise provision, and it does not imply any other grant.
+The standalone CLI does not apply its default application grants to this entry
+(Standalone CLI default application grants).
 Module source that the host makes resolvable for the Process, such as an
 embedding's application module catalog, is code, not authority: modules loaded
 from it are ordinary imported modules and receive none of these slots.

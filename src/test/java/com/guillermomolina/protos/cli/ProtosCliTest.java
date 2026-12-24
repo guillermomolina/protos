@@ -449,13 +449,8 @@ final class ProtosCliTest {
     }
 
     @Test
-    void ordinaryCliApplicationDoesNotReceivePackageToolFilesystemAuthority() {
-        assertNotEquals(0, run("-e", "filesystem").c);
-    }
-
-    @Test
-    void filesystemBindingIsAbsentByDefaultAndPresentOnlyUnderExplicitGrant(@TempDir Path dir) {
-        R absent = run("-e", "filesystem");
+    void filesystemBindingIsAbsentWhenRestrictedAndPresentUnderExplicitGrant(@TempDir Path dir) {
+        R absent = run("--restricted", "-e", "filesystem");
         assertEquals(1, absent.c);
         assertTrue(absent.e.startsWith("Error:"), absent.e);
 
@@ -697,15 +692,15 @@ final class ProtosCliTest {
     }
 
     @Test
-    void evalAndDirectFileApplicationsReceiveNoNetwork() throws Exception {
-        R eval = run("-e", "network");
+    void restrictedEvalAndDirectFileApplicationsReceiveNoNetwork() throws Exception {
+        R eval = run("--restricted", "-e", "network");
         assertEquals(1, eval.c);
         assertTrue(eval.e.startsWith("Error:"), eval.e);
 
         Path file = Files.createTempFile("protos-cli-network-", ".protos");
         try {
             Files.writeString(file, "network");
-            R direct = run(file.toString());
+            R direct = run("--restricted", file.toString());
             assertEquals(1, direct.c);
             assertTrue(direct.e.startsWith("Error:"), direct.e);
         } finally {
@@ -946,7 +941,8 @@ final class ProtosCliTest {
 
         // A library authorization implies no Filesystem or Network binding.
         for (String binding : List.of("filesystem", "network")) {
-            R denied = runOn(cli, "--allow-library", "first=libfirst.so", "-e", binding);
+            R denied = runOn(cli, "--restricted", "--allow-library", "first=libfirst.so",
+                    "-e", binding);
             assertEquals(1, denied.c, binding);
             assertTrue(denied.e.startsWith("Error:"), denied.e);
         }
