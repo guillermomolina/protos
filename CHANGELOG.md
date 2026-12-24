@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.348
+
+- New tests check that a closed Context and its objects are released while its
+  Engine stays open, also when another open Context runs the same code. Language
+  behavior does not change.
+
 ## 0.4.347
 
 - `Closure.parallel(...)` now works in a standard Polyglot embedding whose host
