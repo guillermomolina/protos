@@ -709,8 +709,9 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
             // The hosted RootActor has no independent carrier.
             // Termination makes suspended Tasks runnable so they can
             // observe cancellation and complete their cleanup.
-            // Drain those Actor-owned segments before awaiting terminality.
-            rootActor.executionDomain().dispatchUntilIdle();
+            // Drive those Actor-owned segments until the RootActor is TERMINATED: cleanup
+            // may wait for host I/O whose completion only this thread can dispatch.
+            rootActor.executionDomain().dispatchEnteredUntilActorTerminated();
             process.awaitTerminationForRuntime();
         }
         passwordKdfCustody.close();

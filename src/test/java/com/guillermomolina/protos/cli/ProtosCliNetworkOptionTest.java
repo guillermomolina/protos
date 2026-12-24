@@ -24,6 +24,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -76,6 +77,38 @@ final class ProtosCliNetworkOptionTest {
 
         assertEquals(0, arguments.code(), arguments.stderr());
         assertEquals("--allow-network\n", arguments.stdout());
+    }
+
+    /**
+     * BUG066: a CLI entry is a root Task, so it ends only after the TCP cleanup of its Tasks and
+     * leaves none for the termination of the session.
+     */
+    @Test
+    void failingEntryFinishesTheTcpCleanupOfItsTasksAndExits() {
+        String program =
+                """
+                IpAddress: import("std:network/ip_addresses").IpAddress
+                listener: network.listenTcp(
+                    ipVersion: 4,
+                    address: IpAddress(4, 2130706433),
+                    port: null
+                ).value()
+                (() => {
+                    (() => { listener.accept().value() }).ensure(() => {
+                        listener.close().value()
+                        print("released")
+                    })
+                }).future()
+                (() => 1).future().value()
+                Error().signal()
+                """;
+        Result result =
+                assertTimeoutPreemptively(
+                        Duration.ofSeconds(20), () -> run("--allow-network", "-e", program));
+
+        assertEquals(1, result.code(), result.stderr());
+        assertEquals("released\n", result.stdout());
+        assertTrue(result.stderr().startsWith("Error:"), result.stderr());
     }
 
     @Test

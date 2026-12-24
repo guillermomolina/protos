@@ -543,6 +543,8 @@ public final class ProtosActor {
         deliveryAdmission.lifecycleChanged();
         notifyRoutingGroupsForRuntime();
         mailbox.signalRuntime();
+        // A host thread may be driving this Actor's domain until this transition.
+        executionDomain.wakeHostEntryWaiterForRuntime();
         for (ProtosActorTerminationObservation observation : notify) {
             observation.targetTerminated();
         }

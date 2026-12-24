@@ -51,6 +51,7 @@ import org.graalvm.polyglot.io.IOAccess;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * PLAT054-3E4 / I086: the default Network of the standard Polyglot embedding (HOST-NET-1 and
@@ -218,6 +219,25 @@ final class ProtosEmbeddedNetworkTest {
                 pendingAccept = listener.accept()
                 pendingAccept.cancel()
                 0
+            }
+            // The entry returns while a Task it created is still suspended on TCP work.
+            leaveTask: (work, cleanup) => {
+                (() => {
+                    (() => {
+                        before = before + 1
+                        work()
+                    }).ensure(() => {
+                        cleanup()
+                        after = after + 1
+                    })
+                }).future()
+                (() => 1).future().value()
+            }
+            leaveAccept: () => {
+                leaveTask(() => { listener.accept().value() }, () => { listener.close().value() })
+            }
+            leaveRead: () => {
+                leaveTask(() => { held.read(1).value() }, () => { held.close().value() })
             }
             0
             """;
@@ -543,6 +563,66 @@ final class ProtosEmbeddedNetworkTest {
         }
         assertRetired(poller);
         assertRefused(listenerPort);
+    }
+
+    /** BUG066: the cleanup waits for a completion published after the domain became idle. */
+    @ParameterizedTest(name = "threads={0}")
+    @ValueSource(booleans = {false, true})
+    void contextCloseFinishesTheCleanupOfALeftoverAccept(boolean threads) throws Exception {
+        Context context = newContext(false, true, threads);
+        context.eval(ProtosLanguage.ID, PROGRAM);
+        ProtosEmbeddedProcess process = embedded(context);
+        ProtosObjectValue module = process.selectedModuleContext().orElseThrow();
+        int port = member(context, "openListener").execute().asInt();
+        ProtosNioHostIoPoller poller = custody(context).pollerForTesting();
+        assertEquals(1, member(context, "leaveAccept").execute().asInt());
+        assertEquals(1, slot(module, "before"), "the Task reached its accept");
+
+        closeWithinBound(context);
+
+        assertCleanupEnded(threads, module);
+        assertFalse(process.actorCarrierSubstrateInitializedForTesting());
+        assertRetired(poller);
+        assertRefused(port);
+    }
+
+    @ParameterizedTest(name = "threads={0}")
+    @ValueSource(booleans = {false, true})
+    void contextCloseFinishesTheCleanupOfALeftoverRead(boolean threads) throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout(SAFETY_MILLIS);
+            Context context = newContext(false, true, threads);
+            context.eval(ProtosLanguage.ID, PROGRAM);
+            ProtosObjectValue module = embedded(context).selectedModuleContext().orElseThrow();
+            member(context, "holdConnection").execute(server.getLocalPort());
+            try (Socket peer = server.accept()) {
+                ProtosNioHostIoPoller poller = custody(context).pollerForTesting();
+                assertEquals(1, member(context, "leaveRead").execute().asInt());
+                assertEquals(1, slot(module, "before"), "the Task reached its read");
+
+                closeWithinBound(context);
+
+                assertCleanupEnded(threads, module);
+                assertRetired(poller);
+                peer.setSoTimeout(SAFETY_MILLIS);
+                assertEquals(-1, peer.getInputStream().read(), "the connection was released");
+            }
+        }
+    }
+
+    /**
+     * Without guest threads a Task cannot suspend: its TCP waits signal an Error instead ({@code
+     * FUTURES_AND_TASKS.md} §29), so only the release and the return of the close are checked.
+     */
+    private static void assertCleanupEnded(boolean threads, ProtosObjectValue module) {
+        if (threads) {
+            assertEquals(1, slot(module, "after"), "the cleanup ran to its end");
+        }
+    }
+
+    /** Closes on another thread, so a close that hangs fails the test instead of the suite. */
+    private static void closeWithinBound(Context context) throws Exception {
+        CompletableFuture.runAsync(context::close).get(10, TimeUnit.SECONDS);
     }
 
     @Test

@@ -160,7 +160,7 @@ public final class ProtosActorExecutionDomain {
         return previous;
     }
 
-    /** Wakes a host entry blocked in {@link #awaitHostEntryWakeupForRuntime}. */
+    /** Wakes the host threads that wait on this domain, so they re-check their condition. */
     public synchronized void wakeHostEntryWaiterForRuntime() {
         notifyAll();
     }
@@ -546,7 +546,7 @@ public final class ProtosActorExecutionDomain {
                 continue;
             }
             synchronized (this) {
-                awaitRootWork(root);
+                awaitWork(() -> isTerminal(root), () -> cancelInterruptedRoot(root));
             }
         }
     }
@@ -559,8 +559,36 @@ public final class ProtosActorExecutionDomain {
     @TruffleBoundary
     public void dispatchEnteredUntilTerminal(ProtosTask root) {
         Objects.requireNonNull(root, "root");
+        dispatchEnteredUntil(() -> isTerminal(root), () -> cancelInterruptedRoot(root));
+    }
+
+    /**
+     * Drives this domain until its terminating Actor is TERMINATED, on a thread entered in its
+     * Context, for an Actor that has no scheduler. Termination cleanup may suspend on host work
+     * whose completion is published here later, so an idle domain does not mean that cleanup has
+     * ended. The wait is a Truffle safepoint. An interrupt does not end it; the interrupt status
+     * is restored on return.
+     */
+    @TruffleBoundary
+    public void dispatchEnteredUntilActorTerminated() {
+        boolean[] interrupted = new boolean[1];
+        try {
+            dispatchEnteredUntil(this::isOwnerActorTerminated, () -> interrupted[0] = true);
+        } finally {
+            if (interrupted[0]) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private synchronized boolean isOwnerActorTerminated() {
+        return ownerActor == null
+                || ownerActor.lifecycleState() == ProtosActor.LifecycleState.TERMINATED;
+    }
+
+    private void dispatchEnteredUntil(BooleanSupplier done, Runnable onInterrupt) {
         SafepointWakeup wakeup = null;
-        while (!isTerminal(root)) {
+        while (!done.getAsBoolean()) {
             if (dispatchOne()) {
                 continue;
             }
@@ -571,7 +599,7 @@ public final class ProtosActorExecutionDomain {
                     .setBlocked(
                             null,
                             wakeup,
-                            requested -> awaitRootWorkOrSafepoint(root, requested),
+                            requested -> awaitWorkOrSafepoint(done, onInterrupt, requested),
                             wakeup,
                             null,
                             null);
@@ -585,24 +613,33 @@ public final class ProtosActorExecutionDomain {
         };
     }
 
-    /** Waits once, under this monitor, unless {@code root} is terminal or work is queued. */
-    private void awaitRootWork(ProtosTask root) {
-        if (isTerminal(root) || !runnable.isEmpty() || !targetedRuntimeCompletions.isEmpty()) {
+    /** Keeps the interrupt status, which belongs to the host, and requests cancellation. */
+    private static void cancelInterruptedRoot(ProtosTask root) {
+        Thread.currentThread().interrupt();
+        root.requestCancellation();
+    }
+
+    /**
+     * Waits once, under this monitor, unless {@code done} holds or work is queued. Every source
+     * that can make {@code done} true notifies this monitor after changing its state.
+     */
+    private void awaitWork(BooleanSupplier done, Runnable onInterrupt) {
+        if (done.getAsBoolean() || !runnable.isEmpty() || !targetedRuntimeCompletions.isEmpty()) {
             return;
         }
         try {
             wait();
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            root.requestCancellation();
+            onInterrupt.run();
         }
     }
 
-    /** {@link #awaitRootWork}, reporting a requested safepoint as Truffle expects. */
-    private synchronized void awaitRootWorkOrSafepoint(ProtosTask root, SafepointWakeup wakeup)
+    /** {@link #awaitWork}, reporting a requested safepoint as Truffle expects. */
+    private synchronized void awaitWorkOrSafepoint(
+            BooleanSupplier done, Runnable onInterrupt, SafepointWakeup wakeup)
             throws InterruptedException {
         if (!wakeup.requested) {
-            awaitRootWork(root);
+            awaitWork(done, onInterrupt);
         }
         if (wakeup.requested) {
             throw new InterruptedException();
@@ -610,8 +647,8 @@ public final class ProtosActorExecutionDomain {
     }
 
     /**
-     * Wakes a blocked root wait for a safepoint without interrupting its thread, so that a thread
-     * interrupt always comes from the host and keeps its meaning as a cancellation request.
+     * Wakes a blocked entered wait for a safepoint without interrupting its thread, so that a thread
+     * interrupt always comes from the host and keeps its meaning.
      */
     private final class SafepointWakeup implements TruffleSafepoint.Interrupter {
         /* Guarded by the domain monitor. */
