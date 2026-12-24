@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.344
+
+- PLAT084: Method calls and indexed reads, writes and `size` on Maps and other
+  objects with their own internal representation, and other method calls on
+  Arrays, now reuse the selected method at each call site. Before, they
+  repeated the complete lookup on each call. No semantic change.
+
 ## 0.4.343
 
 - PERF085: Look up a name that the running function does not declare in one

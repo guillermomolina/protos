@@ -668,6 +668,46 @@ final class ProtosI115IndexedOperationTest {
         assertEquals(0L, evalLong("m: Map()\nm.size()"));
     }
 
+    /** One warmed site keeps selecting per receiver, and observes later slot changes. */
+    @Test
+    void warmedMapSitesObserveOwnAndReplacedSelections() {
+        assertTrue(evalBoolean("""
+                read: (m, key) => m[key]
+                write: (m, key, value) => { m[key] = value }
+                count: (m) => m.size()
+                plain: Map()
+                custom: Map()
+                custom.at: (key) => 100
+                custom.size: () => 200
+                custom.stored: 0
+                custom.atPut: (key, value) => { this.stored = value; value }
+                ok: true
+                round: 0
+                while(round < 64) {
+                    write(plain, "key", round)
+                    write(custom, "key", round + 1000)
+                    ok = ok && (read(plain, "key") == round) && (read(custom, "key") == 100) &&
+                        (count(plain) == 1) && (count(custom) == 200) &&
+                        (custom.stored == round + 1000)
+                    round = round + 1
+                }
+                custom.at = (key) => 300
+                custom.size = () => 400
+                ok = ok && (read(custom, "key") == 300) && (count(custom) == 400)
+                custom.removeSlot("size")
+                ok && (count(custom) == 0) && (read(plain, "key") == 63) && (count(plain) == 1)
+                """));
+        assertTrue(signals("""
+                read: (m, key) => m[key]
+                m: Map()
+                m["key"] = 1
+                round: 0
+                while(round < 64) { read(m, "key")
+                    round = round + 1 }
+                read(m, "missing")
+                """));
+    }
+
     @Test
     void identityMapInsertionReplacementIdentityLookupAndSize() {
         assertTrue(evalBoolean("a: { value: 1 }\nb: { value: 1 }\n"
