@@ -6160,6 +6160,16 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached ProtosLexicalSelectionNode selection) {
             Object[] arguments = frame.getArguments();
             LexicalFrameLayout layout = root.lexicalFrameLayoutOrNull();
+            if (!access.write() && layout != null && layout.indexOf(name) < 0) {
+                // A read outside the physical layout needs only the existing
+                // lexical authority, not publication of unrelated frame locals.
+                // One selection serves a compact and a published invocation.
+                Object selected = selection.execute(arguments, name, false, layout);
+                return selected != null
+                        ? selected
+                        : ProtosLexicalSelectionNode.readOrThrow(
+                                lexicalActivation(frame, root), name);
+            }
             if (ProtosFrameArguments.isUnmaterializedCompactCall(arguments)) {
                 Object selected = selection.execute(
                         arguments, name, access.write(), layout);
@@ -6168,11 +6178,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 }
             }
             ProtosActivation activation = lexicalActivation(frame, root);
-            // A read outside the physical layout needs only the existing
-            // lexical authority, not publication of unrelated frame locals.
-            if (access.write() || layout == null || layout.indexOf(name) >= 0) {
-                root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, activation);
-            }
+            root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, activation);
             return selection.execute(activation, name, access.write());
         }
     }

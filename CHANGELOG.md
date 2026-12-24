@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.343
+
+- PERF085: Look up a name that the running function does not declare in one
+  place, whether or not its execution context has been observed. Large
+  functions that read such names compile to less code.
+
 ## 0.4.342
 
 - I177: The bundled formatter's source-preservation comparison no longer rejects
