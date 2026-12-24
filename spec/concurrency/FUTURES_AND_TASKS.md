@@ -406,10 +406,12 @@ subsection.
 ### Suspendible host-initiated RootActor entries
 
 A host-initiated entry is a synchronous invocation of Protos code by the
-embedding host from outside any Protos execution, such as invoking an extracted
-Protos Closure through the standard Polyglot execute operation of a Context
-whose Process is live (`../io/PROCESS_IO.md`, Standard Polyglot embedding
-bootstrap and authority). It is not a callback invoked by a synchronous foreign
+embedding host from outside any Protos execution. In a standard Polyglot
+embedding (`../io/PROCESS_IO.md`, Standard Polyglot embedding bootstrap and
+authority), every host evaluation of a source, including the first one, which
+initializes the RootActor's initial module, and every invocation of an extracted
+Protos Closure through the standard Polyglot execute operation is such an entry,
+under the same rules. A host-initiated entry is not a callback invoked by a synchronous foreign
 operation within the dynamic extent of Protos code; that case remains governed
 exclusively by "Synchronous foreign callbacks and the current Task" below.
 
@@ -464,6 +466,18 @@ The following rules apply:
    suspended only as rule 7 permits. An entry yields the RootActor only at an
    explicit suspension point that actually suspends, and no auxiliary task is
    created to represent the entry or its wait.
+10. Returning or failing does not by itself make the entry wait for, or cancel,
+    asynchronous work it started. In a standard Polyglot embedding, no guest
+    code of the RootActor executes between host entries, except the cleanup that
+    termination requires: eligible RootActor work, including
+    the delivery of completed I/O to its Futures, advances only while an entry
+    is suspended (rule 7). An entry that never suspends advances none of it. A
+    Future of the RootActor may therefore remain pending indefinitely, and its
+    work may never start, when no later entry suspends. An idle host is not a
+    scheduling point for `ACTORS.md` §7. An Error that escapes the entry keeps
+    the consequences of rule 8, and termination keeps its required cancellation
+    and cleanup (§24). Other Actors and isolated parallel work are not
+    restricted by this rule.
 
 Illustrative cases (descriptive, not Protos syntax):
 
@@ -473,6 +487,10 @@ Illustrative cases (descriptive, not Protos syntax):
   it; no implicit RootTask exists. If the RootActor incarnation later
   terminates, the pending task receives a cancellation request and termination
   waits for its unwind and cleanup.
+- **Evaluation starting work.** A host evaluates a source that calls
+  `work.future()` and does not observe the Future. The evaluation returns while
+  the task is pending. The task executes when a later entry suspends, for
+  example by calling `value()` on that Future or on any other pending one.
 - **Suspended entry.** A host entry starts a RootActor task and then calls
   `value()` on its Future. The entry suspends, the task becomes able to execute
   in the RootActor, and its completion makes the entry eligible to resume. The
@@ -493,7 +511,7 @@ arrives through a terminal or through a stream or programmatic route. It is
 independent of
 "Suspendible host-initiated RootActor entries" above (HOST-FUT-1) and of
 "Actor initialization suspension" below: it neither grants nor receives their
-permissions, and rules 1–9 of HOST-FUT-1 continue to govern standard Polyglot
+permissions, and rules 1–10 of HOST-FUT-1 continue to govern standard Polyglot
 embedding entries. Input authority of the CLI REPL is owned by
 `../io/PROCESS_IO.md` §22 and §25; its recovery boundary by `ACTORS.md` §24C;
 its lexical context by `../semantics/MODULES.md`.

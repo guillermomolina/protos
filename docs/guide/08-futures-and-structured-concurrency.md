@@ -600,9 +600,11 @@ A program file or `-e` expression runs as one root task: Futures it starts are
 its children. The interactive REPL is different: each input runs in the
 RootActor without a task of its own, and Futures started there belong to the
 RootActor's root asynchronous scope. They keep progressing between inputs, and
-an input may wait for one explicitly with `value()`. Standard Polyglot
-embedding follows its own host-entry rules. In all three cases, returning a
-Future never waits for it:
+an input may wait for one explicitly with `value()`. In a Java embedding, `eval`
+and `execute()` have no task of their own either, but the Futures they start
+progress only while an entry is waiting with `value()` (see [Embedding Protos in
+Java](embedding/java.md#what-happens-step-by-step)). In all three cases,
+returning a Future never waits for its value:
 
 ```protos
 f: (() => { 6 * 7 }).future()   // starts the work; nothing waits yet

@@ -106,10 +106,7 @@ final class ProtosParallelEmbeddingTest {
         assertEquals(parents, evaluate(source.append(sum).toString()));
     }
 
-    /**
-     * Calls {@code start}, whose Task-free host entry does not wait for the jobs it submits, unlike
-     * an evaluation, which ends only after its structured children.
-     */
+    /** Calls {@code start}, whose host entry does not wait for the jobs it submits. */
     private static void start(Context context) {
         context.getBindings(ProtosLanguage.ID).getMember("start").execute();
     }

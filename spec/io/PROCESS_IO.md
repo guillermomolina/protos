@@ -194,9 +194,10 @@ gate. An unhandled Error that terminates the RootActor terminates the Process
 (`../concurrency/ACTORS.md` §24C and §32); a later evaluation in the same
 Context does not recreate or restart the Process.
 
-A host-initiated invocation of an extracted Closure may suspend under
-`../concurrency/FUTURES_AND_TASKS.md` §29, "Suspendible host-initiated RootActor
-entries".
+A host evaluation and a host-initiated invocation of an extracted Closure
+execute without an implicit Task, may suspend, and may leave asynchronous work
+pending when they return, under `../concurrency/FUTURES_AND_TASKS.md` §29,
+"Suspendible host-initiated RootActor entries".
 
 Closing the Context respects §28 Process-Control Boundary: Process
 termination, revocation of Process-local authority, and transfer of remaining
