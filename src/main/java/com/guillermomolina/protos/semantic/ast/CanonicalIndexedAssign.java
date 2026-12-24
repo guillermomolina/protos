@@ -32,4 +32,12 @@ public record CanonicalIndexedAssign(
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalIndexedAssign that
+                && receiver.equalsSemantic(that.receiver)
+                && index.equalsSemantic(that.index)
+                && value.equalsSemantic(that.value);
+    }
 }

@@ -28,4 +28,10 @@ public record CanonicalSpread(
         Objects.requireNonNull(expression, "expression");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalSpread that
+                && expression.equalsSemantic(that.expression);
+    }
 }

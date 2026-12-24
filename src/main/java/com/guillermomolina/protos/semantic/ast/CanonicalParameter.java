@@ -38,4 +38,11 @@ public record CanonicalParameter(
             throw new IllegalArgumentException("rest parameter cannot have a default value");
         }
     }
+
+    /** Compares two parameters as {@link CanonicalExpression#equalsSemantic} does. */
+    public boolean equalsSemantic(CanonicalParameter that) {
+        return name.equals(that.name)
+                && CanonicalSemantics.equalOptionals(defaultValue, that.defaultValue)
+                && rest == that.rest;
+    }
 }

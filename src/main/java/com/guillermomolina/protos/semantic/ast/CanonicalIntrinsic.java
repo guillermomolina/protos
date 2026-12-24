@@ -31,4 +31,10 @@ public record CanonicalIntrinsic(Kind kind, SourceSpan span)
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalIntrinsic that
+                && kind == that.kind;
+    }
 }

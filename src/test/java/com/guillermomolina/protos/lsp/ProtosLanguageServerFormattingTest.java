@@ -484,6 +484,44 @@ class ProtosLanguageServerFormattingTest {
     }
 
     @Test
+    void i177OutputRejectedByVerificationYieldsNoEdits(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path tool) throws Exception {
+        java.nio.file.Path tools = java.nio.file.Path.of("protos", "tools", "formatter");
+        java.nio.file.Files.createDirectories(tool.resolve("main"));
+        for (String file : List.of(
+                "main/module.protos",
+                "Structural.protos",
+                "Preservation.protos",
+                "PreservesSource.protos")) {
+            java.nio.file.Files.copy(tools.resolve(file), tool.resolve(file));
+        }
+        // This formatter drops the comment.
+        java.nio.file.Files.writeString(
+                tool.resolve("FormatStructural.protos"), "\"a: 1\\nb: 2\\n\"\n");
+
+        List<ProtosWholeDocumentFormatter.Result> results = new ArrayList<>();
+        ProtosLanguageServer server = server(snapshot -> {
+            try (var host = com.guillermomolina.protos.execution.ProtosPolyglotRuntimeHost.open()) {
+                results.add(ProtosWholeDocumentFormatter.format(
+                        java.nio.file.Path.of("protos", "lib", "core"),
+                        tool,
+                        new com.guillermomolina.protos.execution
+                                .ProtosStandardLibraryModuleResolver(
+                                        java.nio.file.Path.of("protos", "lib")),
+                        snapshot,
+                        ignored -> {},
+                        host));
+                return results.get(0);
+            }
+        });
+        server.textDocuments().didOpen(open(URI, 1, "a:1\n// note\nb:2"));
+
+        assertEquals(List.of(), format(server, URI, options(4, true)));
+        assertEquals(1, results.size());
+        assertEquals(ProtosWholeDocumentFormatter.Status.FAILURE, results.get(0).status());
+    }
+
+    @Test
     void i176RealFormatterPreservesContextualMatchSyntax() {
         String source =
                 "match( x ){\n"

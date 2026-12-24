@@ -25,4 +25,10 @@ public record CanonicalLookup(String name, SourceSpan span) implements Canonical
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalLookup that
+                && name.equals(that.name);
+    }
 }

@@ -43,4 +43,11 @@ public record CanonicalMultipleCreate(
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalMultipleCreate that
+                && names.equals(that.names)
+                && value.equalsSemantic(that.value);
+    }
 }

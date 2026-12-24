@@ -22,4 +22,10 @@ import com.guillermomolina.protos.source.SourceSpan;
 public sealed interface CanonicalExpression
         permits CanonicalAssign, CanonicalCall, CanonicalClosure, CanonicalCompose, CanonicalCreate, CanonicalMultipleCreate, CanonicalDerivedInequality, CanonicalIdentity, CanonicalNotIdentity, CanonicalIndexedAssign, CanonicalIntrinsic, CanonicalLiteral, CanonicalLookup, CanonicalMapConstruction, CanonicalMember, CanonicalNamedArgument, CanonicalObject, CanonicalReturn, CanonicalSend, CanonicalSequence, CanonicalSpread, CanonicalSuperSend {
     SourceSpan span();
+
+    /**
+     * Whether both trees have the same meaning. Unlike {@code equals}, this ignores every source
+     * position, so a document can be compared with a differently laid out copy of itself.
+     */
+    boolean equalsSemantic(CanonicalExpression other);
 }

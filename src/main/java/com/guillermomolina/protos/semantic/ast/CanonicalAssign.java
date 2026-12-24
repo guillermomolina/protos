@@ -37,4 +37,12 @@ public record CanonicalAssign(
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalAssign that
+                && CanonicalSemantics.equalOptionals(target, that.target)
+                && name.equals(that.name)
+                && value.equalsSemantic(that.value);
+    }
 }

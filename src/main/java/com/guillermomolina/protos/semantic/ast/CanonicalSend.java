@@ -43,4 +43,13 @@ public record CanonicalSend(
         arguments = List.copyOf(Objects.requireNonNull(arguments, "arguments"));
         Objects.requireNonNull(span, "span");
     }
+
+    @Override
+    public boolean equalsSemantic(CanonicalExpression other) {
+        return other instanceof CanonicalSend that
+                && receiver.equalsSemantic(that.receiver)
+                && message.equals(that.message)
+                && CanonicalSemantics.equalLists(arguments, that.arguments, CanonicalExpression::equalsSemantic)
+                && contextual == that.contextual;
+    }
 }

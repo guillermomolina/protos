@@ -110,7 +110,8 @@ final class ProtosBundledToolModuleResolverTest {
                         "formatter",
                         Path.of("protos", "tools", "formatter"),
                         ProtosModuleResolver.rejecting());
-        for (String entryName : java.util.List.of("Verify", "AcceptSourceLayout", "FormatStructural")) {
+        for (String entryName : java.util.List.of(
+                "Verify", "AcceptSourceLayout", "FormatStructural", "PreservesSource")) {
             ProtosModuleKey entry = resolver.entryModule(entryName);
             ProtosModuleKey module = resolver.resolve("self:main", Optional.of(entry));
             assertEquals(ProtosModuleKey.module("bundled-tool:formatter/main"), module);
