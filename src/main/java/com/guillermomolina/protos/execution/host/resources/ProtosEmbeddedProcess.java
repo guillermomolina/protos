@@ -25,12 +25,14 @@ import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosEncodingValue;
 import com.guillermomolina.protos.runtime.ProtosEnvironmentValue;
+import com.guillermomolina.protos.runtime.ProtosExecutionAbandoned;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
 import com.guillermomolina.protos.runtime.ProtosNetworkCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosEntropyCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosExternalExecutionCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosClockCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
+import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
@@ -376,29 +378,31 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
      * evaluations in an embedded RootActor). The first entry initializes the initial module with
      * its bootstrap slots; every later entry has no {@code ModuleKey} and gets a distinct fresh
      * standalone {@code moduleContext}. Only a normal completion changes the binding selection.
+     *
+     * <p>Like a host Closure execution, the entry creates no Task: work it starts belongs to the
+     * RootActor's root asynchronous scope, and returning neither waits for it nor cancels it
+     * ({@code FUTURES_AND_TASKS.md} §29, Suspendible host-initiated RootActor entries).
      */
     @TruffleBoundary
     Object evaluate(RootCallTarget bytecodeTarget) {
         Thread token = enterRootActor();
+        HostEntryExtent previous = beginHostEntryExtent(token);
         try {
             ProtosActivation activation = nextEntryActivation();
-            ProtosExecutionOutcome outcome =
-                    ProtosRootTaskExecution.execute(bytecodeTarget, activation);
-            switch (outcome.state()) {
-                case COMPLETED -> {
-                    selectedModuleContext = activation.context();
-                    return outcome.value();
-                }
-                case FAILED -> {
-                    ProtosSignalException failure = new ProtosSignalException(outcome.error());
-                    outermostEntryFailed(token, failure);
-                    throw failure;
-                }
-                default -> {
-                    throw new ProtosEmbeddingException("Protos host evaluation was cancelled");
-                }
-            }
+            Object result =
+                    ProtosNumericValueSupport.guestValue(
+                            Objects.requireNonNull(
+                                    bytecodeTarget.call(activation),
+                                    "host evaluation returned null"));
+            selectedModuleContext = activation.context();
+            return result;
+        } catch (ProtosSignalException failure) {
+            outermostEntryFailed(token, failure);
+            throw failure;
+        } catch (ProtosExecutionAbandoned abandoned) {
+            throw suspendedEntryTerminated();
         } finally {
+            endHostEntryExtent(previous);
             exitRootActor(token);
         }
     }
@@ -517,7 +521,7 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
     }
 
     /**
-     * PLAT054-3E2: opens the {@link HostEntryExtent} of a host Closure execution admitted with
+     * Opens the {@link HostEntryExtent} of a host evaluation or Closure execution admitted with
      * {@code token}. Only an outermost entry has no foreign frames between it and the host and may
      * suspend; a nested same-thread entry is a callback inside a synchronous foreign operation
      * ({@code FUTURES_AND_TASKS.md}, Synchronous foreign callbacks and the current Task). Returns

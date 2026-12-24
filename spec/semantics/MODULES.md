@@ -703,7 +703,10 @@ The first valid host evaluation in a Context is the initialization of the
 RootActor's initial module, following The Initial Module of an Actor and
 Initial Modules Without an Importable Canonical Identity. Each later host
 evaluation submitted while that Process is live is an additional direct entry
-executed by the same RootActor. It is not a new Actor, an implicit `import()`,
+executed by the same RootActor. Execution, suspension and work left pending by
+all these evaluations, including the first, are owned by
+`../concurrency/FUTURES_AND_TASKS.md` §29, "Suspendible host-initiated RootActor
+entries". A later evaluation is not a new Actor, an implicit `import()`,
 or a REPL step: no REPL namespace, accumulated top-level scope, or implicit
 binding carry-over between entries exists.
 
