@@ -16,6 +16,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.351
+
+- I177: `protos format` and editor formatting now verify the formatted text
+  before returning it. The result is parsed again without running it, and must
+  keep the meaning, comments and other source details of the original. If it
+  does not, the document is left unchanged and a reason is reported. Formatting
+  takes roughly twice as long as before.
+
 ## 0.4.350
 
 - Specify that a standard Polyglot host entry suspended in `value()` lets other work of its RootActor run, one segment at a time, including the Task that produces the awaited Future, while other host entries are still rejected (D299-C). The runtime already behaved this way.
