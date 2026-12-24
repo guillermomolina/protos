@@ -35,6 +35,13 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.540] - 2026-12-24
+
+### D320-A — Deferred provider of the default execution capability
+
+- `io/PROCESS_IO.md`, "Standalone CLI default application grants": for an `execution` capability granted only by default, the host may load its native process provider at the first `start` instead of before guest execution. A load failure then fails that `start` with `IOError`, creates no child and leaves the slot present.
+- An explicit `--allow-execution` that cannot be provisioned still refuses the bootstrap.
+
 ## [0.1.539] - 2026-12-24
 
 ### D311-A+P — Work started by host-initiated RootActor entries

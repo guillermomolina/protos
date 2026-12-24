@@ -938,7 +938,10 @@ before guest execution, leaves that slot absent and starts the program with the
 rest. An explicitly selected capability that cannot be provisioned still
 refuses the bootstrap with exit status 1. Neither case substitutes another
 provider or a different directory. The default Filesystem emits no notice about
-its provider policy.
+its provider policy. For an `execution` capability granted only by default, the
+host may defer the part of its provisioning that can be verified only by loading
+its native process provider until the first `start`. A failure found then fails
+that `start` with `IOError` and creates no child; the slot remains present.
 
 **Reach.** Default grants follow the same rules as explicit ones: they are slots
 of the RootActor's initial module only. Imported modules, other Actors, isolated

@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.364
+
+- Local programs start faster on the JVM: the native support for launching other programs, granted by default, is now loaded by the first `execution.start` instead of at every startup (D320). If it cannot be loaded, that `start` fails with `IOError`. `--allow-execution` still loads it at startup.
+- On a system without that support, a program that selects no capability now starts without `execution` and gets a notice on stderr instead of failing to start.
+
 ## 0.4.363
 
 - BUG066: `Context.close()` no longer hangs when a Task left behind by an earlier

@@ -315,7 +315,13 @@ public final class ProtosStandaloneHostedExecution {
      */
     public enum ExecutionGrant {
         NONE,
-        HOST_EXECUTION
+        /** Loads the native process provider before guest execution; failure refuses the start. */
+        HOST_EXECUTION,
+        /**
+         * The same authority for a grant the user did not request explicitly: the native process
+         * provider is loaded by the first launch, which fails if the load does.
+         */
+        HOST_EXECUTION_LOADED_ON_FIRST_START
     }
 
     /**
@@ -951,9 +957,13 @@ public final class ProtosStandaloneHostedExecution {
                         ? runtimeHost.provisionHostTiming(prelude) : null;
                 // Bound to the Process Context that later hosts this Process; never widens other
                 // authority and is withdrawn if that Context cannot create processes.
-                execution = executionGrant == ExecutionGrant.HOST_EXECUTION
-                        ? runtimeHost.provisionHostExecution(prelude, HOST_ENVIRONMENT_NAME_DOMAIN)
-                        : null;
+                execution = executionGrant == ExecutionGrant.NONE
+                        ? null
+                        : runtimeHost.provisionHostExecution(
+                                prelude,
+                                HOST_ENVIRONMENT_NAME_DOMAIN,
+                                executionGrant
+                                        == ExecutionGrant.HOST_EXECUTION_LOADED_ON_FIRST_START);
                 bootstrap = ProtosStandaloneProcessBootstrap.create(
                         prelude,
                         applicationArguments,

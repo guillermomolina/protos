@@ -68,6 +68,11 @@ final class ProtosI211StandaloneInterruptionTest {
     record ExecutableResult(int code, String stdout, String stderr) {}
 
     static ExecutableResult executable(Path directory, String... arguments) throws Exception {
+        return executable(directory, java.util.List.of(), arguments);
+    }
+
+    static ExecutableResult executable(
+            Path directory, java.util.List<String> jvmOptions, String... arguments) throws Exception {
         Path root = Path.of("").toAbsolutePath();
         Path output = java.nio.file.Files.createTempFile("protos-executable-", ".out");
         Path error = java.nio.file.Files.createTempFile("protos-executable-", ".err");
@@ -75,6 +80,7 @@ final class ProtosI211StandaloneInterruptionTest {
         command.add(Path.of(System.getProperty("java.home"), "bin/java").toString());
         command.add("--enable-native-access=ALL-UNNAMED");
         command.add("--sun-misc-unsafe-memory-access=allow");
+        command.addAll(jvmOptions);
         command.add("-cp");
         command.add(java.util.Arrays.stream(System.getProperty("surefire.test.class.path",
                         System.getProperty("java.class.path")).split(java.io.File.pathSeparator))

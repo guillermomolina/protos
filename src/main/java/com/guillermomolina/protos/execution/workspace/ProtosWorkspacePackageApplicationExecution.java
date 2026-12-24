@@ -676,10 +676,14 @@ public final class ProtosWorkspacePackageApplicationExecution {
                             ? runtimeHost.provisionHostClock(prelude) : null;
                     timing = timingGrant == TimingGrant.HOST_TIMING
                             ? runtimeHost.provisionHostTiming(prelude) : null;
-                    execution = executionGrant == ExecutionGrant.HOST_EXECUTION
-                            ? runtimeHost.provisionHostExecution(
-                                    prelude, authority.environmentNameDomain())
-                            : null;
+                    execution = executionGrant == ExecutionGrant.NONE
+                            ? null
+                            : runtimeHost.provisionHostExecution(
+                                    prelude,
+                                    authority.environmentNameDomain(),
+                                    executionGrant
+                                            == ExecutionGrant
+                                                    .HOST_EXECUTION_LOADED_ON_FIRST_START);
                     bootstrap = createApplicationProcess(
                             prelude, authority, stdinEncoding, stdoutEncoding, stderrEncoding,
                             filesystem, network, resolverCapability, entropy, clock, execution,
@@ -1069,10 +1073,14 @@ public final class ProtosWorkspacePackageApplicationExecution {
                             ? runtimeHost.provisionHostClock(prelude) : null;
                     timing = timingGrant == TimingGrant.HOST_TIMING
                             ? runtimeHost.provisionHostTiming(prelude) : null;
-                    execution = executionGrant == ExecutionGrant.HOST_EXECUTION
-                            ? runtimeHost.provisionHostExecution(
-                                    prelude, authority.environmentNameDomain())
-                            : null;
+                    execution = executionGrant == ExecutionGrant.NONE
+                            ? null
+                            : runtimeHost.provisionHostExecution(
+                                    prelude,
+                                    authority.environmentNameDomain(),
+                                    executionGrant
+                                            == ExecutionGrant
+                                                    .HOST_EXECUTION_LOADED_ON_FIRST_START);
                     bootstrap = createApplicationProcess(
                             prelude, authority, stdinEncoding, stdoutEncoding, stderrEncoding,
                             filesystem, network, resolverCapability, entropy, clock, execution,

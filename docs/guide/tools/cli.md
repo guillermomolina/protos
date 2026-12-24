@@ -83,6 +83,11 @@ protos --restricted --allow-clock app.protos       # only clock
 - If the current directory cannot be granted, `protos` says so on stderr and the
   program starts without `filesystem`. A directory you named explicitly still
   stops startup with exit code 1.
+- On a system where `protos` cannot launch programs, it says so on stderr and
+  the program starts without `execution`. With the default, the native support
+  for launching is loaded by the first `execution.start`, which fails with
+  `IOError` if it cannot be loaded. With `--allow-execution` it is loaded at
+  startup, and a failure stops the program before it runs.
 
 A capability name is an ordinary slot of the initial module. A program that
 declares its own top-level `clock:`, `network:`, `timing:` and so on now finds
