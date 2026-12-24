@@ -21,9 +21,7 @@ import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
-import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
-import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosTaskThreads;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.oracle.truffle.api.CallTarget;
@@ -269,17 +267,9 @@ final class ProtosLanguageContext {
      * {@code null} when neither provides them.
      */
     static ProtosTaskThreads taskThreadsForDomainOrNull(ProtosActorExecutionDomain domain) {
-        Optional<ProtosProcessExecutionHost> host =
-                domain.currentActorForRuntime()
-                        .flatMap(ProtosActor::processForRuntime)
-                        .flatMap(ProtosProcessRuntime::executionHostForRuntime);
-        if (host.isPresent()) {
-            return host.get().taskThreadsForRuntime().orElse(null);
-        }
-        // A P domain has no Actor; its Tasks use the threads of the host it was placed under.
-        ProtosProcessExecutionHost placed = ProtosParallelRuntime.placementHostOrNull(domain);
-        if (placed != null) {
-            return placed.taskThreadsForRuntime().orElse(null);
+        ProtosProcessExecutionHost host = ProtosParallelRuntime.executionHostOrNull(domain);
+        if (host != null) {
+            return host.taskThreadsForRuntime().orElse(null);
         }
         ProtosLanguageContext entered = currentIfEnteredForRuntime();
         return entered == null ? null : entered.hostedTaskThreadsForRuntime().orElse(null);

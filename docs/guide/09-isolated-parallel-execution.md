@@ -523,6 +523,15 @@ work-stealing order
 The implementation may change those choices while preserving observable Protos
 semantics.
 
+### Hosts that forbid guest threads
+
+A Java host can embed Protos without permitting guest threads. There,
+`parallel(...)` runs the isolated computation inside the call and returns an
+already terminal Future. Isolation, results and failures are the same, but
+nothing runs in parallel, and a computation that never ends keeps the call from
+returning. A computation that would actually have to suspend fails with an
+`Error`. See [embedding in Java](embedding/java.md).
+
 ## P is local CPU parallelism, not remote placement
 
 `Closure.parallel(...)` is the Core isolated parallel-computation mechanism in

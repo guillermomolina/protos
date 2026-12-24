@@ -18,16 +18,20 @@ package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.io.IOAccess;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-/** BUG063: admitted isolated parallel work in an embedding Context that permits threads. */
+/** BUG063: admitted isolated parallel work in embedding Contexts that permit or deny threads. */
 /* A separate thread, so a test that hangs fails instead of blocking the run. */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 final class ProtosParallelEmbeddingTest {
@@ -35,10 +39,14 @@ final class ProtosParallelEmbeddingTest {
             Path.of("protos", "lib", "core").toAbsolutePath().toString();
 
     private static Context context() {
+        return context(true);
+    }
+
+    private static Context context(boolean guestThreads) {
         return Context.newBuilder(ProtosLanguage.ID)
                 .option("protos.CoreRoot", CORE)
                 .allowIO(IOAccess.NONE)
-                .allowCreateThread(true)
+                .allowCreateThread(guestThreads)
                 .build();
     }
 
@@ -157,5 +165,122 @@ final class ProtosParallelEmbeddingTest {
             context.close(true);
         }
         assertTrue(threads.stream().noneMatch(Thread::isAlive));
+    }
+
+    /** Evaluates {@code source} without guest threads and checks that no thread was created. */
+    private static Object evaluateDenied(String source) {
+        try (Context context = context(false)) {
+            Object result = context.eval(ProtosLanguage.ID, source).as(Object.class);
+            assertNull(carriers(context));
+            return result;
+        }
+    }
+
+    /** Whether handling {@code body} observes an occurrence of exactly {@code category}. */
+    private static String fails(String body, String category) {
+        return """
+                observed: null
+                Error.handle(
+                    () => {
+                        %s
+                        null
+                    },
+                    (error) => {
+                        observed = error
+                        null
+                    }
+                )
+                (observed != null) && (observed.parent() === %s)
+                """
+                .formatted(body, category);
+    }
+
+    @Test
+    void completesInsideTheCallWithoutGuestThreads() {
+        assertEquals(1, ((Number) evaluateDenied("((x) => { x }).parallel(1).value()")).intValue());
+    }
+
+    @Test
+    void nestedWorkCompletesWithoutGuestThreads() {
+        assertEquals(
+                3,
+                ((Number)
+                                evaluateDenied(
+                                        "((x) => { ((y) => { y + 1 }).parallel(x).value() + 1 })"
+                                                + ".parallel(1).value()"))
+                        .intValue());
+    }
+
+    /** Only an already terminal Future can be observed by a Task that may not suspend. */
+    @Test
+    void theFutureIsTerminalWhenTheCallReturnsWithoutGuestThreads() {
+        assertEquals(
+                5,
+                ((Number)
+                                evaluateDenied(
+                                        "(() => { ((x) => { x }).parallel(5).value() })"
+                                                + ".future().value()"))
+                        .intValue());
+    }
+
+    /** A failure belongs to the Future: the call itself returns normally. */
+    @Test
+    void aFailingJobFailsOnlyItsFutureWithoutGuestThreads() {
+        assertEquals(
+                true,
+                evaluateDenied(
+                        "failed: (() => { missingName }).parallel()\n"
+                                + fails("failed.value()", "SlotNotFound")));
+    }
+
+    /** The child is still queued when its parent waits for it, so the wait would suspend. */
+    @Test
+    void aSuspendingJobFailsWithAGenericErrorWithoutGuestThreads() {
+        assertEquals(
+                true,
+                evaluateDenied(
+                        "failed: (() => { (() => { 41 }).future().value() }).parallel()\n"
+                                + fails("failed.value()", "Error")));
+    }
+
+    @Test
+    void inputRejectionStaysSynchronousWithoutGuestThreads() {
+        assertEquals(
+                true,
+                evaluateDenied(
+                        fails(
+                                "((x) => { x }).parallel((() => { 1 }).future())",
+                                "NonParallelValue")));
+    }
+
+    @Test
+    void cancellingCloseInterruptsAJobInsideItsCall() throws InterruptedException {
+        Context context = context(false);
+        CountDownLatch entering = new CountDownLatch(1);
+        AtomicReference<Throwable> ended = new AtomicReference<>();
+        Thread caller =
+                new Thread(
+                        () -> {
+                            entering.countDown();
+                            try {
+                                context.eval(
+                                        ProtosLanguage.ID,
+                                        "((x) => { while(true) { x } }).parallel(1)");
+                            } catch (Throwable thrown) {
+                                ended.set(thrown);
+                            }
+                        });
+        caller.setDaemon(true);
+        caller.start();
+        entering.await();
+        // Long enough for the evaluation to reach the endless job; it cannot end by itself.
+        caller.join(2_000);
+        assertTrue(caller.isAlive());
+        context.close(true);
+        caller.join(20_000);
+        assertFalse(caller.isAlive());
+        assertTrue(
+                ended.get() instanceof PolyglotException cancelled && cancelled.isCancelled(),
+                () -> "ended with " + ended.get());
     }
 }

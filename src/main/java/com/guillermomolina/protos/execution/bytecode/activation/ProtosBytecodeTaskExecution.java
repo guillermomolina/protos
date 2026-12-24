@@ -22,11 +22,11 @@ import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.control.ProtosNonLocalReturnException;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
-import com.guillermomolina.protos.runtime.ProtosActor;
+import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosTaskThread;
 import com.guillermomolina.protos.runtime.ProtosTaskThreads;
-import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
+import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.oracle.truffle.api.CallTarget;
 import java.util.Objects;
 import java.util.Optional;
@@ -97,13 +97,13 @@ final class ProtosBytecodeTaskExecution {
      * caller drives is a host-initiated entry and keeps waiting.
      */
     static boolean rejectsSuspension(ProtosTask task) {
-        return !task.hostDrivenForRuntime()
-                && task.owner()
-                .currentActorForRuntime()
-                .flatMap(ProtosActor::processForRuntime)
-                .flatMap(ProtosProcessRuntime::executionHostForRuntime)
-                .map(host -> !host.permitsGuestThreadsForRuntime())
-                .orElse(false);
+        return !task.hostDrivenForRuntime() && deniesGuestThreads(task.owner());
+    }
+
+    /** Whether the Process of {@code domain}, which may be a P domain, forbids guest threads. */
+    static boolean deniesGuestThreads(ProtosActorExecutionDomain domain) {
+        ProtosProcessExecutionHost host = ProtosParallelRuntime.executionHostOrNull(domain);
+        return host != null && !host.permitsGuestThreadsForRuntime();
     }
 
     /**
