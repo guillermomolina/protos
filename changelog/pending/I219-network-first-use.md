@@ -1,1 +1,0 @@
-- Granting `network` to a program run by the standalone launcher or the Test Tool no longer opens a selector or starts a poller thread until the program first connects or listens (I219).
