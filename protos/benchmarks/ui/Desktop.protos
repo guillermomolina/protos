@@ -30,7 +30,7 @@ EditorView: Models.EditorView
 writer: TextWriter(process.stdout(), process.stdoutEncoding())
 decimal: (value) => JSON.encode(JSON.number(value, 0))
 timed: context.hasSlot("timing")
-clock: () => {
+now: () => {
     value: 0
     if(timed) { value = timing.monotonicNanoseconds() }
     value
@@ -67,9 +67,9 @@ phase: (name, count, visible, screen, operation) => {
     writer.writeLine("desktop scenario=" + name + " status=start").value()
     m: screen.measurements
     c: screen.contributions
-    before: clock()
+    before: now()
     operation()
-    elapsed: clock() - before
+    elapsed: now() - before
     writer.writeLine("desktop scenario=" + name + " membership=" + decimal(count) +
         " visible=" + decimal(visible) + " measurements=" + decimal(screen.measurements - m) +
         " contributions=" + decimal(screen.contributions - c) + " nanos=" + decimal(elapsed) +

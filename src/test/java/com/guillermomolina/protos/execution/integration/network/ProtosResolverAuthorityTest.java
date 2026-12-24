@@ -275,7 +275,7 @@ final class ProtosResolverAuthorityTest {
             assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state(), String.valueOf(outcome.error()) + "; trace=" + outcome.failureDiagnosticTrace());
             assertSame(Boolean.TRUE, outcome.value());
             assertEquals(0, host.provisionedResolverCountForTesting());
-            assertFalse(host.networkHostInitializedForTesting());
+            assertFalse(host.networkProvisionedForTesting());
         }
     }
 
@@ -417,7 +417,7 @@ final class ProtosResolverAuthorityTest {
             ProtosResolverCapabilityValue resolver = host.provisionHostResolver(prelude);
             backend = assertInstanceOf(ProtosHostResolverBackend.class, resolver.backendForRuntime());
             assertFalse(backend.executorInitializedForTesting());
-            assertFalse(host.networkHostInitializedForTesting());
+            assertFalse(host.networkProvisionedForTesting());
             assertEquals(1, host.provisionedResolverCountForTesting());
         }
         List<ProtosResolverBackend.FailureKind> failures = new ArrayList<>();

@@ -105,7 +105,7 @@ final class ProtosI155CliFilesystemGrantTest {
 
     @Test
     void expressionEntryIsDeniedWithoutGrantAndAuthorizedWithIt() throws Exception {
-        Result denied = run("-e", "filesystem");
+        Result denied = run("--restricted", "-e", "filesystem");
         assertEquals(1, denied.code());
         assertTrue(denied.stderr().startsWith("Error:"), denied.stderr());
 
@@ -121,7 +121,7 @@ final class ProtosI155CliFilesystemGrantTest {
         Path root = grantedRoot();
         Path source = Files.writeString(temporary.resolve("app.protos"), WRITE_THEN_READ);
 
-        Result denied = run(source.toString());
+        Result denied = run("--restricted", source.toString());
         assertEquals(1, denied.code());
         assertTrue(denied.stderr().startsWith("Error:"), denied.stderr());
         assertTrue(Files.notExists(root.resolve("nested/note.txt")));
@@ -205,7 +205,7 @@ final class ProtosI155CliFilesystemGrantTest {
         assertEquals(0, arguments.code(), arguments.stderr());
         assertEquals(grant(root) + "\n", arguments.stdout());
 
-        Result noAuthority = run("-e", "filesystem", grant(root));
+        Result noAuthority = run("--restricted", "-e", "filesystem", grant(root));
         assertEquals(1, noAuthority.code());
         assertTrue(noAuthority.stderr().startsWith("Error:"), noAuthority.stderr());
     }

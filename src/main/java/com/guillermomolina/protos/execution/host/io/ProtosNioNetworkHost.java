@@ -16,8 +16,6 @@
  */
 package com.guillermomolina.protos.execution;
 
-import com.guillermomolina.protos.runtime.ProtosNetworkCapabilityValue;
-import com.guillermomolina.protos.runtime.ProtosPrelude;
 import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -34,23 +32,16 @@ import java.util.Objects;
 /**
  * RuntimeHost-owned production NIO Network plane.
  *
- * <p>The host is lazy and semantically invisible. One current NIO poller multiplexes all Network
- * capabilities provisioned from this host; PLAT006 deliberately keeps exact poller cardinality and
- * sharding as replaceable operational policy rather than Protos semantics.
+ * <p>The host is semantically invisible. Opening it starts its poller thread, so its custodian
+ * opens it only on first use. One current NIO poller multiplexes all Network capabilities that
+ * share this host; exact poller cardinality and sharding stay replaceable operational policy rather
+ * than Protos semantics.
  */
 final class ProtosNioNetworkHost implements AutoCloseable {
     private final ProtosNioHostIoPoller poller;
 
     ProtosNioNetworkHost() throws IOException {
         poller = new ProtosNioHostIoPoller("protos-network-nio");
-    }
-
-    ProtosNetworkCapabilityValue provision(ProtosPrelude prelude) {
-        ProtosPrelude owningPrelude = Objects.requireNonNull(prelude, "prelude");
-        // Throws IllegalStateException when the Prelude does not retain the canonical families.
-        owningPrelude.ipAddressPrototypeForRuntime();
-        owningPrelude.ipEndpointPrototypeForRuntime();
-        return new ProtosNetworkCapabilityValue(owningPrelude, backend());
     }
 
     /** Pure host networking backend, independent of the guest numeric hierarchy. */

@@ -806,7 +806,7 @@ A Resolver capability is independently granted. It is not derived from
 `Network` or `Process`, is not granted by importing a module, is not installed
 globally, is not implied by any host socket permission, is not implicitly
 transferred to Actors, cannot be transferred into P, and is not available
-through any ambient service locator. Only an explicit host grant may install it,
+through any ambient service locator. Only an independent host grant may install it,
 as the bootstrap-local slot `resolver` on the RootActor initial
 `moduleContext` (`PROCESS_IO.md`); without that grant the slot is absent.
 

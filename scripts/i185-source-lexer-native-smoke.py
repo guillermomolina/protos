@@ -149,7 +149,7 @@ def main():
         contract_root = Path(directory) / "contracts"
         shutil.copytree(PUBLIC_CONTRACTS, contract_root)
 
-        lines = run_ok(executable, project, "Main.protos", "smoke")
+        lines = run_ok(executable, project, "--restricted", "Main.protos", "smoke")
         require(lines == [f"PASS {check}" for check in SMOKE_CHECKS]
                 + ["SOURCE-LEXER-SMOKE PASS"], "incomplete lexer smoke:\n" + "\n".join(lines))
         print(f"PASS smoke ({len(SMOKE_CHECKS)} checks)")

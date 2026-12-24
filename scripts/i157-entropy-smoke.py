@@ -72,13 +72,18 @@ def expect(executable, expected, description, *arguments):
 
 def inspect_permission_boundaries(executable):
     denied = expect(executable, 1, "ungranted entropy",
-                    "-e", "entropy")
+                    "--restricted", "-e", "entropy")
     require(not denied, "ungranted read must not produce guest data")
 
     absent = expect(
         executable, 0, "absent bootstrap slot",
+        "--restricted", "-e", 'print(context.hasSlot("entropy"))')
+    require(absent == "false", "entropy must be absent with --restricted")
+
+    default = expect(
+        executable, 0, "default entropy grant",
         "-e", 'print(context.hasSlot("entropy"))')
-    require(absent == "false", "entropy must be absent without grant")
+    require(default == "true", "a local program must receive entropy by default")
 
     permitted = expect(
         executable, 0, "explicit entropy grant",
@@ -178,7 +183,7 @@ def inspect_direct_source(executable):
         expect(
             executable, 1,
             "ungranted direct source",
-            str(source),
+            "--restricted", str(source),
         )
         allowed = expect(
             executable, 0,

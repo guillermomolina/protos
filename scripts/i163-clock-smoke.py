@@ -59,8 +59,11 @@ def main():
             "supply an already-built executable")
 
     probe = 'print(context.hasSlot("clock"))'
-    require(expect(executable, 0, "-e", probe) == "false", "Clock must be absent")
-    expect(executable, 1, "-e", "clock.epochNanoseconds()")
+    require(expect(executable, 0, "-e", probe) == "true",
+            "a local program must receive Clock by default")
+    require(expect(executable, 0, "--restricted", "-e", probe) == "false",
+            "Clock must be absent with --restricted")
+    expect(executable, 1, "--restricted", "-e", "clock.epochNanoseconds()")
     require(expect(executable, 0, "--allow-clock", "-e", probe) == "true",
             "explicit authorization must install Clock")
     for permission in ("--allow-network", "--allow-entropy"):

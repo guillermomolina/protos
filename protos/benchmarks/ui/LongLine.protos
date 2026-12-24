@@ -41,7 +41,7 @@ writer: TextWriter(process.stdout(), process.stdoutEncoding())
 timed: context.hasSlot("timing")
 decimal: (value) => JSON.encode(JSON.number(value, 0))
 
-clock: () => {
+now: () => {
     value: 0
     if(timed) { value = timing.monotonicNanoseconds() }
     value
@@ -99,9 +99,9 @@ phase: (shape, bytes, name, screen, operation) => {
     label: "long-line shape=" + shape + " bytes=" + decimal(bytes) + " phase=" + name
     writer.writeLine(label + " status=start").value()
     measurements: screen.measurements
-    before: clock()
+    before: now()
     result: operation()
-    elapsed: clock() - before
+    elapsed: now() - before
     writer.writeLine(label + " status=done measurements=" +
         decimal(screen.measurements - measurements) +
         " ms=" + decimal(elapsed.div(1000000))).value()

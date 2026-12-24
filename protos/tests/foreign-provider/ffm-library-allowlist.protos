@@ -15,10 +15,11 @@
 
 // Two host-authorized C libraries under the single distributable protos-ffm
 // provider. The host runs this program with exactly:
+//   --restricted
 //   --allow-library first=<absolute libffi_test.so>
 //   --allow-library second=<absolute libffi_second.so>
 // and passes, as the only application argument, a file path it selected in
-// its own temporary directory. No Filesystem or Network grant is given: the
+// its own temporary directory. No guest capability is granted: the
 // native write below uses operating-system process authority only, and the
 // host verifies the file afterwards.
 // Run by dist/test_external_foreign_providers.py.

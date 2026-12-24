@@ -153,20 +153,22 @@ final class ProtosWorkspaceRunCliTest {
                 out: TextWriter(process.stdout(), process.stdoutEncoding())
                 out.writeLine(process.args().at(0)).value()
                 out.writeLine(process.args().at(1)).value()
-                if(context.hasSlot("filesystem") || context.hasSlot("entropy")) { Error().signal() }
+                initial: context
+                if(initial.hasSlot("filesystem") || initial.hasSlot("entropy")) { Error().signal() }
                 null
                 """);
         String interrupt = "--cooperative-interrupt";
         String assure = "--assure-filesystem-ordinary-access-profile";
         for (String[] args : new String[][] {
-                {interrupt, "run", "Main", interrupt, assure},
-                {"run", interrupt, "Main", interrupt, assure}}) {
+                {"--restricted", interrupt, "run", "Main", interrupt, assure},
+                {"run", "--restricted", interrupt, "Main", interrupt, assure}}) {
             var result = ProtosI211StandaloneInterruptionTest.executable(project, args);
             assertEquals(0, result.code(), result.stderr());
             assertEquals(interrupt + "\n" + assure + "\n", result.stdout());
         }
         Files.writeString(project.resolve("Main/module.protos"), """
-                if(!context.hasSlot("filesystem") || context.hasSlot("entropy")) { Error().signal() }
+                initial: context
+                if(!initial.hasSlot("filesystem") || initial.hasSlot("entropy")) { Error().signal() }
                 out: TextWriter(process.stdout(), process.stdoutEncoding())
                 out.writeLine("independent grants").value()
                 null
@@ -527,6 +529,34 @@ final class ProtosWorkspaceRunCliTest {
         Result ungranted = runWorkspace(project, "Main", "workspace-value");
         assertEquals(1, ungranted.code());
         assertTrue(ungranted.stderr().contains("Error:"), ungranted.stderr());
+    }
+
+    /** I219 / D307-C: {@code run} grants the invocation directory and the other defaults. */
+    @Test
+    void publicRunReceivesTheDefaultGrantsUnlessRestricted() throws Exception {
+        Path project = materializeProject();
+        assumeSecureConfinement(project);
+        Files.writeString(project.resolve("Main/module.protos"), """
+                out: TextWriter(process.stdout(), process.stdoutEncoding())
+                names: ["filesystem", "network", "resolver", "entropy", "clock", "timing",
+                    "execution"]
+                initial: context
+                names.each((name) => {
+                    if(initial.hasSlot(name)) { out.writeLine(name).value() }
+                })
+                out.writeLine("done").value()
+                null
+                """);
+        var granted = ProtosI211StandaloneInterruptionTest.executable(project, "run", "Main");
+        assertEquals(0, granted.code(), granted.stderr());
+        assertEquals("filesystem\nnetwork\nresolver\nentropy\nclock\ntiming\nexecution\ndone\n",
+                granted.stdout());
+        for (String[] arguments : new String[][] {
+                {"--restricted", "run", "Main"}, {"run", "--restricted", "Main"}}) {
+            var restricted = ProtosI211StandaloneInterruptionTest.executable(project, arguments);
+            assertEquals(0, restricted.code(), restricted.stderr());
+            assertEquals("done\n", restricted.stdout());
+        }
     }
 
     @Test

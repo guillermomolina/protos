@@ -245,7 +245,7 @@ final class ProtosRootActorServiceAuthorityIntegrationTest {
             ProtosProcessRuntime process = session.processForTesting();
             assertEquals(networkGranted, process.rootNetworkForRuntime().isPresent());
             assertEquals(resolverGranted, process.rootResolverForRuntime().isPresent());
-            assertEquals(networkGranted, runtimeHost.networkHostInitializedForTesting());
+            assertEquals(networkGranted, runtimeHost.networkProvisionedForTesting());
             assertEquals(resolverGranted ? 1 : 0, runtimeHost.provisionedResolverCountForTesting());
             resolverCapability = process.rootResolverForRuntime().orElse(null);
 

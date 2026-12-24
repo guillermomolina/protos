@@ -59,8 +59,8 @@ final class ProtosI166ExternalExecutionCliTest {
     }
 
     @Test
-    void absentByDefaultAndNotImpliedByOtherOptions() {
-        Result absent = run("-e", PROBE);
+    void absentWhenRestrictedAndNotImpliedByOtherOptions() {
+        Result absent = run("--restricted", "-e", PROBE);
         assertEquals(0, absent.code(), absent.stderr());
         assertEquals("false\n", absent.stdout());
         Result others = run("--allow-clock", "--allow-entropy", "--allow-network", "-e", PROBE);
@@ -100,7 +100,7 @@ final class ProtosI166ExternalExecutionCliTest {
         Result granted = run("--allow-execution", source.toString(), "first", "--allow-execution");
         assertEquals(0, granted.code(), granted.stderr());
         assertEquals("true\nfirst\n--allow-execution\n", granted.stdout());
-        Result denied = run(source.toString(), "--allow-execution", "second");
+        Result denied = run("--restricted", source.toString(), "--allow-execution", "second");
         assertEquals(0, denied.code(), denied.stderr());
         assertEquals("false\n--allow-execution\nsecond\n", denied.stdout());
     }
@@ -108,7 +108,7 @@ final class ProtosI166ExternalExecutionCliTest {
     @Test
     void replUsesItsOwnExplicitGrant() {
         byte[] commands = "context.hasSlot(\"execution\")\n:quit\n".getBytes(StandardCharsets.UTF_8);
-        Result denied = runWithInput(commands);
+        Result denied = runWithInput(commands, "--restricted");
         assertEquals(0, denied.code(), denied.stderr());
         assertTrue(denied.stdout().contains("false"), denied.stdout());
         Result granted = runWithInput(commands, "--allow-execution");
@@ -121,7 +121,7 @@ final class ProtosI166ExternalExecutionCliTest {
         ProtosCli cli = new ProtosCli();
         Result granted = runWithCli(cli, new byte[0], "--allow-execution", "-e", PROBE);
         assertEquals("true\n", granted.stdout(), granted.stderr());
-        Result denied = runWithCli(cli, new byte[0], "-e", PROBE);
+        Result denied = runWithCli(cli, new byte[0], "--restricted", "-e", PROBE);
         assertEquals("false\n", denied.stdout(), denied.stderr());
     }
 
@@ -161,7 +161,7 @@ final class ProtosI166ExternalExecutionCliTest {
         assertEquals(0, granted.code(), granted.stderr());
         assertEquals("true\n", granted.stdout());
         // Neither the initial grant nor any view delegated by the previous run reaches this one.
-        Result denied = runWithCli(cli, new byte[0], unauthorized.toString());
+        Result denied = runWithCli(cli, new byte[0], "--restricted", unauthorized.toString());
         assertEquals(0, denied.code(), denied.stderr());
         assertEquals("false\nfalse\n", denied.stdout());
     }
@@ -259,7 +259,7 @@ final class ProtosI166ExternalExecutionCliTest {
                 + "print(drain(execution.start(\"/bin/echo\", [\"once\"], Map(), null).value().stdout()))");
         assertEquals(0, launched.code(), launched.stderr());
         assertEquals("once\n\n", launched.stdout());
-        Result denied = runWithCli(cli, new byte[0], "-e", PROBE);
+        Result denied = runWithCli(cli, new byte[0], "--restricted", "-e", PROBE);
         assertEquals("false\n", denied.stdout(), denied.stderr());
     }
 
@@ -299,7 +299,8 @@ final class ProtosI166ExternalExecutionCliTest {
 
     @Test
     void optionAfterTheEntryIsAnApplicationArgument() {
-        Result result = run("-e", PROBE + "\nprint(process.args().at(0))", "--allow-execution");
+        Result result = run("--restricted", "-e", PROBE + "\nprint(process.args().at(0))",
+                "--allow-execution");
         assertEquals(0, result.code(), result.stderr());
         assertEquals("false\n--allow-execution\n", result.stdout());
     }
@@ -416,7 +417,7 @@ final class ProtosI166ExternalExecutionCliTest {
 
     @Test
     void commandsLibraryImportsWithoutAGrantAndNeverManufacturesOne() {
-        assertCommands("false\n2\n", "-e", COMMANDS + """
+        assertCommands("false\n2\n", "--restricted", "-e", COMMANDS + """
                 print(context.hasSlot("execution"))
                 print(Commands.slotNames().size())
                 """);

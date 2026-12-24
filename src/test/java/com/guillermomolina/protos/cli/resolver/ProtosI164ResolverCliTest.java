@@ -62,6 +62,7 @@ final class ProtosI164ResolverCliTest {
                 List<String> flags = new ArrayList<>();
                 if (resolver) flags.add("--allow-resolver");
                 if (network) flags.add("--allow-network");
+                if (flags.isEmpty()) flags.add("--restricted");
                 String expected = resolver + "\n" + network + "\n" + (resolver ? "true\n" : "");
                 for (List<String> entry : List.of(List.of(file.toString()), List.of("-e", PROBE))) {
                     List<String> args = new ArrayList<>(flags);
@@ -101,7 +102,7 @@ final class ProtosI164ResolverCliTest {
     @Test
     void postEntryResolverArgumentNeverAddsAuthorityToAnotherApplicationOption() {
         for (String option : List.of("--inspect", "--allow-entropy", "--allow-clock", "--allow-network")) {
-            Result result = run(option, "-e",
+            Result result = run("--restricted", option, "-e",
                     PROBE + "print(process.args().size())\nprint(process.args().at(0))\n",
                     "--allow-resolver");
             assertEquals(0, result.code(), option + ": " + result.stderr());
@@ -119,7 +120,7 @@ final class ProtosI164ResolverCliTest {
         assertEquals(0, granted.code(), granted.stderr());
         assertEquals("true\nfalse\ntrue\n", granted.stdout());
         assertEquals(2, run(cli, "", "--allow-resolver", "--help").code());
-        Result denied = run(cli, "", "-e", PROBE);
+        Result denied = run(cli, "", "--restricted", "-e", PROBE);
         assertEquals(0, denied.code(), denied.stderr());
         assertEquals("false\nfalse\n", denied.stdout());
     }
@@ -132,6 +133,7 @@ final class ProtosI164ResolverCliTest {
         for (List<String> entry : List.of(List.of(file.toString()), List.of("-e", source))) {
             List<String> args = new ArrayList<>(entry);
             args.add("--allow-resolver");
+            args.add(0, "--restricted");
             Result denied = run(args.toArray(String[]::new));
             assertEquals(0, denied.code(), denied.stderr());
             assertEquals("false\n1\n--allow-resolver\n", denied.stdout());

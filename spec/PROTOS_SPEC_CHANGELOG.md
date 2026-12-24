@@ -35,6 +35,16 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.538] - 2026-12-24
+
+### D307-C — Default capabilities for trusted local CLI programs
+
+- `io/PROCESS_IO.md` §22 adds "Standalone CLI default application grants": a SOURCE file, `-e`, REPL, `run` or `debug` application that selects no capability receives `filesystem` over the invocation directory (portable policy), `network`, `resolver`, `entropy`, `clock`, `timing` and `execution`. Selecting any of them replaces the default with exactly the listed capabilities, and the new `--restricted` option suppresses it.
+- A default capability that cannot be provisioned is reported on standard error and left absent; an explicitly selected one still refuses the bootstrap.
+- Services (`--service`), bundled Tools, Test Tool Cases and embeddings receive no default. Native libraries, foreign providers and inspection remain explicit. Imported modules, other Actors, isolated P and other Processes inherit nothing.
+- `io/EXTERNAL_PROCESS.md` §1, `io/ENTROPY.md` §1, `io/CLOCK.md` §1, `io/TIMING.md` §1, `io/NETWORK.md` §14.2 and `io/FILESYSTEM.md` §20.1 refer to the host grant instead of requiring an explicit option in the standalone CLI.
+- **Compatibility:** programs run from the command line without options now hold these capabilities; `--restricted` restores the previous behavior. An initial module that declares a top-level slot with one of these names must rename it or run with `--restricted`.
+
 ## [0.1.537] - 2026-12-24
 
 ### D299-C — Cooperative suspension of host-initiated RootActor entries

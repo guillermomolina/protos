@@ -1063,8 +1063,10 @@ def plan_i169(runner: Runner, install: Path, provider: Path, plan: list) -> None
     grants = tuple(f"{alias}={path}" for alias, path in libraries.items())
 
     def two_libraries() -> None:
-        check_ffm_program(runner, "I169_TWO_LIBRARIES", install, "ffm-library-allowlist.protos",
-                          provider, "FFM-LIBRARY-ALLOWLIST-PASS", grants, (str(marker_file),))
+        # --restricted: the library grants alone must not imply a guest capability.
+        check_program(runner, "I169_TWO_LIBRARIES", install, "ffm-library-allowlist.protos",
+                      [provider], "FFM-LIBRARY-ALLOWLIST-PASS", [],
+                      ["--restricted", *library_options(grants)], [str(marker_file)])
         # The native write happened under OS process authority only; verified by the host.
         try:
             written = marker_file.read_text(encoding="utf-8")

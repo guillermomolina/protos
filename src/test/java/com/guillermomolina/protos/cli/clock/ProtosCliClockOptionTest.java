@@ -65,7 +65,7 @@ final class ProtosCliClockOptionTest {
         Result granted = runWithCli(cli, new byte[0], "--allow-clock", "-e", probe);
         assertEquals(0, granted.code(), granted.stderr());
         assertEquals("true\n", granted.stdout());
-        Result denied = runWithCli(cli, new byte[0], "-e", probe);
+        Result denied = runWithCli(cli, new byte[0], "--restricted", "-e", probe);
         assertEquals(0, denied.code(), denied.stderr());
         assertEquals("false\n", denied.stdout());
     }
@@ -122,13 +122,13 @@ final class ProtosCliClockOptionTest {
     }
 
     @Test
-    void clockIsAbsentWithoutExplicitGrant() {
-        Result denied = run("-e", "clock");
+    void clockIsAbsentWhenRestricted() {
+        Result denied = run("--restricted", "-e", "clock");
         assertEquals(1, denied.code());
         assertTrue(denied.stderr().startsWith("Error:"),
                 denied.stderr());
 
-        Result absent = run("-e", "print(context.hasSlot(\"clock\"))");
+        Result absent = run("--restricted", "-e", "print(context.hasSlot(\"clock\"))");
         assertEquals(0, absent.code(), absent.stderr());
         assertEquals("false\n", absent.stdout());
     }
@@ -189,7 +189,7 @@ final class ProtosCliClockOptionTest {
         Files.writeString(
                 source, "print(context.hasSlot(\"clock\"))\n");
 
-        Result denied = run(source.toString());
+        Result denied = run("--restricted", source.toString());
         assertEquals(0, denied.code(), denied.stderr());
         assertEquals("false\n", denied.stdout());
 
@@ -201,7 +201,7 @@ final class ProtosCliClockOptionTest {
                 source, "print(context.hasSlot(\"clock\"))\nprint(process.args().at(0))\n");
 
         Result argument = run(
-                source.toString(), "--allow-clock");
+                "--restricted", source.toString(), "--allow-clock");
         assertEquals(0, argument.code(), argument.stderr());
         assertEquals("false\n--allow-clock\n", argument.stdout());
     }
@@ -212,7 +212,7 @@ final class ProtosCliClockOptionTest {
                 "context.hasSlot(\"clock\")\n:quit\n"
                         .getBytes(StandardCharsets.UTF_8);
 
-        Result denied = runWithInput(commands);
+        Result denied = runWithInput(commands, "--restricted");
         assertEquals(0, denied.code(), denied.stderr());
         assertTrue(denied.stdout().contains("false"),
                 denied.stdout());
