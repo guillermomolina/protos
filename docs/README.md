@@ -21,22 +21,25 @@ including the terminal and UI lessons and a package project tested with
 without becoming a second language specification. When guide prose and `spec/`
 disagree, the applicable normative specification wins.
 
-## `design/`
+## Archived design material
 
-Non-normative language and architecture design material.
+Earlier non-normative language and architecture design material is archived in
+`protoslang/protos-project-docs`:
 
-- `PROTOS_DESIGN_PHILOSOPHY.md` explains the principles used to evaluate Protos
-  design choices.
-- `CONCURRENCY_DESIGN.md` records unresolved and directional concurrency design
-  work that has not been promoted into normative specification.
-- `STRUCTURED_DATA_AND_SERIALIZATION.md` records cross-format architectural
-  investigation for structured data, document models, application-data mapping,
-  and object persistence without making any one format a universal serialization
-  model.
-- `IDEAS.md` preserves the pre-GitHub historical idea archive. New exploratory
+- [`PROTOS_DESIGN_PHILOSOPHY.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md)
+  explains the principles used to evaluate Protos design choices.
+- [`CONCURRENCY_DESIGN.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/CONCURRENCY_DESIGN.md)
+  records unresolved and directional concurrency design work that had not been
+  promoted into normative specification.
+- [`STRUCTURED_DATA_AND_SERIALIZATION.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/STRUCTURED_DATA_AND_SERIALIZATION.md)
+  records cross-format architectural investigation for structured data, document
+  models, application-data mapping, and object persistence without making any
+  one format a universal serialization model.
+- [`IDEAS.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/IDEAS.md)
+  preserves the pre-GitHub historical idea archive. New exploratory
   possibilities belong in GitHub Discussions.
 
-Material in `design/` never defines observable Protos semantics. A design
+This material never defines observable Protos semantics. A design
 decision becomes authoritative only when it is incorporated into its normative
 owner under `spec/`.
 

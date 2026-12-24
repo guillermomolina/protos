@@ -634,7 +634,8 @@ Individual specification documents do not carry independent revision numbers; ch
 
 ## Concurrency design work
 
-`docs/design/CONCURRENCY_DESIGN.md` is entirely non-normative. It preserves
+`protoslang/protos-project-docs:docs/project/history/protos-docs-2026-11-15/docs/design/CONCURRENCY_DESIGN.md`
+is entirely non-normative. It preserves
 unresolved, directional, and historical concurrency-design material after the
 legacy concurrency ledger was retired.
 
@@ -645,8 +646,7 @@ They never grant normative authority to the design document.
 When a design decision becomes language semantics:
 
 - update the real owning normative specification under `spec/`;
-- update every other normative owner genuinely affected by the decision;
-- record the change in a fragment under `spec/changelog/pending/` in the same commit (`spec/AGENTS.md`); and
-- update or annotate the design note so it no longer appears unresolved.
+- update every other normative owner genuinely affected by the decision; and
+- record the change in a fragment under `spec/changelog/pending/` in the same commit (`spec/AGENTS.md`).
 
-Never implement observable behavior directly from `docs/design/CONCURRENCY_DESIGN.md`.
+Never implement observable behavior directly from that document.

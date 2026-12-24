@@ -15,7 +15,9 @@ normative owner, the normative owner controls and this document must be correcte
 Implementations may use different machinery whenever they preserve the normative
 observable behavior.
 
-`docs/design/CONCURRENCY_DESIGN.md` is a non-normative historical/design ledger.
+The archived
+[`CONCURRENCY_DESIGN.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/CONCURRENCY_DESIGN.md)
+is a non-normative historical/design ledger.
 
 ---
 
@@ -2558,7 +2560,7 @@ same `handlerMatches` algorithm for those objects; no separate error type system
 exists.\n
 ## Module Instances and the Actor-Local Module Cache
 
-Module identity, caching, initialization, cycle handling, and failure are Actor-local. Each Actor owns a module cache keyed by canonical internal module identity. An Actor is an isolated domain of mutable Protos state and execution, with no shared mutable Protos memory between Actors. The module cache and the module instances it holds are part of that Actor's isolated runtime state. The broader Actor concurrency model is developed in `docs/design/CONCURRENCY_DESIGN.md`; this section depends only on the isolation and ownership consequences stated here.
+Module identity, caching, initialization, cycle handling, and failure are Actor-local. Each Actor owns a module cache keyed by canonical internal module identity. An Actor is an isolated domain of mutable Protos state and execution, with no shared mutable Protos memory between Actors. The module cache and the module instances it holds are part of that Actor's isolated runtime state. The normative Actor concurrency model is defined in `../concurrency/ACTORS.md`; this section depends only on the isolation and ownership consequences stated here.
 
 Conceptually, the Actor-owned module state is:
 

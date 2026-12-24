@@ -11,7 +11,9 @@ membership, partition/split-brain safety, and distributed Authority where those
 contracts were normatively CLOSED in the former mixed concurrency ledger.
 
 Legacy section numbers are retained for citation continuity. Unresolved design
-topics remain in `docs/design/CONCURRENCY_DESIGN.md`, which is entirely
+topics remain in the archived
+[`CONCURRENCY_DESIGN.md`](https://github.com/protoslang/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/CONCURRENCY_DESIGN.md),
+which is entirely
 non-normative. Nothing in those design notes supplements or overrides the
 contracts in this document.
 
