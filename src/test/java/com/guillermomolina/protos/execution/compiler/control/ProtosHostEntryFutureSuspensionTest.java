@@ -198,9 +198,13 @@ final class ProtosHostEntryFutureSuspensionTest {
         assertFalse(f.process.actorCarrierSubstrateInitializedForTesting(), "no Actor carriers");
     }
 
-    /** Diagnostic only: dispatch of a same-Actor producer is not a host-entry guarantee. */
+    /**
+     * D299-C, HOST-FUT-1 rule 7: a suspended entry keeps custody against other host entries, but a
+     * Task of the same RootActor that produces the observed Future runs, suspends and completes
+     * meanwhile. The entry then resumes exactly once.
+     */
     @Test
-    void sameRootActorProducerDuringSuspendedHostEntryCharacterization() throws Exception {
+    void suspendedHostEntryLetsItsSameRootActorProducerRun() throws Exception {
         try (Context context = newThreadContext()) {
             Fixture f = new Fixture(context, """
                     produced: 0
@@ -234,7 +238,7 @@ final class ProtosHostEntryFutureSuspensionTest {
                 };
                 entry = new Entry(run);
                 ProtosFutureValue observed = suspended.get(SAFETY_SECONDS, TimeUnit.SECONDS);
-                assertTrue(observed.isPending(), "original guest continuation suspended on producer Future");
+                assertTrue(observed.isPending(), "entry suspended on the producer's Future");
                 assertFalse(f.process.permitsUnadmittedNonSuspendingHostEntry(), "RootActor admission retained");
                 assertEquals(1, f.slot("before"), "entry executed once before suspension");
                 assertEquals(0, f.slot("after"));
@@ -243,92 +247,63 @@ final class ProtosHostEntryFutureSuspensionTest {
                 assertTrue(concurrentOutcome instanceof Throwable,
                         "unsafe concurrent host entry must be rejected: " + concurrentOutcome);
                 release.complete(null);
-                entry.awaitSuspended(() -> true);
-                int producerWaiters = f.gate.waiterCountForTesting();
-                int gateObservers = f.gate.observerCountForTesting();
-                boolean dispatched = producerWaiters > 0;
-                System.out.println("same-RootActor characterization: admissionRetained=true"
-                        + "; continuationSuspended=true; producerDispatched=" + dispatched
-                        + "; producerWaiters=" + producerWaiters
-                        + "; gateObservers=" + gateObservers
-                        + "; producerFuture=" + observed.state()
-                        + "; liveTasks=" + f.domain().liveTaskCount()
-                        + "; concurrentEntry=" + concurrentOutcome);
-                if (dispatched) {
-                    // This enables terminal observation only when dispatch was independently seen.
-                    f.resolve(42);
-                    assertEquals(42L, entry.await());
-                    assertEquals(ProtosFutureValue.State.RESOLVED, observed.state());
-                    assertEquals(1, f.slot("produced"), "producer was not replayed");
-                    assertEquals(1, f.slot("before"));
-                    assertEquals(1, f.slot("after"));
-                    System.out.println("same-RootActor terminal observation=42 (implementation observation only)");
-                } else {
-                    System.out.println("same-RootActor terminal observation=pending; no progress promised");
-                }
+
+                // The producer runs while the entry is still suspended, up to its own wait.
+                entry.awaitSuspended(() -> f.gate.waiterCountForTesting() == 1);
+                assertTrue(observed.isPending());
+                assertEquals(1, f.slot("produced"), "producer ran during the suspension");
+                assertEquals(0, f.slot("after"), "entry has not resumed");
+
+                f.resolve(42);
+                assertEquals(42L, entry.await());
+                assertEquals(ProtosFutureValue.State.RESOLVED, observed.state());
+                assertEquals(1, f.slot("produced"), "producer was not replayed");
+                assertEquals(1, f.slot("before"), "entry was not replayed");
+                assertEquals(1, f.slot("after"), "entry resumed once");
+                assertEquals(0, f.domain().liveTaskCount());
+                assertEquals(0, f.gate.waiterCountForTesting());
+                assertEquals(0, f.gate.observerCountForTesting());
             } finally {
+                // A failed assertion must not leave a thread blocked in the hook or on the gate.
                 try {
                     release.complete(null);
-                    long afterBeforeTermination = f.slot("after");
-
                     f.process.processForTesting().requestTerminationForRuntime();
-
-                    if (entry != null) {
-                        Object terminal = entry.await();
-
-                        System.out.println(
-                                "Process termination requested: entryOutcome=" + terminal
-                                + "; after=" + f.slot("after")
-                                + "; live=" + f.process.isLive()
-                                + "; processLifecycle="
-                                + f.process.processForTesting().lifecycleState()
-                                + "; liveTasks=" + f.domain().liveTaskCount());
-
-                        assertFalse(f.process.hostEntryMayResume());
-
-                        if (afterBeforeTermination == 0) {
-                            assertTrue(terminal instanceof Throwable);
-                        }
-
-                        assertEquals(afterBeforeTermination, f.slot("after"));
-                    }
-
+                    if (entry != null) entry.await();
                     if (attempted != null) attempted.await();
-
-                    // The termination request and the terminal cutover are
-                    // distinct. The Context owns the final cleanup.
-                    context.close();
-
-                    assertFalse(f.process.isLive());
-                    assertEquals(0, f.domain().liveTaskCount());
-                    assertEquals(0, f.gate.waiterCountForTesting());
-                    assertEquals(0, f.gate.observerCountForTesting());
-
-                    System.out.println(
-                            "Process cleanup completed: live=" + f.process.isLive()
-                            + "; processLifecycle="
-                            + f.process.processForTesting().lifecycleState()
-                            + "; liveTasks=" + f.domain().liveTaskCount());
                 } finally {
                     ProtosHostEntrySuspension.suspendedForTesting = previous;
                 }
             }
         }
-        // A separate unresolved dependency makes abandonment observable even if the first
-        // implementation path dispatched and completed its same-RootActor producer.
+    }
+
+    /**
+     * D299-C, HOST-FUT-1 rule 7: the resumed entry observes Actor-local state its producer changed.
+     * The producer never suspends, so this needs no guest threads.
+     */
+    @Test
+    void resumedHostEntryObservesStateChangedDuringItsSuspension() throws Exception {
         try (Context context = newContext()) {
-            Fixture f = new Fixture(context, SUSPENDING_RUN);
-            Entry abandoned = new Entry(f.member("run"));
-            try {
-                abandoned.awaitSuspended(() -> f.gate.observerCountForTesting() == 1);
-            } finally {
-                f.process.processForTesting().requestTerminationForRuntime();
-            }
-            Object outcome = abandoned.await();
-            assertTrue(outcome instanceof Throwable, "termination must abandon continuation: " + outcome);
-            assertEquals(0, f.slot("after"), "no guest continuation after termination");
-            assertEquals(0, f.gate.observerCountForTesting());
-            System.out.println("continuationAbandoned=true; terminalHostOutcome=" + outcome);
+            Fixture f = new Fixture(context, """
+                    shared: 0
+                    run: () => {
+                        before = before + 1
+                        work: (() => {
+                            shared = shared + 41
+                            100
+                        }).future()
+                        shared = 1
+                        value: work.value()
+                        after = after + 1
+                        value + shared
+                    }
+                    """);
+            Entry entry = new Entry(f.member("run"));
+            assertEquals(142L, entry.await());
+            assertEquals(42, f.slot("shared"));
+            assertEquals(1, f.slot("before"));
+            assertEquals(1, f.slot("after"));
+            assertCompactState(f);
         }
     }
 

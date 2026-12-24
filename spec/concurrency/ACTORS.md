@@ -1077,10 +1077,10 @@ classification introduces no requirement to allocate Task machinery for a
 successful ordinary synchronous entry and imposes no particular physical
 scheduler representation. Task-backed asynchronous work started by such an
 entry belongs to the root asynchronous scope of the RootActor incarnation
-(`FUTURES_AND_TASKS.md` §24). That scope authorizes no reentry, no concurrent
-execution of other ordinary code of the same RootActor, and no guaranteed
-progress of a task of the same RootActor while a suspended entry retains
-RootActor exclusivity (`FUTURES_AND_TASKS.md` §29, rules 7 and 9).
+(`FUTURES_AND_TASKS.md` §24). That scope authorizes no concurrent execution of
+other ordinary code of the same RootActor. Whether such work may execute while
+the entry is suspended is governed by `FUTURES_AND_TASKS.md` §29, Suspendible
+host-initiated RootActor entries, rules 7 and 9.
 
 **Bounded CLI REPL submitted-unit recovery boundary (D298-C2-R1).** A
 submitted unit of the persistent CLI REPL (`FUTURES_AND_TASKS.md` §29,
