@@ -29,6 +29,7 @@ import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.guillermomolina.protos.runtime.ProtosSemanticTransferRecord;
 import com.guillermomolina.protos.runtime.ProtosSemanticTransferValue;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
+import com.oracle.truffle.api.TruffleSafepoint;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -113,7 +114,7 @@ public final class ProtosParallelRuntime {
                 // Input rejection is synchronous: no Future or P work is admitted (§71.13).
                 throw new ProtosSignalException(nonParallel(a));
             }
-            return ownedFuture(a,c->submit(()->run(snapshot,c)));
+            return ownedFuture(a,c->submit(snapshot,c));
         }));
     }
 
@@ -208,6 +209,43 @@ public final class ProtosParallelRuntime {
     }
 
     private static void submit(Runnable r){executor().execute(r);}
+    private static void submit(Snapshot s,Completion c){
+        ProtosProcessExecutionHost.ParallelCarriers carriers=carriers(s.executionHost);
+        if(carriers==null){submit(()->run(s,c));return;}
+        try{carriers.execute(()->run(s,c));}
+        catch(RejectedExecutionException closing){c.fail(ProtosCoreErrors.newError(s.caller));}
+    }
+
+    /** The host-owned carriers, or null when jobs of {@code host} use the shared ones. */
+    private static ProtosProcessExecutionHost.ParallelCarriers carriers(ProtosProcessExecutionHost host){
+        return host==null?null:host.parallelCarriersForRuntime().orElse(null);
+    }
+
+    /**
+     * Drives a job whose thread is entered in its Context for the whole job, helping the host's
+     * queued jobs. The wait is Truffle-interruptible, so a cancelling Context close ends it.
+     */
+    private static void dispatchEntered(ProtosActorExecutionDomain d,ProtosTask root,
+            ProtosProcessExecutionHost.ParallelCarriers carriers){
+        carriers.begin(root);
+        try{
+            while(!terminal(root)){
+                if(d.dispatchOne())continue;
+                Runnable helped=carriers.pollQueued();
+                if(helped!=null){helped.run();continue;}
+                TruffleSafepoint.setBlockedThreadInterruptible(null,
+                        waiting->waiting.awaitHostEntryWakeupForRuntime(()->terminal(root)),d);
+            }
+        }finally{carriers.end(root);}
+    }
+
+    private static boolean terminal(ProtosTask task){
+        return switch(task.state()){
+            case COMPLETED,FAILED,CANCELLED->true;
+            default->false;
+        };
+    }
+
     private static void run(Snapshot s,Completion c){settle(c,s.caller,()->runInline(s));}
 
     /**
@@ -261,7 +299,9 @@ public final class ProtosParallelRuntime {
                 }
                 ProtosInvocation.executeInTaskForRuntime(local.callable,local.args,creator,t);
             });
-            d.dispatchUntilTerminal(root,()->{
+            ProtosProcessExecutionHost.ParallelCarriers carriers=carriers(s.executionHost);
+            if(carriers!=null)dispatchEntered(d,root,carriers);
+            else d.dispatchUntilTerminal(root,()->{
                 Runnable helper=executor().getQueue().poll();if(helper==null)return false;helper.run();return true;
             });
             if(root.state()==ProtosTask.State.COMPLETED){

@@ -25,7 +25,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BooleanSupplier;
 
 /**
- * The Actor carrier threads of one embedded Process (PLAT054-3D), with explicit control over
+ * One set of carrier threads of an embedded Process, with explicit control over
  * carrier registration, start, and termination.
  *
  * <p>Invariants, all under {@link #lock}:
@@ -42,10 +42,10 @@ import java.util.function.BooleanSupplier;
  * <p>Termination is a thread join, never the pool's own bookkeeping, so it holds also when the
  * Context cancels a carrier before or during its first command.
  *
- * <p>Nothing that escapes a command is caught. The only command is the scheduler's {@code
- * workerLoop}, which already handles {@code RuntimeException}; anything else that escapes it
- * ({@code ThreadDeath}, including Truffle cancellation, a {@code VirtualMachineError}, or another
- * {@code Error}) has already broken the scheduler's worker accounting, so it ends the carrier as a
+ * <p>Nothing that escapes a command is caught. An Actor command is the scheduler's {@code
+ * workerLoop} and a parallel command settles its own job; both already handle {@code
+ * RuntimeException}. Anything else that escapes ({@code ThreadDeath}, including Truffle
+ * cancellation, a {@code VirtualMachineError}, or another {@code Error}) ends the carrier as a
  * real uncaught exception. Before ending, the carrier starts a replacement if the pool is open and
  * accepted commands remain, because those were accounted correctly. If that replacement cannot
  * start either, they stay queued until a carrier becomes available: an exceptional runtime limit,
@@ -116,7 +116,7 @@ final class ProtosEmbeddedCarrierPool implements Executor {
         Objects.requireNonNull(command, "command");
         synchronized (lock) {
             if (closed || contextTerminating.getAsBoolean()) {
-                throw new RejectedExecutionException("Protos Actor carriers are closed");
+                throw new RejectedExecutionException("Protos carriers are closed");
             }
             if (idleCarriers > queue.size() || liveCarriers >= parallelism) {
                 queue.addLast(command);
@@ -124,6 +124,13 @@ final class ProtosEmbeddedCarrierPool implements Executor {
                 return;
             }
             startCarrierLocked(command);
+        }
+    }
+
+    /** Removes and returns the oldest command no carrier has taken, or {@code null}. */
+    Runnable pollQueued() {
+        synchronized (lock) {
+            return queue.pollFirst();
         }
     }
 
@@ -138,7 +145,7 @@ final class ProtosEmbeddedCarrierPool implements Executor {
             }
             carrier.start();
         } catch (RuntimeException refused) {
-            throw new RejectedExecutionException("a Protos Actor carrier cannot be started", refused);
+            throw new RejectedExecutionException("a Protos carrier cannot be started", refused);
         }
         carriers.add(carrier);
         liveCarriers++;
@@ -219,7 +226,7 @@ final class ProtosEmbeddedCarrierPool implements Executor {
         }
         Thread current = Thread.currentThread();
         if (snapshot.contains(current)) {
-            throw new IllegalStateException("a Protos Actor carrier cannot close its own carriers");
+            throw new IllegalStateException("a Protos carrier cannot close its own carriers");
         }
         boolean interrupted = false;
         for (Thread carrier : snapshot) {

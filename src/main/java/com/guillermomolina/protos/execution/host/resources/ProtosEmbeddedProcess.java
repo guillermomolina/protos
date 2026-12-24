@@ -110,6 +110,7 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
     private volatile boolean stopped;
     private ProtosEmbeddedCarrierPool actorCarrierPool;
     private ProtosTaskThreads taskThreads;
+    private ProtosEmbeddedParallelCarriers parallelCarriers;
     private ProtosActorScheduler actorScheduler;
     private final ProtosPasswordKdfCustody passwordKdfCustody;
 
@@ -605,28 +606,44 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
     public synchronized Optional<ProtosActorScheduler> actorSchedulerForRuntime() {
         if (actorScheduler == null) {
             int parallelism = Math.max(1, Runtime.getRuntime().availableProcessors());
-            TruffleLanguage.Env env = owner.env();
-            actorCarrierPool =
-                    new ProtosEmbeddedCarrierPool(
-                            parallelism,
-                            (body, number) -> {
-                                // Throws when the Context forbids thread creation.
-                                Thread carrier = env.newTruffleThreadBuilder(body).build();
-                                carrier.setName("protos-actor-carrier-" + number);
-                                carrier.setDaemon(true);
-                                return carrier;
-                            },
-                            take ->
-                                    TruffleSafepoint.setBlockedThreadInterruptibleFunction(
-                                            null,
-                                            ProtosEmbeddedCarrierPool.InterruptibleTake::take,
-                                            take),
-                            () ->
-                                    env.getContext().isCancelling()
-                                            || env.getContext().isExiting());
+            actorCarrierPool = newCarrierPool(parallelism, "protos-actor-carrier-");
             actorScheduler = new ProtosActorScheduler(actorCarrierPool, parallelism);
         }
         return Optional.of(actorScheduler);
+    }
+
+    /** An empty pool whose carriers are polyglot threads of the owning Context. */
+    private ProtosEmbeddedCarrierPool newCarrierPool(int parallelism, String namePrefix) {
+        TruffleLanguage.Env env = owner.env();
+        return new ProtosEmbeddedCarrierPool(
+                parallelism,
+                (body, number) -> {
+                    // Throws when the Context forbids thread creation.
+                    Thread carrier = env.newTruffleThreadBuilder(body).build();
+                    carrier.setName(namePrefix + number);
+                    carrier.setDaemon(true);
+                    return carrier;
+                },
+                take ->
+                        TruffleSafepoint.setBlockedThreadInterruptibleFunction(
+                                null, ProtosEmbeddedCarrierPool.InterruptibleTake::take, take),
+                () -> env.getContext().isCancelling() || env.getContext().isExiting());
+    }
+
+    /** Lazily creates the parallel carriers when the owning Context allows thread creation. */
+    @Override
+    public synchronized Optional<ParallelCarriers> parallelCarriersForRuntime() {
+        if (parallelCarriers == null) {
+            if (!permitsGuestThreadsForRuntime()) {
+                return Optional.empty();
+            }
+            parallelCarriers =
+                    new ProtosEmbeddedParallelCarriers(
+                            newCarrierPool(
+                                    ProtosParallelRuntime.configuredCarrierLimit(),
+                                    "protos-parallel-carrier-"));
+        }
+        return Optional.of(parallelCarriers);
     }
 
     @Override
@@ -788,9 +805,15 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
     private void joinCarriers() {
         ProtosEmbeddedCarrierPool pool;
         ProtosTaskThreads tasks;
+        ProtosEmbeddedParallelCarriers parallel;
         synchronized (this) {
+            parallel = parallelCarriers;
             pool = actorCarrierPool;
             tasks = taskThreads;
+        }
+        if (parallel != null) {
+            // Cancelled jobs still unwind on their Task threads.
+            parallel.closeAndJoin();
         }
         if (tasks != null) {
             // Parked Tasks hold no carrier; shut them down before the carriers leave.
@@ -823,6 +846,10 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
 
     synchronized ProtosTaskThreads taskThreadsForTesting() {
         return taskThreads;
+    }
+
+    synchronized ProtosEmbeddedParallelCarriers parallelCarriersForTesting() {
+        return parallelCarriers;
     }
 
     synchronized ProtosEmbeddedCarrierPool actorCarrierPoolForTesting() {
