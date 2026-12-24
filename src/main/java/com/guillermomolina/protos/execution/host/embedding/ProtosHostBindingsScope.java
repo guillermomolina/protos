@@ -85,7 +85,7 @@ final class ProtosHostBindingsScope implements TruffleObject {
         if (process == null || !process.isLive()) {
             return new ProtosDebuggerScopeMemberNames(List.of());
         }
-        Thread token = process.enterRootActor();
+        Thread token = process.enterForBindingRead();
         try {
             Optional<ProtosObjectValue> selected = process.selectedModuleContext();
             if (selected.isEmpty()) {
@@ -113,7 +113,7 @@ final class ProtosHostBindingsScope implements TruffleObject {
         if (process == null || !process.isLive()) {
             return false;
         }
-        Thread token = process.enterRootActor();
+        Thread token = process.enterForBindingRead();
         try {
             return process.selectedModuleContext()
                     .flatMap(selected -> selected.readLocalSlot(member))
@@ -131,7 +131,7 @@ final class ProtosHostBindingsScope implements TruffleObject {
         if (process == null || !process.isLive()) {
             throw UnknownIdentifierException.create(member);
         }
-        Thread token = process.enterRootActor();
+        Thread token = process.enterForBindingRead();
         try {
             ProtosObjectValue selected =
                     process.selectedModuleContext()

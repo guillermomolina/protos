@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.360
+
+- In a standard Polyglot embedding, `Context.eval` and `Value.execute` are now rejected once
+  termination of the RootActor has begun, including after `Actor.current().stop()` while the
+  Process still runs. Bindings stay readable while the Process runs, and pending cleanup still
+  completes when the Context closes.
+
 ## 0.4.359
 
 - BUG065: `Context.close(true)` now stops a `Context.eval` that is waiting for
