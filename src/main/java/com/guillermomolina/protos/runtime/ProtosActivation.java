@@ -676,6 +676,16 @@ public final class ProtosActivation {
     }
 
     /**
+     * Whether this invocation's bindings may be observed after its root has
+     * returned: its guest Context exists, or its lexical environment node was
+     * handed to a Closure or an object construction. An activation that only
+     * carried its invocation's state to a callee has not escaped.
+     */
+    public boolean lexicalScopeEscapedForRuntime() {
+        return context != null || currentEnvironment != null;
+    }
+
+    /**
      * PERF037-D: this activation's guest Context when it already exists,
      * else {@code null}; never materializes it.
      */
