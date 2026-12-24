@@ -764,13 +764,13 @@ final class ProtosCliTest {
 
             Method runtimeHostAccessor = session.getClass().getDeclaredMethod("runtimeHost");
             runtimeHostAccessor.setAccessible(true);
-            Method networkHostInitialized =
+            Method networkProvisioned =
                     ProtosPolyglotRuntimeHost.class.getDeclaredMethod(
-                            "networkHostInitializedForTesting");
-            networkHostInitialized.setAccessible(true);
+                            "networkProvisionedForTesting");
+            networkProvisioned.setAccessible(true);
             assertEquals(
                     Boolean.TRUE,
-                    networkHostInitialized.invoke(runtimeHostAccessor.invoke(session)));
+                    networkProvisioned.invoke(runtimeHostAccessor.invoke(session)));
         } finally {
             Method terminate = session.getClass().getDeclaredMethod("terminate");
             terminate.setAccessible(true);

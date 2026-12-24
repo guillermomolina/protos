@@ -180,7 +180,7 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
 
         try (ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
             ProtosWorkspacePackagePreflight.build(CORE, TOOL_ROOT, project, standard, runtimeHost);
-            assertFalse(runtimeHost.networkHostInitializedForTesting());
+            assertFalse(runtimeHost.networkProvisionedForTesting());
 
             ProtosExecutionOutcome outcome =
                     ProtosWorkspaceRunDriver.execute(
@@ -190,7 +190,7 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
 
             assertEquals(ProtosExecutionOutcome.State.FAILED, outcome.state());
             assertNotNull(outcome.error());
-            assertFalse(runtimeHost.networkHostInitializedForTesting());
+            assertFalse(runtimeHost.networkProvisionedForTesting());
         }
     }
 
@@ -215,7 +215,7 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                     assertInstanceOf(
                             ProtosNetworkCapabilityValue.class, result.indexedAt(0));
             assertSame(result.indexedAt(1), network.representedDelegationParent(null));
-            assertTrue(runtimeHost.networkHostInitializedForTesting());
+            assertTrue(runtimeHost.networkProvisionedForTesting());
         }
     }
 
@@ -270,14 +270,14 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                 assertSame(Boolean.FALSE, values.indexedAt(2));
                 assertNotSame(previous, capability);
                 assertTrue(capability.retiredForRuntime());
-                assertFalse(host.networkHostInitializedForTesting());
+                assertFalse(host.networkProvisionedForTesting());
                 assertEquals(1, host.provisionedResolverCountForTesting());
                 previous = capability;
             }
             ProtosExecutionOutcome denied = ProtosWorkspaceRunDriver.execute(
                     driverRequest(project, standard), NetworkGrant.NONE, host);
             assertEquals(ProtosExecutionOutcome.State.FAILED, denied.state());
-            assertFalse(host.networkHostInitializedForTesting());
+            assertFalse(host.networkProvisionedForTesting());
         }
     }
 
@@ -320,7 +320,7 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                     ProtosResolverCapabilityValue probe = host.provisionHostResolver(prelude);
                     assertEquals(1, host.provisionedResolverCountForTesting());
                     probe.retireForRuntime();
-                    assertFalse(host.networkHostInitializedForTesting());
+                    assertFalse(host.networkProvisionedForTesting());
                     assertEquals(0, host.activeContextCountForTesting());
                 }
             }
@@ -352,7 +352,7 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                 assertEquals(1, host.provisionedResolverCountForTesting());
                 probe.retireForRuntime();
                 assertEquals(0, host.activeContextCountForTesting());
-                assertFalse(host.networkHostInitializedForTesting());
+                assertFalse(host.networkProvisionedForTesting());
             }
         }
     }

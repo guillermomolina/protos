@@ -18,6 +18,8 @@ package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -657,7 +659,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             assertEquals(
                     "grants 000\n",
                     stdout(networkCase(bridge, project, prepared, "grants", false, false)));
-            assertFalse(runtimeHost.networkHostInitializedForTesting());
+            assertFalse(runtimeHost.networkProvisionedForTesting());
             assertEquals(0, runtimeHost.provisionedResolverCountForTesting());
 
             // Resolver only never initializes the networking plane.
@@ -667,16 +669,17 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             assertEquals(
                     "lookup 1\n",
                     stdout(networkCase(bridge, project, prepared, "lookup", false, true)));
-            assertFalse(runtimeHost.networkHostInitializedForTesting());
+            assertFalse(runtimeHost.networkProvisionedForTesting());
 
             // Network only: an authentic capability performs a real loopback exchange.
             assertEquals(
                     "grants 100\n",
                     stdout(networkCase(bridge, project, prepared, "grants", true, false)));
+            assertNull(runtimeHost.networkPollerForTesting(), "an unused grant starts no poller");
             assertEquals(
                     "exchange p\n",
                     stdout(networkCase(bridge, project, prepared, "exchange", true, false)));
-            assertTrue(runtimeHost.networkHostInitializedForTesting());
+            assertNotNull(runtimeHost.networkPollerForTesting());
 
             // Both, independently published; the declaration never observes either.
             assertEquals(

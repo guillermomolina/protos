@@ -19,6 +19,7 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,7 +73,7 @@ final class ProtosStandaloneHostedSessionLifecycleTest {
         try (ProtosStandaloneHostedSession session =
                 ProtosStandaloneHostedSession.open(CORE, file)) {
             assertEquals(ProtosExecutionOutcome.State.FAILED, session.initialOutcome().state());
-            assertFalse(session.runtimeHostForTesting().networkHostInitializedForTesting());
+            assertFalse(session.runtimeHostForTesting().networkProvisionedForTesting());
         }
     }
 
@@ -111,7 +112,8 @@ final class ProtosStandaloneHostedSessionLifecycleTest {
                             ProtosArrayValue.class, session.invokeTopLevel("probe").value());
             assertSame(network, again.indexedAt(0));
 
-            assertTrue(runtimeHost.networkHostInitializedForTesting());
+            assertTrue(runtimeHost.networkProvisionedForTesting());
+            assertNull(runtimeHost.networkPollerForTesting(), "an unused grant starts no poller");
             assertSame(processContext, process.executionHostForRuntime().orElseThrow());
             assertEquals(1, runtimeHost.activeContextCountForTesting());
             assertEquals(ProtosProcessRuntime.LifecycleState.RUNNING, process.lifecycleState());
@@ -145,7 +147,7 @@ final class ProtosStandaloneHostedSessionLifecycleTest {
             assertSame(resolver, session.invokeTopLevel("probe").value());
             assertSame(resolver, session.processForTesting().rootResolverForRuntime().orElseThrow());
             assertFalse(resolver.retiredForRuntime());
-            assertFalse(session.runtimeHostForTesting().networkHostInitializedForTesting());
+            assertFalse(session.runtimeHostForTesting().networkProvisionedForTesting());
             assertEquals(1, session.runtimeHostForTesting().provisionedResolverCountForTesting());
         } finally {
             session.close();

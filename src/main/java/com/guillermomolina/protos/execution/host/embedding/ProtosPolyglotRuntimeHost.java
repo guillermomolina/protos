@@ -78,7 +78,7 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
     private ExecutorService actorCarrierExecutor;
     private ProtosPasswordKdfExecutor passwordKdfExecutor;
     private ProtosActorScheduler actorScheduler;
-    private ProtosNioNetworkHost networkHost;
+    private ProtosEmbeddedNetworkCustody networkCustody;
     /** Host custody of every provisioned, not yet retired Resolver capability. */
     private final List<ProtosResolverCapabilityValue> resolverCapabilities = new ArrayList<>();
     private boolean resolversRetired;
@@ -510,19 +510,22 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
      * Explicitly provisions one host Network capability for the supplied Prelude.
      *
      * <p>This operation does not install the capability into a Process or module. The caller owns
-     * the existing B3 grant decision. The underlying NIO plane is lazy and shared by every
-     * capability explicitly provisioned from this RuntimeHost.
+     * the existing B3 grant decision. The underlying NIO plane is shared by every capability
+     * explicitly provisioned from this RuntimeHost and opens on the first acquisition through any
+     * of them, so an unused grant creates no selector or poller thread.
      */
-    public synchronized ProtosNetworkCapabilityValue provisionHostNetwork(ProtosPrelude prelude)
-            throws IOException {
+    public synchronized ProtosNetworkCapabilityValue provisionHostNetwork(ProtosPrelude prelude) {
         Objects.requireNonNull(prelude, "prelude");
         if (closed) {
             throw new IllegalStateException("Polyglot runtime host is closed");
         }
-        if (networkHost == null) {
-            networkHost = new ProtosNioNetworkHost();
+        // Throws IllegalStateException when the Prelude does not retain the canonical families.
+        prelude.ipAddressPrototypeForRuntime();
+        prelude.ipEndpointPrototypeForRuntime();
+        if (networkCustody == null) {
+            networkCustody = new ProtosEmbeddedNetworkCustody(prelude);
         }
-        return networkHost.provision(prelude);
+        return new ProtosNetworkCapabilityValue(prelude, networkCustody);
     }
 
     /**
@@ -706,9 +709,16 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
         }
     }
 
-    boolean networkHostInitializedForTesting() {
+    boolean networkProvisionedForTesting() {
         synchronized (this) {
-            return networkHost != null;
+            return networkCustody != null;
+        }
+    }
+
+    /** The shared Network poller, or {@code null} before its first use and after close. */
+    ProtosNioHostIoPoller networkPollerForTesting() {
+        synchronized (this) {
+            return networkCustody == null ? null : networkCustody.pollerForTesting();
         }
     }
 
@@ -826,8 +836,8 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
         if (actorCarrierExecutor != null) {
             actorCarrierExecutor.close();
         }
-        if (networkHost != null) {
-            networkHost.close();
+        if (networkCustody != null) {
+            networkCustody.close();
         }
         // Host-only retirement: drops queued host requests undelivered and joins no worker, so
         // no guest callback or Future settlement runs on this closing thread. Retirement is
