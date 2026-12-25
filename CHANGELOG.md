@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.371
+
+- BUG068: A program whose write to standard output or standard error fails, for
+  example because the device is full or the pipe is closed, now gets an
+  `IOError`. If the program does not handle it, `protos` ends with status 1.
+  Before, the write was reported as successful and the status was 0.
+
 ## 0.4.370
 
 - Protos source text can now begin with an interpreter line such as
