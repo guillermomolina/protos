@@ -103,7 +103,8 @@ ADMISSION_JOB = """  admission:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Require the current candidate
+"""
+ADMISSION_STEP = """      - name: Require the current candidate
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,6 +112,12 @@ ADMISSION_JOB = """  admission:
           ADMIT_BASE: ${{ github.event.pull_request.base.sha }}
           ADMIT_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 tools/merge_metadata/evidence.py admit --pr "$ADMIT_PR" --base "$ADMIT_BASE" --head "$ADMIT_HEAD"
+"""
+ADMISSION_JOB += ADMISSION_STEP
+PREPARE_PERMISSIONS = """    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
 """
 VALIDATION_HEAD = """name: FULL validation
 on:
@@ -352,6 +359,13 @@ def serialized_validation_checks(good_ci, workflow, workflow_command):
         ("bypassed admission", job("prepare", "    needs: admission\n", "")),
         ("tolerated admission", job("admission", admit, "        continue-on-error: true\n" + admit)),
         ("missing admission check", job("admission", "evidence.py admit", "evidence.py prospective")),
+        ("lanes start without a second check", job("prepare", ADMISSION_STEP, "")),
+        ("second check before the preparation", job(
+            "prepare", ADMISSION_STEP, ADMISSION_STEP + "      - run: make late-preparation\n")),
+        ("tolerated second check", job("prepare", ADMISSION_STEP, ADMISSION_STEP.replace(
+            "        run:", "        continue-on-error: true\n        run:"))),
+        ("wider preparation permissions", job("prepare", "      pull-requests: read\n",
+                                              "      pull-requests: write\n")),
         ("unbounded lane", job("java-serial", "    timeout-minutes: 30\n", "")),
         ("excessive lane bound", job("native-image", "    timeout-minutes: 30\n",
                                      "    timeout-minutes: 120\n")),
@@ -553,8 +567,7 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
     extra = ""
 
     if name == "prepare":
-        extra = """    needs: admission
-    outputs:
+        extra = "    needs: admission\n" + PREPARE_PERMISSIONS + """    outputs:
       validated_identity: ${{ inputs.identity }}
       count: ${{ steps.plan.outputs.count }}
       indices: ${{ steps.plan.outputs.indices }}
@@ -660,6 +673,7 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
         body += FOREIGN_MATRIX_EXPORT
         body += fixture_jvm_package()
         body += fixture_interop_package("jvm")
+        body += ADMISSION_STEP
 
     elif name == "protos-plan":
         body += PROTOS_PLAN_STEPS.replace(

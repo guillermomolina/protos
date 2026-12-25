@@ -679,6 +679,8 @@ nothing and does not use the slot.
   Pull Request's earlier run. When a candidate obtains the slot, its
   `admission` job reads the Pull Request again and fails, without starting any
   lane, if the Pull Request is closed or its head or base branch has moved.
+  `prepare` repeats that check as its last step, before the other lanes start,
+  because the previous candidate is often merged during those first minutes.
   After a merge, a validation still waiting on the previous `main` therefore
   ends in failure without having run a test. The coordinator rebases the Pull
   Requests in its queue, one at a time, which requests their validation again;
@@ -809,13 +811,20 @@ candidate code, and performs at most one branch mutation per execution
   it while `main` has not moved;
 - a finalized PR without such evidence (premature or stale finalization) is
   reported with the recovery procedure above and skipped;
-- validated Pull Requests are finalized before any other is rebased;
+- validated Pull Requests are finalized before any other is updated;
 - while a current Pull Request in the queue has a `CI` run waiting or running,
-  no other is rebased: validations run one at a time, and each merge makes the
+  no other is updated: validations run one at a time, and each merge makes the
   rest stale again. When that run ends, with any conclusion, the earliest stale
-  Pull Request is rebased through GitHub's native expected-head-guarded branch
+  Pull Request is updated through GitHub's native expected-head-guarded branch
   update. Those whose own FULL validation failed come after the others, so a
   failing Pull Request is validated again only when no other one is left;
+- the update is a rebase, unless the branch contains merge commits that are not
+  in `main`: a rebase would drop them, with any change made in them, and repeat
+  the conflicts they resolved, so GitHub merges `main` into the branch instead.
+  The same merge is attempted when GitHub refuses the rebase (`base changed` or
+  `PullRequest::RebaseConflictError`) and `main` and the PR are confirmed
+  unchanged. Pull Requests are integrated by squash, so these merges never
+  reach the history of `main`;
 - no wait is unbounded: a run that has not finished after three hours no longer
   holds back the others, a run that never appears is awaited for one minute,
   and the periodic execution recovers from a missed event;
@@ -840,7 +849,7 @@ candidate code, and performs at most one branch mutation per execution
   no-op;
 - if `main`, the PR head, its eligibility, the effective selection, its
   operation or its evidence changes during preparation, the execution stops
-  without mutation; rebase permission and mergeability are read only from the
+  without mutation; update permission and mergeability are read only from the
   coherent re-read of the selected PR;
 - a PR carrying stale finalization metadata, or one that cannot be finalized
   (for example without an implementation fragment), is reported and skipped
@@ -849,20 +858,20 @@ candidate code, and performs at most one branch mutation per execution
 - conflicting PRs, and those that GitHub does not allow the coordinator to
   update or whose mergeability stays unknown, are reported and temporarily
   skipped without modifying their branches or Auto-merge settings;
-- a stale PR that GitHub refuses to rebase (`base changed` or
-  `PullRequest::RebaseConflictError`, for example when its history contains
-  merges of `main` that already include its own commits) is likewise reported
-  and skipped once `main` and the PR are confirmed unchanged; updating its
-  branch with an ordinary merge of `main` recovers it.
-  Any other update failure still fails the run;
+- a stale PR whose merge of `main` GitHub also rejects, for any reason, is
+  likewise reported and skipped once `main` and the PR are confirmed unchanged;
+  updating its branch by hand with an ordinary merge of `main` recovers it.
+  Any other rebase failure, and a merge request that fails without an answer
+  from GitHub to the mutation itself, still fail the run;
 - other blocked queue heads still require maintainer intervention;
 - manually dispatching the workflow recovers after a missed event or a
   resolved conflict; and
 - the mechanism serializes automatic updates only, not GitHub's native merge
   scheduler.
 
-Rebasing rewrites the selected PR branch's commit identities: maintainers with
-local copies of that branch must account for this before further work.
+Rebasing rewrites the selected PR branch's commit identities, and a merge adds a
+commit to it: maintainers with local copies of that branch must account for this
+before further work.
 
 Initial configuration (no branch-protection bypass or administrative
 permissions are ever granted):

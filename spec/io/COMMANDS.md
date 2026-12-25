@@ -38,6 +38,8 @@ no shell syntax, quoting, expansion, globbing, command substitution, pipe
 grammar, native direct pipe, process group, job control, PTY, portable signal
 number, descendant-tree termination, timeout, environment inheritance,
 automatic text conversion, whole-output capture or distributed execution.
+The module launches only with `start` and never uses an owned group
+(`EXTERNAL_PROCESS.md` §7.1) by itself.
 
 A command description is data. A **live child** is a capability-backed
 `ChildProcess` created by `execution.start` (`EXTERNAL_PROCESS.md` §2). An

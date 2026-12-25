@@ -63,12 +63,13 @@ public final class ProtosExternalExecutionCapabilityValue implements ProtosRepre
     public static final int MAX_QUEUED = 64;
     public static final int MAX_CHILDREN = 16;
 
-    /** One frozen, already validated launch request. */
+    /** One frozen, already validated launch request; {@code ownGroup} selects an owned group. */
     public record LaunchRequest(
             String executable,
             List<String> arguments,
             Map<String, String> environment,
-            String workingDirectory) {
+            String workingDirectory,
+            boolean ownGroup) {
         public LaunchRequest {
             Objects.requireNonNull(executable, "executable");
             arguments = List.copyOf(arguments);

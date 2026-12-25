@@ -107,11 +107,16 @@ public final class ProtosExternalChildValue implements ProtosRepresentedValue {
         /**
          * Completes normally exactly once, after the single native supervisor established that
          * the child was reaped or equivalently released. Exceptional completion reports a
-         * supervision failure: it never establishes reaping.
+         * supervision failure: it never establishes reaping. A child that leads an owned group
+         * completes this at its verified exit; its reap follows the end of the group and is
+         * part of {@link #transportRetired()}.
          */
         CompletionStage<TerminalOutcome> termination();
 
-        /** Completes once every host transfer resource of this child (pumps, Pipes) retired. */
+        /**
+         * Completes once every host transfer resource of this child (pumps, Pipes) retired and,
+         * for a child that leads an owned group, once the group ended and the child was reaped.
+         */
         CompletionStage<Void> transportRetired();
 
         /** Submits a best-effort termination request; never waits for exit. */
@@ -119,9 +124,23 @@ public final class ProtosExternalChildValue implements ProtosRepresentedValue {
 
         /**
          * Host-only escalation used when the embedding host must reclaim the child. A submitted
-         * request never establishes that the child terminated.
+         * request never establishes that the child terminated. For a child that leads an owned
+         * group it reaches the whole group, also after the child's own exit.
          */
         void requestForcedTermination() throws IOException;
+
+        /** Whether this child was launched as the leader of an owned group. */
+        default boolean leadsGroup() {
+            return false;
+        }
+
+        /**
+         * Forces the end of the owned group. Completes normally once no member executes, and
+         * exceptionally when the request cannot be submitted or its result cannot be verified.
+         */
+        default CompletionStage<Void> endGroup() {
+            throw new UnsupportedOperationException("the child does not lead an owned group");
+        }
     }
 
     /** Which standard endpoint of the child an {@link Endpoint} represents. */
@@ -400,13 +419,17 @@ public final class ProtosExternalChildValue implements ProtosRepresentedValue {
         java.util.concurrent.CompletableFuture<TerminalOutcome> recorded =
                 recordedTermination.toCompletableFuture();
         TerminalOutcome reaped = awaitReap(recorded, graceMillis);
-        // Only a native child whose termination is still pending can still be running.
-        if (reaped == null && !nativeTermination.isDone()) {
+        // Only a native child whose termination is still pending can still be running; the other
+        // members of an owned group can outlive it.
+        boolean pending = reaped == null && !nativeTermination.isDone();
+        if (pending || nativeChild.leadsGroup()) {
             try {
                 nativeChild.requestForcedTermination();
             } catch (IOException | RuntimeException failure) {
                 return false;
             }
+        }
+        if (pending) {
             reaped = awaitReap(recorded, graceMillis);
         }
         if (reaped == null) {

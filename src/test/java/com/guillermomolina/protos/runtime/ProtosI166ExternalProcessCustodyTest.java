@@ -87,6 +87,8 @@ final class ProtosI166ExternalProcessCustodyTest {
         final java.util.Set<ProtosExternalChildValue.Stream> uncertainRelease =
                 java.util.EnumSet.noneOf(ProtosExternalChildValue.Stream.class);
         final AtomicBoolean refuseForced = new AtomicBoolean();
+        /** Reports the child as the leader of an owned group. */
+        volatile boolean leadsGroup;
         /** When set, serves STDOUT instead of the immediate-EOF lane. */
         volatile ProtosByteIoFlow.Backend stdoutLane;
         /**
@@ -172,6 +174,11 @@ final class ProtosI166ExternalProcessCustodyTest {
                 throw new IOException("controlled refusal");
             }
         }
+
+        @Override
+        public boolean leadsGroup() {
+            return leadsGroup;
+        }
     }
 
     private static Context granted() {
@@ -229,6 +236,32 @@ final class ProtosI166ExternalProcessCustodyTest {
         assertTrue(process.reclaimExternalChildrenForHostClose(1));
         assertFalse(process.externalCustodyOutstandingForRuntime());
         assertEquals(2, nativeChild.forcedRequests.get());
+    }
+
+    @Test
+    void hostCloseForcesAGroupWhoseLeaderAlreadyExited() {
+        ControlledChild leader = new ControlledChild();
+        leader.leadsGroup = true;
+        ControlledChild ordinary = new ControlledChild();
+        try (Context context = granted()) {
+            ProtosProcessRuntime process = process(context);
+            ProtosExternalExecutionCapabilityValue grant =
+                    process.rootExecutionForRuntime().orElseThrow();
+            for (ControlledChild nativeChild : List.of(leader, ordinary)) {
+                // An outstanding transport, like an unfinished group, keeps an exited child tracked.
+                nativeChild.transport = new CompletableFuture<>();
+                assertTrue(process.registerExternalChildForRuntime(
+                        grant.newChildForRuntime(process, nativeChild)));
+                nativeChild.termination.complete(TerminalOutcome.exited(0));
+            }
+            assertFalse(process.reclaimExternalChildrenForHostClose(1));
+            assertEquals(1, leader.forcedRequests.get());
+            assertEquals(0, leader.terminationRequests.get());
+            assertEquals(0, ordinary.forcedRequests.get());
+            leader.transport.complete(null);
+            ordinary.transport.complete(null);
+            assertFalse(process.externalCustodyOutstandingForRuntime());
+        }
     }
 
     @Test
@@ -475,13 +508,13 @@ final class ProtosI166ExternalProcessCustodyTest {
                 ProtosStandaloneHostedExecution.HOST_ENVIRONMENT_NAME_DOMAIN.sameCapturedName("Path", "PATH"),
                 ProtosExternalExecutionHostFacility.snapshot(
                         ProtosStandaloneHostedExecution.HOST_ENVIRONMENT_NAME_DOMAIN,
-                        program, arguments, mixed, ProtosNullValue.INSTANCE) == null);
+                        program, arguments, mixed, ProtosNullValue.INSTANCE, false) == null);
         assertNull(ProtosExternalExecutionHostFacility.snapshot(
-                folding, program, arguments, mixed, ProtosNullValue.INSTANCE));
+                folding, program, arguments, mixed, ProtosNullValue.INSTANCE, false));
         assertNull(ProtosExternalExecutionHostFacility.snapshot(
-                undecidable, program, arguments, mixed, ProtosNullValue.INSTANCE));
+                undecidable, program, arguments, mixed, ProtosNullValue.INSTANCE, false));
         assertNotNull(ProtosExternalExecutionHostFacility.snapshot(
-                folding, program, arguments, environment("A", "B"), ProtosNullValue.INSTANCE));
+                folding, program, arguments, environment("A", "B"), ProtosNullValue.INSTANCE, false));
     }
 
     @Test

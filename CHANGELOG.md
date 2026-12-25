@@ -16,6 +16,49 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.386
+
+- Simplify the private Array builder of the source, grapheme and terminal UI libraries to one Array that doubles when full.
+
+## 0.4.385
+
+- Added `execution.startGroup(executable, arguments, environment,
+  workingDirectory)`, which launches an external program in a process group of
+  its own, and `child.endGroup()`, which forces the end of that whole group,
+  also after the direct child exited (D313-C). `endGroup()` resolves once no
+  member of the group is executing. `start`, `wait()` and `terminate()` do not
+  change.
+- When a Process ends, the host also attempts to end every group that it
+  started.
+- `startGroup` needs the native process provider of the Protos host (Linux).
+  Elsewhere, and in Contexts embedded in Java, it fails with `IOError` and
+  starts nothing.
+
+## 0.4.384
+
+- GITHUB038: The integration queue now updates a Pull Request branch that
+  contains merge commits by merging `main` into it instead of rebasing it. It
+  does the same when GitHub cannot rebase a branch. Conflicts resolved in a
+  merge no longer have to be resolved again by hand each time another Pull
+  Request is integrated, and changes made in a merge commit are kept. A Pull
+  Request that GitHub can update neither way is reported and skipped, so it
+  does not block the others.
+
+## 0.4.383
+
+- BUG072: A Screen acquired with `mouse: "drag"` no longer turns mouse reporting
+  off and on again at every `present()`. Some terminals, such as the VS Code
+  integrated terminal, forgot the held button and never reported its release,
+  so targets activated on release, such as `std:ui/terminal` menu entries, did
+  not respond when the program repainted after the press.
+
+## 0.4.382
+
+- GITHUB037: A FULL validation checks again, after its preparation and before
+  the other lanes start, that its Pull Request and base are still current. A
+  Pull Request opened or updated while another one is being merged therefore
+  holds the validation queue for a few minutes instead of a whole run.
+
 ## 0.4.381
 
 - BUG068: The CLI guide and the I/O guide now explain that a failed write to

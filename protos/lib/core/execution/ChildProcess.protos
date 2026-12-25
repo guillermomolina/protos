@@ -54,4 +54,12 @@ ChildProcess: {
         }
         _coreExecutionBridge.childTerminate(this)
     }
+
+    // Ends the whole group of a child that startGroup launched.
+    endGroup: (...args) => {
+        if(args.size() != 0) {
+            Error().signal()
+        }
+        _coreExecutionBridge.childEndGroup(this)
+    }
 }

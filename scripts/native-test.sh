@@ -470,6 +470,16 @@ run_execution_case GRANTED 0 'true' --allow-execution -e "${execution_probe}"
 run_execution_case HOST_PATHS_DIRECTORY 0 'true' --allow-host-paths -e 'print(hostPaths.locate("/").value().path == Path.relative())'
 run_execution_case HOST_PATHS_ENTRY 0 'true' --allow-host-paths -e 'print(hostPaths.locate("/tmp/../absent").value().path == Path.relative().child("absent"))'
 run_execution_case SPAWNED_NOT_INHERITED 0 'false' --allow-execution "${execution_spawn}"
+# I223: the program selects its own status; an uncaught Error still prevails.
+run_execution_case SELECTED_EXIT_CODE 23 'after' --restricted \
+    -e $'process.setExitCode(23)\nprint("after")'
+run_execution_case SELECTED_EXIT_CODE_FAILURE 1 '' --restricted \
+    -e $'process.setExitCode(23)\nError().signal()'
+if [[ -x /bin/sh ]]; then
+    run_execution_case CHILD_EXIT_CODE_PASSED_ON 143 '' --allow-execution -e \
+'child: execution.start("/bin/sh", ["-c", "exit 143"], Map(), null).value()
+process.setExitCode(child.wait().value().exitCode())'
+fi
 if [[ -x /bin/echo ]]; then
     run_execution_case LAUNCH_AND_STREAMS 0 $'true\ntrue' --allow-execution -e "${execution_launch}"
 fi
@@ -519,15 +529,24 @@ print((killed.exited() == false) && (killed.exitCode() === null) && killed.signa
 if [[ -x /bin/sh ]]; then
     run_execution_case EXIT_STATUS 0 $'true\ntrue\ntrue' --allow-execution -e "${execution_status}"
 fi
-# I223: the program selects its own status; an uncaught Error still prevails.
-run_execution_case SELECTED_EXIT_CODE 23 'after' --restricted \
-    -e $'process.setExitCode(23)\nprint("after")'
-run_execution_case SELECTED_EXIT_CODE_FAILURE 1 '' --restricted \
-    -e $'process.setExitCode(23)\nError().signal()'
-if [[ -x /bin/sh ]]; then
-    run_execution_case CHILD_EXIT_CODE_PASSED_ON 143 '' --allow-execution -e \
-'child: execution.start("/bin/sh", ["-c", "exit 143"], Map(), null).value()
-process.setExitCode(child.wait().value().exitCode())'
+# An owned group: a descendant that ignores the termination request and outlives the direct
+# child is ended, which closes the last writer of the output endpoint.
+execution_group='child: execution.startGroup("/bin/sh",
+    ["-c", "trap \"\" TERM; /bin/sleep 60 & echo ready; exit 5"], Map(), null).value()
+child.stdin().close().value()
+status: child.wait().value()
+print(status.exitCode() == 5)
+print(child.endGroup().value() === null)
+print(child.endGroup().value() === null)
+text: ""
+chunk: child.stdout().read(65536).value()
+while(chunk !== null) {
+    text = text + Encoding.UTF8.decode(chunk)
+    chunk = child.stdout().read(65536).value()
+}
+print(text == "ready\n")'
+if [[ -x /bin/sh && -x /bin/sleep ]]; then
+    run_execution_case OWNED_GROUP 0 $'true\ntrue\ntrue\ntrue' --allow-execution -e "${execution_group}"
 fi
 # SIGTERM under --cooperative-interrupt: a child signals the program, whose cleanup
 # suspends, survives a later SIGINT and completes. An inherited ignored SIGTERM

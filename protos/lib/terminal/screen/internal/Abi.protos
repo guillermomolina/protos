@@ -298,9 +298,10 @@ waitReadable: (region, milliseconds) => {
     status: pollNative(FFI.addressOf(region), 1, milliseconds)
     Array(status, region["revents"])
 }
-/// Backend-owned button-motion selection: elementary tracking is reset before
-/// button-motion tracking is enabled; the SGR encoding is left unchanged.
-DRAG_ENABLE: "\u{1B}[?1000l\u{1B}[?1002h"
+/// Backend-owned button-motion selection, repeated after every native refresh.
+/// It never resets a tracking mode first: a terminal may then forget a held
+/// button and never report its release. The SGR encoding is left unchanged.
+DRAG_ENABLE: "\u{1B}[?1002h"
 DRAG_DISABLE: "\u{1B}[?1002l"
 /// Private button-motion reporting over the owned controlling-terminal output
 /// stream. Its libc bindings are created only by this operation, so Screens

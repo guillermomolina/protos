@@ -21,7 +21,8 @@
  * Responsibilities: launch one child directly with an explicit argv, environment
  * and absolute working directory; own its three standard pipes; report exec
  * failures through a private status pipe; reap the child exactly once and keep
- * its raw wait status. Only the host links this library; no guest code runs
+ * its raw wait status; optionally launch it as the leader of its own process
+ * group and end that group. Only the host links this library; no guest code runs
  * here and no process-global signal disposition is changed.
  *
  * The writing host must already ignore SIGPIPE (as the JVM does), so a write to
@@ -32,12 +33,14 @@
 #endif
 #define _GNU_SOURCE 1
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -59,6 +62,12 @@ typedef struct protos_process {
     int stream_fd[STREAM_COUNT];
     int has_status;
     int wait_status;
+    /*
+     * A group leader is observed first and reaped only once its group ended: the
+     * unreaped leader keeps the group identifier from being reused.
+     */
+    int group;
+    int reaped;
 } protos_process;
 
 /* A pipe pair with close-on-exec set and both ends above the standard fds. */
@@ -180,8 +189,11 @@ install_standard_fd(int source, int target, int status_fd)
 static _Noreturn void
 run_child(char *const argv[], char *const envp[], const char *cwd,
           const pipe_pair *in, const pipe_pair *out, const pipe_pair *err,
-          int status_fd)
+          int status_fd, int group)
 {
+    /* The host waits for exec, so the group exists before the launch is reported. */
+    if (group && setpgid(0, 0) < 0)
+        report_and_exit(status_fd, errno);
     /* The parent blocked every signal before fork; defaults first, then unblock. */
     reset_signal_dispositions();
     sigset_t none;
@@ -205,7 +217,7 @@ run_child(char *const argv[], char *const envp[], const char *cwd,
 static int
 reap_if_terminated(protos_process *process, int options)
 {
-    if (process->has_status)
+    if (process->reaped)
         return 1;
     int status = 0;
     pid_t answered;
@@ -218,7 +230,106 @@ reap_if_terminated(protos_process *process, int options)
         return 0;
     process->wait_status = status;
     process->has_status = 1;
+    process->reaped = 1;
     return 1;
+}
+
+/* Observes the exit of the child; a group leader stays unreaped. */
+static int
+observe_exit(protos_process *process)
+{
+    if (!process->group)
+        return reap_if_terminated(process, WNOHANG);
+    if (process->has_status)
+        return 1;
+    siginfo_t info;
+    int answered;
+    do {
+        memset(&info, 0, sizeof(info));
+        answered = waitid(P_PID, (id_t) process->pid, &info, WEXITED | WNOHANG | WNOWAIT);
+    } while (answered < 0 && errno == EINTR);
+    if (answered < 0)
+        return -errno;
+    if (info.si_pid == 0)
+        return 0;
+    process->wait_status = info.si_code == CLD_EXITED
+            ? W_EXITCODE(info.si_status, 0) : W_EXITCODE(0, info.si_status);
+    process->has_status = 1;
+    return 1;
+}
+
+/*
+ * Whether a process still executes: 1, 0 when it is gone or a zombie, or -errno.
+ * A zombie whose other threads still run is executing.
+ */
+static int
+is_executing(pid_t pid)
+{
+    char path[32];
+    char text[1024];
+    (void) snprintf(path, sizeof(path), "/proc/%ld/stat", (long) pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return errno == ENOENT ? 0 : -errno;
+    ssize_t count;
+    do {
+        count = read(fd, text, sizeof(text) - 1);
+    } while (count < 0 && errno == EINTR);
+    int error = count < 0 ? errno : 0;
+    (void) close(fd);
+    if (error != 0)
+        return error == ESRCH ? 0 : -error;
+    text[count] = '\0';
+    /* The command name may contain anything, so fields are counted after its last ')'. */
+    const char *fields = strrchr(text, ')');
+    char state = 0;
+    long threads = 0;
+    if (fields == NULL
+            || sscanf(fields + 1, " %c %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s"
+                                  " %*s %*s %*s %*s %*s %ld", &state, &threads) != 2)
+        return -EIO;
+    return (state != 'Z' && state != 'X') || threads > 1;
+}
+
+/* One pass over the visible processes: 1 when a member executes, 0 when none, or -errno. */
+static int
+scan_group(pid_t group)
+{
+    DIR *processes = opendir("/proc");
+    if (processes == NULL)
+        return -errno;
+    int result = 0;
+    int leader_visible = 0;
+    while (result == 0) {
+        errno = 0;
+        struct dirent *entry = readdir(processes);
+        if (entry == NULL) {
+            result = -errno;
+            break;
+        }
+        char *end = NULL;
+        long pid = strtol(entry->d_name, &end, 10);
+        if (pid <= 0 || *end != '\0')
+            continue;
+        if (pid == (long) group)
+            leader_visible = 1;
+        if (getpgid((pid_t) pid) == group)
+            result = is_executing((pid_t) pid);
+    }
+    (void) closedir(processes);
+    /* The unreaped leader is always listed by a /proc that describes this namespace. */
+    return result == 0 && !leader_visible ? -EIO : result;
+}
+
+/*
+ * A process forked during a pass can be missed only when its identifier wraps
+ * below the position already read; it cannot wrap again before the second pass.
+ */
+static int
+group_is_executing(pid_t group)
+{
+    int result = scan_group(group);
+    return result == 0 ? scan_group(group) : result;
 }
 
 /* Reads the child's exec report: 0 when exec succeeded (EOF with no bytes). */
@@ -252,7 +363,7 @@ destroy_process(protos_process *process)
 protos_process *
 protos_process_start(char *const argv[], char *const envp[],
                      const char *cwd, int32_t *launch_error,
-                     int64_t *host_pid)
+                     int64_t *host_pid, int32_t group)
 {
     *host_pid = 0;
     *launch_error = EINVAL;
@@ -270,6 +381,7 @@ protos_process_start(char *const argv[], char *const envp[],
     }
     for (int i = 0; i < STREAM_COUNT; ++i)
         process->stream_fd[i] = -1;
+    process->group = group != 0;
     int error = pthread_mutex_init(&process->lock, NULL);
     if (error != 0) {
         free(process);
@@ -291,7 +403,7 @@ protos_process_start(char *const argv[], char *const envp[],
         goto before_child;
     pid_t pid = fork();
     if (pid == 0)
-        run_child(argv, envp, cwd, &in, &out, &err, report.write_end);
+        run_child(argv, envp, cwd, &in, &out, &err, report.write_end, process->group);
     int fork_error = pid < 0 ? errno : 0;
     (void) pthread_sigmask(SIG_SETMASK, &previous, NULL);
     if (pid < 0) {
@@ -353,7 +465,7 @@ protos_process_poll(protos_process *process, int32_t *status)
     int error = pthread_mutex_lock(&process->lock);
     if (error != 0)
         return -error;
-    int result = reap_if_terminated(process, WNOHANG);
+    int result = observe_exit(process);
     if (result == 1)
         *status = process->wait_status;
     (void) pthread_mutex_unlock(&process->lock);
@@ -369,11 +481,44 @@ protos_process_signal(protos_process *process, int32_t signal_number)
     if (error != 0)
         return -error;
     /* Never signal a reaped pid: it may already belong to another process. */
-    int result = reap_if_terminated(process, WNOHANG);
+    int result = observe_exit(process);
     if (result == 0)
         result = kill(process->pid, signal_number) < 0 ? -errno : 0;
     else if (result == 1)
         result = 0;
+    (void) pthread_mutex_unlock(&process->lock);
+    return result;
+}
+
+/*
+ * Observes the group of a child launched as its leader, first forcing its end when
+ * requested. Answers 1 when no member executes, 0 while one does, or -errno. The
+ * leader is reaped here once it exited and its group ended; afterwards no signal
+ * can be sent and every call answers 1.
+ */
+int32_t
+protos_process_group(protos_process *process, int32_t force)
+{
+    if (!process->group)
+        return -EINVAL;
+    int error = pthread_mutex_lock(&process->lock);
+    if (error != 0)
+        return -error;
+    int result = 1;
+    if (!process->reaped) {
+        result = 0;
+        /* ESRCH: the leader joined another group and left this one empty. */
+        if (force && kill(-process->pid, SIGKILL) < 0 && errno != ESRCH)
+            result = -errno;
+        int exited = result < 0 ? result : observe_exit(process);
+        int executing = exited < 0 ? exited : group_is_executing(process->pid);
+        result = executing < 0 ? executing : !executing;
+        if (result == 1 && exited == 1) {
+            int reaped = reap_if_terminated(process, WNOHANG);
+            if (reaped != 1)
+                result = reaped;
+        }
+    }
     (void) pthread_mutex_unlock(&process->lock);
     return result;
 }
@@ -443,7 +588,7 @@ int32_t
 protos_process_release(protos_process *process)
 {
     /* The caller guarantees that no other thread still uses this handle. */
-    if (!process->has_status || process->stream_fd[CHILD_STDIN] >= 0
+    if (!process->reaped || process->stream_fd[CHILD_STDIN] >= 0
             || process->stream_fd[CHILD_STDOUT] >= 0
             || process->stream_fd[CHILD_STDERR] >= 0)
         return -EBUSY;
