@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.367
+
+- **DOC032.** Document how a local program obtains a secret: an environment variable first, then a hidden terminal prompt through `bash` and `execution.start`, with its limits (D316-A+D). Add the runnable example `protos/examples/io/hidden-secret.protos`.
+
 ## 0.4.366
 
 - BUG071: `--allow-execution` now exits with status 1 and a one-line message when

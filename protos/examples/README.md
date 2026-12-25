@@ -110,6 +110,7 @@ instead.
 | Resolve a hostname without TCP (`--allow-resolver`, manual) | `io/resolver-only.protos` |
 | Launch programs directly, read stdout/stderr as Bytes, feed stdin, terminate and wait (`--allow-execution`, manual) | `io/external-execution.protos` |
 | Run one external command from a frozen description and report its verified exit status (`std:io/commands`, `--allow-execution`, manual) | `io/external-command.protos` |
+| Read a secret from the environment or a hidden terminal prompt (`--allow-execution`, manual terminal, Linux with `bash`) | `io/hidden-secret.protos` |
 | Stream a multi-stage byte pipeline to the raw Process stdout with separate stderr routes (`std:io/commands`, `--allow-execution`, manual) | `io/byte-pipeline.protos` |
 | Resolve a hostname and connect to a chosen address (`std:network/resolvers`, requires `network` and `resolver`, manual) | `io/hostname-resolution.protos` |
 | Authenticate TLS over a TCP connection and send one HTTP request (`std:tls/client`, requires `network` and `resolver`, manual) | `io/tls-client-over-tcp.protos` |

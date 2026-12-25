@@ -494,6 +494,62 @@ reclamation loop is not accredited recovery from a fatal JVM error. These and
 the separate Context-close integration limitation remain publication blockers.
 See [Java embedding](embedding/java.md#explicit-external-execution-authorization).
 
+### Ask for a secret without showing it
+
+Protos has no hidden-input operation. Take a password or token from an
+environment variable first: it also works in scripts, services and CI, where
+nobody can answer a prompt. `get` returns `null` when the variable is missing:
+
+```protos
+token: process.environment().get("APP_TOKEN")
+```
+
+When a person runs the program in a terminal, it can start `bash` to ask:
+
+```protos
+script: "IFS= read -r -s -p \"$1\" s </dev/tty 2>/dev/tty || exit 1; printf '\\n' >/dev/tty; printf %s \"$s\""
+child: execution.start("bash", ["-c", script, "bash", "Token: "], Map(), null).value()
+child.stdin().close().value()
+line: TextReader(child.stdout(), Encoding.UTF8).readLine(4096).value()
+status: child.wait().value()
+```
+
+The child's standard streams are pipes, but it keeps the controlling terminal
+of the program, so `bash` can prompt and read through `/dev/tty`. The secret
+returns through the stdout pipe; never put a secret in the argument Array,
+which other local processes may be able to read.
+
+Check `status` before using `line`:
+
+- exit code 0: `line` is the secret. `null` here means that the user entered an
+  empty line, which the program must accept or reject itself;
+- anything else: there is no secret. The user cancelled, for example with
+  Ctrl+D, or there is no terminal. The recipe never falls back to visible input.
+
+Use `execution.start` for this. A future `startGroup` operation is planned to
+run its child in a separate process group, outside the terminal's foreground
+group, and the system normally stops such a process when it uses the terminal.
+
+Limits:
+
+- It needs `bash` and `/dev/tty`. Windows is not covered.
+- Linux truncates a typed line longer than 4095 bytes, without an error.
+- Input that is not valid UTF-8 fails the `readLine` Future.
+- No `Screen` may be open, and nothing else may be reading the terminal.
+- If only the Protos program is ended while the prompt is open, for example with
+  `kill` (SIGTERM) or SIGKILL, `bash` keeps waiting and the terminal stays
+  without echo. Pressing Enter ends that `bash` and restores echo. Ctrl+C does
+  not have this problem, because it reaches both processes.
+- If `bash` itself is killed with SIGKILL, the terminal can stay without echo.
+  Type `stty echo` and press Enter to restore it.
+- The secret is an ordinary immutable String. Protos does not promise to erase
+  it from memory.
+
+The complete program is
+[`hidden-secret.protos`](../../protos/examples/io/hidden-secret.protos).
+
+### Delegation and current limits
+
 **Delegation to another Actor.** The grant is never inherited, but it can be
 handed over explicitly, as a message argument or an `Actor.spawn`
 initialization argument, to another Actor of the same Process:
@@ -2413,6 +2469,7 @@ deadlines that never maps to a calendar time. The executable lessons are
 | Timing | [`09-futures/04-deadline-observation.protos`](../../protos/tutorials/09-futures/04-deadline-observation.protos), [`examples/timing/deadline.protos`](../../protos/examples/timing/deadline.protos) | `--allow-timing` |
 | Entropy | [`examples/entropy/secure-bytes.protos`](../../protos/examples/entropy/secure-bytes.protos), [`examples/entropy/actor-broker.protos`](../../protos/examples/entropy/actor-broker.protos) | `--allow-entropy` |
 | External processes | [`examples/io/external-execution.protos`](../../protos/examples/io/external-execution.protos) | `--allow-execution` |
+| Hidden terminal prompt for a secret | [`examples/io/hidden-secret.protos`](../../protos/examples/io/hidden-secret.protos) | `--allow-execution` |
 | Name resolution | [`examples/io/resolver-only.protos`](../../protos/examples/io/resolver-only.protos), [`examples/io/hostname-resolution.protos`](../../protos/examples/io/hostname-resolution.protos) | `--allow-resolver` (plus `--allow-network` to connect) |
 | TCP, abort, HTTP and TLS | [`examples/io/tcp-abort.protos`](../../protos/examples/io/tcp-abort.protos), [`examples/io/tls-client-over-tcp.protos`](../../protos/examples/io/tls-client-over-tcp.protos), [`13-http/`](../../protos/tutorials/13-http/) | `--allow-network` |
 | FFI and SQLite | [`12-system-resources/04-ffi-ownership-and-borrows.protos`](../../protos/tutorials/12-system-resources/04-ffi-ownership-and-borrows.protos) through [`07-sqlite-durable-transactions.protos`](../../protos/tutorials/12-system-resources/07-sqlite-durable-transactions.protos) | `--allow-library alias=target` |
