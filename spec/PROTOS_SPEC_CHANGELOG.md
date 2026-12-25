@@ -35,6 +35,15 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.547] - 2026-12-25
+
+### D312-B — Program-selected exit status
+
+- `io/PROCESS_IO.md` §28.2 (new): `process.setExitCode(code)` records an Integer from 0 to 255 as the exit status of a standalone program and returns `null`. The program then finishes normally. Only the RootActor of a direct SOURCE, `-e`, `run` or `debug` program may call it, until its RootTask is terminal; the last successful call wins.
+- `io/PROCESS_IO.md` §28.1: ordinary completion without an accepted interruption ends with the selected status, or 0 when none was selected. The precedence of 70, 1 and an accepted interruption (130 or 143) is unchanged.
+- `io/PROCESS_IO.md` §§22, 26 and 28: the operation is listed, is not available through another Actor's Process proxy, and terminates nothing.
+- **Compatibility:** programs that do not call the operation keep their exit status.
+
 ## [0.1.546] - 2026-12-25
 
 ### D313-C — Owned process group for external processes
