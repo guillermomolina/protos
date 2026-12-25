@@ -99,6 +99,20 @@ class ProtosSourceDocumentationTest {
     }
 
     @Test
+    void interpreterLineIsNeverDocumentation() {
+        for (String line : List.of("#!/usr/bin/env protos\n", "#!! text\n")) {
+            assertNull(ProtosSourceDocumentation.moduleDocumentation(line + "value: 1\n"));
+            assertEquals(
+                    List.of(),
+                    ProtosSourceDocumentation.slotDocumentation(line + "value: 1\n"));
+            assertEquals(
+                    "Module documentation.",
+                    ProtosSourceDocumentation.moduleDocumentation(
+                            line + "//! Module documentation.\nvalue: 1\n"));
+        }
+    }
+
+    @Test
     void returnsNullWhenModuleDocumentationIsAbsent() {
         assertNull(ProtosSourceDocumentation.moduleDocumentation("value: 1\n"));
     }

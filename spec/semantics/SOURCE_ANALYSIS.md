@@ -89,6 +89,8 @@ after `.` keeps its reserved kind: deciding member names is a parser concern.
 | `EOF` | `""` | `""` |
 | trivia, `ERROR` | original text | `null` |
 
+An `interpreter-line` is one `LINE_COMMENT` piece whose `rawText` begins with `#!`.
+
 `escapeSpans` holds one `{ start: start; end: end }` record per escape of a
 valid `STRING`, in absolute source positions (also for triple-double-quoted
 literals whose indentation was removed). It is empty for every other piece.

@@ -35,6 +35,14 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.541] - 2026-12-25
+
+### D309-B — Initial interpreter line
+
+- `PROTOS_GRAMMAR.md` §38: new `interpreter-line`. `#!` as the first two code points of a source text starts a line comment, for every source text regardless of how it is supplied. Nothing may precede it, including U+FEFF, whitespace, a newline or another comment. Everywhere else outside String literals and comments, `#` remains a lexical error.
+- `semantics/SOURCE_ANALYSIS.md`, Lexer: an `interpreter-line` is one `LINE_COMMENT` piece whose `rawText` begins with `#!`.
+- **Compatibility:** source texts that begin with `#!` were previously rejected. No accepted source changes meaning.
+
 ## [0.1.540] - 2026-12-24
 
 ### D320-A — Deferred provider of the default execution capability

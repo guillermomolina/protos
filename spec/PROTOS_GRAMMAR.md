@@ -3061,6 +3061,9 @@ block-comment =
     "/*",
     { any-character-except-block-end },
     "*/" ;
+
+interpreter-line =
+    "#!", { any-character-except-newline } ;
 ```
 
 `//` starts a line comment. A line comment continues until the next logical source newline or end of file. The comment ends immediately before the newline, so none of the newline's code points — including the `CR` of a `CRLF` sequence — are consumed by the comment. The terminating logical source newline remains available for ordinary newline tokenization and produces the usual `NEWLINE` token.
@@ -3089,7 +3092,7 @@ Comment delimiters inside String literals have no special meaning.
 
 Comments produce no parser token and no language-level value. They are lexical constructs with whitespace-like token-separation behavior; they do not add code points to the horizontal-whitespace set, which remains exactly SPACE and TAB.
 
-`#` is not a comment delimiter.
+An `interpreter-line` is recognized only when its `#` is the first code point of the source text. It is a line comment: it ends immediately before the next logical source newline or at end of file, and that newline produces its ordinary `NEWLINE` token. Its content has no language meaning. The rule applies to every source text, regardless of how it is supplied. Nothing may precede it, including U+FEFF, whitespace, a newline or another comment. Everywhere else outside String literals and comments, `#` is a lexical error.
 
 Core v0.1 defines no special documentation-comment syntax.
 
