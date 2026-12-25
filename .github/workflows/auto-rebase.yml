@@ -15,14 +15,16 @@
 
 # Coordinates the integration queue of maintainer Auto-merge PRs (GITHUB031,
 # GITHUB034). Each execution mutates at most one eligible PR branch, never
-# main: a stale unfinalized queue head is rebased with GitHub's native
-# expected-head-guarded updatePullRequestBranch; a current unfinalized queue
-# head whose exact prospective candidate already passed FULL validation
-# receives exactly one expected-head-guarded createCommitOnBranch metadata
-# finalization calculated by tools/merge_metadata/finalize.py. Without that
-# verified evidence nothing is published. Native Auto-merge and the
+# main: a stale unfinalized queue head is updated with GitHub's native
+# expected-head-guarded updatePullRequestBranch, by rebase or, when the branch
+# contains merge commits or cannot be rebased, by a merge of main (GITHUB038);
+# a current unfinalized queue head whose exact prospective candidate already
+# passed FULL validation receives exactly one expected-head-guarded
+# createCommitOnBranch metadata finalization calculated by
+# tools/merge_metadata/finalize.py. Without that verified evidence nothing is
+# published. Native Auto-merge and the
 # lightweight required protos-pr-exhaustive acceptance decide integration.
-# FULL validations run one at a time, so the next stale PR is rebased only
+# FULL validations run one at a time, so the next stale PR is updated only
 # when no current one is waiting or running (GITHUB037). Every end of a CI run
 # therefore starts the coordinator, whatever its conclusion, and the periodic
 # sweep recovers from a missed event; an execution without work is a no-op.

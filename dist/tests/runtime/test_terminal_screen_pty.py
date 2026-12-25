@@ -107,6 +107,27 @@ class TerminalScreenHarnessTest(unittest.TestCase):
         self.assertFalse(self.harness.cursor_visible(b"\x1b[?25h\x1b[?25l"))
         self.assertIsNone(self.harness.cursor_visible(b"plain"))
 
+    def test_disabled_mouse_reporting_is_detected_even_when_restored(self) -> None:
+        disabled = self.harness.mouse_disabled
+        self.assertFalse(disabled(b"\x1b[?1006;1000h\x1b[?1002h\x1b[?25lX\x1b[?1002h"))
+        for sequence in (b"\x1b[?1000l", b"\x1b[?1002l", b"\x1b[?1006;1000l"):
+            with self.subTest(sequence=sequence):
+                self.assertTrue(disabled(b"X" + sequence + b"\x1b[?1002h"))
+
+    def test_drag_presentations_must_not_disable_mouse_reporting(self) -> None:
+        for sequence, expected in (
+                (b"\x1b[?1002h", []),
+                (b"\x1b[?1000l\x1b[?1002h", ["a presentation disabled mouse reporting"])):
+            with self.subTest(sequence=sequence):
+                session = self.harness._Session(self.harness.Result(), 10)
+                # Resets before the drag Screen was established do not count.
+                session.result.screen = b"\x1b[?1000l\x1b[?1006;1000h\x1b[?1002h"
+                with mock.patch.object(session, "pump"), mock.patch.object(session, "send"):
+                    session.stage("drag-before-present")
+                    session.result.screen += b"DRAG" + sequence
+                    session.stage("drag-interrupt")
+                self.assertEqual(expected, session.result.problems)
+
     def test_visibility_must_precede_the_shape(self) -> None:
         good = b"\x1b[?25l\x1b[1;8HCUR\x1b[?25h\x1b[6 q"
         self.assertEqual([], self.harness.shape_order_problems("cursor-bar", good))
@@ -1290,7 +1311,7 @@ class TerminalUiHarnessTest(unittest.TestCase):
         session.result.screen = (
             b"\x1b[2J"
             b"other content"
-            b"\x1b[?1000l\x1b[?1002h"
+            b"\x1b[?1002h"
         )
 
         with mock.patch.object(session, "pump") as drain:
@@ -1316,17 +1337,17 @@ class TerminalUiHarnessTest(unittest.TestCase):
         }
         session.result.screen = (
             b"\x1b[2Jprevious DCLR-L2"
-            b"\x1b[?1000l\x1b[?1002h"
+            b"\x1b[?1002h"
         )
         session.offset = len(session.result.screen)
 
         # An acquisition trailer is not the end of the next
         # presentation. Neither is the first printable witness.
         chunks = iter((
-            b"\x1b[?1000l\x1b[?1002h",
+            b"\x1b[?1002h",
             b"\x1b[2Jfresh DCLR-L2",
             b" forbidden",
-            b"\x1b[?1000l\x1b[?1002h",
+            b"\x1b[?1002h",
         ))
 
         def pump(wait):
@@ -1356,7 +1377,7 @@ class TerminalUiHarnessTest(unittest.TestCase):
         session.offset = len(session.result.screen)
         session.result.screen += (
             b"\x1b[2Jnew unrelated frame"
-            b"\x1b[?1000l\x1b[?1002h"
+            b"\x1b[?1002h"
         )
         session.deadline = 0
 
@@ -1385,7 +1406,7 @@ class TerminalUiHarnessTest(unittest.TestCase):
         }
         session.result.screen = (
             b"\x1b[2Jprevious RowA RowE"
-            b"\x1b[?1000l\x1b[?1002h"
+            b"\x1b[?1002h"
         )
         session.offset = len(session.result.screen)
 
@@ -1394,8 +1415,8 @@ class TerminalUiHarnessTest(unittest.TestCase):
             b"\x1b[",
             b"2J>RowA",
             b" RowE",
-            b"\x1b[?1000l",
-            b"\x1b[?1002h",
+            b"\x1b[?10",
+            b"02h",
         ))
 
         def pump(wait):
@@ -1404,7 +1425,7 @@ class TerminalUiHarnessTest(unittest.TestCase):
         def send(data):
             self.assertTrue(session.frame_complete)
             self.assertTrue(session.result.screen.endswith(
-                b"\x1b[?1000l\x1b[?1002h"))
+                b"\x1b[?1002h"))
             self.assertEqual(b"g", data)
 
         with mock.patch.object(session, "pump", side_effect=pump) as drain, \
@@ -1428,7 +1449,7 @@ class TerminalUiHarnessTest(unittest.TestCase):
             ),
         }
         session.result.screen = (
-            b"\x1b[?1000l\x1b[?1002h"
+            b"\x1b[?1002h"
             b"\x1b[2J>RowA"
         )
         session.deadline = 0

@@ -32,23 +32,25 @@ before mutation:
 - candidates carrying stale finalization, current candidates that cannot be
   finalized, and current candidates still waiting for (or failing) FULL
   evidence are reported and skipped, so they never block later candidates;
-- a stale candidate whose native rebase GitHub rejects as impossible, while
+- a stale candidate that GitHub can neither rebase nor merge with main, while
   main and the candidate are confirmed unchanged, is reported and skipped for
   the rest of the execution; a rejected request mutates nothing;
 - the earliest current candidate with successful prospective FULL evidence for
   its exact head and main receives exactly one expected-head-guarded
   ``createCommitOnBranch`` metadata commit calculated by finalize.py;
 - otherwise, while the FULL validation of a current candidate is waiting or
-  running, nothing is rebased: FULL validations run one at a time and the next
+  running, nothing is updated: FULL validations run one at a time and the next
   merge makes every other candidate stale again (GITHUB037);
-- otherwise the earliest stale candidate is rebased with GitHub's native
+- otherwise the earliest stale candidate is updated with GitHub's native
   expected-head-guarded ``updatePullRequestBranch``. Candidates whose own FULL
-  validation failed come after the others.
+  validation failed come after the others. The branch is rebased, or merged
+  with main when it already contains merge commits or GitHub cannot rebase it
+  (GITHUB038).
 
 No wait is unbounded. The end of every CI run, whatever its conclusion, and a
 periodic sweep start a new execution, which decides only from the state it
 reads; a run or finalization older than WAIT_LIMIT no longer holds back the
-others. Waiting is only an optimization: rebasing one candidate too many is
+others. Waiting is only an optimization: updating one candidate too many is
 harmless.
 
 If main, the trusted checkout, the selection, its operation, its evidence, or
@@ -67,6 +69,7 @@ import datetime
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -111,9 +114,9 @@ query($endCursor: String) {
 """
 
 UPDATE_BRANCH = """
-mutation($id: ID!, $head: GitObjectID!) {
+mutation($id: ID!, $head: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
   updatePullRequestBranch(
-    input: { pullRequestId: $id, expectedHeadOid: $head, updateMethod: REBASE }
+    input: { pullRequestId: $id, expectedHeadOid: $head, updateMethod: $method }
   ) {
     pullRequest { number headRefOid baseRefOid }
   }
@@ -140,13 +143,18 @@ RECOVERY = (
     "never reverted automatically."
 )
 
-WAIT, VALIDATE, REBASE, FINALIZE = "wait", "validate", "rebase", "finalize"
+WAIT, VALIDATE, UPDATE, FINALIZE = "wait", "validate", "update", "finalize"
+
+# GitHub's PullRequestBranchUpdateMethod values.
+REBASE, MERGE = "REBASE", "MERGE"
 
 # Exact updatePullRequestBranch rejections meaning that GitHub cannot rebase the
-# branch, although it may still report the PR as MERGEABLE. Every other failure
-# (head mismatch, permission, rate limit, transport) stays fatal: it is not
-# specific to one PR, or its effect on the branch is unknown.
+# branch, although it may still report the PR as MERGEABLE. Every other rebase
+# failure (head mismatch, permission, rate limit, transport) stays fatal: it is
+# not specific to one PR, or its effect on the branch is unknown.
 UNREBASABLE_REASONS = frozenset({"base changed", "PullRequest::RebaseConflictError"})
+
+HTTP_FAILURE_RE = re.compile(r"\(HTTP \d+\)")
 
 
 class CoordinationError(RuntimeError):
@@ -159,6 +167,11 @@ class MutationError(CoordinationError):
     def __init__(self, reason: str):
         super().__init__("GraphQL mutation failed: " + bounded(reason))
         self.reason = reason.strip().removeprefix("gh: ")
+        # gh prints "gh: <message>" for the errors of a GraphQL response and
+        # appends the status of an HTTP failure. Only the former is an answer
+        # to the mutation; after any other failure its effect is unknown.
+        self.rejected = (reason.strip().startswith("gh: ")
+                         and HTTP_FAILURE_RE.search(self.reason) is None)
 
 
 def bounded(text: str) -> str:
@@ -287,8 +300,8 @@ class Coordinator:
         self.trusted = trusted
         self.log = log
         self.sleep = sleep
-        # (PR number, head) pairs that could not be rebased in this execution.
-        self.unrebasable: set[tuple[int, str]] = set()
+        # (PR number, head) pairs that could not be updated in this execution.
+        self.not_updatable: set[tuple[int, str]] = set()
 
     def snapshot(self) -> tuple[str, list[dict[str, Any]], list[int]]:
         ordered, blocked = queue(self.github.pull_requests())
@@ -369,6 +382,15 @@ class Coordinator:
         return (finalize.root_version(finalize.text_at(self.root, head, finalize.POM), "head")
                 != finalize.root_version(finalize.text_at(self.root, fork, finalize.POM), "fork"))
 
+    def contains_merges(self, main: str, head: str) -> bool:
+        """True when the branch has merge commits of its own.
+
+        A rebase drops them, with any change made in them, and replays the
+        original commits, which repeats the conflicts they resolved.
+        """
+        return bool(finalize.git_text(self.root, "rev-list", "--merges", "--max-count=1",
+                                      f"{main}..{head}"))
+
     def select(self, main: str, ordered: list[dict[str, Any]]) -> Selection | None:
         """The one effective queue selection, used before every decision."""
         self.fetch(main)
@@ -396,7 +418,7 @@ class Coordinator:
                          "a direct version change; skipping. " + RECOVERY)
                 continue
             if not current[number]:
-                if (number, node["headRefOid"]) not in self.unrebasable:
+                if (number, node["headRefOid"]) not in self.not_updatable:
                     stale.append(node)
                 continue
             try:
@@ -418,7 +440,7 @@ class Coordinator:
         # A rejected candidate is validated again, against the new main, only
         # when no other stale candidate is left.
         return Selection(main, next((node for node in stale if not self.failed(node)), stale[0]),
-                         REBASE)
+                         UPDATE)
 
     def recheck(self, selected: Selection) -> Selection | None:
         """Re-read everything and require the identical effective selection."""
@@ -458,7 +480,7 @@ class Coordinator:
                 return "waiting"
             if selected.operation == VALIDATE:
                 self.log(f"PR #{selected.node['number']} is current and its CI run is waiting or "
-                         "running; no other PR is rebased until that run ends.")
+                         "running; no other PR is updated until that run ends.")
                 return "validating"
             if selected.operation == FINALIZE:
                 return self.finalize(selected)
@@ -478,7 +500,7 @@ class Coordinator:
             candidate = fresh.node
             if candidate.get("viewerCanUpdateBranch") is not True:
                 self.log(f"::warning::PR #{number} cannot be updated; skipping.")
-                self.unrebasable.add((number, candidate["headRefOid"]))
+                self.not_updatable.add((number, candidate["headRefOid"]))
                 return "rejected"
             state = candidate.get("mergeable")
             if state == "MERGEABLE":
@@ -490,25 +512,36 @@ class Coordinator:
                 raise CoordinationError(f"unexpected mergeability: {state}")
             if attempt == MERGEABILITY_ATTEMPTS - 1:
                 self.log(f"::warning::PR #{number} mergeability remains UNKNOWN; skipping.")
-                self.unrebasable.add((number, candidate["headRefOid"]))
+                self.not_updatable.add((number, candidate["headRefOid"]))
                 return "rejected"
             self.log(f"PR #{number} mergeability UNKNOWN; retrying.")
             self.sleep(MERGEABILITY_DELAY_SECONDS)
         head = candidate["headRefOid"]
-        try:
-            data = self.github.mutate(UPDATE_BRANCH, {"id": candidate["id"], "head": head})
-        except MutationError as exc:
-            if exc.reason not in UNREBASABLE_REASONS:
-                raise
+        methods = (MERGE,) if self.contains_merges(selected.main, head) else (REBASE, MERGE)
+        rejections = []
+        for method in methods:
+            try:
+                data = self.github.mutate(
+                    UPDATE_BRANCH, {"id": candidate["id"], "head": head, "method": method})
+                break
+            except MutationError as exc:
+                # GitHub does not document the reasons for rejecting a merge, so
+                # any explicit rejection only skips the PR: a fatal error would
+                # repeat in every execution and block the whole queue.
+                if not (exc.rejected if method == MERGE else exc.reason in UNREBASABLE_REASONS):
+                    raise
+                # One line: the reason is part of a workflow command.
+                rejections.append(f"{method}: {bounded(' '.join(exc.reason.split()))}")
             # The same rejection could come from a concurrent change: only an
             # unchanged selection proves that the branch itself is the cause.
             if self.recheck(selected) is None:
                 return "stopped"
-            self.unrebasable.add((number, head))
-            self.log(f"::warning::PR #{number} cannot be rebased by GitHub ({exc.reason}); "
-                     "skipping. Its branch and Auto-merge settings are unchanged. Human "
-                     "recovery: bring the branch up to date with current main, for example "
-                     "with an ordinary merge of main.")
+        else:
+            self.not_updatable.add((number, head))
+            self.log(f"::warning::PR #{number} cannot be updated by GitHub "
+                     f"({'; '.join(rejections)}); skipping. Its branch and Auto-merge settings "
+                     "are unchanged. Human recovery: bring the branch up to date with current "
+                     "main, for example with an ordinary merge of main.")
             return "rejected"
         pull = (data.get("updatePullRequestBranch") or {}).get("pullRequest") or {}
         reported = pull.get("headRefOid") or ""
@@ -516,8 +549,8 @@ class Coordinator:
             raise CoordinationError(f"invalid updatePullRequestBranch result for PR #{number}")
         _, ordered, _ = self.snapshot()
         actual = next((n["headRefOid"] for n in ordered if n["number"] == number), None)
-        self.log(f"Requested native rebase of PR #{number}: previous head {head}, reported "
-                 f"head {reported}, current head {actual} (may still be converging). "
+        self.log(f"Requested native {method} update of PR #{number}: previous head {head}, "
+                 f"reported head {reported}, current head {actual} (may still be converging). "
                  "The synchronize event resumes coordination; nothing is claimed here.")
         return "updated"
 

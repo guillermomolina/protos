@@ -92,7 +92,10 @@ Narrow exception (GITHUB031): when the repository owner has explicitly enabled
 it, the dedicated `.github/workflows/auto-rebase.yml` workflow may rebase one
 explicitly eligible maintainer Pull Request branch per execution through
 GitHub's native `updatePullRequestBranch` operation guarded by
-`expectedHeadOid`. Under GITHUB034 the same workflow may additionally append
+`expectedHeadOid`. Under GITHUB038 the same operation, with the same guard and
+limit, may instead merge current `main` into that branch when the branch
+contains merge commits that are not in `main`, or when GitHub has rejected its
+rebase as impossible. Under GITHUB034 the same workflow may additionally append
 exactly one integration-metadata finalization commit, calculated by
 `tools/merge_metadata/finalize.py` and limited to the root POM, the two
 consolidated changelogs, the consumed pending fragments and the creation of
