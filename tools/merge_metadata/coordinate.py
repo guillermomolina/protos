@@ -128,7 +128,7 @@ WAIT, REBASE, FINALIZE = "wait", "rebase", "finalize"
 # branch, although it may still report the PR as MERGEABLE. Every other failure
 # (head mismatch, permission, rate limit, transport) stays fatal: it is not
 # specific to one PR, or its effect on the branch is unknown.
-UNREBASABLE_REASONS = frozenset({"base changed"})
+UNREBASABLE_REASONS = frozenset({"base changed", "PullRequest::RebaseConflictError"})
 
 
 class CoordinationError(RuntimeError):

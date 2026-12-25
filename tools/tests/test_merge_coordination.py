@@ -281,6 +281,19 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual("branch-2", github.mutations[1][1]["input"]["branch"]["branchName"])
         self.assertEqual(one, github.nodes[0]["headRefOid"])
 
+    def test_rebase_conflict_skips_only_the_rejected_pr(self):
+        main, one, two = self.advanced_main(), self.branch("one"), self.branch("two")
+        github = FakeGitHub(self.repo, main, [node(1, one), node(2, two)])
+        github.reject_update = {"PR_1": "gh: PullRequest::RebaseConflictError\n"}
+        self.assertEqual("updated", self.coordinator(github).run())
+        self.assertEqual([{"id": "PR_1", "head": one}, {"id": "PR_2", "head": two}],
+                         [variables for _, variables in github.mutations])
+        self.assertEqual(one, github.nodes[0]["headRefOid"])
+        warnings = [line for line in self.logs if "cannot be rebased" in line]
+        self.assertEqual(1, len(warnings))
+        self.assertIn("PR #1 cannot be rebased by GitHub (PullRequest::RebaseConflictError)",
+                      warnings[0])
+
     def test_only_unrebasable_pr_is_reported_once_without_retry(self):
         github = FakeGitHub(self.repo, self.advanced_main(), [node(1, self.branch("one"))])
         github.reject_update = {"PR_1": "gh: base changed\n"}
@@ -298,17 +311,19 @@ class CoordinationTests(unittest.TestCase):
         def move_head(github):
             github.nodes[0]["headRefOid"] = moved
 
-        for label, change in (("main", move_main), ("head", move_head)):
-            with self.subTest(label=label):
-                github = FakeGitHub(self.repo, main, [node(1, one), node(2, two)])
-                github.reject_update = {"PR_1": "gh: base changed\n"}
-                github.on_read = lambda g, change=change: change(g) if g.mutations else None
-                self.assertEqual("stopped", self.coordinator(github).run())
-                self.assertEqual(1, len(github.mutations))
+        for reason in ("base changed", "PullRequest::RebaseConflictError"):
+            for label, change in (("main", move_main), ("head", move_head)):
+                with self.subTest(reason=reason, label=label):
+                    github = FakeGitHub(self.repo, main, [node(1, one), node(2, two)])
+                    github.reject_update = {"PR_1": f"gh: {reason}\n"}
+                    github.on_read = lambda g, change=change: change(g) if g.mutations else None
+                    self.assertEqual("stopped", self.coordinator(github).run())
+                    self.assertEqual(1, len(github.mutations))
 
     def test_other_update_failures_still_fail_the_run(self):
         main, one, two = self.advanced_main(), self.branch("one"), self.branch("two")
         for reason in ("gh: expected head mismatch", "gh: base changed (HTTP 502)",
+                       "gh: PullRequest::RebaseConflictError (HTTP 502)",
                        "gh: API rate limit exceeded", ""):
             with self.subTest(reason=reason):
                 github = FakeGitHub(self.repo, main, [node(1, one), node(2, two)])

@@ -16,6 +16,15 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.368
+
+- BUG070: The integration queue no longer stops when GitHub rejects the rebase of
+  a Pull Request with `PullRequest::RebaseConflictError`. That Pull Request is
+  reported with a warning and skipped, and the next candidate is processed.
+
+- DOC: The agent publication instructions now require every ordinary maintainer
+  Pull Request to be created with Auto-merge enabled.
+
 ## 0.4.367
 
 - **DOC032.** Document how a local program obtains a secret: an environment variable first, then a hidden terminal prompt through `bash` and `execution.start`, with its limits (D316-A+D). Add the runnable example `protos/examples/io/hidden-secret.protos`.
