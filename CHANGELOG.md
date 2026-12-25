@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.369
+
+- Keep the 64 MiB guest call-stack budget of the CLI, Test Tool and Task threads permanently, so that 10,000-deep recursive Closure calls complete during host JVM warmup. The value does not change; it is no longer documented as temporary.
+
 ## 0.4.368
 
 - BUG070: The integration queue no longer stops when GitHub rejects the rebase of
