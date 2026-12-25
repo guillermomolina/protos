@@ -16,6 +16,20 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.385
+
+- Added `execution.startGroup(executable, arguments, environment,
+  workingDirectory)`, which launches an external program in a process group of
+  its own, and `child.endGroup()`, which forces the end of that whole group,
+  also after the direct child exited (D313-C). `endGroup()` resolves once no
+  member of the group is executing. `start`, `wait()` and `terminate()` do not
+  change.
+- When a Process ends, the host also attempts to end every group that it
+  started.
+- `startGroup` needs the native process provider of the Protos host (Linux).
+  Elsewhere, and in Contexts embedded in Java, it fails with `IOError` and
+  starts nothing.
+
 ## 0.4.384
 
 - GITHUB038: The integration queue now updates a Pull Request branch that
