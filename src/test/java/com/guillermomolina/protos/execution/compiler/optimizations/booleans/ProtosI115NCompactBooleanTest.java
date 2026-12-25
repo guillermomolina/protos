@@ -57,7 +57,7 @@ import org.junit.jupiter.api.Test;
  * proven canonical Boolean: such a control is guarded at run time. A
  * canonical receiver (HIT) runs the callback inline; any other (MISS)
  * receives the control selector ordinarily, with the callbacks as guest
- * Closures whose physical roots the lowering registers. DSL FULL counts
+ * Closures whose physical roots are lowered on first use. DSL FULL counts
  * are recorded, not pinned.
  */
 final class ProtosI115NCompactBooleanTest {
@@ -96,7 +96,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void perf041PrimaryCase() throws Exception {
-        runCase("perf041", 3, """
+        runCase("perf041", 2, """
                 run: () => {
                     value: true
                     result: null
@@ -110,7 +110,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void trueIfTrueRunsCallback() throws Exception {
-        runCase("true-if-true", 3, """
+        runCase("true-if-true", 2, """
                 run: () => {
                     flag: true
                     out: 0
@@ -124,7 +124,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void falseIfTrueSkipsCallback() throws Exception {
-        runCase("false-if-true", 3, """
+        runCase("false-if-true", 2, """
                 run: () => {
                     seen: 7
                     off: false
@@ -137,7 +137,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void trueIfFalseSkipsCallback() throws Exception {
-        runCase("true-if-false", 3, """
+        runCase("true-if-false", 2, """
                 run: () => {
                     mark: 3
                     yes: true
@@ -150,7 +150,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void falseIfFalseRunsCallback() throws Exception {
-        runCase("false-if-false", 3, """
+        runCase("false-if-false", 2, """
                 run: () => {
                     no: false
                     count: 0
@@ -164,7 +164,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void ifTrueIfFalseSelectsFirst() throws Exception {
-        runCase("if-true-if-false-true", 4, """
+        runCase("if-true-if-false-true", 2, """
                 run: () => {
                     pick: true
                     pick.ifTrueIfFalse(() => 10, () => 20)
@@ -174,7 +174,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void ifTrueIfFalseSelectsSecond() throws Exception {
-        runCase("if-true-if-false-false", 4, """
+        runCase("if-true-if-false-false", 2, """
                 run: () => {
                     side: 1
                     choice: false
@@ -221,7 +221,7 @@ final class ProtosI115NCompactBooleanTest {
     @Test
     void computedCondition() throws Exception {
         // A computed receiver selects natively; its inline callback registers no root.
-        runCase("computed-condition", 3, """
+        runCase("computed-condition", 2, """
                 run: () => {
                     acc: 0
                     value: 2 < 3
@@ -235,7 +235,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void consecutiveIfTrueGrowDsl() throws Exception {
-        Census single = runCase("single-if-true", 3, """
+        Census single = runCase("single-if-true", 2, """
                 run: () => {
                     t: true
                     sum: 1
@@ -245,7 +245,7 @@ final class ProtosI115NCompactBooleanTest {
                     sum
                 }
                 """, result -> assertEquals(3, result.asInt()));
-        Census consecutive = runCase("consecutive-if-true", 4, """
+        Census consecutive = runCase("consecutive-if-true", 2, """
                 run: () => {
                     t: true
                     sum: 1
@@ -282,7 +282,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void consumedIfTrueReturnsCallbackResult() throws Exception {
-        runCase("consumed-if-true", 3, """
+        runCase("consumed-if-true", 2, """
                 run: () => {
                     base: 6
                     on: true
@@ -295,7 +295,7 @@ final class ProtosI115NCompactBooleanTest {
 
     @Test
     void discardedIfTrueUsesNoResultLocal() throws Exception {
-        Census census = runCase("discarded-if-true", 3, """
+        Census census = runCase("discarded-if-true", 2, """
                 run: () => {
                     z: 1
                     ready: true
@@ -305,7 +305,7 @@ final class ProtosI115NCompactBooleanTest {
                     z
                 }
                 """, result -> assertEquals(2, result.asInt()));
-        assertEquals(3, census.rootCount());
+        assertEquals(2, census.rootCount());
         assertFalse(census.resultLocal(),
                 "A discarded ifTrue must not allocate a result local");
     }
@@ -430,9 +430,9 @@ final class ProtosI115NCompactBooleanTest {
     }
 
     /*
-     * {@code rootCount}: the module and run roots, plus one registered root
-     * per callback that is materialized as a genuine Closure. An inline
-     * callback registers no root and imposes no cell on its captures.
+     * {@code rootCount}: the module and run roots. An inline callback
+     * registers no root in their group; its own root is lowered apart when a
+     * custom receiver first needs it.
      */
     private static Census runCase(
             String name, int rootCount, String source, Consumer<Value> expected)
@@ -592,7 +592,7 @@ final class ProtosI115NCompactBooleanTest {
         System.out.println("I115_N_DSL_FULL_TOTAL=" + total);
 
         assertEquals(rootCount, roots.size(),
-                "Only guarded controls register callback roots (I218: in the same group)");
+                "No inline callback registers a root before its slow path runs");
         boolean compact = false;
         int[] missPath = new int[MISS_PATH.size()];
         int structuredPreparations = 0;

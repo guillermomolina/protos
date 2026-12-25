@@ -17,8 +17,10 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * PERF013 Slice A backend-private constant-pool payload for a lowered
@@ -38,20 +40,63 @@ import java.util.Objects;
  * ordering conflict: {@code CanonicalToBytecodeLowerer} emits the cell itself
  * as the bytecode constant immediately, then freezes it with the real plan
  * once the owning group's {@code create()} call has returned (see {@code
- * lowerRoot}). The cell is a backend-private lowering artifact — it is never
- * guest-visible and is always frozen before any guest code belonging to this
- * lowering unit can execute, so it never behaves as a second, mutable
- * execution-plan authority.
+ * lowerRoot}). The cell is a backend-private lowering artifact, never
+ * guest-visible, and holds at most one plan. An ordinary cell is frozen before
+ * any guest code of its lowering unit executes. The cell of a declared
+ * callback gets its plan when the slow path first creates that Closure.
  *
  * <p>PERF013 Slice A2: every Closure literal reached by the lowerer —
  * including a parameter default-value Closure — is nested this way; there is
  * no longer an independent, out-of-line construction path.
  */
 final class ProtosClosureExecutionPlanCell {
-    @CompilationFinal private ProtosClosureExecutionPlan plan;
+    /* Volatile, so another thread observes a published plan completely. */
+    @CompilationFinal private volatile ProtosClosureExecutionPlan plan;
+
+    /*
+     * Lowers the slow-path root of a callback literal over the root whose
+     * frame declares it; null for every other Closure and once used.
+     */
+    private Function<ProtosBytecodeRootNode, ProtosClosureExecutionPlan> declaredLowering;
+    private final boolean declaredCallback;
+
+    private ProtosClosureExecutionPlanCell(
+            Function<ProtosBytecodeRootNode, ProtosClosureExecutionPlan> declaredLowering) {
+        this.declaredLowering = declaredLowering;
+        this.declaredCallback = declaredLowering != null;
+    }
 
     static ProtosClosureExecutionPlanCell pendingGroup() {
-        return new ProtosClosureExecutionPlanCell();
+        return new ProtosClosureExecutionPlanCell(null);
+    }
+
+    /**
+     * The cell of a callback literal that ordinarily runs as an inline region.
+     * Its own root is lowered only when the slow path first needs it.
+     */
+    static ProtosClosureExecutionPlanCell declaredCallback(
+            Function<ProtosBytecodeRootNode, ProtosClosureExecutionPlan> lowering) {
+        return new ProtosClosureExecutionPlanCell(Objects.requireNonNull(lowering, "lowering"));
+    }
+
+    boolean isDeclaredCallback() {
+        return declaredCallback;
+    }
+
+    /** The plan of a declared callback created over a frame of {@code declaringRoot}. */
+    ProtosClosureExecutionPlan planDeclaredOver(ProtosBytecodeRootNode declaringRoot) {
+        ProtosClosureExecutionPlan existing = plan;
+        if (existing != null) {
+            return existing;
+        }
+        CompilerDirectives.transferToInterpreterAndInvalidate();
+        synchronized (this) {
+            if (plan == null) {
+                plan = Objects.requireNonNull(declaredLowering.apply(declaringRoot), "plan");
+                declaredLowering = null;
+            }
+            return plan;
+        }
     }
 
     void freeze(ProtosClosureExecutionPlan plan) {
