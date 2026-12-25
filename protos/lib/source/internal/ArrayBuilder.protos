@@ -15,16 +15,12 @@
 
 //! Private accumulation of ordinary values into a fresh ordinary Array.
 //!
-//! Core Arrays have a fixed indexed length, so values are kept in bounded
-//! fixed-capacity Array chunks addressed by chunk index; a chunk is allocated
-//! only when the previous one is full, and no prefix is ever copied again.
-//! Indexed access resolves the chunk by quotient and the slot by remainder;
-//! sequential appends retain the current chunk and its next free slot.
-//! `toArray()` allocates one fresh exact-length Array and copies only the
-//! populated elements, so unused capacity and the internal storage never
-//! escape.
-
-CHUNK: 64
+//! Core Arrays have a fixed indexed length, so values are kept in one private
+//! Array that doubles by spread when it is full; appends stay amortized
+//! constant and small sequences stay small. Slots at or after `count` hold
+//! unspecified values and are never answered.
+//! `toArray()` answers one fresh exact-length Array, so unused capacity and
+//! the internal storage never escape.
 
 // Allocates a fresh base Array with `count` indexed null placeholders.
 sized: null
@@ -40,16 +36,11 @@ sized = (count) => {
     result
 }
 
-emptyChunk: sized(CHUNK)
-emptyChunk.freeze()
-
 // Answers a private builder. The builder itself never escapes the package.
 create: () => {
-    chunks: Map()
+    values: Array()
+    capacity: 0
     count: 0
-    // CHUNK means that the append chunk is absent or full.
-    current: null
-    slot: CHUNK
 
     requireIndex: (index) => {
         (Integer.recognizes(index) && (index >= 0) && (index < count)).ifFalse(() => {
@@ -60,13 +51,15 @@ create: () => {
 
     builder: {
         add: (value) => {
-            if(slot == CHUNK) {
-                current = Array(...emptyChunk)
-                chunks[count.div(CHUNK)] = current
-                slot = 0
+            if(count == capacity) {
+                if(count == 0) {
+                    values = Array(value)
+                } else {
+                    values = Array(...values, ...values)
+                }
+                capacity = values.size()
             }
-            current[slot] = value
-            slot = slot + 1
+            values[count] = value
             count = count + 1
             null
         }
@@ -75,30 +68,28 @@ create: () => {
         }
         get: (index) => {
             requireIndex(index)
-            chunks[index.div(CHUNK)][index % CHUNK]
+            values[index]
         }
         put: (index, value) => {
             requireIndex(index)
-            chunks[index.div(CHUNK)][index % CHUNK] = value
+            values[index] = value
             null
         }
         last: () => {
             requireIndex(count - 1)
-            chunks[(count - 1).div(CHUNK)][(count - 1) % CHUNK]
+            values[count - 1]
         }
         toArray: () => {
-            result: sized(count)
-            index: 0
-            chunkIndex: 0
-            while(index < count) {
-                chunk: chunks[chunkIndex]
-                within: 0
-                while((within < CHUNK) && (index < count)) {
-                    result[index] = chunk[within]
-                    within = within + 1
+            result: null
+            if(count == capacity) {
+                result = Array(...values)
+            } else {
+                result = sized(count)
+                index: 0
+                while(index < count) {
+                    result[index] = values[index]
                     index = index + 1
                 }
-                chunkIndex = chunkIndex + 1
             }
             result
         }

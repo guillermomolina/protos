@@ -1,0 +1,1 @@
+- Simplify the private Array builder of the source, grapheme and terminal UI libraries to one Array that doubles when full.
