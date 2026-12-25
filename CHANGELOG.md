@@ -16,6 +16,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.386
+
+- Simplify the private Array builder of the source, grapheme and terminal UI libraries to one Array that doubles when full.
+
 ## 0.4.385
 
 - Added `execution.startGroup(executable, arguments, environment,
