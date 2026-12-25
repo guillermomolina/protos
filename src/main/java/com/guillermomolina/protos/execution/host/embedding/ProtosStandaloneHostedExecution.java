@@ -65,17 +65,12 @@ import java.util.concurrent.CompletionException;
  */
 public final class ProtosStandaloneHostedExecution {
     /**
-     * BUG008: guest recursion consumes substantial host stack per level. Since PERF025-C (PLAT042
-     * B′) an ordinary source Closure call is one Bytecode CallTarget. Since PERF025-C2B (PLAT043)
-     * standard Boolean control enters no structured-dispatch root, and since PERF026-B1 (PLAT044
-     * B′) an eligible standard {@code ifTrue} immediate literal callback (as in each level of the
-     * retained recursive benchmark drivers) runs inline in its source root with no callback
-     * CallTarget; other structured invocations and non-eligible callbacks still add their roots.
-     * With those artificial per-level root multipliers removed, PERF025-C2D adopts a conservative
-     * fixed 16 MiB budget for the retained 10,000-deep drivers; it is not a claimed minimum.
-     * Temporarily, the budget is 64 MiB to accommodate host stack usage during warmup. The
+     * Host stack budget of a guest carrier thread. Guest recursion consumes substantial host stack
+     * per level, most of all while the host JVM is still warming up. The fixed 64 MiB lets the
+     * retained 10,000-deep recursive drivers complete even when neither the guest compiler nor the
+     * optimizing host compiler has reduced the interpreter's frames; it is not a claimed minimum. The
      * guest carriers that own this budget (the CLI and the Test Tool) never depend on the ambient
-     * stack size of whichever thread happens to call in. Since PERF025-F1 (PLAT046 Candidate B) a
+     * stack size of whichever thread happens to call in. A
      * {@link ProtosStandaloneHostedSession}, and therefore {@link #executeFile}, instead runs guest
      * work on the calling thread. The budget remains a stable, recorded part of this reference
      * runtime's execution identity; see {@code protos/benchmarks/README.md}.
