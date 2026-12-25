@@ -81,6 +81,10 @@ jobs:
     timeout-minutes: 30
     runs-on: ubuntu-latest
     needs: admission
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
     outputs:
       validated_identity: ${{ inputs.identity }}
       java_build_artifact_id: ${{ steps.java-build-upload.outputs.artifact-id }}
@@ -255,6 +259,17 @@ jobs:
           path: target/ci-interop/jvm/
           if-no-files-found: error
           compression-level: 0
+      # The previous holder of the slot is often merged during the first
+      # minutes of this run. Stop here, before the other lanes start, if that
+      # moved the base; every lane needs this job.
+      - name: Require the current candidate
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADMIT_PR: ${{ github.event.pull_request.number }}
+          ADMIT_BASE: ${{ github.event.pull_request.base.sha }}
+          ADMIT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/merge_metadata/evidence.py admit --pr "$ADMIT_PR" --base "$ADMIT_BASE" --head "$ADMIT_HEAD"
       - name: Record lane wall time
         if: always()
         run: |

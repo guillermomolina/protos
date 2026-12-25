@@ -229,6 +229,10 @@ protos -e 'print(process.args().size())' a b c
 - Standard input, output, and error are byte streams associated with UTF-8.
 - File and `-e` execution print only what the program writes; the REPL also
   shows each evaluation result.
+- If a write to standard output or standard error fails, the program gets an
+  `IOError`. Unhandled, it ends the program with status `1`. This also applies
+  when a later command in a pipe closes early, as in `protos app.protos | head`.
+  See [failed writes](../11-process-io-filesystems-and-authority.md#when-a-write-to-a-standard-stream-fails).
 - Imports such as `import("./util.protos")` resolve relative to the importing
   file, inside the entry file's directory tree. There is no current-directory
   fallback and no implicit `.protos` extension.

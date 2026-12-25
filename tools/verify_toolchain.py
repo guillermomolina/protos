@@ -1340,6 +1340,10 @@ ADMISSION_JOB = """\
         with:
           fetch-depth: 1
           persist-credentials: false
+"""
+# The same check opens the called workflow and closes prepare, so a candidate
+# superseded meanwhile starts no other lane.
+ADMISSION_STEP = """\
       - name: Require the current candidate
         if: github.event_name == 'pull_request'
         env:
@@ -1348,6 +1352,12 @@ ADMISSION_JOB = """\
           ADMIT_BASE: ${{ github.event.pull_request.base.sha }}
           ADMIT_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 tools/merge_metadata/evidence.py admit --pr "$ADMIT_PR" --base "$ADMIT_BASE" --head "$ADMIT_HEAD"
+"""
+PREPARE_PERMISSIONS = """\
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
 """
 # A lane may hold the slot for at most this long (GITHUB037).
 VALIDATION_TIMEOUT_LIMIT = 30
@@ -1461,7 +1471,14 @@ def serialized_validation_contract(path):
         return False
     admission = "".join(line + "\n" for line in yaml_content(
         workflow_job_text(path.with_name(VALIDATION_WORKFLOW), "admission").splitlines()))
-    if admission != ADMISSION_JOB:
+    if admission != ADMISSION_JOB + ADMISSION_STEP:
+        return False
+    prepare = workflow_job_text(path.with_name(VALIDATION_WORKFLOW), "prepare")
+    if prepare.count(ADMISSION_STEP) != 1 or prepare.count(PREPARE_PERMISSIONS) != 1:
+        return False
+    # Only the unconditional diagnostics may follow the last check.
+    remaining = workflow_step_blocks(prepare.split(ADMISSION_STEP, 1)[1])
+    if not all("        if: always()\n" in block for block in remaining):
         return False
     for job in CI_CONTAINER_JOBS + ("aggregate",):
         body = workflow_job_text(path.with_name(VALIDATION_WORKFLOW), job)

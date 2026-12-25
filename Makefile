@@ -149,7 +149,6 @@ JAVA_LIBRARY_TEST_CLASSES := \
 	ProtosMathModuleTest \
 	ProtosMathSqrtAccuracyTest \
 	ProtosStandardLinearAlgebraProtocolTest \
-	ProtosI123CpuKernelEligibilityTest \
 	ProtosCollectionsArrayAlgorithmsModuleTest \
 	ProtosCollectionsArrayReduceSortModuleTest \
 	ProtosCollectionsSetAlgebraModuleTest \

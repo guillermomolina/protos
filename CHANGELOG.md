@@ -16,6 +16,23 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.382
+
+- GITHUB037: A FULL validation checks again, after its preparation and before
+  the other lanes start, that its Pull Request and base are still current. A
+  Pull Request opened or updated while another one is being merged therefore
+  holds the validation queue for a few minutes instead of a whole run.
+
+## 0.4.381
+
+- BUG068: The CLI guide and the I/O guide now explain that a failed write to
+  standard output or standard error signals an `IOError`, and how to handle it.
+
+## 0.4.380
+
+- Remove the unused CPU SIMD diagnostics for `Vector` and `Matrix`: two standalone probes and their Java test classes.
+- Keep their unique checks in the permanent linear algebra tests: rectangular Float `matmul`, infinity times zero, and products that underflow to a subnormal value.
+
 ## 0.4.379
 
 - Extend the reinforced Linux Filesystem grant tests: FIFOs and Unix sockets are
