@@ -3390,6 +3390,8 @@ TEST_TOOL_PROBE = b"CASE-RAN\n"
 TEST_TOOL_RUNNING = b"waits past the watchdog threshold | tests/StalledTest.protos"
 # The externally observed exit status of an accepted Ctrl+C interruption.
 TEST_TOOL_INTERRUPTED_EXIT = 130
+# Delivery routes that signal the child's process group directly.
+SIGNAL_ROUTES = {"signal": signal.SIGINT, "terminate": signal.SIGTERM}
 CTRL_C = b"\x03"
 ALTERNATE_SCREEN_ENTER = b"\x1b[?1049h"
 ALTERNATE_SCREEN_EXIT = b"\x1b[?1049l"
@@ -3755,14 +3757,14 @@ class _TestToolSession(_Session):
             self.interrupt_offset = len(self.result.screen)
             self.interrupted_at = time.monotonic()
             self.send(CTRL_C)
-        elif route == "signal":
+        elif route in SIGNAL_ROUTES:
             group = os.getpgid(self.process.pid)
             if group != self.process.pid or group == os.getpgrp():
                 self.problem("the child does not lead its own isolated process group")
                 return False
             self.interrupt_offset = len(self.result.screen)
             self.interrupted_at = time.monotonic()
-            os.killpg(group, signal.SIGINT)
+            os.killpg(group, SIGNAL_ROUTES[route])
         else:
             self.problem(f"unknown interruption route {route!r}")
             return False
@@ -4190,6 +4192,12 @@ STANDALONE_SCENARIOS = {
     "unselected": ("source", "normal", None, 0, False),
     "no-tty": ("source", "no-tty", "signal", 130, True),
     "unselected-signal": ("source", "no-tty", "signal", None, False),
+    "source-terminate": ("source", "poll", "terminate", 143, True),
+    "workspace-terminate": ("workspace", "poll", "terminate", 143, True),
+    # SIGTERM first, then SIGINT while cleanup is suspended.
+    "repeat-terminate": ("source", "repeat", "terminate", 143, True),
+    "no-tty-terminate": ("source", "no-tty", "terminate", 143, True),
+    "unselected-terminate": ("source", "no-tty", "terminate", None, False),
     "cpu": ("source", "cpu", "signal", 130, True),
     "unrelated": ("source", "unrelated", None, 1, True),
 }
@@ -4271,11 +4279,12 @@ def standalone_problems(session: _StandaloneSession, result: Result,
     problems = []
     if expected is None:
         # Host signal exit representations differ between executable distribution planes.
-        if result.returncode not in (-signal.SIGINT, 128 + signal.SIGINT):
+        sent = SIGNAL_ROUTES[session.route]
+        if result.returncode not in (-sent, 128 + sent):
             problems.append(
-                f"unselected SIGINT did not terminate the host: {result.returncode}")
+                f"unselected {sent.name} did not terminate the host: {result.returncode}")
         if b"Error:" in result.stderr or b"Internal error:" in result.stderr:
-            problems.append("unselected SIGINT was replaced by a guest/toolchain failure")
+            problems.append(f"unselected {sent.name} was replaced by a guest/toolchain failure")
     elif result.returncode != expected:
         problems.append(f"exit {result.returncode}, expected {expected}")
     stages = standalone_stages(mode, session.selected)

@@ -519,6 +519,30 @@ print((killed.exited() == false) && (killed.exitCode() === null) && killed.signa
 if [[ -x /bin/sh ]]; then
     run_execution_case EXIT_STATUS 0 $'true\ntrue\ntrue' --allow-execution -e "${execution_status}"
 fi
+# SIGTERM under --cooperative-interrupt: a child signals the program, whose cleanup
+# suspends, survives a later SIGINT and completes. An inherited ignored SIGTERM
+# stays ignored and does not refuse the policy.
+execution_termination='signalParent: (script) => {
+    execution.start("/bin/sh", ["-c", script], Map(), null).value()
+}
+(() => {
+    signalParent("kill -TERM $PPID; exec /bin/sleep 20").wait().value()
+    print("not cancelled")
+}).ensure(() => {
+    signalParent("kill -INT $PPID").wait().value()
+    print("cleaned")
+})'
+execution_ignored_termination='execution.start("/bin/sh", ["-c", "kill -TERM $PPID"], Map(), null).value().wait().value()
+(() => null).future().value()
+print("completed")'
+if [[ -x /bin/sh && -x /bin/sleep ]]; then
+    run_execution_case COOPERATIVE_TERMINATION 143 'cleaned' \
+        --cooperative-interrupt --allow-execution -e "${execution_termination}"
+    trap '' TERM
+    run_execution_case IGNORED_TERMINATION 0 'completed' \
+        --cooperative-interrupt --allow-execution -e "${execution_ignored_termination}"
+    trap - TERM
+fi
 # LIB027: the source-backed std:io/commands library over the Native POSIX provider,
 # one independently diagnosable case per property. Importing grants nothing. The
 # sinks keep chunk references and never close; outputs after a failure-triggered

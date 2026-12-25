@@ -130,11 +130,15 @@ version or programmatic CLI selection are usage errors (2). Polyglot embedding
 is unaffected. Initial support is Linux x86-64 JVM and Native; an unavailable
 selected policy fails before application execution (1), without fallback.
 
-SIGINT from real Ctrl+C or external delivery (also without a controlling
-terminal) requests cancellation of the exact application RootTask. The policy
+SIGINT, from real Ctrl+C or external delivery (also without a controlling
+terminal), and SIGTERM, as sent by `kill`, systemd or a container runtime,
+request cancellation of the exact application RootTask. The policy
 starts after preparation and package preflight, seals at terminal application
 observation before resource retirement, ignores subsequent signals during
-retirement and restores the previous handler. Repeated requests do not escalate.
+retirement and restores the previous handlers. The first accepted signal counts:
+later ones, of either kind, neither escalate nor cut cleanup short. A signal that
+the program inherits as ignored stays ignored. Neither signal is forwarded to
+external children.
 No capability or native-library grant is implied.
 The option composes with `--assure-filesystem-ordinary-access-profile` for ordinary
 application execution. Assurance still requires an explicit Filesystem root and
@@ -142,7 +146,9 @@ application execution. Assurance still requires an explicit Filesystem root and
 Assurance alone retains its REPL, debug and service admission; selecting cooperative
 interruption excludes those modes.
 
-Accepted interruption with completed/cancelled guest outcome returns 130.
+Accepted interruption with completed/cancelled guest outcome returns 130 when the
+first signal was SIGINT and 143 when it was SIGTERM. systemd treats 143 as a
+failure unless the unit lists it in `SuccessExitStatus=143`.
 Application, provisioning or cleanup failure prevails (1), unrelated cancellation
 is 1, and internal toolchain or handler-restoration failure is 70. Guest Error
 identity and diagnostic traces are retained, including earlier diagnostics if
@@ -150,7 +156,9 @@ restoration fails.
 
 Applications choose actual suspension boundaries. Non-suspending CPU execution
 is not preempted; observing an already-resolved Future does not guarantee a
-checkpoint. See the runnable [cooperative Screen example](../../../protos/examples/terminal/cooperative-interruption.protos):
+checkpoint. With this option SIGTERM no longer ends a program that does not reach
+a suspension: such a program needs SIGKILL, which allows no cleanup. Supervisors
+such as systemd send it after their own stop timeout. See the runnable [cooperative Screen example](../../../protos/examples/terminal/cooperative-interruption.protos):
 `readEvent.future().value()` composes ordinary Task/Future execution in the same
 Actor, and `ensure` observes the exact close Future. Screen/native-library grants
 remain independent; the portable JVM also needs its trusted FFM provider.
