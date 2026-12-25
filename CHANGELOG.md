@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.365
+
+- BUG069: An interrupted publication validation no longer leaves descendant
+  processes running. `scripts/publication_validation.py` now waits for the whole
+  process group after SIGTERM, not only for the direct child, and sends SIGKILL
+  to any process that remains after the grace period.
+
 ## 0.4.364
 
 - Local programs start faster on the JVM: the native support for launching other programs, granted by default, is now loaded by the first `execution.start` instead of at every startup (D320). If it cannot be loaded, that `start` fails with `IOError`. `--allow-execution` still loads it at startup.
