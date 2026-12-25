@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import org.graalvm.polyglot.io.ProcessHandler;
 
@@ -137,6 +138,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
         private final MethodHandle start;
         private final MethodHandle poll;
         private final MethodHandle signal;
+        private final MethodHandle group;
         private final MethodHandle read;
         private final MethodHandle write;
         private final MethodHandle close;
@@ -163,10 +165,13 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
                 symbols = SymbolLookup.libraryLookup(library.toAbsolutePath(), libraryArena);
                 start = bind("protos_process_start", FunctionDescriptor.of(
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
-                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                        ValueLayout.JAVA_INT));
                 poll = bind("protos_process_poll", FunctionDescriptor.of(
                         ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
                 signal = bind("protos_process_signal", FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+                group = bind("protos_process_group", FunctionDescriptor.of(
                         ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
                 read = bind("protos_process_read", FunctionDescriptor.of(
                         ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
@@ -205,6 +210,22 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
     @Override
     @TruffleBoundary
     public Process start(ProcessCommand command) throws IOException {
+        return start(command, false);
+    }
+
+    /**
+     * Launches a child that leads its own process group from before it executes its program. This
+     * is a host-only entry: a {@link ProcessCommand} cannot carry the group request, and the
+     * caller must already have established that the Context may create processes.
+     */
+    @TruffleBoundary
+    NativeProcess startGroup(List<String> command, String directory, Map<String, String> environment)
+            throws IOException {
+        return start(ProcessCommand.create(command, directory, environment, false,
+                Redirect.PIPE, Redirect.PIPE, Redirect.PIPE), true);
+    }
+
+    private NativeProcess start(ProcessCommand command, boolean group) throws IOException {
         Objects.requireNonNull(command, "command");
         if (command.isRedirectErrorStream() || command.getInputRedirect() != Redirect.PIPE
                 || command.getOutputRedirect() != Redirect.PIPE || command.getErrorRedirect() != Redirect.PIPE) {
@@ -249,7 +270,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
 
         NativeLibrary library = nativeLibrary();
         // Allocate the Process, streams and status cell before the native commitment frontier.
-        NativeProcess child = new NativeProcess(library);
+        NativeProcess child = new NativeProcess(library, group);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment argv = arena.allocate(ValueLayout.ADDRESS, arguments.size() + 1L);
             MemorySegment envp = arena.allocate(ValueLayout.ADDRESS, environment.size() + 1L);
@@ -277,7 +298,8 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
             MemorySegment error = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment createdPid = arena.allocate(ValueLayout.JAVA_LONG);
             // The single creating call also yields the fork identity; no later query exists.
-            child.handle = (MemorySegment) library.start.invokeExact(argv, envp, cwd, error, createdPid);
+            child.handle = (MemorySegment) library.start.invokeExact(
+                    argv, envp, cwd, error, createdPid, group ? 1 : 0);
             child.hostPid = createdPid.get(ValueLayout.JAVA_LONG, 0);
             int launchError = error.get(ValueLayout.JAVA_INT, 0);
             if (child.handle.equals(MemorySegment.NULL)) {
@@ -299,6 +321,9 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
                     try {
                         child.destroyForcibly();
                         child.waitFor();
+                        if (group) {
+                            child.pollGroup(true);
+                        }
                         child.stdin.close();
                         child.stdout.close();
                         child.stderr.close();
@@ -329,22 +354,26 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
         }
     }
 
-    private static final class NativeProcess extends Process {
+    static final class NativeProcess extends Process {
         private final NativeLibrary library;
+        private final boolean group;
         private volatile MemorySegment handle = MemorySegment.NULL;
         private final MemorySegment status = Arena.ofAuto().allocate(ValueLayout.JAVA_INT);
         private final NativeInput stdout = new NativeInput(this, 1);
         private final NativeInput stderr = new NativeInput(this, 2);
         private final NativeOutput stdin = new NativeOutput(this);
         private long hostPid;
+        private boolean exitObserved;
+        /** An ordinary child is reaped when its exit is observed; a group leader once its group ended. */
         private boolean reaped;
         private int rawStatus;
         private int exitCode;
         private boolean terminalVerified;
         private int closedStreams;
 
-        private NativeProcess(NativeLibrary library) {
+        private NativeProcess(NativeLibrary library, boolean group) {
             this.library = library;
+            this.group = group;
         }
 
         @Override
@@ -397,14 +426,14 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
         @TruffleBoundary
         private boolean observeExit() {
             try {
-                int result = reaped ? 1 : (int) library.poll.invokeExact(handle, status);
+                int result = exitObserved ? 1 : (int) library.poll.invokeExact(handle, status);
                 if (result < 0) {
                     throw new IllegalStateException("native child supervision failed (errno " + -result + ")");
                 }
                 if (result == 0) {
                     return false;
                 }
-                if (!reaped) {
+                if (!exitObserved) {
                     rawStatus = status.get(ValueLayout.JAVA_INT, 0);
                     /*
                      * Normalized POSIX return code decoded from the single reaped status: a
@@ -418,21 +447,59 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
                         exitCode = -(int) library.wtermsig.invokeExact(rawStatus);
                         terminalVerified = exitCode < 0;
                     }
-                    reaped = true;
+                    exitObserved = true;
+                    reaped = !group;
                 }
-                if (closedStreams == 7 && !handle.equals(MemorySegment.NULL)) {
-                    int released = (int) library.release.invokeExact(handle);
-                    if (released < 0) {
-                        throw new IllegalStateException("native child state could not be released");
-                    }
-                    handle = MemorySegment.NULL;
-                }
+                releaseIfDischarged();
                 return true;
             } catch (RuntimeException | Error failure) {
                 throw failure;
             } catch (Throwable failure) {
                 throw new IllegalStateException("native child supervision failed", failure);
             }
+        }
+
+        private void releaseIfDischarged() throws Throwable {
+            if (closedStreams == 7 && reaped && !handle.equals(MemorySegment.NULL)) {
+                int released = (int) library.release.invokeExact(handle);
+                if (released < 0) {
+                    throw new IOException("native child state could not be released");
+                }
+                handle = MemorySegment.NULL;
+            }
+        }
+
+        /**
+         * Whether no member of this child's group executes, first forcing the end of the group
+         * when requested. The child is reaped by the first such answer after its exit.
+         */
+        @TruffleBoundary
+        synchronized boolean pollGroup(boolean force) throws IOException {
+            if (reaped) {
+                return true;
+            }
+            try {
+                // Observed first: the native call reaps an exited leader whose group ended.
+                boolean exited = observeExit();
+                int result = (int) library.group.invokeExact(handle, force ? 1 : 0);
+                if (result < 0) {
+                    throw new IOException("native process group supervision failed (errno " + -result + ")");
+                }
+                if (result == 1 && exited) {
+                    reaped = true;
+                    releaseIfDischarged();
+                }
+                return result == 1;
+            } catch (IOException | RuntimeException | Error failure) {
+                throw failure;
+            } catch (Throwable failure) {
+                throw new IOException("native process group supervision failed", failure);
+            }
+        }
+
+        /** Whether this group leader exited, its group ended and it was reaped. */
+        synchronized boolean groupReaped() {
+            return reaped;
         }
 
         @Override
@@ -475,13 +542,7 @@ public final class ProtosPosixProcessHandler implements ProcessHandler {
                 int result = (int) library.close.invokeExact(handle, stream);
                 // The Linux descriptor is released even when close reports an error.
                 closedStreams |= bit;
-                if (closedStreams == 7 && reaped) {
-                    int released = (int) library.release.invokeExact(handle);
-                    if (released < 0) {
-                        throw new IOException("native child state could not be released");
-                    }
-                    handle = MemorySegment.NULL;
-                }
+                releaseIfDischarged();
                 if (result < 0) {
                     throw new IOException("native process stream close failed (errno " + -result + ")");
                 }

@@ -566,7 +566,7 @@ resource returns to program custody. This adds no termination policy.
 
 The Protos Process I/O and bootstrap model owned by this document does not itself define the creation or control of external operating-system children. Those operations belong exclusively to the separately granted external execution capability specified in `EXTERNAL_PROCESS.md` (Root external execution capability provisioning).
 
-An external OS child is not a Protos Process, and launching one creates no Protos execution domain. Process IDs, `kill`, POSIX signals, process groups and sessions remain outside portable Protos.
+An external OS child is not a Protos Process, and launching one creates no Protos execution domain. Process IDs, `kill`, POSIX signals, process groups and sessions remain outside portable Protos, except that `EXTERNAL_PROCESS.md` §7.1 defines the end of a group that the execution capability itself created.
 
 The separation is semantic:
 
@@ -589,7 +589,7 @@ A backend resource deliberately shared independently of the terminating Process 
 
 Exact physical-release timing and backend consequences after custody has transferred to the host/runtime are outside portable Protos semantics, just as failed-close residual cleanup state is. A standalone operating-system process may obtain stronger automatic reclamation from its host; a managed runtime must provide the same Protos-level authority revocation without relying on whole-OS-process exit.
 
-External OS children created under `EXTERNAL_PROCESS.md` expose stdin/stdout/stderr endpoints that use the I/O protocols defined here and in `BYTE_IO.md`. Live children and endpoints held exclusively on behalf of a terminating Process are resources in the sense of this section: termination revokes guest access and transfers them to host-only cleanup custody, including the best-effort termination and reap obligation of `EXTERNAL_PROCESS.md` §8. A Filesystem capability, including a confined or virtual one, does not confine an external OS child.
+External OS children created under `EXTERNAL_PROCESS.md` expose stdin/stdout/stderr endpoints that use the I/O protocols defined here and in `BYTE_IO.md`. Live children and endpoints held exclusively on behalf of a terminating Process are resources in the sense of this section: termination revokes guest access and transfers them to host-only cleanup custody, including the best-effort termination and reap obligation of `EXTERNAL_PROCESS.md` §8, which covers the whole group of a child started in its own group. A Filesystem capability, including a confined or virtual one, does not confine an external OS child.
 
 Termination of a persistent CLI REPL session (`:quit`, `:exit` or end of command input) follows `../concurrency/FUTURES_AND_TASKS.md` §29 (Persistent CLI REPL execution and suspension): no new ordinary guest execution is admitted except the required cancellation and cleanup of the RootActor incarnation's root asynchronous scope, a suspended submitted unit is invalidated and never resumed, guest cleanup that already committed is not undone, and residual host resource custody follows this section unchanged. This introduces no arbitrary preemption and no new interrupt policy.
 

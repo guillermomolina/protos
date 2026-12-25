@@ -216,6 +216,22 @@ final class ProtosI166ExternalExecutionEmbeddingTest {
         }
     }
 
+    /** An embedder's process handler cannot be asked for a group, so nothing is launched. */
+    @Test
+    void startGroupFailsWithIOErrorWithoutTheHostProvider(@TempDir Path directory) {
+        assumeProgram("/usr/bin/touch");
+        Path marker = directory.resolve("launched");
+        try (Context context = granted()) {
+            assertEquals("io-error", run(context, """
+                    IOError.handle(() => {
+                        execution.startGroup("/usr/bin/touch", ["%s"], Map(), null).value()
+                        "resolved"
+                    }, (error) => { "io-error" })
+                    """.formatted(marker)).asString());
+        }
+        assertFalse(Files.exists(marker));
+    }
+
     @Test
     void argumentsArePassedExactlyWithoutShell() {
         assumeProgram("/bin/echo");

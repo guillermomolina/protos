@@ -75,5 +75,12 @@ if(sleeperStatus.signaled()) {
     out.writeLine("sleep: exited before the request arrived").value()
 }
 
+// 7. startGroup() launches the program in a process group of its own, and endGroup() forces the
+// end of the whole group, here a descendant that outlived the direct child.
+group: execution.startGroup("/bin/sh", ["-c", "/bin/sleep 30 & exit 0"], Map(), null).value()
+group.wait().value()
+group.endGroup().value()
+out.writeLine("group: ended").value()
+
 // When Protos is embedded by a host whose process handler it cannot verify, wait() fails
 // with IOError instead of inventing an ExitStatus.

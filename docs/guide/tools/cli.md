@@ -1008,5 +1008,12 @@ failure fails `wait()` with `IOError` and keeps the child in custody. `wait()`
 never waits for EOF, and closing an endpoint never terminates the child.
 Children are reclaimed when the application Process ends: live children
 receive a termination request, then a forced termination after a bounded wait.
+
+`execution.startGroup(...)` launches a program in a process group of its own, and
+`child.endGroup()` forces the end of that whole group. It needs the native
+process provider, which supports Linux; elsewhere it fails with `IOError` and
+starts nothing. A program in its own group does not receive Ctrl+C from the
+terminal. If the `protos` process itself is killed, the group can stay alive.
+
 The [authority guide](../11-process-io-filesystems-and-authority.md) describes
 endpoints, custody and current limitations.

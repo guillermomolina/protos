@@ -2,7 +2,7 @@
 
 Language version: 0.1
 Status: Draft
-Last updated: 2026-11-21
+Last updated: 2026-12-25
 
 This document is the primary normative owner of the D229-B1 explicit external
 operating-system execution capability and the lifecycle of the OS children it
@@ -27,7 +27,7 @@ an optional host decision: without it, the slot is **absent**, not present with
 `null` as its value. Standard embedding has no default grant; the standalone CLI
 has the published default described under Host grant selection below.
 
-Possession of the grant authorizes precisely the launch operation of that grant
+Possession of the grant authorizes precisely the launch operations of that grant
 under its host policy. It authorizes no other host capability. A grant may be
 narrower than the operating-system credentials of the host.
 
@@ -88,18 +88,23 @@ The public operations of the grant and of its children are exactly:
 ```text
 execution.start(executable, arguments, environment, workingDirectory)
     -> Future<ChildProcess>
+execution.startGroup(executable, arguments, environment, workingDirectory)
+    -> Future<ChildProcess>
 
 child.stdin()       -> ByteWritable + Closable
 child.stdout()      -> ByteReadable + Closable
 child.stderr()      -> ByteReadable + Closable
 child.wait()        -> Future<ExitStatus>
 child.terminate()   -> Future
+child.endGroup()    -> Future
 ```
 
-These are the definitive public selectors. `start` has exactly four
-arguments; there is no overload, optional argument, default argument or other
-arity variant of `start`, and omitting an argument is an ordinary arity
-failure. No other selector of the grant or of a child is standardized; the
+These are the definitive public selectors. `start` and `startGroup` each have
+exactly four arguments; there is no overload, optional argument, default
+argument or other arity variant of either, and omitting an argument is an
+ordinary arity failure. `startGroup` differs from `start` only as stated in §4
+and §§6–8; every other rule of this document about `start`, including §3,
+applies to both. No other selector of the grant or of a child is standardized; the
 `ExitStatus` selectors are defined in §5.
 
 Every successfully dispatched Future-returning invocation returns a fresh
@@ -110,9 +115,10 @@ semantics and remain ordinary language failures; there is no new named-argument
 or dispatch mechanism.
 
 No shell, shell-command string, interpolation, quoting, expansion, globbing,
-command splitting, pipeline, process group, session, PTY, PID inspection,
-detach, raw signal, force-kill or Protos Process creation operation is
-standardized.
+command splitting, pipeline, session, PTY, PID inspection, detach, raw signal
+or Protos Process creation operation is standardized. Process groups and forced
+termination are standardized only as the owned group of `startGroup` and
+`endGroup()`.
 
 ## 3. Launch request
 
@@ -243,6 +249,20 @@ discharge the custody obligation. No guest code or callback runs inside the
 terminated Actor. A Process-termination cutover may prevent guest
 publication but does not erase the host effect or the custody obligation.
 
+### 4.1 Launch in an owned group
+
+A child launched by `startGroup` begins in a new group of its own, established
+before the child executes its program. The group is owned by the Protos Process
+together with the child. It contains the child and every descendant that does not
+leave it. A descendant that moves to another group or session, or a process that
+another service starts, is not guaranteed to be a member.
+
+A host that does not support owned groups fails the `startGroup` Future with a
+fresh `IOError` and creates no child. It never substitutes an ordinary launch.
+
+The existing execution grant suffices for `startGroup` and `endGroup()`. Neither
+provides a sandbox or authority over any process outside the group.
+
 ## 5. Child identity, wait and exit status
 
 A successful start creates a distinct capability-backed child identity, even
@@ -328,7 +348,9 @@ may fail as broken pipe (`IOError`). Closing a stdout or stderr endpoint
 releases that logical reader; it is not a child termination operation and
 does not itself submit a request equivalent to `terminate()` (§7). Endpoint EOF follows
 closure of every native writer of that endpoint, not merely exit of the direct
-child; descendants retaining native writers may delay EOF.
+child; descendants retaining native writers may delay EOF. The end of an owned group
+(§7.1) closes the native writers its members held; a process outside the group
+that retains one may still delay EOF.
 
 Closing the reading side may nevertheless have indirect native consequences
 for the child, such as a broken pipe, a write error or a signal delivered to the
@@ -348,6 +370,30 @@ Repeated requests are permitted and never restart the child. A request after the
 child's exit has been observed is a harmless successful no-op. Native signal,
 escalation and force semantics are host-adapter details.
 
+For a child of `startGroup`, `terminate()` and `wait()` still refer only to the
+direct child.
+
+### 7.1 Ending an owned group
+
+`endGroup()` submits a request that forces the end of the owned group of its
+child, with no graceful phase, and returns a fresh Future. It applies whether or
+not the direct child has already exited.
+
+- The Future resolves to `null` once no member of the group is executing. A
+  terminated process that merely awaits native reaping is not executing. The
+  Future may remain pending for as long as a member still executes.
+- It fails with a fresh `IOError` when the request cannot be submitted or its
+  result cannot be verified.
+- On a child of `start` it fails with a fresh `InvalidIOArgument` and has no
+  effect.
+- Repeated requests are permitted. A request after the group has ended is a
+  harmless successful no-op.
+- Submission of the request is the commitment of the operation (`IO_CORE.md`
+  §4): a later cancellation does not undo it.
+
+The request never reaches a process outside the group, including when a native
+identifier is reused.
+
 ## 8. Custody, Actor death and Process termination
 
 **Custodian.** The Protos Process owns each native child, its endpoints and its
@@ -361,7 +407,8 @@ uncommitted pending I/O operations under the existing Future rules. It does not
 terminate an existing child, does not undo a committed start, and does not
 invalidate a separately delegated execution grant held by a live Actor. A
 committed start whose result can no longer be published remains under Process
-custody; no callback enters the terminated Actor.
+custody; no callback enters the terminated Actor. The same holds for an owned
+group: the termination of an Actor does not end it.
 
 Revocation of guest authority and continued host custody are distinct: the
 former removes every guest operation; the latter retains only host-side
@@ -378,14 +425,18 @@ callback runs after the terminal boundary.
 initiates a supported best-effort termination when it is still live, closes or
 revokes exclusively owned endpoint handles, and retains tracking and native
 wait/reap (or equivalent safe final release) responsibility until each known
-child is reaped or equivalently released. Cleanup does not rely on guest
-reachability, garbage collection, terminated Actor Tasks or Process re-entry.
+child is reaped or equivalently released. For a child of `startGroup`, the host
+additionally attempts to force the end of the whole group, even when the direct
+child has already exited, and custody lasts until the group has ended. Cleanup
+does not rely on guest reachability, garbage collection, terminated Actor Tasks
+or Process re-entry.
 Host aftermath may be asynchronous, and native errors are reported, if at all,
 outside the terminated guest domain.
 
 **Limits.** This is a custody, revocation and attempt-to-reclaim guarantee. It
 does not guarantee termination time, a successful kill, a successful flush,
-descendant cleanup, or a synchronous wait during Process termination.
+descendant cleanup (which is only attempted, for the members of an owned group),
+or a synchronous wait during Process termination.
 Independently provisioned host or other-Process principals are not destroyed
 because one Process loses its rights. No public detach or custody-transfer
 operation exists.
@@ -421,9 +472,9 @@ terminated Process.
 ## 10. Platform, cost and deferrals
 
 Linux and other POSIX systems, macOS/BSD and Windows may implement creation,
-observation and termination differently. No POSIX signal, process-group,
-session, PTY or job-control semantics, and no Windows job-object semantics, are
-portable Core. The native mechanism used by an implementation is not Protos
+observation and termination differently. No POSIX signal, session, PTY or
+job-control semantics, and no Windows job-object semantics, are portable Core.
+Process groups are portable Core only as the owned group of §§4.1 and 7.1. The native mechanism used by an implementation is not Protos
 semantics and is not evidence of sandboxing.
 
 The ability to distinguish normal exit from signal termination is
@@ -440,7 +491,8 @@ synchronization cost.
 
 This revision does not define: shell grammar or quoting, a command-string run
 operation, globbing, a pipeline or general pipe facility, raw signals, PID
-enumeration, force-kill, process trees or groups, PTY/TTY, interactive jobs,
+enumeration, forced termination of a child of `start`, a graceful request to a
+group, several children in one group, process trees, PTY/TTY, interactive jobs,
 daemon detach, cross-Process child authority transfer, distributed execution,
 a public signal number, or an OS sandbox promise.
 
