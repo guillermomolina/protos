@@ -799,6 +799,22 @@ according to what the host provisioned.
 Redirection changes the resource behind the capability; it does not change the
 portable byte protocol.
 
+### When a write to a standard stream fails
+
+A standard stream can stop accepting data while the program runs, for example
+when the disk is full or the reader of a pipe has closed. The write then fails
+with an `IOError`, like any other failed write:
+
+```protos
+IOError.handle(() => {
+    print("result")
+}, (error) => {
+    process.stderr().write(Encoding.UTF8.encode("cannot write the result\n")).value()
+})
+```
+
+If the program does not handle it, the `protos` command ends with status `1`.
+
 ## Standard-stream encodings are explicit associations
 
 The corresponding text associations are:
