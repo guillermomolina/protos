@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.381
+
+- BUG068: The CLI guide and the I/O guide now explain that a failed write to
+  standard output or standard error signals an `IOError`, and how to handle it.
+
 ## 0.4.380
 
 - Remove the unused CPU SIMD diagnostics for `Vector` and `Matrix`: two standalone probes and their Java test classes.
