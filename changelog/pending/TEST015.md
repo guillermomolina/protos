@@ -1,2 +1,0 @@
-- Remove the unused CPU SIMD diagnostics for `Vector` and `Matrix`: two standalone probes and their Java test classes.
-- Keep their unique checks in the permanent linear algebra tests: rectangular Float `matmul`, infinity times zero, and products that underflow to a subnormal value.

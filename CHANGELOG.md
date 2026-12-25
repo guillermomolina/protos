@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.380
+
+- Remove the unused CPU SIMD diagnostics for `Vector` and `Matrix`: two standalone probes and their Java test classes.
+- Keep their unique checks in the permanent linear algebra tests: rectangular Float `matmul`, infinity times zero, and products that underflow to a subnormal value.
+
 ## 0.4.379
 
 - Extend the reinforced Linux Filesystem grant tests: FIFOs and Unix sockets are
