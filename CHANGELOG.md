@@ -16,6 +16,15 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.370
+
+- Protos source text can now begin with an interpreter line such as
+  `#!/usr/bin/env protos`, so an executable script runs directly on Linux and
+  macOS (D309-B). `#!` is a line comment only at the very start of the source;
+  anywhere else outside Strings and comments, `#` is still a lexical error.
+- `std:source/lexer` returns the line as one `LINE_COMMENT` piece, `protos format`
+  keeps it first and unchanged, and it is never read as documentation.
+
 ## 0.4.369
 
 - Keep the 64 MiB guest call-stack budget of the CLI, Test Tool and Task threads permanently, so that 10,000-deep recursive Closure calls complete during host JVM warmup. The value does not change; it is no longer documented as temporary.
