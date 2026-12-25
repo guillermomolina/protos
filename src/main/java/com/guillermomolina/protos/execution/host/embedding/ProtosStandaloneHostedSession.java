@@ -404,10 +404,12 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
             TimingGrant timingGrant)
             throws IOException {
         Path sourcePath = sourceFile.toAbsolutePath().normalize();
-        String characters = Files.readString(sourcePath, StandardCharsets.UTF_8);
+        Path entryFile = ProtosDirectFileModuleResolver.entryFile(sourcePath);
+        String characters = Files.readString(entryFile, StandardCharsets.UTF_8);
         ProtosDirectFileModuleResolver resolver =
                 new ProtosDirectFileModuleResolver(
                         sourcePath,
+                        entryFile,
                         characters,
                         new ProtosStandardLibraryModuleResolver(coreRoot.getParent()));
         ProtosProcessRuntime process = null;
