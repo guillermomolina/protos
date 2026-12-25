@@ -35,6 +35,12 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.542] - 2026-12-25
+
+### D319-B1 — Import root of a linked direct entry file
+
+- `semantics/MODULES.md`: when the selected path of a direct-file entry ends in a symbolic link, the direct-file root is the directory of the file that the link finally reaches, and the entry has that file's module identity. Otherwise the root remains the directory containing the selected path.
+
 ## [0.1.541] - 2026-12-25
 
 ### D309-B — Initial interpreter line
