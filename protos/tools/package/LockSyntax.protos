@@ -14,6 +14,7 @@
 // the specific language governing rights and limitations under the License.
 
 Version: import("./ReleaseVersion.protos")
+Text: import("std:text")
 
 emptyBytes: () => {
     Encoding.UTF8.encode("")
@@ -421,32 +422,19 @@ bareEquals: (token, expected) => {
     result
 }
 
-headerLines: (text) => {
-    source: Encoding.UTF8.encode(text)
-    lines: Array()
-    current: emptyBytes()
-
-    for(octet in source) {
-        if(octet == 10) {
-            line: ""
-            if(current.size() > 0) {
-                line = Encoding.UTF8.decode(current)
-            }
-            lines = Array(...lines, line)
-            current = emptyBytes()
-        }
-
-        (octet == 10).ifFalse(() => {
-            if(octet == 13) {
-                fail()
-            }
-            current.add(octet)
-        })
-    }
-
-    (current.size() == 0).ifFalse(() => {
+// Answers the lines of `text`, which must each end in LF. CR is not allowed.
+terminatedLines: (text) => {
+    if(Text.indexOf(text, "\r") !== null) {
         fail()
-    })
+    }
+    if(!Text.endsWith(text, "\n")) {
+        fail()
+    }
+    Text.lines(text)
+}
+
+headerLines: (text) => {
+    lines: terminatedLines(text)
 
     (lines.size() == 4).ifFalse(() => {
         fail()

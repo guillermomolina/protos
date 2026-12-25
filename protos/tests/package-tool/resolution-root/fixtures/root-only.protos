@@ -28,6 +28,15 @@ tests: [
         (model.root.dependencies.size() == 0).ifFalse(() => { ok = false })
         (model.members.size() == 0).ifFalse(() => { ok = false })
         Assertions.require(ok)
+    }),
+    Test("member-location-keeps-initial-feff", () => {
+        Root: import("tool-source:package/ResolutionRoot.protos")
+        location: "a/\u{FEFF}b"
+        Assertions.require(Root.canonicalMemberLocation(location) == location)
+        for(invalid in ["", "/a", "a/", "a//b", ".", "a/..", "a/./b"]) {
+            Assertions.signals(Error, () => { Root.canonicalMemberLocation(invalid) })
+        }
+        null
     })
 ]
 tests.freeze()

@@ -1,0 +1,257 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/protoslang/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Operations over whole Strings: slicing, literal search, splitting, lines,
+//! trimming and joining.
+//!
+//! Positions are Unicode scalar offsets, as in `String.at`, so a result may
+//! divide a grapheme cluster; `std:text/graphemes` gives safe boundaries.
+//! Comparison is exact, scalar by scalar, without normalization or locale.
+//! An argument of the wrong type or outside its range signals an ordinary
+//! Error; nothing is converted. Every returned Array is new and open.
+
+Arrays: import("std:collections/array")
+
+requireString: (value) => {
+    String.recognizes(value).ifFalse(() => {
+        Error().signal()
+    })
+}
+
+// An empty separator has no single natural meaning, so it is rejected.
+requireSeparator: (separator) => {
+    requireString(separator)
+    if(separator.size() == 0) {
+        Error().signal()
+    }
+}
+
+requirePosition: (value, first, last) => {
+    Integer.recognizes(value).ifFalse(() => {
+        Error().signal()
+    })
+    ((first <= value) && (value <= last)).ifFalse(() => {
+        Error().signal()
+    })
+}
+
+// Answers a fresh Array of at least `count` empty Strings in O(count). `concat`
+// ignores the unused ones, so text is assembled from it in linear time.
+blanks: (count) => {
+    result: [""]
+    while(result.size() < count) {
+        result = Array(...result, ...result)
+    }
+    result
+}
+
+// Answers the scalars [start, end) of `text`, already validated.
+between: (text, start, end) => {
+    count: end - start
+    scalars: blanks(count)
+    index: 0
+    while(index < count) {
+        scalars[index] = text[start + index]
+        index = index + 1
+    }
+    "".concat(...scalars)
+}
+
+// Whether `sought` occurs at `position`, where it is known to fit.
+matchesAt: (text, sought, position) => {
+    size: sought.size()
+    index: 0
+    while((index < size) && (text[position + index] == sought[index])) {
+        index = index + 1
+    }
+    index == size
+}
+
+// Answers the first position >= `from` where `sought` occurs, or null.
+find: (text, sought, from) => {
+    last: text.size() - sought.size()
+    position: from
+    while((position <= last) && !matchesAt(text, sought, position)) {
+        position = position + 1
+    }
+    result: null
+    if(position <= last) {
+        result = position
+    }
+    result
+}
+
+// Collects an unknown number of items. The buffer doubles, because appending
+// to an Array one item at a time copies it every time.
+collector: () => {
+    buffer: [null]
+    count: 0
+    add: (item) => {
+        if(count == buffer.size()) {
+            buffer = Array(...buffer, ...buffer)
+        }
+        buffer[count] = item
+        count = count + 1
+    }
+    toArray: () => {
+        Arrays.take(buffer, count)
+    }
+    {
+        add: add
+        toArray: toArray
+    }
+}
+
+// The 25 scalars with the Unicode 17.0.0 White_Space property.
+whiteSpace:
+    "\u{9}\u{a}\u{b}\u{c}\u{d}\u{20}\u{85}\u{a0}\u{1680}" +
+    "\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}" +
+    "\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
+
+isWhiteSpace: (scalar) => {
+    find(whiteSpace, scalar, 0) !== null
+}
+
+/// Answers the scalars of `text` at the half-open range `[start, end)`, with
+/// `0 <= start <= end <= text.size()`.
+this.slice: (text, start, end) => {
+    requireString(text)
+    requirePosition(start, 0, text.size())
+    requirePosition(end, start, text.size())
+    between(text, start, end)
+}
+
+/// Answers the first position at or after `from` where `sought` occurs in
+/// `text`, or `null` when there is none. `0 <= from <= text.size()`. An empty
+/// `sought` occurs at `from`.
+this.indexOf: (text, sought, from: 0) => {
+    requireString(text)
+    requireString(sought)
+    requirePosition(from, 0, text.size())
+    find(text, sought, from)
+}
+
+/// Answers whether `text` begins with `prefix`. An empty prefix always matches.
+this.startsWith: (text, prefix) => {
+    requireString(text)
+    requireString(prefix)
+    (prefix.size() <= text.size()) && matchesAt(text, prefix, 0)
+}
+
+/// Answers whether `text` ends with `suffix`. An empty suffix always matches.
+this.endsWith: (text, suffix) => {
+    requireString(text)
+    requireString(suffix)
+    start: text.size() - suffix.size()
+    (start >= 0) && matchesAt(text, suffix, start)
+}
+
+/// Answers an Array of every field of `text` between occurrences of the
+/// nonempty `separator`, found from left to right without overlap. Empty
+/// fields are kept, so n separators give n + 1 fields and `""` gives `[""]`.
+this.split: (text, separator) => {
+    requireString(text)
+    requireSeparator(separator)
+    fields: collector()
+    start: 0
+    found: find(text, separator, 0)
+    while(found !== null) {
+        fields.add(between(text, start, found))
+        start = found + separator.size()
+        found = find(text, separator, start)
+    }
+    fields.add(between(text, start, text.size()))
+    fields.toArray()
+}
+
+/// Answers `[before, after]` around the first occurrence of the nonempty
+/// `separator`, or `null` when `text` does not contain it.
+this.splitFirst: (text, separator) => {
+    requireString(text)
+    requireSeparator(separator)
+    result: null
+    found: find(text, separator, 0)
+    if(found !== null) {
+        result = Array(
+            between(text, 0, found),
+            between(text, found + separator.size(), text.size())
+        )
+    }
+    result
+}
+
+/// Answers an Array of the lines that successive `TextReader.readLine()` calls
+/// answer for the same text. LF, CR and CRLF each end one line and are
+/// omitted. A final terminator adds no empty line, and `""` has no lines.
+this.lines: (text) => {
+    requireString(text)
+    found: collector()
+    size: text.size()
+    start: 0
+    index: 0
+    while(index < size) {
+        scalar: text[index]
+        next: index + 1
+        if((scalar == "\n") || (scalar == "\r")) {
+            found.add(between(text, start, index))
+            if((scalar == "\r") && (next < size) && (text[next] == "\n")) {
+                next = next + 1
+            }
+            start = next
+        }
+        index = next
+    }
+    if(start < size) {
+        found.add(between(text, start, size))
+    }
+    found.toArray()
+}
+
+/// Answers `text` without its leading and trailing Unicode 17.0.0
+/// White_Space scalars, the set that `\s` matches in `std:regex/regex`. It
+/// includes U+00A0 but neither U+FEFF nor U+200B.
+this.trim: (text) => {
+    requireString(text)
+    start: 0
+    end: text.size()
+    while((start < end) && isWhiteSpace(text[start])) {
+        start = start + 1
+    }
+    while((start < end) && isWhiteSpace(text[end - 1])) {
+        end = end - 1
+    }
+    between(text, start, end)
+}
+
+/// Answers the Strings of the standard Array `parts` in order, with
+/// `separator` between them. An empty Array answers `""`.
+this.join: (parts, separator) => {
+    Array.recognizes(parts).ifFalse(() => {
+        Error().signal()
+    })
+    requireString(separator)
+    items: Array(...parts)
+    pieces: blanks(items.size() * 2)
+    index: 0
+    while(index < items.size()) {
+        requireString(items[index])
+        if(index > 0) {
+            pieces[(index * 2) - 1] = separator
+        }
+        pieces[index * 2] = items[index]
+        index = index + 1
+    }
+    "".concat(...pieces)
+}

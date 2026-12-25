@@ -22,6 +22,8 @@
 // Object bodies, Map bodies, ordinary Closures and trailing Closures. Comments
 // and soft-100 wrapping remain fail-closed/deferred.
 
+Text: import("std:text")
+
 indent: (level) => {
     result: ""
     index: 0
@@ -82,21 +84,6 @@ usesLogicalNewline: (items, layout) => {
 
 formatExpression: null
 
-containsNewline: (text) => {
-    result: false
-    index: 0
-
-    while(index < text.size()) {
-        if(text[index] == "\n") {
-            result = true
-        }
-
-        index = index + 1
-    }
-
-    result
-}
-
 // D233-B1: a symbolic prefix immediately followed by another symbolic
 // character would lex as one maximal-munch run (for example "~-a" or "^~a"),
 // so a lexical space separates them. Identifiers, literals and groups stay
@@ -133,7 +120,7 @@ joinSymbolicPrefix: (prefix, text) => {
 
 fitsAtIndent: (text, level) => {
     result:
-        !containsNewline(text)
+        Text.indexOf(text, "\n") === null
 
     if(result) {
         result =
@@ -198,11 +185,11 @@ formatBinary: (node, level, layout) => {
 
     shouldBreak: false
 
-    if(containsNewline(left)) {
+    if(Text.indexOf(left, "\n") !== null) {
         shouldBreak = true
     }
 
-    if(containsNewline(right)) {
+    if(Text.indexOf(right, "\n") !== null) {
         shouldBreak = true
     }
 
@@ -366,11 +353,11 @@ formatCallHead: (receiver, arguments, count, level, layout) => {
 
     shouldBreak: false
 
-    if(containsNewline(receiver)) {
+    if(Text.indexOf(receiver, "\n") !== null) {
         shouldBreak = true
     }
 
-    if(containsNewline(flatArguments)) {
+    if(Text.indexOf(flatArguments, "\n") !== null) {
         shouldBreak = true
     }
 
@@ -418,7 +405,7 @@ formatArray: (arguments, level, layout) => {
 
     shouldBreak: false
 
-    if(containsNewline(flatArguments)) {
+    if(Text.indexOf(flatArguments, "\n") !== null) {
         shouldBreak = true
     }
 
@@ -1009,7 +996,7 @@ formatBracedBody: (owner, items, formatItems, level, layout) => {
             // embedded either way, so the brace keeps its canonical line.
             keepsClosing:
                 (last.placement == "EMBEDDED_BETWEEN_TOKENS") &&
-                containsNewline(last.rawText) &&
+                (Text.indexOf(last.rawText, "\n") !== null) &&
                 (!commentsBreakLine(after))
 
             if(!keepsClosing) {
@@ -1206,7 +1193,7 @@ formatParenthesizedParameters: (parameters, level, layout) => {
 
     shouldBreak: false
 
-    if(containsNewline(flatParameters)) {
+    if(Text.indexOf(flatParameters, "\n") !== null) {
         shouldBreak = true
     }
 
