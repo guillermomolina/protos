@@ -16,6 +16,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.376
+
+- Lower the separate root of an inline callback literal only when a receiver first selects another behavior, instead of lowering one for every declaration context in advance.
+
+- Reduce the work of lowering source to bytecode by comparing callback declaration contexts by their distinguishing locals first and checking argument forms without streams.
+
 ## 0.4.375
 
 - A local program can now use files outside its launch directory. `hostPaths.locate("/etc/hosts").value()` answers an object with a `filesystem` over the containing directory and the `path` of the file in it, ready for `std:io/files`. Absolute and relative host paths work, including `..` and links in the parent; a final link is followed only with `followLink: true`.
