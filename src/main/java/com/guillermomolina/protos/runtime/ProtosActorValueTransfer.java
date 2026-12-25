@@ -18,6 +18,7 @@ package com.guillermomolina.protos.runtime;
 
 import com.guillermomolina.protos.runtime.io.ProtosFileValue;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.io.ProtosHostPathsValue;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import com.guillermomolina.protos.runtime.io.ProtosTcpConnectionValue;
 import com.guillermomolina.protos.runtime.io.ProtosTcpAcceptorValue;
@@ -468,6 +469,7 @@ public final class ProtosActorValueTransfer {
                     || value instanceof ProtosActivation
                     || value instanceof ProtosFileValue
                     || value instanceof ProtosFilesystemValue
+                    || value instanceof ProtosHostPathsValue
                     || value instanceof ProtosNetworkCapabilityValue
                     // D223-A1: Resolver authority is never transferred or delegated.
                     || value instanceof ProtosResolverCapabilityValue

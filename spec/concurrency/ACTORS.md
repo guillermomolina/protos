@@ -715,6 +715,7 @@ Transferability currently follows these rules:
 -   Network: not transferable
 -   Resolver: not transferable and not delegable (`../io/NETWORK.md` §14.9); resolved `IpAddress` values remain ordinary transferable data
 -   Entropy: a live grant is neither transferable nor delegable (`../io/ENTROPY.md` §4); completed `Bytes` are ordinary value-copy data
+-   Host path grant (`hostPaths`) and the Filesystems it locates: not transferable and not delegable (`../io/FILESYSTEM.md` §20.6)
 -   External execution grant: transferable only through explicit Actor delegation (`../io/EXTERNAL_PROCESS.md` §9); child capabilities and child endpoints: not transferable
 -   TcpListener: not transferable
 -   TcpConnection: not transferable

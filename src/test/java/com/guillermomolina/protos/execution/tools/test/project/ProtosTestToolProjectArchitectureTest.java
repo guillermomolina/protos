@@ -204,7 +204,7 @@ final class ProtosTestToolProjectArchitectureTest {
                 between(ordinary, "static ProtosOrdinaryTreeFilesystemBackend provisionReadOnly(",
                         "public static ProtosOrdinaryTreeFilesystemBackend provisionWritable(");
         assertTrue(readOnlyProvisioning.contains(
-                "new ProtosOrdinaryTreeFilesystemBackend(provider, base, false)"));
+                "new ProtosOrdinaryTreeFilesystemBackend(provider, base, false, null)"));
         // No worker, executor or scheduler is introduced for Case custody.
         for (String forbidden :
                 new String[] {"new Thread(", "Executors.", "ExecutorService", "ScheduledExecutor"}) {

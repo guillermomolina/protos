@@ -49,10 +49,11 @@ import org.graalvm.polyglot.io.FileSystem;
  * Ordinary controlled-namespace Filesystem custody ({@code FILESYSTEM.md} §20.1, §20.5) over one
  * explicitly host-authorized directory of one standard Polyglot provider.
  *
- * <p>Two host routes provision it, each with independent custody: the read-only fixture route
+ * <p>Three host routes provision it. Two have independent custody: the read-only fixture route
  * ({@link ProtosNioReadOnlyTreeFilesystemBackend#authorizeOrdinaryReadOnly}), backed by the
  * standard read-only provider over the host provider, and the portable application grant
- * ({@link #provisionWritable}), backed by the host's default provider. The read-only/read-write
+ * ({@link #provisionWritable}), backed by the host's default provider. Directories located by a
+ * program ({@link #locatedDirectory}) share one custody. The read-only/read-write
  * distinction is fixed by the host at provisioning; a read-only custody is enforced by its
  * read-only provider, not only by this object.
  *
@@ -101,16 +102,22 @@ public final class ProtosOrdinaryTreeFilesystemBackend
     private final FileSystem provider;
     private final Path authorityRoot;
     private final boolean writable;
+    /* The custody that owns this directory's Files and revocation, or null when it is this one. */
+    private final ProtosOrdinaryTreeFilesystemBackend custody;
     /* Guarded by this. */
     private boolean closed;
     /* Guarded by this; Files still open, created by the first acquisition. */
     private ArrayList<ProtosSelectedChannelResource> openResources;
 
     private ProtosOrdinaryTreeFilesystemBackend(
-            FileSystem provider, Path authorityRoot, boolean writable) {
+            FileSystem provider,
+            Path authorityRoot,
+            boolean writable,
+            ProtosOrdinaryTreeFilesystemBackend custody) {
         this.provider = Objects.requireNonNull(provider, "provider");
         this.authorityRoot = Objects.requireNonNull(authorityRoot, "authorityRoot");
         this.writable = writable;
+        this.custody = custody;
     }
 
     /**
@@ -121,7 +128,7 @@ public final class ProtosOrdinaryTreeFilesystemBackend
     static ProtosOrdinaryTreeFilesystemBackend provisionReadOnly(FileSystem provider, Path base)
             throws IOException {
         requireOrdinaryDirectory(provider, base);
-        return new ProtosOrdinaryTreeFilesystemBackend(provider, base, false);
+        return new ProtosOrdinaryTreeFilesystemBackend(provider, base, false, null);
     }
 
     /**
@@ -138,6 +145,36 @@ public final class ProtosOrdinaryTreeFilesystemBackend
             throws IOException {
         Objects.requireNonNull(authorizedRoot, "authorizedRoot");
         FileSystem provider = FileSystem.newDefaultFileSystem();
+        return new ProtosOrdinaryTreeFilesystemBackend(
+                provider, selectAbsoluteRoot(provider, authorizedRoot), true, null);
+    }
+
+    /**
+     * Portable writable custody shared by the directories a program locates later. {@code base} is
+     * retained without being observed, because locating an absolute directory does not need it.
+     */
+    static ProtosOrdinaryTreeFilesystemBackend custodyForLocatedDirectories(Path base) {
+        return new ProtosOrdinaryTreeFilesystemBackend(
+                FileSystem.newDefaultFileSystem(), base, true, null);
+    }
+
+    /**
+     * Portable writable access to another real directory within this custody: its Files are
+     * registered here and revoking this custody revokes it. Nothing is retained per directory.
+     */
+    @TruffleBoundary
+    ProtosOrdinaryTreeFilesystemBackend locatedDirectory(Path directory) throws IOException {
+        requireOpen();
+        return new ProtosOrdinaryTreeFilesystemBackend(
+                provider, selectAbsoluteRoot(provider, directory), true, this);
+    }
+
+    FileSystem provider() {
+        return provider;
+    }
+
+    private static Path selectAbsoluteRoot(FileSystem provider, Path authorizedRoot)
+            throws IOException {
         if (!authorizedRoot.isAbsolute()
                 || !authorizedRoot.equals(authorizedRoot.normalize())) {
             throw new IOException("ordinary Filesystem root must be exact and absolute");
@@ -146,8 +183,7 @@ public final class ProtosOrdinaryTreeFilesystemBackend
         for (Path component : authorizedRoot) {
             components.add(component.toString());
         }
-        Path root = selectRoot(provider, authorizedRoot.getRoot(), components);
-        return new ProtosOrdinaryTreeFilesystemBackend(provider, root, true);
+        return selectRoot(provider, authorizedRoot.getRoot(), components);
     }
 
     /**
@@ -865,24 +901,40 @@ public final class ProtosOrdinaryTreeFilesystemBackend
         }
     }
 
-    private synchronized boolean isClosed() {
-        return closed;
+    private boolean isClosed() {
+        if (custody != null) {
+            return custody.isClosed();
+        }
+        synchronized (this) {
+            return closed;
+        }
     }
 
-    private synchronized boolean register(ProtosSelectedChannelResource resource) {
-        if (closed) {
-            return false;
+    private boolean register(ProtosSelectedChannelResource resource) {
+        if (custody != null) {
+            return custody.register(resource);
         }
-        if (openResources == null) {
-            openResources = new ArrayList<>();
+        synchronized (this) {
+            if (closed) {
+                return false;
+            }
+            if (openResources == null) {
+                openResources = new ArrayList<>();
+            }
+            openResources.add(resource);
+            return true;
         }
-        openResources.add(resource);
-        return true;
     }
 
-    private synchronized void unregister(ProtosSelectedChannelResource resource) {
-        if (openResources != null) {
-            openResources.remove(resource);
+    private void unregister(ProtosSelectedChannelResource resource) {
+        if (custody != null) {
+            custody.unregister(resource);
+            return;
+        }
+        synchronized (this) {
+            if (openResources != null) {
+                openResources.remove(resource);
+            }
         }
     }
 

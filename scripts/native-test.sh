@@ -460,6 +460,8 @@ run_execution_case DEFAULT_GRANTED 0 'true' -e "${execution_probe}"
 run_execution_case RESTRICTED_DENIED 0 'false' --restricted -e "${execution_probe}"
 run_execution_case OTHERS_DENIED 0 'false' --allow-clock --allow-entropy -e "${execution_probe}"
 run_execution_case GRANTED 0 'true' --allow-execution -e "${execution_probe}"
+run_execution_case HOST_PATHS_DIRECTORY 0 'true' --allow-host-paths -e 'print(hostPaths.locate("/").value().path == Path.relative())'
+run_execution_case HOST_PATHS_ENTRY 0 'true' --allow-host-paths -e 'print(hostPaths.locate("/tmp/../absent").value().path == Path.relative().child("absent"))'
 run_execution_case SPAWNED_NOT_INHERITED 0 'false' --allow-execution "${execution_spawn}"
 if [[ -x /bin/echo ]]; then
     run_execution_case LAUNCH_AND_STREAMS 0 $'true\ntrue' --allow-execution -e "${execution_launch}"

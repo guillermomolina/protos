@@ -133,6 +133,7 @@ public final class ProtosCli {
             "--assure-filesystem-ordinary-access-profile";
     private static final String FILESYSTEM_ASSURANCE_PREFIX =
             FILESYSTEM_ASSURANCE_OPTION + "=";
+    private static final String ALLOW_HOST_PATHS_OPTION = "--allow-host-paths";
     /** Replaces the default application grants with only those the invocation selects. */
     private static final String RESTRICTED_OPTION = "--restricted";
     private static final String RESTRICTED_PREFIX = RESTRICTED_OPTION + "=";
@@ -239,6 +240,7 @@ public final class ProtosCli {
                             || value.equals("--allow-timing")
                             || value.equals("--allow-execution")
                             || value.startsWith("--allow-execution=")
+                            || isHostPathsOption(value)
                             || value.equals(ALLOW_LIBRARY_OPTION)
                             || isFilesystemOption(value)
                             || isRestrictedOption(value)
@@ -307,6 +309,7 @@ public final class ProtosCli {
             boolean allowClock = false;
             boolean allowTiming = false;
             boolean allowExecution = false;
+            boolean allowHostPaths = false;
             boolean restricted = false;
             Path grantedFilesystemRoot = null;
             // Provider-policy selection of the Filesystem grant; null means unspecified.
@@ -328,6 +331,7 @@ public final class ProtosCli {
                             || args[first].equals("--allow-timing")
                             || args[first].equals("--allow-execution")
                             || args[first].startsWith("--allow-execution=")
+                            || isHostPathsOption(args[first])
                             || isFilesystemOption(args[first])
                             || isRestrictedOption(args[first])
                             || args[first].equals("--service")
@@ -461,6 +465,15 @@ public final class ProtosCli {
                     first++;
                     continue;
                 }
+                if (isHostPathsOption(args[first])) {
+                    String invalid = hostPathsOptionError(args[first], allowHostPaths);
+                    if (invalid != null) {
+                        return usage(err, invalid);
+                    }
+                    allowHostPaths = true;
+                    first++;
+                    continue;
+                }
                 if (args[first].equals(ALLOW_LIBRARY_OPTION)) {
                     if (first + 1 >= args.length) {
                         return usage(err, ALLOW_LIBRARY_OPTION + " requires alias=target");
@@ -558,6 +571,7 @@ public final class ProtosCli {
                     && !args[0].equals("run")
                     && (allowResolver || allowNetwork
                             || allowEntropy || allowClock || allowTiming || allowExecution
+                            || allowHostPaths
                             || restricted
                             || grantedFilesystemRoot != null
                             || filesystemMode != null
@@ -575,6 +589,7 @@ public final class ProtosCli {
                                                     && value.equals("--allow-timing"))
                                             || value.equals("--allow-execution")
                                             || value.startsWith("--allow-execution=")
+                                            || isHostPathsOption(value)
                                             || value.equals(ALLOW_LIBRARY_OPTION)
                                             || isFilesystemOption(value)
                                             || isRestrictedOption(value)
@@ -587,6 +602,7 @@ public final class ProtosCli {
 
             if ((allowResolver || allowNetwork || allowEntropy || allowClock || allowTiming
                     || allowExecution
+                    || allowHostPaths
                     || restricted
                     || grantedFilesystemRoot != null
                     || filesystemMode != null
@@ -612,6 +628,9 @@ public final class ProtosCli {
                 }
                 filesystemGrant = filesystemGrant(
                         grantedFilesystemRoot, filesystemMode, ordinaryAccessProfileAssured, err);
+                if (allowHostPaths) {
+                    filesystemGrant = filesystemGrant.withHostPaths(invocationDirectory);
+                }
                 boolean applicationEntry =
                         args.length == 0
                                 || args[0].equals("-e")
@@ -659,6 +678,7 @@ public final class ProtosCli {
                                 || args[entry].equals("--allow-timing")
                                 || args[entry].equals("--allow-execution")
                                 || args[entry].startsWith("--allow-execution=")
+                                || isHostPathsOption(args[entry])
                                 || isFilesystemOption(args[entry])
                                 || isRestrictedOption(args[entry])
                                 || args[entry].equals("--service")
@@ -755,6 +775,12 @@ public final class ProtosCli {
                             return usage(err, "--allow-execution may be given only once");
                         }
                         allowExecution = true;
+                    } else if (isHostPathsOption(args[entry])) {
+                        String invalid = hostPathsOptionError(args[entry], allowHostPaths);
+                        if (invalid != null) {
+                            return usage(err, invalid);
+                        }
+                        allowHostPaths = true;
                     } else {
                         if (requestedService != null) {
                             return usage(err, "--service may be given only once");
@@ -806,6 +832,9 @@ public final class ProtosCli {
                 }
                 filesystemGrant = filesystemGrant(
                         grantedFilesystemRoot, filesystemMode, ordinaryAccessProfileAssured, err);
+                if (allowHostPaths) {
+                    filesystemGrant = filesystemGrant.withHostPaths(invocationDirectory);
+                }
                 if (!restricted && requestedService == null) {
                     selectDefaultGrantsUnlessSelected(invocationDirectory, err);
                 }
@@ -907,6 +936,19 @@ public final class ProtosCli {
                 || value.startsWith("--cooperative-interrupt=");
     }
 
+    private static boolean isHostPathsOption(String value) {
+        return value.equals(ALLOW_HOST_PATHS_OPTION)
+                || value.startsWith(ALLOW_HOST_PATHS_OPTION + "=");
+    }
+
+    /** The usage diagnostic of one {@code --allow-host-paths}, or {@code null} when valid. */
+    private static String hostPathsOptionError(String option, boolean alreadyGiven) {
+        if (!option.equals(ALLOW_HOST_PATHS_OPTION)) {
+            return ALLOW_HOST_PATHS_OPTION + " accepts no value";
+        }
+        return alreadyGiven ? ALLOW_HOST_PATHS_OPTION + " may be given only once" : null;
+    }
+
     private static boolean isRestrictedOption(String value) {
         return value.equals(RESTRICTED_OPTION) || value.startsWith(RESTRICTED_PREFIX);
     }
@@ -932,7 +974,8 @@ public final class ProtosCli {
                 || clockAuthorized
                 || timingAuthorized
                 || executionAuthorized
-                || filesystemGrant.granted()) {
+                || filesystemGrant.granted()
+                || filesystemGrant.hostPathsGranted()) {
             return;
         }
         networkAuthorized = true;
@@ -954,7 +997,8 @@ public final class ProtosCli {
                         reason ->
                                 err.println(
                                         "protos: default filesystem grant is unavailable: "
-                                                + reason));
+                                                + reason))
+                        .withHostPaths(invocationDirectory);
     }
 
     private static boolean isFilesystemGrantOption(String value) {
@@ -3978,18 +4022,18 @@ public final class ProtosCli {
     private static void help(PrintStream out) {
         out.println(
                 "Usage:\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <file> [args...]\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] -e <source> [args...]\n"
-                        + "  protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] <file> [args...]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--service=<binding>] <file> [args...]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] -e <source> [args...]\n"
+                        + "  protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] <file> [args...]\n"
                         + "  protos language-server\n"
-                        + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <entry> [args...]\n"
+                        + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--service=<binding>] <entry> [args...]\n"
                         + "  protos package [args...]\n"
                         + "  protos test [--jobs N] [args...]\n"
                         + "  protos [--foreign-provider-path <paths>] test --tui [--jobs N] [args...]\n"
                         + "  protos test --project <dir> [--group <name>] [--allow-timing] [--allow-network] [--allow-resolver] [--fixtures <dir>] [--show-output] [args...]\n"
                         + "  protos format [<file>]\n"
                         + "  protos lint [--output text|json] [--fail-on-warning] [<file>]\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths]\n"
                         + "  protos --allow-filesystem=<dir> <file> [args...]\n"
                         + "  protos --allow-filesystem=<dir> -e <source> [args...]\n"
                         + "  protos --allow-filesystem=<dir>\n"
@@ -4010,8 +4054,8 @@ public final class ProtosCli {
                         + "  protos --restricted [--allow-...] <file> [args...]\n\n"
                         + "Permissions:\n"
                         + "  A file, -e, REPL, run or debug program given no --allow-... capability option\n"
-                        + "  receives network, resolver, entropy, clock, timing, execution, and filesystem\n"
-                        + "  over the current directory, so run only code you trust with your user account.\n"
+                        + "  receives network, resolver, entropy, clock, timing, execution, hostPaths, and\n"
+                        + "  filesystem over the current directory, so run only code you trust with your user account.\n"
                         + "  Any such option replaces that default with exactly the capabilities listed.\n"
                         + "  --restricted starts from none. Neither is an operating-system sandbox.\n"
                         + "  Services (--service) and bundled Tools never receive the default.\n\n"
@@ -4038,6 +4082,9 @@ public final class ProtosCli {
                         + "      one-shot timers and Future deadline observation; independent of --allow-clock)\n"
                         + "  --allow-execution (initial application RootActor only; direct OS child launch,\n"
                         + "      no shell, no Filesystem or other authority; before <file>, -e, REPL or the run/debug entry)\n"
+                        + "  --allow-host-paths (initial application RootActor only; hostPaths.locate turns any\n"
+                        + "      host path into a writable Filesystem over its directory; before <file>, -e,\n"
+                        + "      REPL or the run/debug entry)\n"
                         + "  --allow-filesystem=<dir> (application RootActor only; one existing "
                         + "directory)\n"
                         + "  --filesystem-mode=portable|reinforced (with --allow-filesystem only; "

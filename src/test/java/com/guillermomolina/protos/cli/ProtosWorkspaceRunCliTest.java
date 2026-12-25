@@ -497,7 +497,7 @@ final class ProtosWorkspaceRunCliTest {
         Result help = runPublic("--help");
         assertEquals(0, help.code());
         assertTrue(help.stdout().contains(
-                "protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <entry> [args...]"));
+                "protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--service=<binding>] <entry> [args...]"));
         assertTrue(help.stdout().contains("current directory"));
         assertTrue(help.stdout().contains("neither 'run' nor <entry>"));
     }
@@ -539,7 +539,7 @@ final class ProtosWorkspaceRunCliTest {
         Files.writeString(project.resolve("Main/module.protos"), """
                 out: TextWriter(process.stdout(), process.stdoutEncoding())
                 names: ["filesystem", "network", "resolver", "entropy", "clock", "timing",
-                    "execution"]
+                    "execution", "hostPaths"]
                 initial: context
                 names.each((name) => {
                     if(initial.hasSlot(name)) { out.writeLine(name).value() }
@@ -549,7 +549,7 @@ final class ProtosWorkspaceRunCliTest {
                 """);
         var granted = ProtosI211StandaloneInterruptionTest.executable(project, "run", "Main");
         assertEquals(0, granted.code(), granted.stderr());
-        assertEquals("filesystem\nnetwork\nresolver\nentropy\nclock\ntiming\nexecution\ndone\n",
+        assertEquals("filesystem\nnetwork\nresolver\nentropy\nclock\ntiming\nexecution\nhostPaths\ndone\n",
                 granted.stdout());
         for (String[] arguments : new String[][] {
                 {"--restricted", "run", "Main"}, {"run", "--restricted", "Main"}}) {

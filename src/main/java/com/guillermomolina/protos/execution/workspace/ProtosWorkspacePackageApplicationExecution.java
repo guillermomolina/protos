@@ -735,7 +735,7 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 filesystem.marker(),
                 network,
                 resolverCapability,
-                entropy, clock, execution, timing);
+                entropy, clock, execution, timing, filesystem.hostPaths());
     }
 
     private static ProtosExecutionOutcome executeBootstrappedEntry(
