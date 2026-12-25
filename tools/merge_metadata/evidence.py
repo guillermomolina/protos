@@ -492,15 +492,43 @@ def admit(github: Any, number: int, base: str, head: str) -> dict[str, Any]:
     return {"pr": number, "base": base, "head": head, "verdict": "ADMITTED"}
 
 
-def find_prospective(github: Any, root: Path, number: int, base: str, head: str) -> dict[str, Any]:
-    """Exact successful FULL evidence for (PR, base, head), bounded; never 'latest'."""
-    require(SHA.fullmatch(head or ""), "substantive head must be an exact 40-hex SHA")
+def candidate_runs(github: Any, head: str) -> list[dict[str, Any]]:
+    """The CI runs of exactly this PR head, newest first."""
+    require(SHA.fullmatch(head or ""), "head must be an exact 40-hex SHA")
     runs = github.bounded(f"{API}/actions/workflows/tests.yml/runs", "workflow_runs",
                           f"event=pull_request&head_sha={head}")
+    return sorted((run for run in runs
+                   if run.get("head_sha") == head and run.get("path") == WORKFLOW_PATH),
+                  key=lambda run: run.get("id") or 0, reverse=True)
+
+
+def latest_run(github: Any, head: str) -> dict[str, Any] | None:
+    """The unfinished CI run of this head, else its newest one, else None.
+
+    It only schedules work. It is never evidence that a candidate passed.
+    """
+    runs = candidate_runs(github, head)
+    return next((run for run in runs if run.get("status") != "completed"),
+                runs[0] if runs else None)
+
+
+def validation_failed(github: Any, run: dict[str, Any]) -> bool:
+    """True when the FULL lanes of a finished run ran and were rejected.
+
+    A run that was superseded in the queue fails in admission instead, and its
+    aggregate is skipped.
+    """
+    if run.get("status") != "completed" or run.get("conclusion") != "failure":
+        return False
+    names = (PR_VALIDATION, SERIALIZED_PREFIX + PR_VALIDATION)
+    return any(job.get("name") in names and job.get("conclusion") == "failure"
+               for job in github.items(f"{API}/actions/runs/{run['id']}/jobs", "jobs"))
+
+
+def find_prospective(github: Any, root: Path, number: int, base: str, head: str) -> dict[str, Any]:
+    """Exact successful FULL evidence for (PR, base, head), bounded; never 'latest'."""
     pending, problems = [], []
-    for run in sorted(runs, key=lambda item: item.get("id") or 0, reverse=True):
-        if run.get("head_sha") != head or run.get("path") != WORKFLOW_PATH:
-            continue
+    for run in candidate_runs(github, head):
         if run.get("status") != "completed":
             pending.append(run.get("id"))
             continue

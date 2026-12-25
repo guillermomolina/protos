@@ -620,6 +620,41 @@ class ProspectiveEvidenceTests(unittest.TestCase):
         with self.assertRaises(evidence.EvidenceError):
             evidence.verify_pull_request(github, self.repo.root, PR, ACCEPT_RUN, 1)
 
+    def test_run_state_schedules_work_but_is_never_evidence(self):
+        path = ".github/workflows/tests.yml"
+
+        def run(number, status, conclusion=None, **changes):
+            return dict({"id": number, "head_sha": self.head, "path": path, "status": status,
+                         "conclusion": conclusion}, **changes)
+
+        def github(*runs, jobs=()):
+            return FakeGitHub({
+                REPO + "/actions/workflows/tests.yml/runs?event=pull_request&head_sha=" + self.head:
+                    {"workflow_runs": list(runs)},
+                REPO + "/actions/runs/7/jobs": {"jobs": list(jobs)}}, {})
+
+        self.assertIsNone(evidence.latest_run(github(), self.head))
+        self.assertIsNone(evidence.latest_run(github(
+            run(1, "queued", path=".github/workflows/other.yml"),
+            run(2, "queued", head_sha="a" * 40)), self.head))
+        self.assertEqual(3, evidence.latest_run(github(
+            run(2, "completed", "success"), run(3, "completed", "failure")), self.head)["id"])
+        # An unfinished older run, for example a re-run, is still in progress.
+        self.assertEqual(2, evidence.latest_run(github(
+            run(2, "in_progress"), run(3, "completed", "failure")), self.head)["id"])
+
+        def aggregate(conclusion, name="validation / protos-pr-validation"):
+            return github(jobs=[{"name": "validation / admission", "conclusion": "failure"},
+                                {"name": name, "conclusion": conclusion}])
+        failed = run(7, "completed", "failure")
+        self.assertTrue(evidence.validation_failed(aggregate("failure"), failed))
+        self.assertTrue(evidence.validation_failed(aggregate("failure", "protos-pr-validation"), failed))
+        # A candidate superseded in the queue ran no lane: it was not rejected.
+        self.assertFalse(evidence.validation_failed(aggregate("skipped"), failed))
+        for other in (run(7, "completed", "cancelled"), run(7, "completed", "success"),
+                      run(7, "in_progress")):
+            self.assertFalse(evidence.validation_failed(aggregate("failure"), other))
+
     def test_admission_requires_the_current_open_candidate(self):
         def github(state="open", head=None, branch="main", tip=None):
             return FakeGitHub({

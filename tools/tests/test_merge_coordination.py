@@ -17,6 +17,7 @@
 
 import base64
 import dataclasses
+import datetime
 from pathlib import Path
 import sys
 import unittest
@@ -122,6 +123,24 @@ class CoordinationTests(unittest.TestCase):
                                     side_effect=self.find_prospective)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # CI runs by head; by default every head has a finished run.
+        self.runs = {}
+        self.rejected = set()
+        for name, fake in (("latest_run", self.latest_run),
+                           ("validation_failed", lambda reader, run: run["head_sha"] in self.rejected)):
+            patcher = mock.patch.object(coordinate.evidence, name, side_effect=fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.now = datetime.datetime(2000, 1, 1, tzinfo=datetime.timezone.utc)
+
+    def latest_run(self, reader, head):
+        run = self.runs.get(head, self.ci_run(head, "completed", "success"))
+        return run() if callable(run) else run
+
+    @staticmethod
+    def ci_run(head, status, conclusion=None, started="2000-01-01T00:00:00Z"):
+        return {"id": 9, "head_sha": head, "status": status, "conclusion": conclusion,
+                "run_started_at": started}
 
     def find_prospective(self, reader, root, number, base, head):
         if self.validated is not None and (base, head) not in self.validated:
@@ -135,7 +154,7 @@ class CoordinationTests(unittest.TestCase):
         trusted = github.main if trusted == "main" else trusted
         result = coordinate.Coordinator(github, fetched.append, self.repo.root, trusted,
                                         log=self.logs.append, sleep=lambda _: None,
-                                        reader=object())
+                                        reader=object(), now=lambda: self.now)
         result.fetched = fetched
         return result
 
@@ -210,8 +229,7 @@ class CoordinationTests(unittest.TestCase):
                  node(4, head, autoMergeRequest=None),
                  node(5, head, isDraft=True)]
         github = FakeGitHub(self.repo, self.repo.base, nodes)
-        with self.assertRaises(coordinate.CoordinationError):
-            self.coordinator(github).run()
+        self.assertEqual("blocked", self.coordinator(github).run())
         github.nodes = nodes[1:]
         self.assertEqual("idle", self.coordinator(github).run())
         self.assertEqual([], github.mutations)
@@ -276,9 +294,10 @@ class CoordinationTests(unittest.TestCase):
         one, main = self.branch("one"), self.advanced_main()
         github = FakeGitHub(self.repo, main, [node(1, one), node(2, self.branch("two", main))])
         github.reject_update = {"PR_1": "gh: base changed\n"}
+        # Validated work is published before anything is rebased.
         self.assertEqual("finalized", self.coordinator(github).run())
-        self.assertEqual(2, len(github.mutations))
-        self.assertEqual("branch-2", github.mutations[1][1]["input"]["branch"]["branchName"])
+        self.assertEqual(1, len(github.mutations))
+        self.assertEqual("branch-2", github.mutations[0][1]["input"]["branch"]["branchName"])
         self.assertEqual(one, github.nodes[0]["headRefOid"])
 
     def test_rebase_conflict_skips_only_the_rejected_pr(self):
@@ -403,12 +422,14 @@ class CoordinationTests(unittest.TestCase):
         github = FakeGitHub(self.repo, main, [
             node(1, head, viewerCanUpdateBranch=False),
             node(2, other, enabled="2026-12-14T11:00:%02dZ")])
-        self.assertEqual("stopped", self.coordinator(github).run())
+        # The blocked PR is never updated, and it does not block the next one.
+        self.assertEqual("updated", self.coordinator(github).run())
         github.nodes[0]["viewerCanUpdateBranch"] = True
         github.nodes[0]["mergeable"] = "UNKNOWN"
         github.nodes[1]["mergeable"] = "MERGEABLE"
-        self.assertEqual("stopped", self.coordinator(github).run())
-        self.assertEqual([], github.mutations)
+        self.assertEqual("updated", self.coordinator(github).run())
+        self.assertEqual([{"id": "PR_2", "head": other}] * 2,
+                         [variables for _, variables in github.mutations])
 
     def test_main_beyond_trusted_checkout_stops(self):
         github = FakeGitHub(self.repo, self.repo.base, [node(1, self.branch("one"))])
@@ -557,12 +578,142 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual("stopped", self.coordinator(github).run())
         self.assertEqual([], github.mutations)
 
+    def test_nothing_is_rebased_while_a_current_candidate_validates(self):
+        main, stale = self.advanced_main(), self.branch("stale")
+        current = self.branch("current", main)
+        self.validated = set()
+        github = FakeGitHub(self.repo, main, [node(1, stale), node(2, current)])
+        for status in ("queued", "pending", "waiting", "in_progress"):
+            with self.subTest(status=status):
+                self.runs[current] = self.ci_run(current, status)
+                self.assertEqual("validating", self.coordinator(github).run())
+        self.assertEqual([], github.mutations)
+        # Every way in which the run can end releases the next candidate.
+        for conclusion in ("failure", "cancelled", "timed_out", "startup_failure", "success"):
+            with self.subTest(conclusion=conclusion):
+                self.runs[current] = self.ci_run(current, "completed", conclusion)
+                self.assertEqual("updated", self.coordinator(github).run())
+                self.assertEqual({"id": "PR_1", "head": stale}, github.mutations[-1][1])
+
+    def test_a_stuck_or_missing_run_never_holds_back_the_queue(self):
+        main, stale = self.advanced_main(), self.branch("stale")
+        current = self.branch("current", main)
+        self.validated = set()
+        github = FakeGitHub(self.repo, main, [node(1, stale), node(2, current)])
+        self.runs[current] = self.ci_run(current, "queued")
+        self.now += coordinate.WAIT_LIMIT
+        self.assertEqual("updated", self.coordinator(github).run())
+        self.assertTrue(any("has not finished after" in line for line in self.logs))
+        # A run that never appears is awaited only for a bounded time.
+        self.runs[current] = None
+        sleeps = []
+        coordinator = self.coordinator(github)
+        coordinator.sleep = sleeps.append
+        self.assertEqual("updated", coordinator.run())
+        self.assertEqual([coordinate.RUN_DELAY_SECONDS] * coordinate.RUN_ATTEMPTS, sleeps)
+        # A run that appears late is respected.
+        self.now -= coordinate.WAIT_LIMIT
+        found = iter([None, None])
+        self.runs[current] = lambda: next(found, self.ci_run(current, "queued"))
+        self.assertEqual("validating", self.coordinator(github).run())
+        self.assertEqual(2, len(github.mutations))
+
+    def test_unaccepted_finalization_never_holds_back_the_queue(self):
+        finalized = self.repo.finalize(self.repo.base, self.branch("one"))
+        valid = self.branch("two")
+
+        def outcome():
+            github = FakeGitHub(self.repo, self.repo.base, [node(1, finalized), node(2, valid)])
+            result = self.coordinator(github).run()
+            self.assertEqual(finalized, github.nodes[0]["headRefOid"])
+            return result
+
+        for run in (None, self.ci_run(finalized, "queued"),
+                    self.ci_run(finalized, "completed", "success")):
+            self.runs[finalized] = run
+            self.assertEqual("waiting", outcome())
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            with self.subTest(conclusion=conclusion):
+                self.runs[finalized] = self.ci_run(finalized, "completed", conclusion)
+                self.assertEqual("finalized", outcome())
+        self.runs[finalized] = self.ci_run(finalized, "completed", "success")
+        self.now = evidence.committed_at(self.repo.root, finalized) + coordinate.WAIT_LIMIT
+        self.assertEqual("finalized", outcome())
+
+    def test_rejected_candidate_is_revalidated_after_the_others(self):
+        main, one, two = self.advanced_main(), self.branch("one"), self.branch("two")
+        self.rejected = {one}
+        github = FakeGitHub(self.repo, main, [node(1, one), node(2, two)])
+        self.assertEqual("updated", self.coordinator(github).run())
+        self.assertEqual({"id": "PR_2", "head": two}, github.mutations[-1][1])
+        github.nodes.pop()
+        self.assertEqual("updated", self.coordinator(github).run())
+        self.assertEqual({"id": "PR_1", "head": one}, github.mutations[-1][1])
+
+    def test_unreadable_run_state_mutates_nothing(self):
+        main = self.advanced_main()
+        current = self.branch("current", main)
+        self.validated = set()
+        github = FakeGitHub(self.repo, main, [node(1, self.branch("stale")), node(2, current)])
+
+        def unreadable():
+            raise evidence.TransportError("GET runs failed")
+        self.runs[current] = unreadable
+        with self.assertRaises(coordinate.CoordinationError):
+            self.coordinator(github).run()
+        self.assertEqual([], github.mutations)
+
+    def test_queue_drains_with_one_validation_at_a_time(self):
+        """Drive the events of four PRs, two of which never pass, to the end."""
+        names = {1: "fails", 2: "passes", 3: "cancelled", 4: "passes-too"}
+        self.validated = set()
+        nodes = [node(number, self.branch(name)) for number, name in names.items()]
+        github = FakeGitHub(self.repo, self.advanced_main(), nodes)
+        attempts, merged = [], []
+        for _ in range(40):
+            result = self.coordinator(github).run()
+            active = [head for head, run in self.runs.items() if run["status"] != "completed"]
+            self.assertLessEqual(len(active), 1)
+            if result == "updated":
+                # GitHub rebases the branch; its synchronize event starts CI.
+                self.assertEqual([], active)
+                number = int(github.mutations[-1][1]["id"].removeprefix("PR_"))
+                pr = next(n for n in github.nodes if n["number"] == number)
+                pr["headRefOid"] = self.branch("%s-%d" % (names[number], len(attempts)), github.main)
+                attempts.append(number)
+                self.runs[pr["headRefOid"]] = self.ci_run(pr["headRefOid"], "queued")
+            elif result == "validating":
+                # The end of the run, whatever its conclusion, is the next event.
+                head, number = active[0], attempts[-1]
+                conclusion = {1: "failure", 3: "cancelled"}.get(number, "success")
+                self.runs[head] = self.ci_run(head, "completed", conclusion)
+                if conclusion == "success":
+                    self.validated.add((github.main, head))
+                elif conclusion == "failure":
+                    self.rejected.add(head)
+            elif result == "finalized":
+                # Native Auto-merge integrates the accepted finalization.
+                pr = next(n for n in github.nodes if n["number"] == attempts[-1])
+                github.main = pr["headRefOid"]
+                github.nodes.remove(pr)
+                merged.append(pr["number"])
+            else:
+                self.assertEqual("blocked", result)
+                if not active:
+                    break
+                self.runs[active[0]] = self.ci_run(active[0], "completed", "cancelled")
+        else:
+            self.fail("the queue did not drain: %s %s" % (attempts, merged))
+        self.assertEqual([2, 4], merged)
+        self.assertEqual({1, 3}, {n["number"] for n in github.nodes})
+        self.assertLessEqual(len(attempts), 8)
+
     def test_coordinator_workflow_trust_boundary(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/auto-rebase.yml").read_text(encoding="utf-8")
         for token in ("  workflow_run:\n    workflows:\n      - CI\n    types:\n      - completed\n",
                       "github.event.workflow_run.event == 'pull_request'",
-                      "github.event.workflow_run.conclusion == 'success'",
+                      "  schedule:\n    - cron: '17,47 * * * *'\n",
                       "github.event.workflow_run.path == '.github/workflows/tests.yml'",
                       "github.event.workflow_run.head_repository.full_name == 'protoslang/protos'",
                       "github.ref == 'refs/heads/main'", "ref: refs/heads/main",
@@ -572,7 +723,8 @@ class CoordinationTests(unittest.TestCase):
             self.assertIn(token, workflow)
         for forbidden in ("download-artifact", "actions/cache", "head_sha", "head_branch",
                           "workflow_run.head_commit", "run: make", "bin/protos",
-                          "permission-actions", "permission-workflows"):
+                          # A failed or cancelled validation must also start the next one.
+                          "workflow_run.conclusion", "permission-actions", "permission-workflows"):
             self.assertNotIn(forbidden, workflow)
         tests = (root / ".github/workflows/tests.yml").read_text(encoding="utf-8")
         trigger = tests.split("\npermissions:", 1)[0]
