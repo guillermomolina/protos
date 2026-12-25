@@ -871,9 +871,11 @@ public final class ProtosCli {
                         out,
                         err);
             }
+            Path entryFile;
             String src;
             try {
-                src = Files.readString(sourcePath, StandardCharsets.UTF_8);
+                entryFile = ProtosDirectFileModuleResolver.entryFile(sourcePath);
+                src = Files.readString(entryFile, StandardCharsets.UTF_8);
             } catch (IOException e) {
                 err.println(
                         "protos: cannot read "
@@ -884,6 +886,7 @@ public final class ProtosCli {
             }
             return evalFileOneShot(
                     sourcePath,
+                    entryFile,
                     src,
                     applicationArguments(args, 1),
                     in,
@@ -1129,9 +1132,11 @@ public final class ProtosCli {
             PrintStream err)
             throws IOException {
         Path sourcePath = Path.of(sourceArgument).toAbsolutePath().normalize();
+        Path entryFile;
         String sourceText;
         try {
-            sourceText = Files.readString(sourcePath, StandardCharsets.UTF_8);
+            entryFile = ProtosDirectFileModuleResolver.entryFile(sourcePath);
+            sourceText = Files.readString(entryFile, StandardCharsets.UTF_8);
         } catch (IOException failure) {
             err.println(
                     "protos debug: cannot read "
@@ -1145,6 +1150,7 @@ public final class ProtosCli {
         try (ProtosDirectFileModuleResolver resolver =
                         new ProtosDirectFileModuleResolver(
                                 sourcePath,
+                                entryFile,
                                 sourceText,
                                 new ProtosStandardLibraryModuleResolver(core.getParent()));
                 Session session =
@@ -2968,6 +2974,7 @@ public final class ProtosCli {
 
     private int evalFileOneShot(
             Path sourcePath,
+            Path entryFile,
             String characters,
             List<String> applicationArguments,
             InputStream in,
@@ -2978,6 +2985,7 @@ public final class ProtosCli {
         try (interruption; ProtosDirectFileModuleResolver resolver =
                         new ProtosDirectFileModuleResolver(
                                 sourcePath,
+                                entryFile,
                                 characters,
                                 new ProtosStandardLibraryModuleResolver(core.getParent()));
                 Session session =

@@ -37,6 +37,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
@@ -536,6 +537,61 @@ final class ProtosLm009DPublicDebugCliTest {
         assertEquals(0, debugToTermination(
                 List.of("debug", "--restricted", source.toString()),
                 List.of("debug-none")).exitCode());
+    }
+
+    /** D319-B1: the debugger names the entry by its link and its imports by their real path. */
+    @Test
+    void linkedEntryKeepsTheLinkPathAndImportsFromTheRealDirectory(@TempDir Path work)
+            throws Exception {
+        Path root = work.toRealPath();
+        Path project = Files.createDirectory(root.resolve("project"));
+        Path main = Files.writeString(
+                project.resolve("main.protos"), "print(import(\"./util.protos\").value)\n");
+        Path util = Files.writeString(project.resolve("util.protos"), "value: \"real-util\"\n");
+        Path link = root.resolve("start");
+        try {
+            Files.createSymbolicLink(link, main);
+        } catch (UnsupportedOperationException | IOException | SecurityException unavailable) {
+            assumeTrue(false, "symbolic links unavailable: " + unavailable);
+        }
+
+        ByteArrayOutputStream controlOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
+        AtomicInteger exitCode = new AtomicInteger(Integer.MIN_VALUE);
+        Thread cliThread =
+                startDebug(controlOut, diagnostics, exitCode, "debug", link.toString());
+        try {
+            Matcher match = READINESS.matcher(awaitReadinessLine(controlOut));
+            assertTrue(match.matches());
+            try (DapClient client =
+                    DapClient.connect(
+                            match.group(1), Integer.parseInt(match.group(2)), TIMEOUT)) {
+                driveToTermination(client);
+                client.awaitOutputContaining("stdout", "real-util", TIMEOUT);
+                List<Path> loaded = new ArrayList<>();
+                while (!loaded.contains(link) || !loaded.contains(util)) {
+                    String path =
+                            optionalPath(client.awaitEvent("loadedSource", TIMEOUT));
+                    if (path != null) {
+                        loaded.add(Path.of(path));
+                    }
+                }
+                assertFalse(loaded.contains(main), loaded::toString);
+                client.awaitEvent("terminated", TIMEOUT);
+            }
+            cliThread.join(TIMEOUT.toMillis());
+            assertFalse(cliThread.isAlive());
+            assertEquals(0, exitCode.get(), () -> diagnostics.toString(StandardCharsets.UTF_8));
+        } finally {
+            if (cliThread.isAlive()) {
+                cliThread.interrupt();
+                cliThread.join(TIMEOUT.toMillis());
+            }
+        }
+    }
+
+    private static String optionalPath(String loadedSourceEvent) {
+        return DapClient.optionalStringField(loadedSourceEvent, "path");
     }
 
     private record DebugRun(int exitCode, String diagnostics) {}

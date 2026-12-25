@@ -19,9 +19,11 @@ package com.guillermomolina.protos.embedding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.guillermomolina.protos.execution.ProtosExecutionOutcome;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedSession;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -184,6 +186,26 @@ final class ProtosStandaloneHostedSessionEmbeddingTest {
             ProtosExecutionOutcome failed = run.invoke();
             assertEquals(ProtosExecutionOutcome.State.FAILED, failed.state());
             assertInteger(3, run.invoke());
+        }
+    }
+
+    /** D319-B1: a session opened through a link imports from the directory of the real file. */
+    @Test
+    void linkedEntryImportsFromTheDirectoryOfTheRealFile() throws Exception {
+        Path project = Files.createDirectory(directory.resolve("project"));
+        Path main = project.resolve("main.protos");
+        Files.writeString(main, "import(\"./util.protos\").value\n");
+        Files.writeString(project.resolve("util.protos"), "value: 7\n");
+        Path link = directory.resolve("start");
+        try {
+            Files.createSymbolicLink(link, main);
+        } catch (UnsupportedOperationException | IOException | SecurityException unavailable) {
+            assumeTrue(false, "symbolic links unavailable: " + unavailable);
+        }
+
+        try (ProtosStandaloneHostedSession session =
+                ProtosStandaloneHostedSession.open(CORE, link)) {
+            assertInteger(7, session.initialOutcome());
         }
     }
 

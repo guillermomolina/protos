@@ -28,6 +28,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
@@ -54,6 +55,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>The selected command-line entry is already-authorized source. It receives a canonical local
  * ModuleKey and its already-read characters are retained so the canonical initial-module lifecycle
  * can cache that exact module before execution without rereading the entry through local traversal.
+ *
+ * <p>An entry selected through a symbolic link takes its root and ModuleKey from the real file and
+ * keeps the selected path as its displayed physical path.
  */
 public final class ProtosDirectFileModuleResolver
         implements ProtosModuleResolver, AutoCloseable {
@@ -72,8 +76,24 @@ public final class ProtosDirectFileModuleResolver
             Path selectedEntry,
             CharSequence entryCharacters,
             ProtosModuleResolver fallbackResolver) {
-        Path entry =
+        this(selectedEntry, selectedEntry, entryCharacters, fallbackResolver);
+    }
+
+    /**
+     * @param selectedEntry the path the user selected, shown by tools
+     * @param entryFile the {@link #entryFile} of that path, from which the characters were read
+     */
+    public ProtosDirectFileModuleResolver(
+            Path selectedEntry,
+            Path entryFile,
+            CharSequence entryCharacters,
+            ProtosModuleResolver fallbackResolver) {
+        Path displayed =
                 Objects.requireNonNull(selectedEntry, "selectedEntry")
+                        .toAbsolutePath()
+                        .normalize();
+        Path entry =
+                Objects.requireNonNull(entryFile, "entryFile")
                         .toAbsolutePath()
                         .normalize();
         Path parent = entry.getParent();
@@ -93,7 +113,7 @@ public final class ProtosDirectFileModuleResolver
                 new ProtosModuleSource(
                         entryModule,
                         Objects.requireNonNull(entryCharacters, "entryCharacters").toString(),
-                        Optional.of(entry));
+                        Optional.of(displayed));
         localPaths.put(entryModule, entryPath);
 
         SecureDirectoryStream<Path> secured = null;
@@ -107,6 +127,25 @@ public final class ProtosDirectFileModuleResolver
             secured = null;
         }
         this.secureRoot = secured;
+    }
+
+    /**
+     * Returns the file a selected entry denotes: the end of the link chain when its last component
+     * is a symbolic link, and the selected path itself otherwise. Callers resolve once and read the
+     * source from the result, so the source and the import root always belong to the same file.
+     *
+     * <p>A link without a real location is returned unchanged. Reading it then either fails, for a
+     * broken or circular link, or succeeds, for a link to an open pipe.
+     */
+    public static Path entryFile(Path selectedEntry) throws IOException {
+        if (Files.isSymbolicLink(selectedEntry) && Files.exists(selectedEntry)) {
+            try {
+                return selectedEntry.toRealPath();
+            } catch (NoSuchFileException withoutRealLocation) {
+                return selectedEntry;
+            }
+        }
+        return selectedEntry;
     }
 
     public ProtosModuleKey entryModule() {

@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.372
+
+- A program started through a symbolic link now finds its `./` and `../` imports next to the real file, so a link such as `~/bin/myscript -> ~/project/main.protos` works. Importing the real file returns the running entry instance. Diagnostics and the debugger keep showing the link. This applies to `protos <file>`, `debug`, `--service` and the Java sessions.
+- **Changed lookup:** a program that relied on files next to the link no longer finds them. If the real directory has a file with the same name, that file is loaded instead.
+
 ## 0.4.371
 
 - BUG068: A program whose write to standard output or standard error fails, for
