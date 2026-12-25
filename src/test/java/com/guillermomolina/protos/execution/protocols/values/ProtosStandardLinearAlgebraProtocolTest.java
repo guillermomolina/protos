@@ -48,6 +48,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.SplittableRandom;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -509,6 +510,12 @@ final class ProtosStandardLinearAlgebraProtocolTest {
         assertFloat(
                 Double.MIN_NORMAL,
                 reductions(a, prelude, floats(Double.MIN_NORMAL * 2), floats(0.5d)));
+        assertFloat(
+                Double.NaN, reductions(a, prelude, floats(Double.POSITIVE_INFINITY), floats(0.0d)));
+        // The product is subnormal and must not be flushed to zero.
+        assertFloat(
+                Double.MIN_NORMAL * 0.5d,
+                reductions(a, prelude, floats(Double.MIN_NORMAL), floats(0.5d)));
         assertFloat(6.0d, reductions(a, prelude, floats(1.0d), floats(6.0d)));
         assertFloat(7.0d, reductions(a, prelude, floats(1.0d, 2.0d), floats(1.0d, 3.0d)));
     }
@@ -1008,7 +1015,51 @@ final class ProtosStandardLinearAlgebraProtocolTest {
                 packedProducts(a, prelude, floats(Double.MIN_VALUE, Double.MIN_VALUE), floats(1.0d, 1.0d)));
         assertFloat(Double.MIN_NORMAL, packedProducts(a, prelude, floats(Double.MIN_NORMAL * 2), floats(0.5d)));
         assertFloat(0.0d, packedProducts(a, prelude, floats(Double.MIN_VALUE), floats(0.5d)));
+        assertFloat(
+                Double.NaN, packedProducts(a, prelude, floats(Double.POSITIVE_INFINITY), floats(0.0d)));
+        // The product is subnormal and must not be flushed to zero.
+        assertFloat(
+                Double.MIN_NORMAL * 0.5d,
+                packedProducts(a, prelude, floats(Double.MIN_NORMAL), floats(0.5d)));
         assertFloat(6.0d, packedProducts(a, prelude, floats(1.0d), floats(6.0d)));
+    }
+
+    @Test
+    void rectangularFloatMatmulMatchesAnIndependentStrictReduction() throws Exception {
+        ProtosPrelude prelude = prelude();
+        ProtosActivation a = prelude.newModuleActivation();
+        SplittableRandom random = new SplittableRandom(680123L);
+        int[][] shapes = {{1, 1, 1}, {2, 3, 4}, {4, 7, 5}, {16, 32, 16}, {32, 64, 32}};
+        for (int[] shape : shapes) {
+            int rows = shape[0];
+            int inner = shape[1];
+            int columns = shape[2];
+            double[] left = random.doubles((long) rows * inner, -1.0d, 1.0d).toArray();
+            double[] right = random.doubles((long) inner * columns, -1.0d, 1.0d).toArray();
+            ProtosMatrixValue product =
+                    assertInstanceOf(
+                            ProtosMatrixValue.class,
+                            invoke(
+                                    matrix(a, prelude, rows, inner, floats(left)),
+                                    "matmul",
+                                    a,
+                                    matrix(a, prelude, inner, columns, floats(right))));
+            assertEquals(integer(rows), product.rowsValue());
+            assertEquals(integer(columns), product.columnsValue());
+            assertNotNull(packed(product));
+            List<Object> cells = product.indexedSnapshot();
+            assertEquals(rows * columns, cells.size());
+            for (int row = 0; row < rows; row++) {
+                for (int column = 0; column < columns; column++) {
+                    double expected = left[row * inner] * right[column];
+                    for (int k = 1; k < inner; k++) {
+                        double term = left[row * inner + k] * right[k * columns + column];
+                        expected = expected + term;
+                    }
+                    assertFloat(expected, List.of(cells.get(row * columns + column)));
+                }
+            }
+        }
     }
 
     @Test
