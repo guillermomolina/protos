@@ -87,6 +87,8 @@ AGGREGATE = "aggregate"
 # GITHUB037: GitHub prefixes a called workflow's job names with the calling
 # job. Runs that predate the serialized validation carry the bare name.
 SERIALIZED_PREFIX = "validation / "
+# The step of validation.yml that stops a candidate superseded in the queue.
+ADMISSION_STEP = "Require the current candidate"
 RESULT_SCHEMA = "protos.ci.validation-result/v2"
 IDENTITY_SCHEMA = "protos.ci.integration-identity/v1"
 IDENTITY_SCHEMA_V2 = "protos.ci.integration-identity/v2"
@@ -515,14 +517,17 @@ def latest_run(github: Any, head: str) -> dict[str, Any] | None:
 def validation_failed(github: Any, run: dict[str, Any]) -> bool:
     """True when the FULL lanes of a finished run ran and were rejected.
 
-    A run that was superseded in the queue fails in admission instead, and its
-    aggregate is skipped.
+    A candidate superseded in the queue or during preparation was not
+    rejected: its run fails in the admission step.
     """
     if run.get("status") != "completed" or run.get("conclusion") != "failure":
         return False
+    jobs = github.items(f"{API}/actions/runs/{run['id']}/jobs", "jobs")
+    if any(step.get("name") == ADMISSION_STEP and step.get("conclusion") == "failure"
+           for job in jobs for step in job.get("steps") or []):
+        return False
     names = (PR_VALIDATION, SERIALIZED_PREFIX + PR_VALIDATION)
-    return any(job.get("name") in names and job.get("conclusion") == "failure"
-               for job in github.items(f"{API}/actions/runs/{run['id']}/jobs", "jobs"))
+    return any(job.get("name") in names and job.get("conclusion") == "failure" for job in jobs)
 
 
 def find_prospective(github: Any, root: Path, number: int, base: str, head: str) -> dict[str, Any]:

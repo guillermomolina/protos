@@ -679,6 +679,8 @@ nothing and does not use the slot.
   Pull Request's earlier run. When a candidate obtains the slot, its
   `admission` job reads the Pull Request again and fails, without starting any
   lane, if the Pull Request is closed or its head or base branch has moved.
+  `prepare` repeats that check as its last step, before the other lanes start,
+  because the previous candidate is often merged during those first minutes.
   After a merge, a validation still waiting on the previous `main` therefore
   ends in failure without having run a test. The coordinator rebases the Pull
   Requests in its queue, one at a time, which requests their validation again;

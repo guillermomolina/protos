@@ -651,6 +651,15 @@ class ProspectiveEvidenceTests(unittest.TestCase):
         self.assertTrue(evidence.validation_failed(aggregate("failure", "protos-pr-validation"), failed))
         # A candidate superseded in the queue ran no lane: it was not rejected.
         self.assertFalse(evidence.validation_failed(aggregate("skipped"), failed))
+        # Superseded during preparation: the aggregate ran only to report it.
+        for step, rejected in ((evidence.ADMISSION_STEP, False), ("Compile", True)):
+            jobs = [{"name": "validation / prepare", "conclusion": "failure",
+                     "steps": [{"name": step, "conclusion": "failure"}]},
+                    {"name": "validation / protos-pr-validation", "conclusion": "failure"}]
+            self.assertEqual(rejected, evidence.validation_failed(github(jobs=jobs), failed))
+        workflow = (Path(__file__).resolve().parents[2]
+                    / ".github/workflows/validation.yml").read_text(encoding="utf-8")
+        self.assertEqual(2, workflow.count("      - name: %s\n" % evidence.ADMISSION_STEP))
         for other in (run(7, "completed", "cancelled"), run(7, "completed", "success"),
                       run(7, "in_progress")):
             self.assertFalse(evidence.validation_failed(aggregate("failure"), other))
