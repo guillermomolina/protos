@@ -35,6 +35,15 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.543] - 2026-12-25
+
+### D310-G — Host path locator
+
+- `io/FILESYSTEM.md` §20.6 adds the `hostPaths` capability. Its one operation, `locate(text, followLink: false)`, turns host path text into a portable writable Filesystem over the real directory and a Path in it. §§20, 20.1 and 20.2 refer to it.
+- Links and `..` before the final name are resolved as the host does. Text that ends with a separator denotes a directory, as in the host. Empty text fails with `InvalidIOArgument`.
+- `io/PROCESS_IO.md` §22 and `semantics/MODULES.md` add the `hostPaths` slot of the RootActor's initial module and `--allow-host-paths`. The slot joins the default grants of local CLI programs; services receive it only when selected. `concurrency/ACTORS.md` lists it as not transferable.
+- Accepted incompatibility: a program run without capability options that creates a top-level slot named `hostPaths` now fails, because the slot already exists.
+
 ## [0.1.542] - 2026-12-25
 
 ### D319-B1 — Import root of a linked direct entry file

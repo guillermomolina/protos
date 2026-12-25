@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.375
+
+- A local program can now use files outside its launch directory. `hostPaths.locate("/etc/hosts").value()` answers an object with a `filesystem` over the containing directory and the `path` of the file in it, ready for `std:io/files`. Absolute and relative host paths work, including `..` and links in the parent; a final link is followed only with `followLink: true`.
+- **New default slot:** programs started without permission options receive `hostPaths` as well. A script that declares its own top-level `hostPaths` now fails because the name is taken: rename it or select the permissions explicitly. `--allow-host-paths` selects only this capability; `--restricted` and any other permission option remove it, and services receive it only with the option.
+
 ## 0.4.374
 
 - GITHUB037: The integration coordinator now rebases one Pull Request at a time.
