@@ -1,0 +1,1 @@
+- Add a diagnostic comparison of the Java and Protos parsers over the same source files, run with `python3 tools/diagnostics/perf088_compare.py`.

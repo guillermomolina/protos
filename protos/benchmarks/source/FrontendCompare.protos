@@ -1,0 +1,79 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/protoslang/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Times the Protos parser over given source files, in the output format of
+//! tools/diagnostics/Perf088JavaParser.java. Both are normally started by
+//! tools/diagnostics/perf088_compare.py, which alternates and summarizes them.
+//! Run: protos --allow-timing --allow-filesystem=. protos/benchmarks/source/FrontendCompare.protos <rounds> <file>...
+//! The first file's round 0 includes the parser's first execution in the process.
+JSON: import("std:json/json")
+Files: import("std:io/files")
+writer: TextWriter(process.stdout(), process.stdoutEncoding())
+
+decimal: (value) => { JSON.encode(JSON.number(value, 0)) }
+count: (text) => {
+    value: 0
+    for(octet in Encoding.UTF8.encode(text)) {
+        ((octet >= 48) && (octet <= 57)).ifFalse(() => { Error().signal() })
+        value = (value * 10) + octet - 48
+    }
+    value
+}
+relativePath: (text) => {
+    path: Path.relative()
+    segment: Encoding.UTF8.encode("")
+    for(octet in Encoding.UTF8.encode(text + "/")) {
+        if(octet == 47) {
+            path = path.child(Encoding.UTF8.decode(segment))
+            segment = Encoding.UTF8.encode("")
+        } else {
+            segment.add(octet)
+        }
+    }
+    path
+}
+
+// Sources are read before the parser is imported, so neither time includes I/O
+// for the measured files.
+arguments: process.args()
+rounds: count(arguments[0])
+sources: []
+index: 1
+while(index < arguments.size()) {
+    text: Files.readAllText(filesystem, relativePath(arguments[index]), Encoding.UTF8).value()
+    sources = [...sources, text]
+    index = index + 1
+}
+
+before: timing.monotonicNanoseconds()
+Parser: import("std:source/parser")
+writer.writeLine("frontend=protos import nanos=" + decimal(timing.monotonicNanoseconds() - before)).value()
+
+index = 0
+while(index < sources.size()) {
+    source: sources[index]
+    round: 0
+    while(round < rounds) {
+        before = timing.monotonicNanoseconds()
+        parsed: Parser.parse(source)
+        elapsed: timing.monotonicNanoseconds() - before
+        writer.writeLine("frontend=protos file=" + arguments[index + 1] +
+            " round=" + decimal(round) + " scalars=" + decimal(source.size()) +
+            " expressions=" + decimal(parsed.root.expressions.size()) +
+            " nanos=" + decimal(elapsed)).value()
+        round = round + 1
+    }
+    index = index + 1
+}
