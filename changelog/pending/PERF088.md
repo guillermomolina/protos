@@ -1,1 +1,2 @@
 - Add a diagnostic comparison of the Java and Protos parsers over the same source files, run with `python3 tools/diagnostics/perf088_compare.py`.
+- Add a diagnostic profile of the Protos parser that separates import, first parse and warm parses, run with `python3 tools/diagnostics/perf088_profile.py`.
