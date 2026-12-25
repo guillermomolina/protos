@@ -25,7 +25,8 @@ before mutation:
 - an already finalized, current candidate whose substantive parent has
   verified prospective FULL evidence for the exact current main is never
   preempted: it waits for the lightweight required check and native
-  Auto-merge (no-op);
+  Auto-merge (no-op), unless that check ended without success or the
+  finalization is older than WAIT_LIMIT;
 - a finalized head without such evidence (a premature or stale finalization)
   is reported with recovery instructions and skipped, never accepted;
 - candidates carrying stale finalization, current candidates that cannot be
@@ -34,11 +35,21 @@ before mutation:
 - a stale candidate whose native rebase GitHub rejects as impossible, while
   main and the candidate are confirmed unchanged, is reported and skipped for
   the rest of the execution; a rejected request mutates nothing;
-- the earliest remaining candidate is rebased with GitHub's native
-  expected-head-guarded ``updatePullRequestBranch`` when stale, or, only with
-  successful prospective FULL evidence for its exact head and main, receives
-  exactly one expected-head-guarded ``createCommitOnBranch`` metadata commit
-  calculated by finalize.py.
+- the earliest current candidate with successful prospective FULL evidence for
+  its exact head and main receives exactly one expected-head-guarded
+  ``createCommitOnBranch`` metadata commit calculated by finalize.py;
+- otherwise, while the FULL validation of a current candidate is waiting or
+  running, nothing is rebased: FULL validations run one at a time and the next
+  merge makes every other candidate stale again (GITHUB037);
+- otherwise the earliest stale candidate is rebased with GitHub's native
+  expected-head-guarded ``updatePullRequestBranch``. Candidates whose own FULL
+  validation failed come after the others.
+
+No wait is unbounded. The end of every CI run, whatever its conclusion, and a
+periodic sweep start a new execution, which decides only from the state it
+reads; a run or finalization older than WAIT_LIMIT no longer holds back the
+others. Waiting is only an optimization: rebasing one candidate too many is
+harmless.
 
 If main, the trusted checkout, the selection, its operation, its evidence, or
 the selected PR's identity or head changes, the execution stops without
@@ -52,6 +63,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import datetime
 import json
 import os
 from pathlib import Path
@@ -73,6 +85,12 @@ MAIN = "main"
 MERGEABILITY_ATTEMPTS = 13
 MERGEABILITY_DELAY_SECONDS = 5
 DIAGNOSTIC_LIMIT = 300
+# A new head may precede its CI run by some seconds. The attempts are shared
+# by all candidates of one execution.
+RUN_ATTEMPTS = 6
+RUN_DELAY_SECONDS = 10
+# Longer than the job timeouts of one FULL validation (about two hours).
+WAIT_LIMIT = datetime.timedelta(hours=3)
 
 QUERY = """
 query($endCursor: String) {
@@ -122,7 +140,7 @@ RECOVERY = (
     "never reverted automatically."
 )
 
-WAIT, REBASE, FINALIZE = "wait", "rebase", "finalize"
+WAIT, VALIDATE, REBASE, FINALIZE = "wait", "validate", "rebase", "finalize"
 
 # Exact updatePullRequestBranch rejections meaning that GitHub cannot rebase the
 # branch, although it may still report the PR as MERGEABLE. Every other failure
@@ -256,8 +274,12 @@ class Coordinator:
                  trusted: str | None,
                  log: Callable[[str], None] = print,
                  sleep: Callable[[float], None] = time.sleep,
-                 reader: Any = None):
+                 reader: Any = None,
+                 now: Callable[[], datetime.datetime] =
+                 lambda: datetime.datetime.now(datetime.timezone.utc)):
         self.github = github
+        self.now = now
+        self.run_attempts = RUN_ATTEMPTS
         # Read-only Actions evidence reader with its own narrowly scoped token.
         self.reader = reader
         self.fetch = fetch
@@ -265,7 +287,7 @@ class Coordinator:
         self.trusted = trusted
         self.log = log
         self.sleep = sleep
-        # (PR number, head) pairs GitHub refused to rebase in this execution.
+        # (PR number, head) pairs that could not be rebased in this execution.
         self.unrebasable: set[tuple[int, str]] = set()
 
     def snapshot(self) -> tuple[str, list[dict[str, Any]], list[int]]:
@@ -291,6 +313,55 @@ class Coordinator:
                      + str(exc)[:DIAGNOSTIC_LIMIT])
             return None
 
+    def latest_run(self, head: str, wait: bool = False) -> dict[str, Any] | None:
+        """The run that represents this head; ``wait`` allows it to appear."""
+        if self.reader is None:
+            return None
+        while True:
+            try:
+                run = evidence.latest_run(self.reader, head)
+            except evidence.EvidenceError as exc:
+                raise CoordinationError("cannot read CI runs: " + bounded(str(exc))) from exc
+            if run is not None or not wait or self.run_attempts <= 0:
+                return run
+            self.run_attempts -= 1
+            self.sleep(RUN_DELAY_SECONDS)
+
+    def validating(self, node: dict[str, Any]) -> bool:
+        """True while a CI run of this exact head can still finish in time."""
+        run = self.latest_run(node["headRefOid"], wait=True)
+        if run is None or run.get("status") == "completed":
+            return False
+        started = evidence.timestamp(run.get("run_started_at") or run.get("created_at"), "run start")
+        if self.now() - started < WAIT_LIMIT:
+            return True
+        self.log(f"::warning::PR #{node['number']}: CI run {run.get('id')} has not finished after "
+                 f"{WAIT_LIMIT}; it no longer holds back other candidates. Cancel it if it is stuck.")
+        return False
+
+    def integrating(self, node: dict[str, Any]) -> bool:
+        """True while a validly finalized head can still be accepted and merged."""
+        head = node["headRefOid"]
+        run = self.latest_run(head)
+        if run is not None and run.get("status") == "completed" and run.get("conclusion") != "success":
+            self.log(f"::warning::PR #{node['number']}: acceptance run {run.get('id')} of the finalized "
+                     f"head ended as {run.get('conclusion')}; skipping. Re-running it can still "
+                     "integrate the PR while main has not moved.")
+            return False
+        if self.now() - evidence.committed_at(self.root, head) >= WAIT_LIMIT:
+            self.log(f"::warning::PR #{node['number']} was finalized more than {WAIT_LIMIT} ago and "
+                     "is not merged; skipping.")
+            return False
+        return True
+
+    def failed(self, node: dict[str, Any]) -> bool:
+        """True when the last FULL validation of this stale head was rejected."""
+        run = self.latest_run(node["headRefOid"])
+        try:
+            return run is not None and evidence.validation_failed(self.reader, run)
+        except evidence.EvidenceError as exc:
+            raise CoordinationError("cannot read CI jobs: " + bounded(str(exc))) from exc
+
     def carries_version_change(self, main: str, node: dict[str, Any]) -> bool:
         """True when the head changed the version of its fork point from main."""
         head = node["headRefOid"]
@@ -310,10 +381,13 @@ class Coordinator:
                     parent = finalize.parents(self.root, node["headRefOid"])[0]
                     proof = self.proof(main, node, parent, "acceptance of the finalized head")
                     if proof is not None:
-                        return Selection(main, node, WAIT, proof=proof)
+                        if self.integrating(node):
+                            return Selection(main, node, WAIT, proof=proof)
+                        continue
                     self.log(f"::warning::PR #{node['number']} carries a finalization without "
                              "verified prospective FULL evidence for current main (premature "
                              "or stale finalization); skipping. " + RECOVERY)
+        stale, unvalidated = [], []
         for node in ordered:
             number = node["number"]
             self.fetch(node["headRefOid"])
@@ -322,21 +396,29 @@ class Coordinator:
                          "a direct version change; skipping. " + RECOVERY)
                 continue
             if not current[number]:
-                if (number, node["headRefOid"]) in self.unrebasable:
-                    continue
-                return Selection(main, node, REBASE)
+                if (number, node["headRefOid"]) not in self.unrebasable:
+                    stale.append(node)
+                continue
             try:
                 change = finalize.calculate(self.root, main, node["headRefOid"])
             except finalize.FinalizationError as exc:
                 self.log(f"::warning::PR #{number} cannot be finalized: {exc}")
                 continue
             proof = self.proof(main, node, node["headRefOid"], "finalization")
-            if proof is None:
-                self.log(f"PR #{number} is waiting for successful prospective FULL validation; "
-                         "nothing is published and later candidates may proceed.")
-                continue
-            return Selection(main, node, FINALIZE, change, proof)
-        return None
+            if proof is not None:
+                return Selection(main, node, FINALIZE, change, proof)
+            self.log(f"PR #{number} is waiting for successful prospective FULL validation; "
+                     "nothing is published and later validated candidates may proceed.")
+            unvalidated.append(node)
+        if not stale:
+            return None
+        for node in unvalidated:
+            if self.validating(node):
+                return Selection(main, node, VALIDATE)
+        # A rejected candidate is validated again, against the new main, only
+        # when no other stale candidate is left.
+        return Selection(main, next((node for node in stale if not self.failed(node)), stale[0]),
+                         REBASE)
 
     def recheck(self, selected: Selection) -> Selection | None:
         """Re-read everything and require the identical effective selection."""
@@ -361,7 +443,8 @@ class Coordinator:
             self.log("::warning::Skipping conflicting PRs: " + ", ".join(map(str, blocked)))
         if not ordered:
             if blocked:
-                raise CoordinationError("all eligible Auto-merge PRs have conflicts")
+                self.log("::warning::All eligible Auto-merge PRs have conflicts.")
+                return "blocked"
             self.log("No eligible Auto-merge PR; nothing to do.")
             return "idle"
         while True:
@@ -373,6 +456,10 @@ class Coordinator:
                 self.log(f"PR #{selected.node['number']} is finalized and current; waiting for "
                          "the required check and native Auto-merge.")
                 return "waiting"
+            if selected.operation == VALIDATE:
+                self.log(f"PR #{selected.node['number']} is current and its CI run is waiting or "
+                         "running; no other PR is rebased until that run ends.")
+                return "validating"
             if selected.operation == FINALIZE:
                 return self.finalize(selected)
             outcome = self.update_branch(selected)
@@ -390,8 +477,9 @@ class Coordinator:
             # of the exact selected PR.
             candidate = fresh.node
             if candidate.get("viewerCanUpdateBranch") is not True:
-                self.log(f"::warning::PR #{number} cannot be updated.")
-                return "stopped"
+                self.log(f"::warning::PR #{number} cannot be updated; skipping.")
+                self.unrebasable.add((number, candidate["headRefOid"]))
+                return "rejected"
             state = candidate.get("mergeable")
             if state == "MERGEABLE":
                 break
@@ -401,8 +489,9 @@ class Coordinator:
             if state != "UNKNOWN":
                 raise CoordinationError(f"unexpected mergeability: {state}")
             if attempt == MERGEABILITY_ATTEMPTS - 1:
-                self.log(f"::warning::PR #{number} mergeability remains UNKNOWN.")
-                return "stopped"
+                self.log(f"::warning::PR #{number} mergeability remains UNKNOWN; skipping.")
+                self.unrebasable.add((number, candidate["headRefOid"]))
+                return "rejected"
             self.log(f"PR #{number} mergeability UNKNOWN; retrying.")
             self.sleep(MERGEABILITY_DELAY_SECONDS)
         head = candidate["headRefOid"]

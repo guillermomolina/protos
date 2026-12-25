@@ -679,9 +679,9 @@ nothing and does not use the slot.
   Pull Request's earlier run. When a candidate obtains the slot, its
   `admission` job reads the Pull Request again and fails, without starting any
   lane, if the Pull Request is closed or its head or base branch has moved.
-  After each merge, the validations still waiting on the previous `main`
-  therefore end in failure without having run a test. The coordinator rebases
-  the Pull Requests in its queue, which requests their validation again;
+  After a merge, a validation still waiting on the previous `main` therefore
+  ends in failure without having run a test. The coordinator rebases the Pull
+  Requests in its queue, one at a time, which requests their validation again;
   update any other Pull Request yourself. Re-running the old run cannot
   succeed, because it keeps the old base.
 - **Bounds.** The job timeouts add up to about two hours on the longest path;
@@ -782,7 +782,8 @@ The queue is restricted to `protoslang/protos` Pull Requests authored by
 Both the author and the user enabling Auto-merge must match that exact login.
 
 When enabled, `.github/workflows/auto-rebase.yml` runs after every push to
-`main`, on manual dispatch, on `workflow_run` completion of `CI`, and on
+`main`, on manual dispatch, every 30 minutes, on `workflow_run` completion of
+`CI` with any conclusion, and on
 `pull_request_target` Auto-merge enablement or
 disablement, synchronization, reopening, ready-for-review, conversion to draft
 and closing of same-repository maintainer PRs, so the queue moves on when its
@@ -802,12 +803,22 @@ candidate code, and performs at most one branch mutation per execution
 - an already finalized PR that is current with `main` and whose substantive
   parent has verified prospective FULL evidence for that `main` is never
   preempted; it waits for the lightweight required check and native
-  Auto-merge, and repeated events are no-ops;
+  Auto-merge, and repeated events are no-ops. If that check ends without
+  success, or the Pull Request is not merged within three hours, it is reported
+  and no longer holds back the others; re-running the check can still integrate
+  it while `main` has not moved;
 - a finalized PR without such evidence (premature or stale finalization) is
   reported with the recovery procedure above and skipped;
-- a stale unfinalized queue head is rebased through GitHub's native
-  expected-head-guarded branch update; the resulting synchronize event
-  resumes coordination;
+- validated Pull Requests are finalized before any other is rebased;
+- while a current Pull Request in the queue has a `CI` run waiting or running,
+  no other is rebased: validations run one at a time, and each merge makes the
+  rest stale again. When that run ends, with any conclusion, the earliest stale
+  Pull Request is rebased through GitHub's native expected-head-guarded branch
+  update. Those whose own FULL validation failed come after the others, so a
+  failing Pull Request is validated again only when no other one is left;
+- no wait is unbounded: a run that has not finished after three hours no longer
+  holds back the others, a run that never appears is awaited for one minute,
+  and the periodic execution recovers from a missed event;
 - a current unfinalized queue head receives exactly one finalization commit
   through GitHub's expected-head-guarded `createCommitOnBranch`, limited to the
   root POM, the two consolidated changelogs, consumed fragments and the
@@ -823,7 +834,7 @@ candidate code, and performs at most one branch mutation per execution
   job's separately scoped read-only Actions token (`EVIDENCE_TOKEN`), while
   the App installation token keeps only its branch-coordination role; only a
   successful `pull_request` run of `.github/workflows/tests.yml` from this
-  repository starts coordination, artifacts are bounded untrusted data, and
+  repository can lead to a finalization, artifacts are bounded untrusted data, and
   no candidate program, action, binary, build output or cache is used; a
   completed lightweight acceptance run finds a finalized candidate and is a
   no-op;
@@ -835,8 +846,9 @@ candidate code, and performs at most one branch mutation per execution
   (for example without an implementation fragment), is reported and skipped
   for human recovery; the exhaustive PR CI and native Auto-merge remain
   unchanged and decide integration;
-- conflicting PRs are reported and temporarily skipped without modifying
-  their branches or Auto-merge settings;
+- conflicting PRs, and those that GitHub does not allow the coordinator to
+  update or whose mergeability stays unknown, are reported and temporarily
+  skipped without modifying their branches or Auto-merge settings;
 - a stale PR that GitHub refuses to rebase (`base changed` or
   `PullRequest::RebaseConflictError`, for example when its history contains
   merges of `main` that already include its own commits) is likewise reported
