@@ -40,7 +40,15 @@ import org.junit.jupiter.api.io.TempDir;
 @org.junit.jupiter.api.parallel.Isolated
 final class ProtosCliDefaultGrantsTest {
     private static final List<String> CAPABILITIES =
-            List.of("filesystem", "network", "resolver", "entropy", "clock", "timing", "execution");
+            List.of(
+                    "filesystem",
+                    "network",
+                    "resolver",
+                    "entropy",
+                    "clock",
+                    "timing",
+                    "execution",
+                    "hostPaths");
     private static final String PROBE =
             CAPABILITIES.stream()
                     .map(name -> "print(context.hasSlot(\"" + name + "\"))\n")
@@ -66,6 +74,10 @@ final class ProtosCliDefaultGrantsTest {
         return CAPABILITIES.stream()
                 .map(name -> granted.contains(name) + "\n")
                 .collect(Collectors.joining());
+    }
+
+    private static String option(String capability) {
+        return "--allow-" + (capability.equals("hostPaths") ? "host-paths" : capability);
     }
 
     private static Result run(String... arguments) {
@@ -142,7 +154,7 @@ final class ProtosCliDefaultGrantsTest {
         for (String capability : CAPABILITIES) {
             if (!capability.equals("filesystem")) {
                 assertSilentOutput(
-                        expected(List.of(capability)), run("--allow-" + capability, "-e", PROBE));
+                        expected(List.of(capability)), run(option(capability), "-e", PROBE));
             }
         }
         assertSilentOutput(
@@ -237,7 +249,7 @@ final class ProtosCliDefaultGrantsTest {
             String option =
                     capability.equals("filesystem")
                             ? "--allow-filesystem=" + directory
-                            : "--allow-" + capability;
+                            : option(capability);
             Result granted = run(option, "--service=service", path);
             assertEquals(0, granted.code(), granted.stderr());
             assertEquals("granted\n", granted.stdout(), capability);

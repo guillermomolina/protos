@@ -20,6 +20,7 @@ import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
 import com.guillermomolina.protos.runtime.io.ProtosFileValue;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.io.ProtosHostPathsValue;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -298,6 +299,7 @@ public final class ProtosDetachedExecutionValue {
                     || value instanceof ProtosActivation
                     || value instanceof ProtosFileValue
                     || value instanceof ProtosFilesystemValue
+                    || value instanceof ProtosHostPathsValue
                     || value instanceof ProtosProcessCapabilityValue
                     || value instanceof ProtosEnvironmentValue
                     || value instanceof ProtosProcessStandardStreamValue
