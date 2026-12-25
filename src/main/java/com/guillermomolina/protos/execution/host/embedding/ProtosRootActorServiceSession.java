@@ -822,10 +822,12 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
         Objects.requireNonNull(timingGrant, "timingGrant");
 
         Path sourcePath = sourceFile.toAbsolutePath().normalize();
-        String characters = Files.readString(sourcePath, StandardCharsets.UTF_8);
+        Path entryFile = ProtosDirectFileModuleResolver.entryFile(sourcePath);
+        String characters = Files.readString(entryFile, StandardCharsets.UTF_8);
         ProtosDirectFileModuleResolver resolver =
                 new ProtosDirectFileModuleResolver(
                         sourcePath,
+                        entryFile,
                         characters,
                         ProtosApplicationModuleResolver.over(
                                 catalog,

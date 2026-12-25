@@ -233,6 +233,45 @@ final class ProtosDirectFileModuleResolverTest {
         }
     }
 
+    @Test
+    void linkedEntryTakesItsIdentityFromTheRealFileAndKeepsItsDisplayedPath(@TempDir Path root)
+            throws Exception {
+        Path project = Files.createDirectory(root.toRealPath().resolve("project"));
+        Path main = Files.writeString(project.resolve("main.protos"), "entry");
+        Path helper = Files.writeString(project.resolve("helper.protos"), "helper");
+        Path link = root.resolve("start");
+        Path linkedDirectory = root.resolve("linked");
+        try {
+            Files.createSymbolicLink(link, main);
+            Files.createSymbolicLink(linkedDirectory, project);
+        } catch (UnsupportedOperationException | IOException unavailable) {
+            assumeTrue(false, "host does not support required link fixture");
+        }
+
+        // Only a link in the last component is followed.
+        Path belowLink = linkedDirectory.resolve("main.protos");
+        assertEquals(belowLink, ProtosDirectFileModuleResolver.entryFile(belowLink));
+
+        Path entryFile = ProtosDirectFileModuleResolver.entryFile(link);
+        assertEquals(main, entryFile);
+        try (ProtosDirectFileModuleResolver resolver =
+                new ProtosDirectFileModuleResolver(
+                        link, entryFile, "entry", ProtosModuleResolver.rejecting())) {
+            assumeTrue(resolver.secureConfinementAvailable());
+            Optional<ProtosModuleKey> entry = Optional.of(resolver.entryModule());
+
+            assertEquals(resolver.entryModule(), resolver.resolve("./main.protos", entry));
+            assertEquals(
+                    link.toAbsolutePath().normalize(),
+                    resolver.loadSource(resolver.entryModule()).physicalPath().orElseThrow());
+            assertEquals(
+                    helper,
+                    resolver.loadSource(resolver.resolve("./helper.protos", entry))
+                            .physicalPath()
+                            .orElseThrow());
+        }
+    }
+
     private static ProtosDirectFileModuleResolver resolver(
             Path entry, String characters) {
         return new ProtosDirectFileModuleResolver(

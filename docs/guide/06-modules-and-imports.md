@@ -318,6 +318,20 @@ lib/parser.protos -> ../helper.protos    allowed
 main.protos -> ../outside.protos         Error
 ```
 
+When the entry you run is a symbolic link, the local-source root is the
+directory of the real file, so a link on your `PATH` can start a program that
+lives elsewhere:
+
+```text
+~/bin/myscript -> ~/project/main.protos
+~/project/util.protos      found by import("./util.protos")
+```
+
+Files next to the link are not searched. Error messages and the debugger still
+show the entry with the path of the link. This applies only to the entry: links
+inside imports are not followed. The default `Filesystem` stays on the directory
+where you ran the command.
+
 The initial direct-file policy is intentionally exact:
 
 - `/` is the portable local-module separator;
