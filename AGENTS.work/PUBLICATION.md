@@ -112,6 +112,20 @@ trailers, including `Co-Authored-By` or other AI-attribution trailers. The
 AI-assistance disclosure belongs in the Pull Request description per
 CONTRIBUTING.md, not in the commit message.
 
+Every ordinary maintainer Pull Request is created with Auto-merge enabled,
+unless the owner asks otherwise or the Pull Request is a draft. The commands
+handed to the human always pair creation with activation:
+
+```sh
+gh pr create --base main --title "<ID>: <summary>" --body-file <file>
+gh pr merge --auto --squash
+```
+
+`gh pr create` has no Auto-merge option, so the second command is required;
+without it the integration queue ignores the Pull Request. For a draft, hand
+over the second command when it becomes ready for review. Auto-merge never
+bypasses the required checks.
+
 Before publication, request the human to synchronize with current
 `origin/main`, then re-check the assumptions the change depends on.
 
