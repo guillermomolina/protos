@@ -66,7 +66,8 @@ final class ProtosNetworkAuthorityConfinementTest {
                         "stdout",
                         "stdoutEncoding",
                         "stderr",
-                        "stderrEncoding"),
+                        "stderrEncoding",
+                        "setExitCode"),
                 prelude.processPrototype().localSlotsSnapshot().keySet(),
                 "Process must not grow a Network recovery selector");
 

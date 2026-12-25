@@ -34,7 +34,12 @@ process.stdoutEncoding()
 
 process.stderr()
 process.stderrEncoding()
+
+process.setExitCode(code)
 ```
+
+`process.setExitCode(code)` selects the exit status of a standalone program; §28.2
+defines it.
 
 In a persistent CLI REPL session (`../concurrency/FUTURES_AND_TASKS.md` §29,
 Persistent CLI REPL execution and suspension) the host command-input channel
@@ -521,6 +526,8 @@ A new Actor receives only capabilities explicitly provisioned for it at creation
 
 The Process capability itself is not an ordinary cross-Actor value that should be copied merely to grant one subordinate facility. Instead, authority is delegated at the granularity appropriate to the facility.
 
+Selecting the exit status (§28.2) is reserved to the RootActor: a delegated Process proxy does not carry it to another Actor.
+
 For example, an Actor that needs output may receive an Actor-safe output capability without automatically receiving stdin, environment, filesystem authority, or every other capability held by the delegator.
 
 A live non-transferable host resource such as an open file or socket is not made transferable merely because another Actor needs equivalent access. The runtime may instead provision an Actor-local proxy/capability routed to an appropriate service while preserving the observable protocol and isolation semantics.
@@ -593,6 +600,8 @@ External OS children created under `EXTERNAL_PROCESS.md` expose stdin/stdout/std
 
 Termination of a persistent CLI REPL session (`:quit`, `:exit` or end of command input) follows `../concurrency/FUTURES_AND_TASKS.md` §29 (Persistent CLI REPL execution and suspension): no new ordinary guest execution is admitted except the required cancellation and cleanup of the RootActor incarnation's root asynchronous scope, a suspended submitted unit is invalidated and never resumed, guest cleanup that already committed is not undone, and residual host resource custody follows this section unchanged. This introduces no arbitrary preemption and no new interrupt policy.
 
+Selecting an exit status (§28.2) does not terminate the Protos Process, and no Protos program can end an operating-system process that hosts it.
+
 ### 28.1. Opt-in standalone cooperative interruption (D297-C1-R1, D314-B)
 
 The standalone executable provides the valueless, default-off option
@@ -630,7 +639,8 @@ rewriting the Task outcome. Requests after sealing are ignored throughout
 retirement until the exact previous host handlers are restored, once, including
 exceptional exit paths. The request is not forwarded to external children.
 
-Exit status is 0 for ordinary completion without accepted interruption; 1 for an
+Exit status is the status selected by the program (§28.2), or 0 when none was
+selected, for ordinary completion without accepted interruption; 1 for an
 ordinary application, provisioning or cleanup failure, or unrelated cancellation;
 2 for usage; 70 for internal toolchain failure, including failure to restore the
 previous handlers; and, for accepted interruption with completed or cancelled
@@ -668,6 +678,52 @@ confirmation and may abandon unsaved in-memory data without reversing committed
 effects. This bounded launcher policy does not change the distinction between
 Protos Process termination and operating-system process control, and is not a
 portable POSIX signal API. Any broader host-signal API remains outside this document.
+
+### 28.2. Program-selected exit status (D312-B)
+
+`process.setExitCode(code)` records the exit status of a standalone program and
+returns `null`. It ends, interrupts and flushes nothing: execution continues, and
+the status is used when the program finishes.
+
+```protos
+process.setExitCode(main(process.args()))
+```
+
+`code` is an Integer from 0 to 255. Any other value, or any other number of
+arguments, fails the call with an Error, without truncation and without changing
+the recorded status. Every value in the range is allowed, including 1, 2, 70,
+130 and 143, which the launcher also uses; the number alone does not identify who
+selected it. The last successful call wins, and 0 selects success again.
+
+The call succeeds only when all of these hold; otherwise it fails with an Error and
+changes nothing:
+
+- the program was started by the standalone executable as a direct SOURCE, with
+  `-e`, with `run` or with `debug`. The REPL, RootActor service mode, embedding,
+  bundled Tools and Test Tool Cases do not admit it;
+- the caller executes in the RootActor. Another Actor fails even if it holds a
+  Process proxy. An imported module needs a Process capability passed to it;
+- the application RootTask is not terminal. Its structured children and its
+  `ensure` cleanup may still select the status.
+
+The exit status is the first of these that applies:
+
+1. 70, for an internal toolchain failure;
+2. 1, for an application, provisioning or cleanup failure, or an unrelated
+   cancellation;
+3. 130 or 143, for an accepted interruption (§28.1);
+4. the selected status;
+5. 0.
+
+Usage errors keep status 2, before any guest execution. Output already written is
+kept, but the program must wait for its own writes: if one fails and its Error
+escapes, status 1 applies. Other Actors are stopped as without a selection and
+cannot change the status.
+
+The normal exit code of an external child can be passed on directly with
+`process.setExitCode(status.exitCode())`. After a signal termination `exitCode()` is
+`null` (`EXTERNAL_PROCESS.md`), so that call fails and the program must choose a
+status itself.
 
 ---
 

@@ -180,6 +180,7 @@ public enum ProtosBuiltinDeclaration {
     PASSWORD_ARGON2_FACILITY_VERIFY("ProtosPasswordArgon2Facility.verify"),
     PROCESS_ARGS("Process.ARGS"),
     PROCESS_ENVIRONMENT("Process.ENVIRONMENT"),
+    PROCESS_SET_EXIT_CODE("Process.SET_EXIT_CODE"),
     PROCESS_SNAPSHOT_LOGICAL_CASE_EXECUTION_FACILITY_INSTALL("ProtosProcessSnapshotLogicalCaseExecutionFacility.install"),
     PROCESS_STDERR("Process.STDERR"),
     PROCESS_STDERR_ENCODING("Process.STDERR_ENCODING"),

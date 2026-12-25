@@ -218,7 +218,8 @@ final class ProtosLm009DPublicDebugCliTest {
                 "Files: import(\"std:io/files\")\n"
                         + "path: Path.relative().child(\"debug.txt\")\n"
                         + "Files.writeAllText(filesystem, path, \"debug-granted\", Encoding.UTF8).value()\n"
-                        + "print(Files.readAllText(filesystem, path, Encoding.UTF8).value())\n",
+                        + "print(Files.readAllText(filesystem, path, Encoding.UTF8).value())\n"
+                        + "process.setExitCode(7)\n",
                 StandardCharsets.UTF_8);
         ByteArrayOutputStream controlOut = new ByteArrayOutputStream();
         ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
@@ -245,7 +246,8 @@ final class ProtosLm009DPublicDebugCliTest {
             client = null;
             cliThread.join(TIMEOUT.toMillis());
             assertFalse(cliThread.isAlive());
-            assertEquals(0, exitCode.get(), () -> diagnostics.toString(StandardCharsets.UTF_8));
+            // I223: a debugged program selects its own status.
+            assertEquals(7, exitCode.get(), () -> diagnostics.toString(StandardCharsets.UTF_8));
             assertEquals(
                     readiness + System.lineSeparator(),
                     controlOut.toString(StandardCharsets.UTF_8));

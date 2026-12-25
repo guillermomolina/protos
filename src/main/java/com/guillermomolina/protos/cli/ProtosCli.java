@@ -1423,6 +1423,7 @@ public final class ProtosCli {
                     return 0;
                 }
 
+                ProtosProcessRuntime[] application = new ProtosProcessRuntime[1];
                 ProtosExecutionOutcome outcome =
                         ProtosPackageRunDriver.execute(
                                 request, provider, applicationNetworkGrant(),
@@ -1431,11 +1432,13 @@ public final class ProtosCli {
                                 applicationExecutionGrant(), applicationTimingGrant(),
                                 this::openApplicationRuntimeHost,
                                 interruption == null ? null : interruption::install,
-                                interruption == null ? null : interruption::associate,
+                                task -> application[0] = associateApplication(task, interruption),
                                 interruption == null ? null : interruption::seal);
 
-                return interruption == null ? workspaceOutcomeExitCode(outcome, err)
-                        : standaloneOutcomeExitCode(outcome, interruption, err);
+                return selectedExitCode(
+                        interruption == null ? workspaceOutcomeExitCode(outcome, err)
+                                : standaloneOutcomeExitCode(outcome, interruption, err),
+                        application[0]);
             } catch (IOException failure) {
                 reportRetainedGuestFailure(interruption, err);
                 if (retainedHostFailure(interruption) != null
@@ -1458,6 +1461,24 @@ public final class ProtosCli {
             }
             throw failure;
         }
+    }
+
+    /** Runs before the first guest instruction of an application that may select its exit code. */
+    private static ProtosProcessRuntime associateApplication(
+            ProtosTask rootTask, StandaloneInterruption interruption) {
+        ProtosProcessRuntime process =
+                rootTask.owner()
+                        .currentActorForRuntime()
+                        .flatMap(actor -> actor.processForRuntime())
+                        .orElseThrow();
+        process.admitExitCodeForRuntime(rootTask);
+        if (interruption != null) interruption.associate(rootTask);
+        return process;
+    }
+
+    /** The program's selection replaces only the launcher status of an ordinary completion. */
+    private static int selectedExitCode(int launcherExitCode, ProtosProcessRuntime process) {
+        return launcherExitCode == 0 ? process.exitCodeForRuntime() : launcherExitCode;
     }
 
     private int standaloneOutcomeExitCode(
@@ -3859,17 +3880,18 @@ public final class ProtosCli {
         try {
             if (interruption != null) interruption.install();
             ProtosExecutionOutcome outcome = s.execute(
-                    source, interruption == null ? null : interruption::associate);
+                    source, task -> associateApplication(task, interruption));
             if (interruption != null) {
                 interruption.seal();
-                return standaloneOutcomeExitCode(outcome, interruption, err);
+                return selectedExitCode(
+                        standaloneOutcomeExitCode(outcome, interruption, err), s.process());
             }
             if (outcome.state() == ProtosExecutionOutcome.State.FAILED) {
                 reportUncaughtError(outcome, err);
                 return 1;
             }
             executeStandaloneRootTask(outcome);
-            return 0;
+            return selectedExitCode(0, s.process());
         } catch (ParseError e) {
             if (retainedHostFailure(interruption) != null) return internalError(err, e);
             err.println("Syntax error: " + e.getMessage());
@@ -3911,17 +3933,18 @@ public final class ProtosCli {
             ProtosExecutionOutcome outcome =
                     ProtosStandaloneHostedExecution.executeDirectFile(
                             resolver, s.activation(),
-                            interruption == null ? null : interruption::associate);
+                            task -> associateApplication(task, interruption));
             if (interruption != null) {
                 interruption.seal();
-                return standaloneOutcomeExitCode(outcome, interruption, err);
+                return selectedExitCode(
+                        standaloneOutcomeExitCode(outcome, interruption, err), s.process());
             }
             if (outcome.state() == ProtosExecutionOutcome.State.FAILED) {
                 reportUncaughtError(outcome, err);
                 return 1;
             }
             executeStandaloneRootTask(outcome);
-            return 0;
+            return selectedExitCode(0, s.process());
         } catch (IOException e) {
             if (retainedHostFailure(interruption) != null) return internalError(err, e);
             boolean guestReported = reportRetainedGuestFailure(interruption, err);

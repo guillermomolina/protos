@@ -16,6 +16,17 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.387
+
+- A standalone program can now choose its exit status with
+  `process.setExitCode(code)`, where `code` is an Integer from 0 to 255 (D312-B).
+  The program continues and ends with that status when it finishes normally. It
+  works for a source file, `-e`, `run` and `debug`, only from the RootActor.
+- An uncaught Error still gives 1, an accepted interruption 130 or 143 and an
+  internal failure 70. Programs that do not call it keep their exit status.
+- The CLI guide now lists statuses 130 and 143 and shows the real `Error:` prefix of an
+  uncaught Error.
+
 ## 0.4.386
 
 - Simplify the private Array builder of the source, grapheme and terminal UI libraries to one Array that doubles when full.

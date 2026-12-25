@@ -349,6 +349,21 @@ final class ProtosI211StandaloneInterruptionTest {
         assertTrue(diagnostics.toString().startsWith("Error:"));
     }
 
+    /** I223: the child interrupts its parent, which is waiting for it with a status selected. */
+    @Test
+    void acceptedInterruptionPrevailsOverTheSelectedExitCode() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.nio.file.Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required");
+        for (String signal : java.util.List.of("INT", "TERM")) {
+            ExecutableResult result = executable(null, "--cooperative-interrupt", "-e", """
+                process.setExitCode(5)
+                child: execution.start("/bin/sh", ["-c", "kill -%s $PPID; /bin/sleep 20"], Map(), null).value()
+                child.wait().value()
+                """.formatted(signal));
+            assertEquals(signal.equals("INT") ? 130 : 143, result.code(), result.stderr());
+        }
+    }
+
     @Test
     void repeatedRequestsCannotPierceSuspendingEnsureAndStructuredChildDrain() throws Exception {
         var prelude = new com.guillermomolina.protos.execution.ProtosCoreBootstrap().bootstrap(

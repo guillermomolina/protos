@@ -774,6 +774,48 @@ This follows a recurring Protos boundary rule:
 > Host representation is validated at the boundary; invalid host state does not
 > leak into ordinary Protos values.
 
+## Choose the exit status
+
+A program started as a source file, with `-e`, `run` or `debug` can choose the
+status that the shell or the calling program receives:
+
+```protos
+process.setExitCode(3)
+```
+
+`code` is an Integer from 0 to 255. Anything else fails in the call and keeps the
+previous choice. Without a call, a program that completes ends with 0.
+
+The call returns `null` and **does not stop the program**. Execution continues,
+`ensure` cleanup and child Tasks finish, and any of them may still change the
+status; the last call wins. To stop early, return from your own function:
+
+```protos
+main: (args) => {
+    if(args.size() == 0) { return 2 }
+    0
+}
+process.setExitCode(main(process.args()))
+```
+
+An uncaught Error still ends the program with 1, whatever it selected. Wait for
+your output before finishing, so that a failed write is reported too.
+
+Only the RootActor can choose the status. An imported module needs `process`
+passed to it, and another Actor cannot do it even with a delegated Process. The
+call also fails in the REPL, services, embedded programs, bundled Tools and Test
+Tool Cases.
+
+To end with the exit code of a child process:
+
+```protos
+status: child.wait().value()
+process.setExitCode(status.exitCode())
+```
+
+If a signal ended the child, `exitCode()` is `null` and the call fails: check
+`status.signaled()` first and choose a status.
+
 ## `process.environment()` is a read-only snapshot, not a Map
 
 The Process environment interface is:

@@ -47,7 +47,7 @@ final class ProtosStandardProcessProtocolTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
 
     @Test
-    void processPrototypeIsFrozenAuthorityFreeAndHasExactlyEightAccessors()
+    void processPrototypeIsFrozenAuthorityFreeAndHasOnlyTheStandardSelectors()
             throws Exception {
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
         ProtosObjectValue process = prelude.processPrototype();
@@ -63,7 +63,8 @@ final class ProtosStandardProcessProtocolTest {
                         "stdout",
                         "stdoutEncoding",
                         "stderr",
-                        "stderrEncoding"),
+                        "stderrEncoding",
+                        "setExitCode"),
                 process.localSlotsSnapshot().keySet());
         assertFalse(process.hasLocalSlot("call"));
         assertFalse(process.hasLocalSlot("filesystem"));

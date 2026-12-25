@@ -41,6 +41,11 @@ tests: [
             Fake.args()
         })
     }),
+    Test("a Case cannot select an exit status", () => {
+        Assertions.signals(Error, () => {
+            process.setExitCode(0)
+        })
+    }),
     Test("snapshot content is stable across acquisitions", () => {
         tool009LegacyCase: () => {
             args1: process.args()
