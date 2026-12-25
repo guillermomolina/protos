@@ -35,10 +35,17 @@ import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import java.io.IOException;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.FileChannel;
+import java.nio.channels.ServerSocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +56,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -460,18 +468,95 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
     }
 
     @Test
-    void openRefusesDirectoryAndFifoAsFileResources() throws Exception {
+    void openRefusesDirectoryAsFileResource() throws Exception {
         Path root = rootWith("d/sub");
-        Path fifo = root.resolve("d/fifo");
-        boolean haveFifo = mkfifo(fifo);
         try (var backend = provision(root)) {
             assertTrue(open(backend, options(true, false, null, false), "d", "sub").failed);
-            if (haveFifo) {
-                // O_NONBLOCK keeps the worker from blocking; the non-regular result is refused.
-                assertTrue(open(backend, options(true, false, null, false), "d", "fifo").failed);
-            }
             assertEquals(0, backend.openResourceCountForTesting());
         }
+    }
+
+    /** O_NONBLOCK keeps the worker from blocking; no mode commits an effect or yields a File. */
+    @Test
+    void openRefusesFifoInEveryModeWithoutCommitment() throws Exception {
+        Path root = rootWith("d");
+        Path fifo = root.resolve("d/fifo");
+        mkfifo(fifo);
+        try (var backend = provision(root)) {
+            assertEveryOpenModeRefuses(backend, "fifo");
+            // With both ends held, a write-only native open succeeds instead of failing with
+            // ENXIO, so the refusal must come from the type of the selected descriptor.
+            try (FileChannel peer =
+                    FileChannel.open(fifo, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                assertTrue(peer.isOpen());
+                assertEveryOpenModeRefuses(backend, "fifo");
+            }
+        }
+        assertTrue(isSpecial(fifo));
+    }
+
+    @Test
+    void openRefusesUnixSocketInEveryModeWithoutCommitment() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = rootWith("d");
+        Path socket = root.resolve("d/socket");
+        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            server.bind(UnixDomainSocketAddress.of(socket));
+            try (var backend = provision(root)) {
+                assertEveryOpenModeRefuses(backend, "socket");
+            }
+        }
+        assertTrue(isSpecial(socket));
+    }
+
+    /** A name flapping between a regular file and a FIFO yields the regular file or a failure. */
+    @Test
+    void openRacingFifoSubstitutionOnlyYieldsTheRegularFile() throws Exception {
+        Path root = rootWith("d");
+        Path target = root.resolve("d/target");
+        Path staged = temporary.resolve("staged");
+        Path regular = Files.writeString(temporary.resolve("regular"), "regular");
+        Path fifo = temporary.resolve("fifo");
+        mkfifo(fifo);
+        Files.createLink(target, regular);
+        AtomicBoolean stop = new AtomicBoolean();
+        try (var backend = provision(root);
+                ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<?> flapper =
+                    executor.submit(
+                            () -> {
+                                boolean special = true;
+                                while (!stop.get()) {
+                                    Files.createLink(staged, special ? fifo : regular);
+                                    Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE);
+                                    special = !special;
+                                }
+                                return null;
+                            });
+            int selected = 0;
+            int refused = 0;
+            try {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+                while ((selected < 32 || refused < 32) && System.nanoTime() < deadline) {
+                    Opened file = open(backend, options(true, false, null, false), "d", "target");
+                    if (file.succeeded()) {
+                        assertEquals("regular", readText(file));
+                        assertTrue(closeSucceeds(file));
+                        selected++;
+                    } else {
+                        assertTrue(file.failed);
+                        refused++;
+                    }
+                }
+            } finally {
+                stop.set(true);
+            }
+            flapper.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            assertTrue(selected >= 32, "regular selections: " + selected);
+            assertTrue(refused >= 32, "refused selections: " + refused);
+            assertEquals(0, backend.openResourceCountForTesting());
+        }
+        assertEquals("regular", Files.readString(regular));
     }
 
     // ----- T06 / T07: concurrent creation -----
@@ -735,7 +820,7 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
         Files.writeString(root.resolve("a/b/inner.txt"), "y");
         Path outside = Files.writeString(temporary.resolve("outside"), "o");
         boolean linked = tryCreateSymlink(root.resolve("link"), outside);
-        boolean haveFifo = mkfifo(root.resolve("fifo"));
+        mkfifo(root.resolve("fifo"));
         try (var backend = provision(root)) {
             Map<String, ProtosFilesystemTreeObservationFlow.EntryKind> top = entries(backend);
             assertEquals(ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR, top.get("file.txt"));
@@ -743,9 +828,7 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
             if (linked) {
                 assertEquals(ProtosFilesystemTreeObservationFlow.EntryKind.LINK, top.get("link"));
             }
-            if (haveFifo) {
-                assertEquals(ProtosFilesystemTreeObservationFlow.EntryKind.OTHER, top.get("fifo"));
-            }
+            assertEquals(ProtosFilesystemTreeObservationFlow.EntryKind.OTHER, top.get("fifo"));
             assertFalse(top.containsKey("."));
             assertFalse(top.containsKey(".."));
             assertFalse(top.containsKey("inner.txt"), "listing is not recursive");
@@ -851,7 +934,7 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
         Path outside = Files.writeString(temporary.resolve("referent"), "outside-bytes");
         boolean linked = tryCreateSymlink(root.resolve("link"), outside);
         boolean dangling = tryCreateSymlink(root.resolve("dangling"), temporary.resolve("absent"));
-        boolean haveFifo = mkfifo(root.resolve("fifo"));
+        mkfifo(root.resolve("fifo"));
         try (var backend = provision(root)) {
             Observed rootObserved = metadata(backend);
             assertEquals(
@@ -885,11 +968,9 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
                         link.metadata().kind());
                 assertNull(link.metadata().size());
             }
-            if (haveFifo) {
-                assertEquals(
-                        ProtosFilesystemTreeObservationFlow.EntryKind.OTHER,
-                        metadata(backend, "fifo").metadata().kind());
-            }
+            assertEquals(
+                    ProtosFilesystemTreeObservationFlow.EntryKind.OTHER,
+                    metadata(backend, "fifo").metadata().kind());
         }
     }
 
@@ -1303,15 +1384,36 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
 
     // ----- fixtures -----
 
-    private static boolean mkfifo(Path fifo) {
-        try {
-            Process process = new ProcessBuilder("mkfifo", fifo.toString()).start();
-            return process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS) && process.exitValue() == 0;
-        } catch (IOException unavailable) {
-            return false;
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return false;
+    /** Creates a FIFO on an admitted host; a failure there is a test failure, never a silent pass. */
+    private static void mkfifo(Path fifo) throws Exception {
+        assumeConfinementPrimitives();
+        Process process = new ProcessBuilder("mkfifo", fifo.toString()).start();
+        assertTrue(process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS), "mkfifo did not finish");
+        assertEquals(0, process.exitValue(), "mkfifo failed");
+    }
+
+    private static boolean isSpecial(Path entry) throws IOException {
+        return Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
+                .isOther();
+    }
+
+    private static void assertEveryOpenModeRefuses(
+            ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend, String name) {
+        for (var mode :
+                List.of(
+                        options(true, false, null, false),
+                        options(false, true, null, false),
+                        options(true, true, null, false),
+                        options(false, true, null, true),
+                        options(true, true, null, true),
+                        options(false, true, "create", false),
+                        options(true, true, "create", true),
+                        options(true, true, "createNew", false))) {
+            Opened file = open(backend, mode, "d", name);
+            assertTrue(file.failed);
+            assertFalse(file.succeeded());
+            assertFalse(file.committed);
+            assertEquals(0, backend.openResourceCountForTesting());
         }
     }
 
