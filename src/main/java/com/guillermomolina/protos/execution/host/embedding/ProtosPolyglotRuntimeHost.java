@@ -94,10 +94,10 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
     /**
      * Host custody of provisioned, not yet retired external execution grants. Each grant's
      * launcher is bound to the one Process Context that hosts its Process; nothing is shared
-     * between Contexts.
+     * between Contexts. Each value is the native process provider selected with its grant.
      */
-    private final List<ProtosExternalExecutionCapabilityValue> executionCapabilities =
-            new ArrayList<>();
+    private final Map<ProtosExternalExecutionCapabilityValue, ProtosPosixProcessHandler>
+            executionCapabilities = new IdentityHashMap<>();
     private boolean executionRetired;
     /**
      * D248-B host custody of standalone Filesystem backends, keyed by their exact owning Process.
@@ -414,16 +414,10 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
         }
     }
 
-    private static ProtosPosixProcessHandler processProvider(
+    /** The provider provisioned with {@code execution}; null for a grant of another host. */
+    private synchronized ProtosPosixProcessHandler processProvider(
             ProtosExternalExecutionCapabilityValue execution) {
-        try {
-            return execution.providerLoadedOnFirstStartForRuntime()
-                    ? ProtosPosixProcessHandler.loadingOnFirstStart(null)
-                    : new ProtosPosixProcessHandler();
-        } catch (IOException unavailable) {
-            throw new IllegalStateException(
-                    "the authorized Process has no native process provider", unavailable);
-        }
+        return executionCapabilities.get(execution);
     }
 
     /**
@@ -632,9 +626,13 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
      * that Context only. Until then, and if that Context cannot create processes, no launch can
      * occur. The selection widens neither Filesystem, Network, Resolver, Entropy nor Clock
      * authority and creates no thread.
+     *
+     * @throws ProtosStandaloneHostedExecution.ExecutionGrantProvisioningException when the native
+     *     process provider cannot be loaded; no grant was created
      */
     public ProtosExternalExecutionCapabilityValue provisionHostExecution(
-            ProtosPrelude prelude, ProtosEnvironmentValue.NativeNameDomain environmentNameDomain) {
+            ProtosPrelude prelude, ProtosEnvironmentValue.NativeNameDomain environmentNameDomain)
+            throws ProtosStandaloneHostedExecution.ExecutionGrantProvisioningException {
         return provisionHostExecution(prelude, environmentNameDomain, false);
     }
 
@@ -646,7 +644,8 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
     synchronized ProtosExternalExecutionCapabilityValue provisionHostExecution(
             ProtosPrelude prelude,
             ProtosEnvironmentValue.NativeNameDomain environmentNameDomain,
-            boolean providerLoadedOnFirstStart) {
+            boolean providerLoadedOnFirstStart)
+            throws ProtosStandaloneHostedExecution.ExecutionGrantProvisioningException {
         Objects.requireNonNull(prelude, "prelude");
         Objects.requireNonNull(environmentNameDomain, "environmentNameDomain");
         if (closed || executionRetired) {
@@ -655,14 +654,23 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
         // Throws IllegalStateException when the Prelude does not retain the execution protocols.
         prelude.executionProtocolsForRuntime();
         // A retired grant is forgotten only once it no longer custodies a launch or a child.
-        executionCapabilities.removeIf(
+        executionCapabilities.keySet().removeIf(
                 capability ->
                         capability.retiredForRuntime()
                                 && capability.hostCustodyDischargedForRuntime());
+        ProtosPosixProcessHandler provider;
+        try {
+            provider = providerLoadedOnFirstStart
+                    ? ProtosPosixProcessHandler.loadingOnFirstStart(null)
+                    : new ProtosPosixProcessHandler();
+        } catch (IOException unavailable) {
+            throw new ProtosStandaloneHostedExecution.ExecutionGrantProvisioningException(
+                    "cannot load the native process provider: " + unavailable.getMessage(),
+                    unavailable);
+        }
         ProtosExternalExecutionCapabilityValue capability =
-                new ProtosExternalExecutionCapabilityValue(
-                        prelude, environmentNameDomain, null, providerLoadedOnFirstStart);
-        executionCapabilities.add(capability);
+                new ProtosExternalExecutionCapabilityValue(prelude, environmentNameDomain, null);
+        executionCapabilities.put(capability, provider);
         return capability;
     }
 
@@ -838,10 +846,10 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
         // launches or children are discharged loses its idle workers and is forgotten; one that
         // still custodies a child is retained, with its workers, for a later reclamation.
         executionRetired = true;
-        for (ProtosExternalExecutionCapabilityValue capability : executionCapabilities) {
+        for (ProtosExternalExecutionCapabilityValue capability : executionCapabilities.keySet()) {
             capability.retireForRuntime();
         }
-        executionCapabilities.removeIf(
+        executionCapabilities.keySet().removeIf(
                 capability -> {
                     if (!capability.hostCustodyDischargedForRuntime()) {
                         return false;

@@ -873,7 +873,8 @@ public final class ProtosCli {
                     in,
                     out,
                     err, cooperativeInterrupt ? new StandaloneInterruption() : null);
-        } catch (ProtosStandaloneHostedExecution.FilesystemGrantProvisioningException failure) {
+        } catch (ProtosStandaloneHostedExecution.FilesystemGrantProvisioningException
+                | ProtosStandaloneHostedExecution.ExecutionGrantProvisioningException failure) {
             // Expected host provisioning failure before any guest source ran: application exit 1.
             err.println("protos: " + failure.getMessage());
             return 1;
