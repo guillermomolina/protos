@@ -1304,8 +1304,55 @@ CLASSIFY_STEP = (
 )
 CLASSIFY_OUTPUTS = tuple("      %s: ${{ steps.classify.outputs.%s }}\n" % (name, name)
                          for name in ("mode", "full", "identity"))
-PREPARE_CLASSIFIED = "    needs: classify\n    if: needs.classify.outputs.full == 'true'\n"
-PREPARE_IDENTITY = "      validated_identity: ${{ needs.classify.outputs.identity }}\n"
+# GITHUB037: tests.yml classifies and accepts outside the slot; its single
+# calling job holds the repository-wide slot while validation.yml runs.
+VALIDATION_WORKFLOW = "validation.yml"
+VALIDATION_CALLER = """\
+    needs: classify
+    if: needs.classify.outputs.full == 'true'
+    concurrency:
+      group: protos-full-validation
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
+    uses: ./.github/workflows/validation.yml
+    with:
+      identity: ${{ needs.classify.outputs.identity }}
+      exhaustive: ${{ github.event_name != 'workflow_dispatch' || inputs.exhaustive }}
+"""
+CI_RUN_CONCURRENCY = {
+    "group": "ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+}
+ADMISSION_JOB = """\
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Require the current candidate
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADMIT_PR: ${{ github.event.pull_request.number }}
+          ADMIT_BASE: ${{ github.event.pull_request.base.sha }}
+          ADMIT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/merge_metadata/evidence.py admit --pr "$ADMIT_PR" --base "$ADMIT_BASE" --head "$ADMIT_HEAD"
+"""
+# A lane may hold the slot for at most this long (GITHUB037).
+VALIDATION_TIMEOUT_LIMIT = 30
+PREPARE_ADMITTED = "    needs: admission\n"
+PREPARE_IDENTITY = "      validated_identity: ${{ inputs.identity }}\n"
 NATIVE_IDENTITY = "      validated_identity: ${{ needs.prepare.outputs.validated_identity }}\n"
 AGGREGATE_CONDITION = "    if: always() && needs.prepare.result != 'skipped'\n"
 ACCEPTANCE_NAME = ("    name: ${{ needs.classify.outputs.mode == 'finalized' && "
@@ -1327,10 +1374,11 @@ HEAVY_TOKENS = ("make ", "mvn", "maven-cache", "download-artifact", "native", "b
 
 
 def materialize_step(source):
+    # The expression naming the identity: a job output or a workflow input.
     return ("      - name: Materialize validated revision\n"
             "        uses: ./.github/actions/validated-revision\n"
             "        with:\n"
-            "          identity: ${{ needs.%s }}\n" % source)
+            "          identity: ${{ %s }}\n" % source)
 
 
 INTEGRATION_BINDINGS = (
@@ -1382,6 +1430,47 @@ def materialized_first(body, source):
                                  "bin/protos", "tools/ci_"))
 
 
+def serialized_validation_contract(path):
+    # type: (Path) -> bool
+    """GITHUB037: one test-bearing validation at a time, without cyclic waits.
+
+    `path` is tests.yml; its sibling validation.yml holds every lane. The slot
+    is taken once, by the calling job, after classification. Acceptance never
+    depends on it, and the called workflow has no group of its own, no other
+    trigger and bounded jobs only.
+    """
+    caller, lanes = read_text(path), read_text(path.with_name(VALIDATION_WORKFLOW))
+    if yaml_scalars(yaml_block(caller.splitlines(), "concurrency", 0), 2) != CI_RUN_CONCURRENCY:
+        return False
+    if len(re.findall(r"(?m)^\s*concurrency:", caller)) != 2 or caller.count("protos-full-validation") != 1:
+        return False
+    # Comments between jobs belong to no job.
+    calling = "".join(line + "\n" for line in yaml_content(
+        workflow_job_text(path, "validation").splitlines()))
+    if calling != VALIDATION_CALLER:
+        return False
+    if re.search(r"(?m)^\s*(?:concurrency|queue|cancel-in-progress):", lanes):
+        return False
+    lines = lanes.splitlines()
+    if yaml_keys(yaml_block(lines, "on", 0), 2) != ["workflow_call"]:
+        return False
+    inputs = yaml_block(yaml_block(yaml_block(lines, "on", 0), "workflow_call", 2), "inputs", 4)
+    if yaml_keys(inputs, 6) != ["identity", "exhaustive"]:
+        return False
+    if workflow_permissions(lanes) != {"contents": "read", "packages": "read"}:
+        return False
+    admission = "".join(line + "\n" for line in yaml_content(
+        workflow_job_text(path.with_name(VALIDATION_WORKFLOW), "admission").splitlines()))
+    if admission != ADMISSION_JOB:
+        return False
+    for job in CI_CONTAINER_JOBS + ("aggregate",):
+        body = workflow_job_text(path.with_name(VALIDATION_WORKFLOW), job)
+        limits = re.findall(r"(?m)^    timeout-minutes: ([0-9]+)$", body)
+        if len(limits) != 1 or not 0 < int(limits[0]) <= VALIDATION_TIMEOUT_LIMIT:
+            return False
+    return True
+
+
 def integration_metadata_contract(path):
     # GITHUB034 (corrected): a lightweight classification precedes all FULL
     # work; every FULL lane rebuilds the same validated revision before any
@@ -1389,7 +1478,12 @@ def integration_metadata_contract(path):
     # acceptance job of a finalized candidate; the aggregate binds the event
     # candidate and the propagated classification into its evidence.
     text = read_text(path)
-    if "finalize.py verify-pr" in text or sum(line.count("protos-pr-exhaustive") for line in text.splitlines() if not line.lstrip().startswith("#")) != 1:
+    lanes = path.with_name(VALIDATION_WORKFLOW)
+    if "finalize.py verify-pr" in text + read_text(lanes):
+        return False
+    required = [sum(line.count("protos-pr-exhaustive") for line in yaml_content(read_text(part).splitlines()))
+                for part in (path, lanes)]
+    if required != [1, 0]:
         return False
     classify = workflow_job_text(path, "classify")
     if classify.count(CLASSIFY_STEP) != 1 or classify.count("finalize.py") != 1:
@@ -1424,13 +1518,14 @@ def integration_metadata_contract(path):
         return False
     if re.search(r"\|\||;|&&|set \+", blocks[verify]):
         return False
+    path = lanes
     prepare = workflow_job_text(path, "prepare")
-    if prepare.count(PREPARE_CLASSIFIED) != 1 or prepare.count(PREPARE_IDENTITY) != 1:
+    if prepare.count(PREPARE_ADMITTED) != 1 or prepare.count(PREPARE_IDENTITY) != 1:
         return False
-    if not materialized_first(prepare, "classify.outputs.identity"):
+    if re.search(r"(?m)^    if:", prepare) or not materialized_first(prepare, "inputs.identity"):
         return False
     for job in CI_CONTAINER_JOBS[1:] + ("aggregate",):
-        if not materialized_first(workflow_job_text(path, job), "prepare.outputs.validated_identity"):
+        if not materialized_first(workflow_job_text(path, job), "needs.prepare.outputs.validated_identity"):
             return False
     if workflow_job_text(path, "native-image").count(NATIVE_IDENTITY) != 1:
         return False
@@ -1452,23 +1547,27 @@ def integration_metadata_contract(path):
 def workflow_job_test_command(path, job_id):
     # Inspect the complete distributed contract, including automatic entry and
     # acceptance wiring. Substring presence alone cannot establish ownership.
-    text = read_text(path)
-    jobs = text.split("\njobs:\n", 1)[-1]
-    ids = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", jobs)
-    expected = set(CI_CONTAINER_JOBS) | {
-        "classify", "acceptance", "interoperability-jvm", "interoperability-native", "aggregate"
-    }
-    valid = len(ids) == len(expected) and set(ids) == expected
-    valid = valid and ci_trigger_contract(text)
+    # `path` is tests.yml; the lanes live in its called sibling workflow.
+    caller = read_text(path)
+    valid = ci_trigger_contract(caller)
+    valid = valid and serialized_validation_contract(path)
     valid = valid and integration_metadata_contract(path)
+    valid = valid and "continue-on-error" not in caller and workflow_downloads_confined(caller)
+    path = path.with_name(VALIDATION_WORKFLOW)
+    text = read_text(path)
+    for part, expected in (
+            (caller, {"classify", "acceptance", "validation"}),
+            (text, set(CI_CONTAINER_JOBS) | {
+                "admission", "interoperability-jvm", "interoperability-native", "aggregate"})):
+        ids = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", part.split("\njobs:\n", 1)[-1])
+        valid = valid and len(ids) == len(expected) and set(ids) == expected
+        valid = valid and re.findall(r"(?m)^\s*shell: (.+)$", part) == ["bash"]
+        valid = valid and not re.search(r"(?m)^\s*set \+", part)
     valid = valid and continue_on_error_confined(text)
     valid = valid and stable_artifact_retry_contract(path)
     valid = valid and workflow_downloads_confined(text)
     valid = valid and "hashFiles(" not in text and not re.search(r"actions/cache@", text)
     valid = valid and "devcontainers/ci@" not in text
-    shells = re.findall(r"(?m)^\s*shell: (.+)$", text)
-    valid = valid and shells == ["bash"]
-    valid = valid and not re.search(r"(?m)^\s*set \+", text)
     # bash's default Actions invocation retains -e and pipefail; reject
     # explicit suppression in validation command lines.
     # Native Image work runs only through the exact Make targets above: no raw
@@ -2167,8 +2266,9 @@ def audit_bindings(root, contract):
     rows.append(("devcontainer.java_path", "JAVA_HOME-first", docker_java_path))
 
     ci_workflow = root / ".github" / "workflows" / "tests.yml"
+    validation_workflow = ci_workflow.with_name(VALIDATION_WORKFLOW)
     images = [
-        workflow_job_container_image(ci_workflow, name)
+        workflow_job_container_image(validation_workflow, name)
         for name in CI_CONTAINER_JOBS
     ]
     expected_image = str(contract["ci"]["image"])
@@ -2181,9 +2281,9 @@ def audit_bindings(root, contract):
         command = "<drift:interop.download>"
     rows.append(("ci.tests.command", "distributed validation gates", command))
     rows.append(("ci.tests.workers", CI_WORKERS_EXPECTED,
-                 workflow_job_test_workers(ci_workflow, "java-parallel")))
+                 workflow_job_test_workers(validation_workflow, "java-parallel")))
     caches = [
-        workflow_job_maven_cache_contract(ci_workflow, name)
+        workflow_job_maven_cache_contract(validation_workflow, name)
         for name in CI_CONTAINER_JOBS
     ]
     if not maven_cache_action_contract(root):

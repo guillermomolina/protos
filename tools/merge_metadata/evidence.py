@@ -35,6 +35,10 @@ head and the integrated revision; equal trees never make commits identical.
   verifies the finalization, locates the FULL evidence of its substantive
   parent, requires an identical tree, base and version, and writes a bounded
   acceptance record. It never runs or fabricates tests.
+- ``admit --pr N --base SHA --head SHA``: the first check of a FULL validation
+  that has just obtained the serialized slot (GITHUB037): the PR is still open
+  and its head and base branch have not moved. It saves runners and accepts
+  nothing; evidence and acceptance still verify every identity themselves.
 - ``pr --pr N --run-id R --attempt A``: post-merge verification of a merged PR
   from its acceptance run (or, only for historical candidates integrated
   under the earlier GITHUB034 v1 contract, from its v1 FULL run).
@@ -80,6 +84,9 @@ WORKFLOW_PATH = ".github/workflows/tests.yml"
 PR_AGGREGATE = "protos-pr-exhaustive"
 PR_VALIDATION = "protos-pr-validation"
 AGGREGATE = "aggregate"
+# GITHUB037: GitHub prefixes a called workflow's job names with the calling
+# job. Runs that predate the serialized validation carry the bare name.
+SERIALIZED_PREFIX = "validation / "
 RESULT_SCHEMA = "protos.ci.validation-result/v2"
 IDENTITY_SCHEMA = "protos.ci.integration-identity/v1"
 IDENTITY_SCHEMA_V2 = "protos.ci.integration-identity/v2"
@@ -278,7 +285,10 @@ def verify_run(github: Any, run_id: int, attempt: int, events: tuple[str, ...],
             require(job["run_attempt"] == attempt, "job belongs to another attempt")
         require(job.get("conclusion") not in FAILED_CONCLUSIONS,
                 f"job {job.get('name')} did not succeed")
-    aggregates = [job for job in jobs if job.get("name") == aggregate_name]
+    names = {aggregate_name}
+    if aggregate_name in (PR_VALIDATION, AGGREGATE):
+        names.add(SERIALIZED_PREFIX + aggregate_name)
+    aggregates = [job for job in jobs if job.get("name") in names]
     require(len(aggregates) == 1, f"expected exactly one {aggregate_name} job in attempt {attempt}")
     job = aggregates[0]
     require(job.get("status") == "completed" and job.get("conclusion") == "success",
@@ -463,6 +473,23 @@ def verify_prospective(github: Any, root: Path, run_id: int, attempt: int, numbe
         "eventCandidate": event["commit"], "eventCandidateTree": event_tree,
         "validatedCommit": commit, "validatedTree": tree, "implementationVersion": change.version,
     }
+
+
+def admit(github: Any, number: int, base: str, head: str) -> dict[str, Any]:
+    """Require that a queued (PR, base, head) candidate is still current."""
+    for sha, label in ((base, "base"), (head, "head")):
+        require(SHA.fullmatch(sha or ""), f"{label} must be an exact 40-hex SHA")
+    pull = github.get(f"{API}/pulls/{number}")
+    require(pull.get("number") == number, "PR identity mismatch")
+    require(pull.get("state") == "open", f"PR #{number} is no longer open")
+    current = (pull.get("head") or {}).get("sha")
+    require(current == head, f"PR #{number} head moved from {head} to {current}")
+    # The PR's own base SHA may lag behind its branch: read the branch itself.
+    branch = (pull.get("base") or {}).get("ref") or ""
+    require(branch, "PR has no base branch")
+    tip = (github.get(f"{API}/git/ref/heads/{branch}").get("object") or {}).get("sha")
+    require(tip == base, f"{branch} moved from {base} to {tip}; update the PR to validate it again")
+    return {"pr": number, "base": base, "head": head, "verdict": "ADMITTED"}
 
 
 def find_prospective(github: Any, root: Path, number: int, base: str, head: str) -> dict[str, Any]:
@@ -667,10 +694,11 @@ def main(argv: list[str] | None = None) -> int:
         mode.add_argument("--main-ref", default="origin/main",
                           help="local lookup of main; must equal the canonical remote main")
     prospective = modes.add_parser("prospective")
+    admission = modes.add_parser("admit")
     acceptance = modes.add_parser("accept")
     acceptance.add_argument("--candidate", required=True)
     acceptance.add_argument("--output", type=Path, required=True)
-    for mode in (prospective, acceptance):
+    for mode in (prospective, admission, acceptance):
         mode.add_argument("--pr", type=int, required=True)
         mode.add_argument("--base", required=True)
         mode.add_argument("--head", required=True)
@@ -684,6 +712,8 @@ def main(argv: list[str] | None = None) -> int:
                                        args.run_id, args.attempt, args.main_ref)
         elif args.mode == "prospective":
             verified = find_prospective(GitHub(), finalize.ROOT, args.pr, args.base, args.head)
+        elif args.mode == "admit":
+            verified = admit(GitHub(), args.pr, args.base, args.head)
         else:
             run_id = int(os.environ.get("GITHUB_RUN_ID", "0"))
             attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT", "0"))

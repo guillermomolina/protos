@@ -67,11 +67,66 @@ def materialize_fixture(source):
     return ("      - name: Materialize validated revision\n"
             "        uses: ./.github/actions/validated-revision\n"
             "        with:\n"
-            "          identity: ${{ needs.%s }}\n" % source)
+            "          identity: ${{ %s }}\n" % source)
 
 
-PREPARE_MATERIALIZE = materialize_fixture("classify.outputs.identity")
-LANE_MATERIALIZE = materialize_fixture("prepare.outputs.validated_identity")
+PREPARE_MATERIALIZE = materialize_fixture("inputs.identity")
+LANE_MATERIALIZE = materialize_fixture("needs.prepare.outputs.validated_identity")
+# GITHUB037: the calling job that holds the validation slot, and the admission
+# job that opens the called workflow.
+VALIDATION_JOB = """  validation:
+    needs: classify
+    if: needs.classify.outputs.full == 'true'
+    concurrency:
+      group: protos-full-validation
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
+    uses: ./.github/workflows/validation.yml
+    with:
+      identity: ${{ needs.classify.outputs.identity }}
+      exhaustive: ${{ github.event_name != 'workflow_dispatch' || inputs.exhaustive }}
+"""
+ADMISSION_JOB = """  admission:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Require the current candidate
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADMIT_PR: ${{ github.event.pull_request.number }}
+          ADMIT_BASE: ${{ github.event.pull_request.base.sha }}
+          ADMIT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/merge_metadata/evidence.py admit --pr "$ADMIT_PR" --base "$ADMIT_BASE" --head "$ADMIT_HEAD"
+"""
+VALIDATION_HEAD = """name: FULL validation
+on:
+  workflow_call:
+    inputs:
+      identity:
+        required: true
+        type: string
+      exhaustive:
+        required: true
+        type: boolean
+permissions:
+  contents: read
+  packages: read
+"""
+CALLER_JOBS = ("classify", "acceptance", "validation")
 CLASSIFY_JOB = """  classify:
     runs-on: ubuntu-latest
     outputs:
@@ -236,6 +291,92 @@ PROTOS_SUITE_STEPS = """      - name: Obtain listings
 def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def write_ci(path, flat):
+    """Write one flat CI fixture as tests.yml and its called validation.yml.
+
+    The fixtures and their mutations describe all jobs in one text; the split
+    keeps every mutated byte in the workflow that owns it.
+    """
+    head, jobs = flat.split("\njobs:\n", 1)
+    head += "\n"
+    env = re.search(r"(?ms)^env:\n.*?(?=^defaults:\n)", head).group(0)
+    defaults = head[head.index("defaults:\n"):]
+    parts = re.split(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)", jobs)
+    called = [part for part in parts if part.split(":", 1)[0].strip() not in CALLER_JOBS]
+    calling = [part for part in parts if part not in called]
+    write(path, head.replace(env, "", 1) + "jobs:\n" + "".join(calling))
+    write(lanes_of(path), VALIDATION_HEAD + env + defaults + "jobs:\n" + "".join(called))
+
+
+def lanes_of(path):
+    return path.with_name("validation.yml")
+
+
+def serialized_validation_checks(good_ci, workflow, workflow_command):
+    """GITHUB037: one bounded slot, taken once and never waited on cyclically."""
+    def job(name, before, after):
+        return mutate_job(good_ci, name, before, after)
+
+    slot = "      group: protos-full-validation\n"
+    admit = "        run: python3 tools/merge_metadata/evidence.py admit"
+    drift = (
+        ("replaced pending candidates", job("validation", "      queue: max\n", "")),
+        ("cancelled unrelated validation", job(
+            "validation", "      cancel-in-progress: false\n", "      cancel-in-progress: true\n")),
+        ("per-PR slot", job("validation", slot, "      group: protos-full-${{ github.ref }}\n")),
+        ("missing slot", job("validation", "    concurrency:\n" + slot
+                             + "      queue: max\n      cancel-in-progress: false\n", "")),
+        ("slot held for acceptance", job("validation", "    needs: classify\n",
+                                         "    needs: [classify, acceptance]\n")),
+        ("acceptance waits for the slot", job("acceptance", "    needs: classify\n",
+                                              "    needs: [classify, validation]\n")),
+        ("acceptance takes the slot", job(
+            "acceptance", "    runs-on: ubuntu-latest\n",
+            "    runs-on: ubuntu-latest\n    concurrency:\n" + slot)),
+        ("recursive slot", job("prepare", "    needs: admission\n",
+                               "    needs: admission\n    concurrency:\n" + slot)),
+        ("workflow-level slot", good_ci.replace(
+            "  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}\n",
+            "  group: protos-full-validation\n", 1)),
+        ("superseded run keeps waiting", good_ci.replace(
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+            "  cancel-in-progress: false\n", 1)),
+        ("cancelled manual run", good_ci.replace(
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+            "  cancel-in-progress: true\n", 1)),
+        ("wider permissions", job("validation", "      contents: read\n", "      contents: write\n")),
+        ("ignored admission", job("prepare", "    needs: admission\n",
+                                  "    needs: admission\n    if: always()\n")),
+        ("bypassed admission", job("prepare", "    needs: admission\n", "")),
+        ("tolerated admission", job("admission", admit, "        continue-on-error: true\n" + admit)),
+        ("missing admission check", job("admission", "evidence.py admit", "evidence.py prospective")),
+        ("unbounded lane", job("java-serial", "    timeout-minutes: 30\n", "")),
+        ("excessive lane bound", job("native-image", "    timeout-minutes: 30\n",
+                                     "    timeout-minutes: 120\n")),
+        ("lane outside the slot", job("validation", "    uses: ./.github/workflows/validation.yml\n",
+                                      "    uses: ./.github/workflows/interop.yml\n")),
+    )
+    for label, text in drift:
+        require(text != good_ci, "serialized validation fixture did not apply: " + label)
+        write_ci(workflow, text)
+        require(workflow_command(workflow, "aggregate") != "distributed validation gates",
+                "unsafe validation queue accepted: " + label)
+    write_ci(workflow, good_ci)
+    called = lanes_of(workflow).read_text(encoding="utf-8")
+    for label, before, after in (
+            ("independently triggered validation", "on:\n", "on:\n  workflow_dispatch:\n"),
+            ("called workflow group", "permissions:\n",
+             "concurrency:\n  group: protos-full-validation\npermissions:\n")):
+        changed = called.replace(before, after, 1)
+        require(changed != called, "called workflow fixture did not apply: " + label)
+        write(lanes_of(workflow), changed)
+        require(workflow_command(workflow, "aggregate") != "distributed validation gates",
+                "unsafe called workflow accepted: " + label)
+    write_ci(workflow, good_ci)
+    require(workflow_command(workflow, "aggregate") == "distributed validation gates",
+            "serialized validation fixture was rejected")
 
 
 def cache_action_text():
@@ -412,10 +553,9 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
     extra = ""
 
     if name == "prepare":
-        extra = """    needs: classify
-    if: needs.classify.outputs.full == 'true'
+        extra = """    needs: admission
     outputs:
-      validated_identity: ${{ needs.classify.outputs.identity }}
+      validated_identity: ${{ inputs.identity }}
       count: ${{ steps.plan.outputs.count }}
       indices: ${{ steps.plan.outputs.indices }}
       foreign_partitions: ${{ steps.foreign-partitions.outputs.partitions }}
@@ -473,7 +613,7 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
     if name in FIXTURE_JVM_CONSUMERS:
         extra += JVM_BUILD_ENV
 
-    body = "  %s:\n%s    container:\n      image: %s\n    steps:\n" % (
+    body = "  %s:\n%s    container:\n      image: %s\n    timeout-minutes: 30\n    steps:\n" % (
         name, extra, image)
 
     body += PREPARE_MATERIALIZE if name == "prepare" else LANE_MATERIALIZE
@@ -564,6 +704,9 @@ on:
         default: true
   schedule:
     - cron: '0 3 * * 0'
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   JAVA_TEST_SHARD_COUNT: "4"
   JAVA_TEST_JOBS: "%s"
@@ -573,7 +716,7 @@ defaults:
   run:
     shell: bash
 jobs:
-""" % (workers, workers) + CLASSIFY_JOB + ACCEPTANCE_JOB
+""" % (workers, workers) + CLASSIFY_JOB + ACCEPTANCE_JOB + VALIDATION_JOB + ADMISSION_JOB
     text += "".join(ci_job(name, test_image, command, cache_action, workers)
                     for name, command in commands.items())
     return text + """  interoperability-jvm:
@@ -597,6 +740,7 @@ jobs:
   aggregate:
     if: always() && needs.prepare.result != 'skipped'
     needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image, native-regressions, interoperability-jvm, interoperability-native]
+    timeout-minutes: 15
     steps:
 """ + LANE_MATERIALIZE + """      - uses: ./.github/actions/download-artifact-retry
         with:
@@ -839,7 +983,7 @@ actual_version=25.0.5.1
 [ "$actual_version" = "$expected_version" ] || supported=0
 """
 
-    write(
+    write_ci(
         root / ".github" / "workflows" / "tests.yml",
         scoped_ci_workflow(
             test_ci_image,
@@ -1216,10 +1360,10 @@ def download_retry_static_checks(verifier_api, tmp, good_ci, workflow, workflow_
     )
     for label, text in workflow_drift:
         require(text != good_ci, "download call-site fixture did not apply: " + label)
-        write(workflow, text)
+        write_ci(workflow, text)
         require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                 "weakened artifact download call site accepted: " + label)
-    write(workflow, good_ci)
+    write_ci(workflow, good_ci)
 
 
 def main():
@@ -1465,10 +1609,11 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
 
         module = runpy.run_path(str(verifier))
         workflow_command = module["workflow_job_test_command"]
-        workflow_workers = module["workflow_job_test_workers"]
-        workflow_image = module["workflow_job_container_image"]
-        workflow_cache = module["workflow_job_maven_cache_contract"]
-        workflow = tmp / "distributed-fixture.yml"
+        # These contracts inspect the lanes, which live in the called workflow.
+        workflow_workers = lambda path, job: module["workflow_job_test_workers"](lanes_of(path), job)
+        workflow_image = lambda path, job: module["workflow_job_container_image"](lanes_of(path), job)
+        workflow_cache = lambda path, job: module["workflow_job_maven_cache_contract"](lanes_of(path), job)
+        workflow = tmp / "distributed-fixture" / "tests.yml"
         good_ci = ci_workflow(CI_IMAGE, "make test-java-parallel")
         expected_workers = module["CI_WORKERS_LEGACY_EXPECTED"]
         scoped_workers = module["CI_WORKERS_EXPECTED"]
@@ -1477,13 +1622,13 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         require(scoped_workers == ("Java 4 shards; Protos core 2 shards, libraries 6 shards, "
                                    "individual library 4 shards; Java=2 Protos=2"),
                 "scoped worker description drifted")
-        write(workflow, good_ci)
+        write_ci(workflow, good_ci)
         require(workflow_workers(workflow, "java-parallel") == expected_workers,
                 "distributed worker fixture was rejected")
         require(workflow_command(workflow, "aggregate") == "distributed validation gates",
                 "distributed fixture was rejected")
         scoped_ci = scoped_ci_workflow()
-        write(workflow, scoped_ci)
+        write_ci(workflow, scoped_ci)
         require(workflow_command(workflow, "aggregate") == "distributed validation gates",
                 "scope-bound distributed fixture was rejected")
         require(workflow_workers(workflow, "java-parallel") == scoped_workers,
@@ -1517,7 +1662,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         for label, before, after in scoped_drift:
             changed = scoped_ci.replace(before, after)
             require(changed != scoped_ci, "scoped fixture did not apply: " + label)
-            write(workflow, changed)
+            write_ci(workflow, changed)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "unsafe scope wiring accepted: " + label)
         # GITHUB029: static scope-specific counts. Every drift must be rejected
@@ -1588,7 +1733,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         for label, before, after, contracts in scoped_count_drift:
             changed = scoped_ci.replace(before, after, 1)
             require(changed != scoped_ci, "scoped count fixture did not apply: " + label)
-            write(workflow, changed)
+            write_ci(workflow, changed)
             if "command" in contracts:
                 require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                         "scoped count drift accepted by the command contract: " + label)
@@ -1596,13 +1741,13 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                 require(workflow_workers(workflow, "java-parallel") != scoped_workers,
                         "scoped count drift accepted by the worker contract: " + label)
         # The historical unscoped fixture never satisfies the scoped worker row.
-        write(workflow, good_ci)
+        write_ci(workflow, good_ci)
         require(workflow_workers(workflow, "java-parallel") != scoped_workers,
                 "legacy unscoped workflow satisfied the scoped worker contract")
-        write(workflow, good_ci)
+        write_ci(workflow, good_ci)
         for lane in ("prepare", "compilerability", "java-parallel", "java-serial",
                      "protos-plan", "protos-suite", "protos-foreign", "native-image", "native-regressions", "interoperability-jvm", "interoperability-native", "aggregate"):
-            write(workflow, good_ci.replace("  " + lane + ":\n", "  missing-lane:\n", 1))
+            write_ci(workflow, good_ci.replace("  " + lane + ":\n", "  missing-lane:\n", 1))
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "missing lane accepted: " + lane)
         for before, after in (
@@ -1625,7 +1770,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                  "PROTOS_CI_BUNDLE: target/ci-interop-input/native")):
             changed = good_ci.replace(before, after, 1)
             require(changed != good_ci, "interoperability fixture did not apply: " + before)
-            write(workflow, changed)
+            write_ci(workflow, changed)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "interoperability identity drift accepted: " + before)
         for before, after in (("on:\n  pull_request:\n", "on:\n  push:\n    branches:\n      - main\n  pull_request:\n"),
@@ -1692,11 +1837,11 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                               ("native-image, native-regressions, interoperability-jvm, interoperability-native]", "protos-suite, interoperability-jvm, interoperability-native]"),
                               ("protos-plan, protos-suite", "protos-suite"),
                               ("run: make check-static", "continue-on-error: true\n        run: make check-static")):
-            write(workflow, good_ci.replace(before, after, 1))
+            write_ci(workflow, good_ci.replace(before, after, 1))
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "unsafe workflow accepted: " + before)
         for duplicate in ("test", "test-java", "test-protos"):
-            write(workflow, good_ci.replace("run: make check-static", "run: make check-static\n      - run: make " + duplicate))
+            write_ci(workflow, good_ci.replace("run: make check-static", "run: make check-static\n      - run: make " + duplicate))
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "duplicate aggregate accepted: " + duplicate)
         for before, after in (('JAVA_TEST_SHARD_COUNT: "4"', 'JAVA_TEST_SHARD_COUNT: "3"'),
@@ -1704,7 +1849,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                               ('PROTOS_TEST_JOBS: "2"', 'PROTOS_TEST_JOBS: "4"'),
                               ("fail-fast: false", "fail-fast: true"),
                               ("fromJSON(needs.prepare.outputs.indices)", "fromJSON('[1,2,3,4]')")):
-            write(workflow, good_ci.replace(before, after, 1))
+            write_ci(workflow, good_ci.replace(before, after, 1))
             require(workflow_workers(workflow, "java-parallel") != expected_workers,
                     "unbounded worker configuration accepted: " + before)
         protos_matrix_drift = (
@@ -1722,7 +1867,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         for label, before, after in protos_matrix_drift:
             text = good_ci.replace(before, after, 1)
             require(text != good_ci, "Protos matrix fixture did not apply: " + label)
-            write(workflow, text)
+            write_ci(workflow, text)
             require(workflow_workers(workflow, "java-parallel") != expected_workers,
                     "weakened Protos matrix accepted: " + label)
         protos_evidence_drift = (
@@ -1772,18 +1917,18 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         for label, before, after in protos_evidence_drift:
             text = good_ci.replace(before, after, 1)
             require(text != good_ci, "Protos evidence fixture did not apply: " + label)
-            write(workflow, text)
+            write_ci(workflow, text)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "weakened Protos evidence accepted: " + label)
-        write(workflow, good_ci.replace(CI_IMAGE, STALE_CI_IMAGE, 1))
+        write_ci(workflow, good_ci.replace(CI_IMAGE, STALE_CI_IMAGE, 1))
         require(workflow_image(workflow, "prepare") != CI_IMAGE, "single-job image drift accepted")
-        write(workflow, good_ci.replace("actions/cache/save@v6", "actions/cache/save@v5", 1))
+        write_ci(workflow, good_ci.replace("actions/cache/save@v6", "actions/cache/save@v5", 1))
         require("drift" in workflow_cache(workflow, "prepare"), "single-job cache drift accepted")
 
         # Maven cache lifecycle: one shared restore per job, one explicit
         # non-blocking save in prepare consuming the precomputed key.
         expected_cache = module["MAVEN_CACHE_EXPECTED"]
-        write(workflow, good_ci)
+        write_ci(workflow, good_ci)
         for lane in (
                 "prepare", "compilerability", "java-parallel", "java-serial",
                 "protos-plan", "protos-suite", "protos-foreign", "native-image",
@@ -1871,7 +2016,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         )
         for label, lane, text in lifecycle_drift:
             require(text != good_ci, "cache drift fixture did not apply: " + label)
-            write(workflow, text)
+            write_ci(workflow, text)
             require(workflow_cache(workflow, lane) != expected_cache,
                     "cache lifecycle drift accepted: " + label)
         for label, text in (
@@ -1892,10 +2037,11 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                  good_ci.replace("        continue-on-error: true\n",
                                  "        continue-on-error: ${{ always() }}\n", 1))):
             require(text != good_ci, "suppression fixture did not apply: " + label)
-            write(workflow, text)
+            write_ci(workflow, text)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "failure suppression accepted: " + label)
         download_retry_static_checks(module, tmp, good_ci, workflow, workflow_command)
+        serialized_validation_checks(good_ci, workflow, workflow_command)
 
         # Native Image ownership: compilerability runs the static/JVM checks and
         # the quick-build TLS test image; native-image runs the single production
@@ -1951,7 +2097,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         )
         for label, text in native_ownership_drift:
             require(text != good_ci, "Native ownership fixture did not apply: " + label)
-            write(workflow, text)
+            write_ci(workflow, text)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "Native ownership drift accepted: " + label)
         native_cache_drift = (
@@ -1980,10 +2126,10 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         )
         for label, lane, text in native_cache_drift:
             require(text != good_ci, "Native prepared-flags fixture did not apply: " + label)
-            write(workflow, text)
+            write_ci(workflow, text)
             require(workflow_cache(workflow, lane) != expected_cache,
                     "Native prepared-flags drift accepted: " + label)
-        write(workflow, good_ci)
+        write_ci(workflow, good_ci)
         for lane in ("compilerability", "native-image"):
             require(workflow_cache(workflow, lane) == expected_cache,
                     "good Native ownership rejected: " + lane)
@@ -2201,7 +2347,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         for label, changed in build_drift:
             require(changed != good_ci,
                     "compiled topology fixture did not apply: " + label)
-            write(workflow, changed)
+            write_ci(workflow, changed)
             require(
                 workflow_command(workflow, "aggregate")
                 != "distributed validation gates",
@@ -2214,13 +2360,13 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             changed = mutate_job(
                 good_ci, lane,
                 "    steps:\n", "    steps:\n" + RESTORE_STEP)
-            write(workflow, changed)
+            write_ci(workflow, changed)
             require(
                 workflow_cache(workflow, lane) != expected_cache,
                 "unnecessary Maven restore accepted: " + lane,
             )
 
-        write(workflow, good_ci)
+        write_ci(workflow, good_ci)
         require(
             workflow_command(workflow, "aggregate")
             == "distributed validation gates",
@@ -2289,7 +2435,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             require(changed != good_ci,
                     "retry fixture did not apply: " + label)
 
-            write(workflow, changed)
+            write_ci(workflow, changed)
 
             require(
                 workflow_command(workflow, "aggregate")
@@ -2297,7 +2443,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                 "retry contract drift accepted: " + label,
             )
 
-        write(workflow, good_ci)
+        write_ci(workflow, good_ci)
 
         action_contract = module["maven_cache_action_contract"]
         action_root = tmp / "cache-action"
