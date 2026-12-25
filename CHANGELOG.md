@@ -16,6 +16,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.366
+
+- BUG071: `--allow-execution` now exits with status 1 and a one-line message when
+  the native support for launching programs cannot be loaded, instead of
+  reporting an internal error with status 70 and a Java stack trace. No program
+  code runs, and `protos debug` no longer announces a debugger endpoint first.
+
 ## 0.4.365
 
 - BUG069: An interrupted publication validation no longer leaves descendant
