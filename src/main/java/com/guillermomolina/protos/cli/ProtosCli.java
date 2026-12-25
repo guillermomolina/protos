@@ -211,6 +211,22 @@ public final class ProtosCli {
         if (code != 0) System.exit(code);
     }
 
+    /**
+     * The stream that guest writes to {@code stream} use. {@link System#out} and
+     * {@link System#err} are PrintStreams, which suppress the IOException of a failed write, so the
+     * executable writes guest output directly to their file descriptors. Programmatic
+     * {@link #run} invocations keep the streams they supply.
+     */
+    private OutputStream guestStream(PrintStream stream) {
+        if (executableEntry && stream == System.out) {
+            return new FileOutputStream(FileDescriptor.out);
+        }
+        if (executableEntry && stream == System.err) {
+            return new FileOutputStream(FileDescriptor.err);
+        }
+        return stream;
+    }
+
     public int run(String[] args, InputStream in, PrintStream out, PrintStream err) {
         if (args.length > 0 && args[0].equals("lint")) {
             if (Arrays.stream(args).anyMatch(
@@ -1069,8 +1085,8 @@ public final class ProtosCli {
                         binding,
                         applicationArguments,
                         in,
-                        out,
-                        err,
+                        guestStream(out),
+                        guestStream(err),
                         applicationNetworkGrant(),
                         applicationResolverGrant(),
                         applicationEntropyGrant(),
@@ -1328,8 +1344,8 @@ public final class ProtosCli {
                                 ProtosStandaloneHostedExecution.HOST_ENVIRONMENT_NAME_DOMAIN,
                                 ProtosStandaloneHostedExecution.hostEnvironmentEntries(),
                                 ProtosStandaloneHostedExecution.readableBackend(in),
-                                ProtosStandaloneHostedExecution.writableBackend(out),
-                                ProtosStandaloneHostedExecution.writableBackend(err),
+                                ProtosStandaloneHostedExecution.writableBackend(guestStream(out)),
+                                ProtosStandaloneHostedExecution.writableBackend(guestStream(err)),
                                 "UTF8",
                                 "UTF8",
                                 "UTF8",
@@ -3400,8 +3416,8 @@ public final class ProtosCli {
                             applicationArguments,
                             // A null input is the persistent REPL: no guest stdin binding exists.
                             in == null ? null : ProtosStandaloneHostedExecution.readableBackend(in),
-                            ProtosStandaloneHostedExecution.writableBackend(out),
-                            ProtosStandaloneHostedExecution.writableBackend(err),
+                            ProtosStandaloneHostedExecution.writableBackend(guestStream(out)),
+                            ProtosStandaloneHostedExecution.writableBackend(guestStream(err)),
                             networkGrant,
                             resolverGrant,
                             entropyGrant, clockGrant, executionGrant, timingGrant,
@@ -3415,7 +3431,8 @@ public final class ProtosCli {
         }
         // The REPL command input stays with the REPL; the Context only gets an inert host stream.
         return bindStandaloneProcess(
-                bootstrap, runtimeHost, in == null ? InputStream.nullInputStream() : in, out, err);
+                bootstrap, runtimeHost, in == null ? InputStream.nullInputStream() : in,
+                guestStream(out), guestStream(err));
     }
 
     /**
