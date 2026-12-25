@@ -85,6 +85,27 @@ class ProtosLexerSourceSpanTest {
     }
 
     @Test
+    void interpreterLineIsTriviaButNotAnOrdinaryLineCommentOccurrence() {
+        String source = "#!/usr/bin/env protos\r\n// note";
+
+        List<ProtosLexer.TriviaOccurrence> trivia = new ArrayList<>();
+        new ProtosLexer(source).tokenizeOccurrencesWithTrivia(trivia::add);
+        assertEquals(
+                List.of(
+                        new ProtosLexer.TriviaOccurrence(
+                                ProtosLexer.TriviaKind.LINE_COMMENT, new SourceSpan(0, 21)),
+                        new ProtosLexer.TriviaOccurrence(
+                                ProtosLexer.TriviaKind.LINE_COMMENT, new SourceSpan(23, 30))),
+                trivia);
+
+        List<ProtosLexer.LineCommentOccurrence> comments = new ArrayList<>();
+        new ProtosLexer(source).tokenizeOccurrences(comments::add);
+        assertEquals(
+                List.of(new ProtosLexer.LineCommentOccurrence(" note", new SourceSpan(23, 30))),
+                comments);
+    }
+
+    @Test
     void sourceSpanUsesValidatedHalfOpenBounds() {
         SourceSpan span = new SourceSpan(4, 9);
 

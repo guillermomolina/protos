@@ -88,7 +88,12 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
             "café año π 日本語 _private \uD801\uDC37 \uD835\uDC00 x\u0301 \u00E9t\u00E9 \uAC00\uAC01",
             "x: (a, b) => {\r\n    a + 0x1F // sum\r    \"t\\n\" /* c */\n}\n",
             "f(...args) obj.null = value; super.true()",
-            "// trailing comment without newline");
+            "// trailing comment without newline",
+            "#!",
+            "#!/usr/bin/env protos \uFEFF\uD83D\uDE00",
+            "#!/usr/bin/env protos\n//! Module.\nx: 1\n",
+            "#!x\r\ny",
+            "#!x\ry");
 
     static final List<String> INVALID = List.of(
             "0x", "0xG", "0b2", "0o8", "0b10.5", "0o17.25", "0x1.8", "2e", "2e+", "2e-", "1__2",
@@ -101,7 +106,8 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
             "\"\"\"\n a\n  \"\"\"", "\"\"\"\n\\ta\n  \"\"\"", "\"\"\"text\"\"\"\"",
             "a /* b", "/*/", "e\u0301", "x \u212B", "\u1100\u1161", "\uAC00\u11A8",
             "\u0301a", "\uFEFFa", "\u0000", "\u00A0", "\u2028", "\u200B", "\u000B", "\u000C",
-            "#", "`", "a\u00A0\u00A0b", "x @ 'abc");
+            "#", " #!x", "\n#!x", "//\n#!x", "\uFEFF#!x", "#!x\n#!y", "# !",
+            "`", "a\u00A0\u00A0b", "x @ 'abc");
 
     static final List<String[]> RECOVERY = List.of(
                 new String[] {"0b10.5.foo", "ERROR[0b10.5] DOT IDENTIFIER EOF"},

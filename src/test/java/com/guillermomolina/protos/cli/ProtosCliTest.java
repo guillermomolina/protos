@@ -519,6 +519,66 @@ final class ProtosCliTest {
     }
 
     @Test
+    void i221RunsAScriptWithAnInterpreterLineAndNoExtension(@TempDir Path root)
+            throws Exception {
+        Path script = root.resolve("hello");
+        Files.writeString(
+                script,
+                "#!/usr/bin/env protos\n"
+                        + "Helper: import(\"./helper.protos\")\n"
+                        + "print(Helper.value + process.args().at(0))\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(
+                root.resolve("helper.protos"),
+                "#!/usr/bin/env protos\r\nvalue: \"hello \"\r\n",
+                StandardCharsets.UTF_8);
+
+        R result = run(script.toString(), "world");
+        assertEquals(0, result.c, result.e);
+        assertEquals("hello world\n", result.o);
+        assertEquals("", result.e);
+    }
+
+    @Test
+    void i221AcceptsAnInterpreterLineInEverySourceInput(@TempDir Path root)
+            throws Exception {
+        R eval = run("-e", "#!x\nprint(1)");
+        assertEquals(0, eval.c, eval.e);
+        assertEquals("1\n", eval.o);
+
+        Path only = root.resolve("only");
+        for (String source : List.of("#!", "#!/usr/bin/env protos\n")) {
+            Files.writeString(only, source, StandardCharsets.UTF_8);
+            R empty = run(only.toString());
+            assertEquals(0, empty.c, empty.e);
+            assertEquals("", empty.o);
+        }
+
+        R repl = runWithInput("#!x\n40 + 2\n".getBytes(StandardCharsets.UTF_8));
+        assertEquals(0, repl.c, repl.e);
+        assertTrue(repl.o.contains("42"), repl.o);
+        assertEquals("", repl.e);
+    }
+
+    @Test
+    void i221FormatKeepsTheInterpreterLineFirstAndUnchanged() {
+        String[][] cases = {
+            {"#!/usr/bin/env  protos \nvalue:1", "#!/usr/bin/env  protos \nvalue: 1\n"},
+            {"#!x\r\n\r\n\r\n//! Doc.\r\nvalue:1", "#!x\n\n//! Doc.\nvalue: 1\n"},
+            {"#!x", "#!x\n"}
+        };
+        for (String[] sample : cases) {
+            for (String input : List.of(sample[0], sample[1])) {
+                R formatted =
+                        runWithInput(input.getBytes(StandardCharsets.UTF_8), "format");
+                assertEquals(0, formatted.c, formatted.e);
+                assertEquals(sample[1], formatted.o);
+                assertEquals("", formatted.e);
+            }
+        }
+    }
+
+    @Test
     void bug024FormatCliHandlesEndOfLineCommentsAfterBlankLines() {
         String expected = "a: 1\n\nb: 2 // note\nc: 3\n";
 

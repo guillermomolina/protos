@@ -193,6 +193,12 @@ scan: (source, recover, maxPieces) => {
         null
     }
 
+    // An interpreter line is recognized only at the very start of the source.
+    if((byteLimit >= 2) && (bytes[0] == 35) && (bytes[1] == 33)) {
+        cursor.skipLine()
+        emitTrivia(Kinds.LINE_COMMENT, 0, 0)
+    }
+
     while(!cursor.atEnd()) {
         startByte: cursor.byteOffset()
         startScalar: cursor.scalarOffset()

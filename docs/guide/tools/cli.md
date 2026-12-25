@@ -220,6 +220,35 @@ The interactive REPL supports line editing, history and TAB completion.
 `:help` lists the REPL commands; `:quit`, `:exit` or Ctrl-D exits.
 Ctrl-C cancels the current input.
 
+### Executable scripts
+
+A source file can begin with an interpreter line. On Linux and macOS, save this
+as `hello`, without needing a `.protos` extension:
+
+```text
+#!/usr/bin/env protos
+print("hello")
+```
+
+Then make it executable and run it like any other command, with `protos` on
+your `PATH`:
+
+```sh
+chmod +x hello
+./hello first second
+```
+
+- `#!` must be the first two characters of the file. A byte order mark, a space,
+  an empty line or a comment before it is an error.
+- End the line with `LF`. Protos also accepts `CRLF`, but the operating system
+  would then look for a program whose name ends in a carriage return.
+- `env` receives everything after its name as one argument. To pass options to
+  `protos`, use `env -S` where it is available:
+  `#!/usr/bin/env -S protos --restricted`.
+- For Protos the line is only a comment. It grants no permissions by itself:
+  the script has those described in
+  [Permissions of a local program](#permissions-of-a-local-program).
+
 ### Explicit Resolver authority (`--allow-resolver`)
 
 `--allow-resolver` is a boolean flag. It grants only the

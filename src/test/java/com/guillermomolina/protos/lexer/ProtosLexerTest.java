@@ -296,6 +296,37 @@ class ProtosLexerTest {
     }
 
     @Test
+    void initialInterpreterLineIsALineComment() {
+        for (String line : List.of("#!", "#!/usr/bin/env protos", "#!! \uFEFF # 'x")) {
+            assertTypes(line, TokenType.EOF);
+            for (String newline : List.of("\n", "\r", "\r\n")) {
+                assertTypes(
+                    line + newline + "x",
+                    TokenType.NEWLINE,
+                    TokenType.IDENTIFIER,
+                    TokenType.EOF
+                );
+            }
+        }
+    }
+
+    @Test
+    void interpreterLineIsRejectedAnywhereElse() {
+        for (String prefix : List.of("\uFEFF", " ", "\t", "\n", "\r\n", "// c\n", "/**/", "x", "#!x\n")) {
+            assertThrows(ProtosLexer.LexicalError.class, () -> lex(prefix + "#!/usr/bin/env protos"));
+        }
+        assertThrows(ProtosLexer.LexicalError.class, () -> lex("#"));
+        assertThrows(ProtosLexer.LexicalError.class, () -> lex("# !"));
+    }
+
+    @Test
+    void errorAfterAnInterpreterLineKeepsItsSourceOffset() {
+        ProtosLexer.LexicalError error =
+            assertThrows(ProtosLexer.LexicalError.class, () -> lex("#!x\r\na #"));
+        assertEquals(7, error.offset().orElseThrow());
+    }
+
+    @Test
     void lexesStructuralPunctuation() {
         assertEquals(
             List.of(

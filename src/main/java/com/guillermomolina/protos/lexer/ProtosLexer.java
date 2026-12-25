@@ -25,12 +25,17 @@ import java.util.Map;
  * Lexer for the Protos Core v0.1 lexical grammar.
  *
  * <p>
- * The lexer is deliberately position-independent: parser context never changes
+ * The lexer is deliberately context-independent: parser context never changes
  * token
  * classification. In particular, reserved words keep their dedicated token
  * types after member
  * access, and complete symbolic operator spellings are classified only after
  * maximal munch.
+ * </p>
+ *
+ * <p>
+ * One rule depends on the absolute position: {@code #!} starts a line comment
+ * only as the first two code points of the source.
  * </p>
  */
 public final class ProtosLexer {
@@ -136,7 +141,8 @@ public final class ProtosLexer {
     }
 
     /**
-     * Tokenizes source while optionally observing ordinary line comments.
+     * Tokenizes source while optionally observing ordinary {@code //} line
+     * comments. An initial interpreter line is not reported.
      *
      * <p>The observer is tooling-only. Comments remain absent from the token
      * stream, and a null observer preserves the ordinary allocation behavior.</p>
@@ -182,6 +188,13 @@ public final class ProtosLexer {
 
             if (startsWith("//")) {
                 skipLineComment(lineCommentSink, triviaSink);
+                continue;
+            }
+
+            if (pos == 0 && startsWith("#!")) {
+                // Never observed as an ordinary line comment: "#!/" and "#!!"
+                // would otherwise read as documentation markers.
+                skipLineComment(null, triviaSink);
                 continue;
             }
 

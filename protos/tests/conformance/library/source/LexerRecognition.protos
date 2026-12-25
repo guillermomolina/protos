@@ -169,6 +169,31 @@ tests: [
         Support.rejects("/* a /* b */ c */", "INVALID_SYMBOLIC_OPERATOR", 15, 17)
         Support.rejects("a+//b", "INVALID_SYMBOLIC_OPERATOR", 1, 4)
     }),
+    Test("an initial interpreter line is one line comment", () => {
+        for(line in ["#!", "#!/usr/bin/env protos", "#!!\u{FEFF}😀"]) {
+            for(rest in ["", "\n", "\r", "\r\nx"]) {
+                source: line + rest
+                result: Lexer.lex(source)
+                Support.checkPartition(source, result)
+                piece: result.pieces[0]
+                require((piece.kind == "LINE_COMMENT") && (piece.rawText == line))
+                require((piece.end == line.size()) && (piece.lexeme === null))
+            }
+        }
+        require(kinds("#!x\n//! y\nz") == "LINE_COMMENT NEWLINE LINE_COMMENT NEWLINE IDENTIFIER EOF")
+        Assertions.signals(Lexer.LexerLimitError, () => { Lexer.lex("#!x", maxPieces: 1) })
+    }),
+    Test("an interpreter line is rejected anywhere else", () => {
+        for(prefix in ["\u{FEFF}", "a ", "\n", "\r\n", "// c\n", "/**/", "#!x\n"]) {
+            // A leading byte order mark is itself the first malformed scalar.
+            first: prefix.size()
+            if(prefix == "\u{FEFF}") {
+                first = 0
+            }
+            Support.rejects(prefix + "#!x", "UNEXPECTED_SCALAR", first, first + 1)
+        }
+        null
+    }),
     Test("valid numeric literals keep their spelling", () => {
         for(source in [
             "0", "007", "0xFF", "0b1010", "0o77", "1_000", "1.5", "2e3", "1.5e-3",
