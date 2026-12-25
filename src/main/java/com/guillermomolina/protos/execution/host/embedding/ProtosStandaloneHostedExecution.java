@@ -495,6 +495,19 @@ public final class ProtosStandaloneHostedExecution {
     }
 
     /**
+     * Expected host provisioning failure of an {@link ExecutionGrant}: the native process provider
+     * cannot be loaded. Like {@link FilesystemGrantProvisioningException}, it is raised before any
+     * guest source executes and is an application bootstrap failure.
+     */
+    public static final class ExecutionGrantProvisioningException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        ExecutionGrantProvisioningException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
      * Process-local provisioning of one optional Filesystem grant. {@link #marker()} is passed to
      * {@link ProtosStandaloneProcessBootstrap#create} as {@code defaultFilesystem}; {@link #bind}
      * then installs the operations on the new RootActor activation and transfers backend custody
@@ -980,7 +993,7 @@ public final class ProtosStandaloneHostedExecution {
                         network,
                         resolver,
                         entropy, clock, execution, timing);
-            } catch (RuntimeException | Error failure) {
+            } catch (IOException | RuntimeException | Error failure) {
                 if (execution != null) execution.retireForRuntime();
                 if (clock != null) clock.retireForRuntime();
                 if (timing != null) timing.retireForRuntime();

@@ -144,7 +144,6 @@ public final class ProtosExternalExecutionCapabilityValue implements ProtosRepre
     private static final class Authority {
         private final ProtosPrelude.ExecutionProtocols protocols;
         private final ProtosEnvironmentValue.NativeNameDomain environmentNameDomain;
-        private final boolean providerLoadedOnFirstStart;
         private Launcher launcher;
         private ProtosProcessRuntime owner;
         /** Domain of the RootActor the initial view was installed in; bound exactly once. */
@@ -158,9 +157,7 @@ public final class ProtosExternalExecutionCapabilityValue implements ProtosRepre
         private Authority(
                 ProtosPrelude.ExecutionProtocols protocols,
                 ProtosEnvironmentValue.NativeNameDomain environmentNameDomain,
-                Launcher launcher,
-                boolean providerLoadedOnFirstStart) {
-            this.providerLoadedOnFirstStart = providerLoadedOnFirstStart;
+                Launcher launcher) {
             this.protocols = protocols;
             this.environmentNameDomain = environmentNameDomain;
             this.launcher = launcher;
@@ -182,15 +179,6 @@ public final class ProtosExternalExecutionCapabilityValue implements ProtosRepre
             ProtosPrelude prelude,
             ProtosEnvironmentValue.NativeNameDomain environmentNameDomain,
             Launcher launcher) {
-        this(prelude, environmentNameDomain, launcher, false);
-    }
-
-    /** As above, stating when the host that binds the launcher loads its native provider. */
-    public ProtosExternalExecutionCapabilityValue(
-            ProtosPrelude prelude,
-            ProtosEnvironmentValue.NativeNameDomain environmentNameDomain,
-            Launcher launcher,
-            boolean providerLoadedOnFirstStart) {
         this(
                 new Authority(
                         Objects.requireNonNull(
@@ -198,8 +186,7 @@ public final class ProtosExternalExecutionCapabilityValue implements ProtosRepre
                                         .executionProtocolsForRuntime(),
                                 "Execution protocols"),
                         Objects.requireNonNull(environmentNameDomain, "environmentNameDomain"),
-                        launcher,
-                        providerLoadedOnFirstStart),
+                        launcher),
                 null);
     }
 
@@ -212,11 +199,6 @@ public final class ProtosExternalExecutionCapabilityValue implements ProtosRepre
     /** Host native environment name equivalence used to reject duplicate names. */
     public ProtosEnvironmentValue.NativeNameDomain environmentNameDomainForRuntime() {
         return authority.environmentNameDomain;
-    }
-
-    /** Whether the hosting Context leaves loading its native provider to the first launch. */
-    public boolean providerLoadedOnFirstStartForRuntime() {
-        return authority.providerLoadedOnFirstStart;
     }
 
     /** One-time binding of the launcher of the Context that hosts the owning Process. */

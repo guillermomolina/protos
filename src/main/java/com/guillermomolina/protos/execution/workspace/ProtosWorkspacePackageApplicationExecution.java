@@ -689,7 +689,7 @@ public final class ProtosWorkspacePackageApplicationExecution {
                             filesystem, network, resolverCapability, entropy, clock, execution,
                             timing);
                     resolverHandedToProcess = true;
-                } catch (RuntimeException | Error failure) {
+                } catch (IOException | RuntimeException | Error failure) {
                     if (execution != null) execution.retireForRuntime();
                     if (clock != null) clock.retireForRuntime();
                     if (timing != null) timing.retireForRuntime();
@@ -1086,7 +1086,7 @@ public final class ProtosWorkspacePackageApplicationExecution {
                             filesystem, network, resolverCapability, entropy, clock, execution,
                             timing);
                     resolverHandedToProcess = true;
-                } catch (RuntimeException | Error failure) {
+                } catch (IOException | RuntimeException | Error failure) {
                     if (execution != null) execution.retireForRuntime();
                     if (clock != null) clock.retireForRuntime();
                     if (timing != null) timing.retireForRuntime();

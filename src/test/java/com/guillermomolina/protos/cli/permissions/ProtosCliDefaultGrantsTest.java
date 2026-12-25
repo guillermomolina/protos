@@ -18,7 +18,6 @@ package com.guillermomolina.protos.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -54,6 +53,8 @@ final class ProtosCliDefaultGrantsTest {
             CAPABILITIES.stream()
                     .map(name -> "initial.hasSlot(\"" + name + "\")")
                     .collect(Collectors.joining(" || "));
+    private static final Path WORKSPACE =
+            Path.of("protos/tests/package-tool/execution-plan/cases/workspace");
     private static final String NONE = expected(List.of());
     private static final String ALL = expected(CAPABILITIES);
 
@@ -282,7 +283,7 @@ final class ProtosCliDefaultGrantsTest {
 
     /** PERF087 / D320-A: only the default grant leaves loading its provider to the first launch. */
     @Test
-    void aProviderThatCannotLoadFailsTheFirstDefaultLaunchOrTheExplicitStart() throws Exception {
+    void aProviderThatCannotLoadFailsTheFirstDefaultLaunch() throws Exception {
         assumeTrue(System.getProperty("os.name").equals("Linux"), "the provider requires Linux");
         // The packaged library is extracted there, so loading it fails.
         List<String> noTemporaryDirectory =
@@ -301,13 +302,57 @@ final class ProtosCliDefaultGrantsTest {
         assertEquals(0, byDefault.code(), byDefault.stderr());
         assertTrue(byDefault.stdout().endsWith("true\nio-error\n"), byDefault.stdout());
         assertFalse(byDefault.stderr().contains("protos:"), byDefault.stderr());
+    }
 
-        var explicit =
+    /** BUG071: a provider that cannot load refuses an explicit grant on every application entry. */
+    @Test
+    void anExplicitExecutionThatCannotLoadRefusesEverySourceEntryWithStatusOne() throws Exception {
+        assumeTrue(System.getProperty("os.name").equals("Linux"), "the provider requires Linux");
+        String file = source("refused.protos", "print(\"ran\")\nservice: () => { null }\n").toString();
+        assertExecutionRefused(directory, "--allow-execution", "-e", "print(\"ran\")");
+        assertExecutionRefused(directory, "--allow-execution", file);
+        assertExecutionRefused(directory, "--allow-execution");
+        assertExecutionRefused(directory, "--allow-execution", "--service=service", file);
+        assertExecutionRefused(directory, "debug", "--allow-execution", file);
+    }
+
+    @Test
+    void anExplicitExecutionThatCannotLoadRefusesProjectEntriesWithStatusOne() throws Exception {
+        assumeTrue(System.getProperty("os.name").equals("Linux"), "the provider requires Linux");
+        Path project = directory.resolve("project");
+        try (var paths = Files.walk(WORKSPACE)) {
+            for (Path path : paths.toList()) {
+                Files.copy(path, project.resolve(WORKSPACE.relativize(path).toString()));
+            }
+        }
+        Files.createDirectories(project.resolve("Main"));
+        Files.writeString(
+                project.resolve("Main/module.protos"),
+                "print(\"ran\")\nservice: () => { null }\n");
+        assertExecutionRefused(project, "run", "--allow-execution", "Main");
+        assertExecutionRefused(project, "run", "--allow-execution", "--service=service", "Main");
+    }
+
+    private void assertExecutionRefused(Path workingDirectory, String... arguments)
+            throws Exception {
+        String entry = String.join(" ", arguments);
+        // The packaged library is extracted there, so loading it fails.
+        var refused =
                 ProtosI211StandaloneInterruptionTest.executable(
-                        directory, noTemporaryDirectory, "--allow-execution", "-e", program);
-        assertNotEquals(0, explicit.code(), explicit.stderr());
-        assertTrue(explicit.stderr().contains("no native process provider"), explicit.stderr());
-        assertFalse(explicit.stdout().contains("true\n"), explicit.stdout());
+                        workingDirectory,
+                        List.of("-Djava.io.tmpdir=" + directory.resolve("missing")),
+                        arguments);
+        assertEquals(1, refused.code(), entry + "\n" + refused.stderr());
+        // Neither guest output, a REPL banner nor a debugger readiness record.
+        assertEquals("", refused.stdout(), entry);
+        List<String> diagnostics =
+                refused.stderr().lines().filter(line -> line.startsWith("protos")).toList();
+        assertEquals(1, diagnostics.size(), entry + "\n" + refused.stderr());
+        assertTrue(
+                diagnostics.getFirst().contains("cannot load the native process provider: "),
+                refused.stderr());
+        assertFalse(refused.stderr().contains("Internal error"), refused.stderr());
+        assertFalse(refused.stderr().contains("\tat "), refused.stderr());
     }
 
     @Test
