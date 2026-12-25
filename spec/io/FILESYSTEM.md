@@ -292,7 +292,7 @@ Possessing a `File` grants access only through the capabilities exposed by that 
 
 > Knowing a Path does not grant filesystem access. Filesystem authority is carried by a Filesystem capability.
 
-`Filesystem` is not a required Core-prelude binding and has no standard public constructor: authority cannot be manufactured by ordinary code. A Process host may provision zero or more filesystem capabilities according to policy. The Root bootstrap path is owned by `PROCESS_IO.md`; imported modules obtain Filesystem authority only when ordinary code explicitly passes a capability. Multiple capabilities may expose different bases, subtrees, virtual namespaces, or restrictions.
+`Filesystem` is not a required Core-prelude binding and has no standard public constructor: authority cannot be manufactured by ordinary code. A Process host may provision zero or more filesystem capabilities according to policy. The Root bootstrap path is owned by `PROCESS_IO.md`; imported modules obtain Filesystem authority only when ordinary code explicitly passes a capability. Multiple capabilities may expose different bases, subtrees, virtual namespaces, or restrictions. A Filesystem itself derives no other Filesystem; a host may separately grant the `hostPaths` capability of §20.6, whose only authority is to do so.
 
 `Path` is a standardized path value rather than merely an alias for `String`. Core v0.1 defines no special path literal syntax. `Path` is a standard frozen-prelude factory/prototype binding because it carries no filesystem authority.
 
@@ -318,7 +318,7 @@ This rule does not require host ancestry to define the namespace. A virtual, mou
 
 Path normalization, component/equality rules, and host-native path conversion remain separate questions; none of them may weaken this authority boundary.
 
-**Ordinary controlled-namespace authorization.** A host may explicitly authorize an ordinary physical namespace: one selected root directory of a host provider together with the descendants reachable from it through exact components. This is an explicit capability grant; it creates no ambient Filesystem access, and every operation still maps each semantic Path component to exactly one native name, selects the resource it acts on through the authorized provider, and obeys the existing atomicity and commitment requirements. No operation bypasses that provider. Such an authorization is valid only under host preconditions that hold for the lifetime of the grant:
+**Ordinary controlled-namespace authorization.** A host, directly or through a `hostPaths` grant (§20.6), may explicitly authorize an ordinary physical namespace: one selected root directory of a host provider together with the descendants reachable from it through exact components. This is an explicit capability grant; it creates no ambient Filesystem access, and every operation still maps each semantic Path component to exactly one native name, selects the resource it acts on through the authorized provider, and obeys the existing atomicity and commitment requirements. No operation bypasses that provider. Such an authorization is valid only under host preconditions that hold for the lifetime of the grant:
 
 - the selected root and its external ancestor bindings remain stable;
 - authorized mount bindings remain stable;
@@ -328,7 +328,7 @@ Path normalization, component/equality rules, and host-native path conversion re
 - analogous type-stability conditions hold for directory selection where a directory is classified and then used by a separate provider operation; and
 - the host excludes unwanted mounts, aliases and pseudo filesystems from the authorized namespace.
 
-These are environmental preconditions that the host guarantees, not facts the runtime proves; the authorization is not an assertion of protection against hostile concurrent namespace manipulation, and the runtime adds no machinery to enforce them. Within them, ordinary concurrent changes to regular-file contents, replacement of a regular file by another regular file and other operations that preserve these conditions remain supported, and an already open File keeps the resource it selected. Authorized stable mounts and hardlink aliases reached through exact components belong to the selected namespace. The runtime still rejects unsafe static entries, such as link or reparse indirection on the route to the selected root, and invalid names, and never knowingly crosses its authority boundary. This authorization never downgrades a stronger grant: a provider that already guarantees confinement under concurrent namespace changes keeps that guarantee and its restrictions, and the embedding authority of `PROCESS_IO.md` is unchanged.
+These are environmental preconditions that the host guarantees, not facts the runtime proves (for a Filesystem located through §20.6, the program that selects the directory answers for them, including for not selecting a pseudo filesystem); the authorization is not an assertion of protection against hostile concurrent namespace manipulation, and the runtime adds no machinery to enforce them. Within them, ordinary concurrent changes to regular-file contents, replacement of a regular file by another regular file and other operations that preserve these conditions remain supported, and an already open File keeps the resource it selected. Authorized stable mounts and hardlink aliases reached through exact components belong to the selected namespace. The runtime still rejects unsafe static entries, such as link or reparse indirection on the route to the selected root, and invalid names, and never knowingly crosses its authority boundary. This authorization never downgrades a stronger grant: a provider that already guarantees confinement under concurrent namespace changes keeps that guarantee and its restrictions, and the embedding authority of `PROCESS_IO.md` is unchanged.
 
 An ordinary controlled-namespace authorization may be read-only or writable; the distinction is fixed by the host when it provisions the grant and a read-only authorization is enforced by its provider. The standalone application grant of `PROCESS_IO.md` selects a writable ordinary controlled-namespace authorization by default (D280-P2), including when the standalone CLI grants the invocation directory without being asked for a Filesystem; it relies on exactly the host preconditions above, is not equivalent to the kernel-confined reinforced grant, and is never a fallback of it or from it. The commitment, stable File identity and acquisition requirements of §18 apply to it unchanged.
 
@@ -350,7 +350,7 @@ A Path is immutable and carries no authority. It may cross Actor boundaries acco
 
 Beyond `Path.relative()` and `child(name)`, display syntax, convenience parsers, and native-path conversion APIs remain outside Core v0.1. The portable relative-text parser, formatter, and component utilities of §20.2.1 are Standard Library, not Core; host-native path conversion remains unspecified. Any standardized constructor/parser that produces a portable Path must produce the semantic value described above rather than embedding the host platform's separator, drive, UNC, device-prefix, case-folding, or current-directory rules into Path identity.
 
-When a Filesystem maps a normal component to a concrete backend, that component is one logical child name. A backend that cannot represent that name may reject the operation, but it must not reinterpret one component as multiple components, a root/prefix change, a drive/device selector, or another authority-changing native syntax. Host-native path values that require such semantics belong behind an explicitly host-specific/native boundary.
+When a Filesystem maps a normal component to a concrete backend, that component is one logical child name. A backend that cannot represent that name may reject the operation, but it must not reinterpret one component as multiple components, a root/prefix change, a drive/device selector, or another authority-changing native syntax. Host-native path values that require such semantics belong behind an explicitly host-specific/native boundary; `hostPaths` (§20.6) is that boundary for host path text.
 
 Whether a concrete Filesystem treats two distinct normal names as referring to the same backend entry is a property of that Filesystem's namespace semantics. That lookup behavior does not change portable Path equality.
 
@@ -1142,6 +1142,65 @@ directory only when it belongs to the capability's authorized namespace, as
 an authorized stable mount of an ordinary controlled-namespace authorization
 (§20.1) does; a provider whose own contract excludes mount crossings keeps
 that restriction.
+
+### 20.6 Host path location (`hostPaths`, D310-G)
+
+`hostPaths` is a live capability that turns host path text into an ordinary
+Filesystem and an ordinary Path. `PROCESS_IO.md` §22 owns when a host grants it.
+It is not a Filesystem, has no standard prototype or constructor, and possessing
+a Path, a Filesystem, `std:io/paths` or `std:io/files` does not imply it. Its
+only operation is:
+
+```text
+hostPaths.locate(text, followLink: false) -> Future
+```
+
+The Future resolves to a fresh frozen object with exactly two slots:
+
+- `filesystem`: a writable portable Filesystem, that is, an ordinary
+  controlled-namespace authorization (§20.1), over one real host directory. The
+  reinforced policy of `PROCESS_IO.md` never applies to it; and
+- `path`: a one-component Path that names the final entry in that directory, or
+  `Path.relative()` when the text has no final name.
+
+Each invocation returns a distinct Filesystem, even for equal text. It grants
+the whole directory and its descendants, not only the named entry.
+
+**Text.** `text` is a nonempty String in the path syntax of the host. Relative
+text starts at the launch directory, which is fixed before guest execution. `~`,
+variables and wildcards are not expanded. Text has no final name when it is a
+root, when its last component is `.` or `..`, or when it ends with a separator:
+as in the host, `/etc/` means `/etc/.`. Such text must denote an existing
+directory, a final link is followed, and that directory is the base of
+`filesystem`.
+
+**Resolution.** Links and `..` before the final name are resolved by the host in
+order, never by removing text, so `link/..` is the parent of the link's target.
+The resulting parent must be an existing directory. The final name is preserved
+exactly as written. The final entry is not opened and may be absent. If it is a
+link, it is not followed, unless `followLink` is `true`: then its final target
+must exist and is located instead. `followLink` has no effect on an entry that
+is not a link.
+
+`locate` creates and changes nothing. It observes the host once: §§18 and 20
+govern every later operation, and a link or special file that remains at `path`
+is still rejected by the operations that reject it.
+
+**Windows.** Drive-absolute and UNC paths are accepted. Drive-relative (`D:foo`)
+and root-relative (`\foo`) text, the `\\?\` and `\\.\` prefixes, reserved device
+names and alternate data streams are rejected.
+
+**Failures.** Every failure of an admitted call is a failure of its Future. A
+`text` that is not a String, is empty, is rejected above or cannot be
+represented by the host, and a `followLink` that is not a Boolean, fail with
+`InvalidIOArgument` without observing the host. A missing or inaccessible parent
+or directory, or a missing target, fails with `IOError`.
+
+**Lifetime and transfer.** `hostPaths` and the located Filesystems belong to the
+Actor that received the grant. They have no transfer or delegation contract:
+they cannot cross to another Actor, to isolated parallel work or to another
+Process. The end of the Process revokes the capability, every located Filesystem
+and their open Files.
 
 ---
 ## 21. URL and Path

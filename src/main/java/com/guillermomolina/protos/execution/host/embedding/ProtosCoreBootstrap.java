@@ -337,7 +337,21 @@ public final class ProtosCoreBootstrap {
                 .load(coreDirectory.resolve("Bytes.protos"))
                 .call(bootstrapActivation);
         ProtosClosureValue filesystemOpenMethod =
-                loadFilesystemOpenMethod(coreDirectory, bootstrapContext, bootstrapActivation);
+                loadCapabilityMethod(
+                        coreDirectory.resolve("filesystem/Open.protos"),
+                        "_coreFilesystemOpenMethod",
+                        ProtosStandardFilesystemProtocol.OPEN_BRIDGE_SLOT,
+                        ProtosStandardFilesystemProtocol.createOpenBridge(),
+                        bootstrapContext,
+                        bootstrapActivation);
+        ProtosClosureValue hostPathsLocateMethod =
+                loadCapabilityMethod(
+                        coreDirectory.resolve("filesystem/HostPaths.protos"),
+                        "_coreHostPathsLocateMethod",
+                        ProtosHostPathsHostFacility.BOOTSTRAP_SLOT,
+                        ProtosHostPathsHostFacility.createBridge(),
+                        bootstrapContext,
+                        bootstrapActivation);
 
         Object contextBinding =
                 bootstrapContext
@@ -744,6 +758,7 @@ public final class ProtosCoreBootstrap {
         // The source-backed facility hides its runtime behind guest code, so the Prelude keeps
         // that identity privately for runtimeForPrelude (semantic transfer and Actor consumers).
         prelude.bindModuleRuntimeForRuntime(moduleRuntime);
+        prelude.bindHostPathsLocateMethodForRuntime(hostPathsLocateMethod);
         /*
          * The numeric constructor belongs to the entered language Context from
          * the moment its Core exists; the first established Core keeps it.
@@ -757,35 +772,35 @@ public final class ProtosCoreBootstrap {
     }
 
     /*
-     * D241-B: declares the single source implementation of the public Filesystem open selector.
-     * The private bridge stays in the unpublished bootstrap context as its lexical anchor (like
-     * _corePathKernel and _coreResolverBridge); the method itself is captured privately for the
-     * Prelude and removed from the context. Nothing is opened and the Closure is not executed.
+     * Declares the single source implementation of one selector that each host-provisioned
+     * capability binds as its own slot (Filesystem open, hostPaths locate). The private bridge
+     * stays in the unpublished bootstrap context as its lexical anchor (like _corePathKernel and
+     * _coreResolverBridge); the method itself is captured privately for the Prelude and removed
+     * from the context. Nothing is opened and the Closure is not executed.
      */
-    private ProtosClosureValue loadFilesystemOpenMethod(
-            Path coreDirectory,
+    private ProtosClosureValue loadCapabilityMethod(
+            Path source,
+            String methodSlot,
+            String bridgeSlot,
+            ProtosObjectValue bridge,
             ProtosObjectValue bootstrapContext,
             ProtosActivation bootstrapActivation)
             throws IOException {
-        String methodSlot = "_coreFilesystemOpenMethod";
-        bootstrapContext.createLocalSlot(
-                ProtosStandardFilesystemProtocol.OPEN_BRIDGE_SLOT,
-                ProtosStandardFilesystemProtocol.createOpenBridge());
-        sourceLoader
-                .load(coreDirectory.resolve("filesystem/Open.protos"))
-                .call(bootstrapActivation);
+        bootstrapContext.createLocalSlot(bridgeSlot, bridge);
+        sourceLoader.load(source).call(bootstrapActivation);
         Object value =
                 bootstrapContext
                         .readLocalSlot(methodSlot)
                         .orElseThrow(
                                 () ->
                                         new IllegalStateException(
-                                                "Core Filesystem open method is missing"));
+                                                "Core capability method is missing: " + methodSlot));
         if (!(value instanceof ProtosClosureValue method)
                 || method.definition() == null
                 || method.executionPlan().isEmpty()
                 || method.nativeBody().isPresent()) {
-            throw new IllegalStateException("Core Filesystem open method is not source-backed");
+            throw new IllegalStateException(
+                    "Core capability method is not source-backed: " + methodSlot);
         }
         // PLAT084-C: the method keeps its language-owned plan; its captured bootstrap context and
         // private bridge stay local to this Core installation and are never globally published.

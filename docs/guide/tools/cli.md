@@ -12,11 +12,11 @@ The dispatch code is
 
 | Command | What it does | Guide |
 |---|---|---|
-| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <file> [args...]` | Runs one source file | below |
-| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] -e <source> [args...]` | Runs one source String | below |
-| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]]` | Starts the interactive REPL | below |
-| `protos run [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
-| `protos debug [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
+| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <file> [args...]` | Runs one source file | below |
+| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] -e <source> [args...]` | Runs one source String | below |
+| `protos [--inspect] [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]]` | Starts the interactive REPL | below |
+| `protos run [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
+| `protos debug [--restricted] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
 | `protos format [<file>]` | Prints the canonical formatting of one document | below |
 | `protos lint [--output text\|json] [--fail-on-warning] [<file>]` | Reports parser errors and lint warnings without running code | below |
 | `protos language-server` | Starts the Language Server Protocol service on stdin/stdout | [Language server](language-server.md) |
@@ -47,6 +47,7 @@ module these capabilities:
 | Slot | Authority |
 |---|---|
 | `filesystem` | Read and write in the directory where you invoked `protos`, recursively |
+| `hostPaths` | Finding any other file or directory by its ordinary path, to read and write with your user account |
 | `network`, `resolver` | TCP connections and listeners; host name lookup |
 | `execution` | Launching other programs with your user account |
 | `entropy`, `clock`, `timing` | Secure random bytes, wall-clock time, monotonic time |
@@ -66,7 +67,8 @@ protos --restricted --allow-clock app.protos       # only clock
 ```
 
 - Any of `--allow-filesystem`, `--allow-network`, `--allow-resolver`,
-  `--allow-entropy`, `--allow-clock`, `--allow-timing` and `--allow-execution`
+  `--allow-entropy`, `--allow-clock`, `--allow-timing`, `--allow-execution` and
+  `--allow-host-paths`
   replaces the default with exactly the capabilities you list.
 - `--restricted` starts from none. It takes no value, may be given once, and
   goes before the entry (for `run` and `debug`, before or after the
@@ -90,8 +92,23 @@ protos --restricted --allow-clock app.protos       # only clock
   startup, and a failure stops the program before it runs.
 
 A capability name is an ordinary slot of the initial module. A program that
-declares its own top-level `clock:`, `network:`, `timing:` and so on now finds
+declares its own top-level `clock:`, `network:`, `hostPaths:` and so on now finds
 that name taken: rename the declaration or run with `--restricted`.
+
+### Files outside the current directory
+
+`filesystem` covers only the directory where you started `protos`. For any other
+path, use `hostPaths`:
+
+```text
+Files: import("std:io/files")
+source: hostPaths.locate("/etc/hosts").value()
+text: Files.readAllText(source.filesystem, source.path, Encoding.UTF8).value()
+```
+
+`locate` answers a Filesystem over the directory that contains the file, and the
+Path of the file in it. See
+[Host paths](../library/io.md#files-outside-the-launch-directory-hostpaths).
 
 ### Cooperative standalone interruption
 
@@ -113,11 +130,15 @@ version or programmatic CLI selection are usage errors (2). Polyglot embedding
 is unaffected. Initial support is Linux x86-64 JVM and Native; an unavailable
 selected policy fails before application execution (1), without fallback.
 
-SIGINT from real Ctrl+C or external delivery (also without a controlling
-terminal) requests cancellation of the exact application RootTask. The policy
+SIGINT, from real Ctrl+C or external delivery (also without a controlling
+terminal), and SIGTERM, as sent by `kill`, systemd or a container runtime,
+request cancellation of the exact application RootTask. The policy
 starts after preparation and package preflight, seals at terminal application
 observation before resource retirement, ignores subsequent signals during
-retirement and restores the previous handler. Repeated requests do not escalate.
+retirement and restores the previous handlers. The first accepted signal counts:
+later ones, of either kind, neither escalate nor cut cleanup short. A signal that
+the program inherits as ignored stays ignored. Neither signal is forwarded to
+external children.
 No capability or native-library grant is implied.
 The option composes with `--assure-filesystem-ordinary-access-profile` for ordinary
 application execution. Assurance still requires an explicit Filesystem root and
@@ -125,7 +146,9 @@ application execution. Assurance still requires an explicit Filesystem root and
 Assurance alone retains its REPL, debug and service admission; selecting cooperative
 interruption excludes those modes.
 
-Accepted interruption with completed/cancelled guest outcome returns 130.
+Accepted interruption with completed/cancelled guest outcome returns 130 when the
+first signal was SIGINT and 143 when it was SIGTERM. systemd treats 143 as a
+failure unless the unit lists it in `SuccessExitStatus=143`.
 Application, provisioning or cleanup failure prevails (1), unrelated cancellation
 is 1, and internal toolchain or handler-restoration failure is 70. Guest Error
 identity and diagnostic traces are retained, including earlier diagnostics if
@@ -133,7 +156,9 @@ restoration fails.
 
 Applications choose actual suspension boundaries. Non-suspending CPU execution
 is not preempted; observing an already-resolved Future does not guarantee a
-checkpoint. See the runnable [cooperative Screen example](../../../protos/examples/terminal/cooperative-interruption.protos):
+checkpoint. With this option SIGTERM no longer ends a program that does not reach
+a suspension: such a program needs SIGKILL, which allows no cleanup. Supervisors
+such as systemd send it after their own stop timeout. See the runnable [cooperative Screen example](../../../protos/examples/terminal/cooperative-interruption.protos):
 `readEvent.future().value()` composes ordinary Task/Future execution in the same
 Actor, and `ensure` observes the exact close Future. Screen/native-library grants
 remain independent; the portable JVM also needs its trusted FFM provider.
@@ -204,6 +229,10 @@ protos -e 'print(process.args().size())' a b c
 - Standard input, output, and error are byte streams associated with UTF-8.
 - File and `-e` execution print only what the program writes; the REPL also
   shows each evaluation result.
+- If a write to standard output or standard error fails, the program gets an
+  `IOError`. Unhandled, it ends the program with status `1`. This also applies
+  when a later command in a pipe closes early, as in `protos app.protos | head`.
+  See [failed writes](../11-process-io-filesystems-and-authority.md#when-a-write-to-a-standard-stream-fails).
 - Imports such as `import("./util.protos")` resolve relative to the importing
   file, inside the entry file's directory tree. There is no current-directory
   fallback and no implicit `.protos` extension.
@@ -759,7 +788,7 @@ grant. None affects Package Tool preflight.
 
 ### `protos debug`
 
-`protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable|reinforced [--assure-filesystem-ordinary-access-profile]]] <file>` runs one file through the standard Debug Adapter Protocol
+`protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--allow-filesystem=<dir> [--filesystem-mode=portable|reinforced [--assure-filesystem-ordinary-access-profile]]] <file>` runs one file through the standard Debug Adapter Protocol
 debugger. Before guest execution it writes exactly one `PROTOS_DEBUG_READY`
 JSON record to standard output; afterwards guest output travels over DAP. It is
 intended to be launched by an editor integration rather than by hand. Filesystem
@@ -776,7 +805,8 @@ refused grant (status `1`) never publishes it.
 | `1` | Syntax error, uncaught Error (`Error: ...` on stderr), unreadable source file, or a `--allow-filesystem` directory that cannot be provisioned (with or without the publication assurance) |
 | `2` | Command-line usage error (`protos: <message>` and `Try 'protos --help'.` on stderr) |
 | `70` | Internal error in the toolchain itself |
-| `130` | The program was interrupted under `--cooperative-interrupt` and did not fail |
+| `130` | The program was interrupted by SIGINT under `--cooperative-interrupt` and did not fail |
+| `143` | The same, when the first accepted signal was SIGTERM |
 
 A program selects its own status and then finishes normally:
 
@@ -887,7 +917,7 @@ protos lint --fail-on-warning src/main.protos
 | `--foreign-provider-path` | Not available: no dynamic plugin loading | Available |
 | `--allow-library` | Available: integrated generic FFM provider, finite C signature set; OS-provided libraries | Available with an explicit provider JAR |
 | `--inspect` | Available | Available |
-| Default permissions, `--restricted`, `--allow-network`, `--allow-resolver`, `--allow-entropy`, `--allow-clock`, `--allow-timing`, `--allow-filesystem=<dir>`, `--service` | Available | Available |
+| Default permissions, `--restricted`, `--allow-network`, `--allow-resolver`, `--allow-entropy`, `--allow-clock`, `--allow-timing`, `--allow-host-paths`, `--allow-filesystem=<dir>`, `--service` | Available | Available |
 | `--allow-execution` | Accepted; child launch not yet verified on the Native executable | Available; `wait()` returns an `ExitStatus` (see below) |
 | Java embedding | Not available | Available through the standard Polyglot API ([guide](../embedding/java.md)) |
 

@@ -32,6 +32,7 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosProcessStandardStreamBinding;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.io.ProtosHostPathsValue;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -388,17 +389,20 @@ public final class ProtosStandaloneHostedExecution {
      * @param portable whether the portable ordinary provider was explicitly selected
      * @param unavailable receives the reason when an optional grant cannot be provisioned and is
      *     therefore omitted, or {@code null} for a grant whose failure refuses the bootstrap
+     * @param hostPathsBase the absolute launch directory of an independent {@code hostPaths}
+     *     grant, or {@code null} when that capability is not granted
      */
     public record FilesystemGrant(
             Path authorizedRoot,
             boolean ordinaryAccessProfileAssured,
             boolean portable,
-            Consumer<String> unavailable) {
+            Consumer<String> unavailable,
+            Path hostPathsBase) {
         public static final FilesystemGrant NONE = new FilesystemGrant(null);
 
         public FilesystemGrant(
                 Path authorizedRoot, boolean ordinaryAccessProfileAssured, boolean portable) {
-            this(authorizedRoot, ordinaryAccessProfileAssured, portable, null);
+            this(authorizedRoot, ordinaryAccessProfileAssured, portable, null, null);
         }
 
         public FilesystemGrant(Path authorizedRoot) {
@@ -426,6 +430,9 @@ public final class ProtosStandaloneHostedExecution {
             }
             if (authorizedRoot != null && !authorizedRoot.isAbsolute()) {
                 throw new IllegalArgumentException("authorized Filesystem root must be absolute");
+            }
+            if (hostPathsBase != null && !hostPathsBase.isAbsolute()) {
+                throw new IllegalArgumentException("host paths base must be absolute");
             }
         }
 
@@ -456,7 +463,22 @@ public final class ProtosStandaloneHostedExecution {
                     Objects.requireNonNull(authorizedRoot, "authorizedRoot"),
                     false,
                     true,
-                    Objects.requireNonNull(unavailable, "unavailable"));
+                    Objects.requireNonNull(unavailable, "unavailable"),
+                    null);
+        }
+
+        /**
+         * This selection plus the independent {@code hostPaths} capability, whose relative text
+         * starts at {@code base}. The base is not observed here: an unusable one only makes the
+         * location of relative text fail.
+         */
+        public FilesystemGrant withHostPaths(Path base) {
+            return new FilesystemGrant(
+                    authorizedRoot,
+                    ordinaryAccessProfileAssured,
+                    portable,
+                    unavailable,
+                    Objects.requireNonNull(base, "base"));
         }
 
         /**
@@ -472,6 +494,10 @@ public final class ProtosStandaloneHostedExecution {
 
         public boolean granted() {
             return authorizedRoot != null;
+        }
+
+        public boolean hostPathsGranted() {
+            return hostPathsBase != null;
         }
     }
 
@@ -503,29 +529,41 @@ public final class ProtosStandaloneHostedExecution {
     }
 
     /**
-     * Process-local provisioning of one optional Filesystem grant. {@link #marker()} is passed to
-     * {@link ProtosStandaloneProcessBootstrap#create} as {@code defaultFilesystem}; {@link #bind}
-     * then installs the operations on the new RootActor activation and transfers backend custody
-     * to {@code runtimeHost} for exactly that Process. Until that transfer {@link #close()}
+     * Process-local provisioning of the optional Filesystem and {@code hostPaths} grants. {@link
+     * #marker()} and {@link #hostPaths()} are passed to {@link
+     * ProtosStandaloneProcessBootstrap#create}; {@link #bind} then installs the operations on the
+     * new RootActor activation and transfers the custody of both to {@code runtimeHost} for
+     * exactly that Process. Until that transfer {@link #close()}
      * releases the backend; afterwards it does nothing.
      */
     static final class FilesystemProvisioning implements AutoCloseable {
         private static final FilesystemProvisioning NONE =
-                new FilesystemProvisioning(null, null, null);
+                new FilesystemProvisioning(null, null, null, null);
 
         private final ProtosStandardFilesystemProtocol.Backend backend;
         /** The same object as {@link #backend}, through its revocation custody. */
         private final AutoCloseable custody;
         private final ProtosFilesystemValue marker;
+        private final Path hostPathsBase;
+        private final ProtosHostPathsValue hostPaths;
+        private final ProtosOrdinaryTreeFilesystemBackend hostPathsCustody;
         private boolean transferred;
 
         private FilesystemProvisioning(
                 ProtosStandardFilesystemProtocol.Backend backend,
                 AutoCloseable custody,
-                ProtosFilesystemValue marker) {
+                ProtosFilesystemValue marker,
+                Path hostPathsBase) {
             this.backend = backend;
             this.custody = custody;
             this.marker = marker;
+            this.hostPathsBase = hostPathsBase;
+            this.hostPaths = hostPathsBase == null ? null : new ProtosHostPathsValue();
+            this.hostPathsCustody =
+                    hostPathsBase == null
+                            ? null
+                            : ProtosOrdinaryTreeFilesystemBackend.custodyForLocatedDirectories(
+                                    hostPathsBase);
         }
 
         /**
@@ -538,7 +576,7 @@ public final class ProtosStandaloneHostedExecution {
                 throws FilesystemGrantProvisioningException {
             Objects.requireNonNull(grant, "filesystemGrant");
             if (!grant.granted()) {
-                return NONE;
+                return withoutFilesystem(grant);
             }
             try {
                 if (grant.portable()) {
@@ -546,13 +584,19 @@ public final class ProtosStandaloneHostedExecution {
                             ProtosOrdinaryTreeFilesystemBackend.provisionWritable(
                                     grant.authorizedRoot());
                     return new FilesystemProvisioning(
-                            portable, portable, new ProtosFilesystemValue());
+                            portable,
+                            portable,
+                            new ProtosFilesystemValue(),
+                            grant.hostPathsBase());
                 }
                 ProtosLinuxConfinedReadWriteTreeFilesystemBackend reinforced =
                         ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(
                                 grant.authorizedRoot(), grant.ordinaryAccessProfileAssured());
                 return new FilesystemProvisioning(
-                        reinforced, reinforced, new ProtosFilesystemValue());
+                        reinforced,
+                        reinforced,
+                        new ProtosFilesystemValue(),
+                        grant.hostPathsBase());
             } catch (IOException | RuntimeException failure) {
                 String reason =
                         "cannot authorize Filesystem root "
@@ -561,33 +605,65 @@ public final class ProtosStandaloneHostedExecution {
                                 + failure.getMessage();
                 if (grant.unavailable() != null) {
                     grant.unavailable().accept(reason);
-                    return NONE;
+                    return withoutFilesystem(grant);
                 }
                 throw new FilesystemGrantProvisioningException(reason, failure);
             }
         }
 
-        /** The uninitialized bootstrap marker, or {@code null} when nothing was granted. */
+        private static FilesystemProvisioning withoutFilesystem(FilesystemGrant grant) {
+            return grant.hostPathsGranted()
+                    ? new FilesystemProvisioning(null, null, null, grant.hostPathsBase())
+                    : NONE;
+        }
+
+        /** The uninitialized Filesystem marker, or {@code null} when none was granted. */
         ProtosFilesystemValue marker() {
             return marker;
         }
 
+        /** The uninitialized {@code hostPaths} marker, or {@code null} when it was not granted. */
+        ProtosHostPathsValue hostPaths() {
+            return hostPaths;
+        }
+
         /**
-         * Binds the marker to the exact RootActor bootstrap activation, before any guest source
+         * Binds the markers to the exact RootActor bootstrap activation, before any guest source
          * runs, and transfers backend custody to {@code runtimeHost} for this Process only.
          */
         void bind(
                 ProtosStandaloneProcessBootstrap.Result bootstrap,
                 ProtosPrelude prelude,
                 ProtosPolyglotRuntimeHost runtimeHost) {
-            if (backend == null) {
+            if (backend == null && hostPaths == null) {
                 return;
             }
             Objects.requireNonNull(runtimeHost, "runtimeHost");
-            ProtosStandardFilesystemProtocol.installOperations(
-                    marker, prelude.bytesPrototypeForRuntime(), bootstrap.activation(), backend);
-            runtimeHost.attachProcessFilesystemForRuntime(bootstrap.process(), custody);
+            if (backend != null) {
+                ProtosStandardFilesystemProtocol.installOperations(
+                        marker,
+                        prelude.bytesPrototypeForRuntime(),
+                        bootstrap.activation(),
+                        backend);
+            }
+            if (hostPaths != null) {
+                ProtosHostPathsHostFacility.install(
+                        hostPaths, prelude, bootstrap.activation(), hostPathsBase, hostPathsCustody);
+            }
+            runtimeHost.attachProcessFilesystemForRuntime(
+                    bootstrap.process(), hostPaths == null ? custody : this::revoke);
             transferred = true;
+        }
+
+        /** Revokes both grants, the Filesystem one even when releasing a located File fails. */
+        private void revoke() throws Exception {
+            try {
+                hostPathsCustody.close();
+            } finally {
+                if (custody != null) {
+                    custody.close();
+                }
+            }
         }
 
         @Override
@@ -987,7 +1063,7 @@ public final class ProtosStandaloneHostedExecution {
                         filesystem.marker(),
                         network,
                         resolver,
-                        entropy, clock, execution, timing);
+                        entropy, clock, execution, timing, filesystem.hostPaths());
             } catch (IOException | RuntimeException | Error failure) {
                 if (execution != null) execution.retireForRuntime();
                 if (clock != null) clock.retireForRuntime();

@@ -882,6 +882,8 @@ public final class ProtosActorBootstrap {
                         prelude.processPrototype()));
         process.rootFilesystemForRuntime()
                 .ifPresent(filesystem -> locals.put("filesystem", filesystem));
+        process.rootHostPathsForRuntime()
+                .ifPresent(hostPaths -> locals.put("hostPaths", hostPaths));
         process.rootNetworkForRuntime()
                 .ifPresent(
                         network -> {

@@ -518,9 +518,10 @@ finish normally after cancellation was requested.
 ### Standalone host interruption
 
 The executable's opt-in `--cooperative-interrupt` policy requests cancellation
-of the existing application RootTask on SIGINT. It adds no hidden checkpoints:
+of the existing application RootTask on SIGINT or SIGTERM. It adds no hidden checkpoints:
 non-suspending CPU execution is not preempted, and an already-resolved Future
-is not a guaranteed suspension. For an ordinary bounded terminal operation:
+is not a guaranteed suspension. A program that does not reach a suspension
+therefore needs SIGKILL. For an ordinary bounded terminal operation:
 
 ```protos
 readEvent: () => screen.nextEvent(100)

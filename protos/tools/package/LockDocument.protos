@@ -17,10 +17,6 @@ Syntax: import("./LockSyntax.protos")
 Version: import("./ReleaseVersion.protos")
 Arrays: import("std:collections/array")
 
-emptyBytes: () => {
-    Encoding.UTF8.encode("")
-}
-
 expectBare: (tokens, index, expected) => {
     if(index >= tokens.size()) {
         fail()
@@ -250,42 +246,6 @@ refEquals: (left, right) => {
     equal
 }
 
-documentLines: (text) => {
-    String.recognizes(text).ifFalse(() => {
-        Error().signal()
-    })
-    source: Encoding.UTF8.encode(text)
-    lines: Array()
-    current: emptyBytes()
-
-    for(octet in source) {
-        if(octet == 10) {
-            line: ""
-            if(current.size() > 0) {
-                line = Encoding.UTF8.decode(current)
-            }
-            lines = Array(...lines, line)
-            current = emptyBytes()
-        }
-
-        (octet == 10).ifFalse(() => {
-            if(octet == 13) {
-                fail()
-            }
-            current.add(octet)
-        })
-    }
-
-    (current.size() == 0).ifFalse(() => {
-        fail()
-    })
-    if(lines.size() == 0) {
-        fail()
-    }
-
-    lines
-}
-
 nodeExists: (ref, root, workspaceMembers, registryNodes, gitNodes) => {
     found: false
 
@@ -321,7 +281,7 @@ nodeExists: (ref, root, workspaceMembers, registryNodes, gitNodes) => {
 }
 
 parseStructural: (text) => {
-    lines: documentLines(text)
+    lines: Syntax.terminatedLines(text)
 
     if(lines.size() < 5) {
         fail()

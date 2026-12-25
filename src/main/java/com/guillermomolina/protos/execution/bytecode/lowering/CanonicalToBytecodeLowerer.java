@@ -149,18 +149,18 @@ final class CanonicalToBytecodeLowerer {
             bytecodeClosurePlans = new java.util.IdentityHashMap<>();
 
     /*
-     * the nested roots of callback literals declared over a
-     * materialized frame, one per distinct declaration context of the
-     * literal: the same literal created in two roots (inline in its root and
-     * in the slow-path root of an enclosing callback), or in two inline copies
-     * of one body, reads different declaration locals. Contexts are numbered
-     * in the order this parse first meets them, which every reparse repeats.
+     * the plan cells of callback literals declared over a materialized
+     * frame, one per distinct declaration site of the literal: the same
+     * literal in two inline copies of one body reads different declaration
+     * locals. Sites are numbered in the order this parse first meets them,
+     * which every reparse repeats. No root is lowered for a cell until the
+     * slow path first creates that Closure.
      */
     private final java.util.IdentityHashMap<CanonicalClosure,
                     java.util.List<ProtosClosureExecutionPlanCell>>
             declaredCallbackPlans = new java.util.IdentityHashMap<>();
-    private java.util.Map<CanonicalClosure, java.util.List<DeclarationContext>>
-            declaredRootsLoweredThisParse = new java.util.IdentityHashMap<>();
+    private java.util.Map<CanonicalClosure, java.util.List<DeclarationSite>>
+            declaredSitesThisParse = new java.util.IdentityHashMap<>();
 
     /**
      * PERF013 Slice A: Closure roots nested (via {@link #lowerNestedClosureRoot})
@@ -437,6 +437,16 @@ final class CanonicalToBytecodeLowerer {
             ProtosLanguage language,
             Source source,
             CanonicalBindingAnalysis inheritedBindingAnalysis) {
+        this(language, source, inheritedBindingAnalysis, null);
+    }
+
+    /* {@code declaration}: where the callback literal this lowers is declared, or null. */
+    private CanonicalToBytecodeLowerer(
+            ProtosLanguage language,
+            Source source,
+            CanonicalBindingAnalysis inheritedBindingAnalysis,
+            DeclarationContext declaration) {
+        this.currentDeclarationContext = declaration;
         this.language = Objects.requireNonNull(language, "language");
         this.source = Objects.requireNonNull(source, "source");
         this.inheritedBindingAnalysis = inheritedBindingAnalysis;
@@ -713,7 +723,7 @@ final class CanonicalToBytecodeLowerer {
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalClosure definition) {
         if (inlineRegionLiteral(definition)) {
-            return declaredCallbackPlan(builder, definition);
+            return declaredCallbackPlan(definition);
         }
         ProtosClosureExecutionPlanCell existing = bytecodeClosurePlans.get(definition);
         boolean loweredInThisParse = !closureRootsLoweredThisParse.add(definition);
@@ -764,53 +774,49 @@ final class CanonicalToBytecodeLowerer {
     /*
      * the plan cell of {@code definition}, a callback literal of a
      * standard construct, declared over the frame of the root being lowered.
-     * Emitted once per declaring root and parse, like bytecodeClosurePlan.
      */
-    private ProtosClosureExecutionPlanCell declaredCallbackPlan(
-            ProtosBytecodeRootNodeGen.Builder builder,
-            CanonicalClosure definition) {
-        DeclarationContext declaration = declarationContextHere();
-        java.util.List<DeclarationContext> seen = declaredRootsLoweredThisParse
+    private ProtosClosureExecutionPlanCell declaredCallbackPlan(CanonicalClosure definition) {
+        DeclarationSite site = declarationSiteHere();
+        java.util.List<DeclarationSite> seen = declaredSitesThisParse
                 .computeIfAbsent(definition, ignored -> new java.util.ArrayList<>());
-        int index = seen.indexOf(declaration);
-        boolean loweredInThisParse = index >= 0;
-        if (!loweredInThisParse) {
+        int index = indexOfSite(seen, site);
+        if (index < 0) {
             index = seen.size();
-            seen.add(declaration);
-        }
-        java.util.List<ProtosClosureExecutionPlanCell> byContext =
-                declaredCallbackPlans.computeIfAbsent(
-                        definition, ignored -> new java.util.ArrayList<>());
-        ProtosClosureExecutionPlanCell existing =
-                index < byContext.size() ? byContext.get(index) : null;
-        if (loweredInThisParse && existing != null) {
-            currentRootMaterializedClosures.add(definition);
-            return existing;
-        }
-        ProtosClosureExecutionPlanCell cell = existing;
-        if (cell == null) {
-            cell = ProtosClosureExecutionPlanCell.pendingGroup();
-            byContext.add(cell);
-        }
-        DeclarationContext savedDeclarationContext = currentDeclarationContext;
-        ProtosBytecodeRootNode nestedRoot;
-        currentDeclarationContext = declaration;
-        try {
-            nestedRoot = lowerNestedClosureRoot(builder, definition);
-        } finally {
-            currentDeclarationContext = savedDeclarationContext;
+            seen.add(site);
         }
         currentRootMaterializedClosures.add(definition);
-        if (existing != null) {
-            return existing;
+        java.util.List<ProtosClosureExecutionPlanCell> cells =
+                declaredCallbackPlans.computeIfAbsent(
+                        definition, ignored -> new java.util.ArrayList<>());
+        if (index == cells.size()) {
+            CanonicalBindingAnalysis analysis = bindingAnalysisForNestedClosure(definition);
+            DeclaredLocals locals = site.declaredLocals();
+            DeclarationContext parent = site.parent();
+            cells.add(ProtosClosureExecutionPlanCell.declaredCallback(
+                    declaringRoot -> lowerDeclaredCallback(
+                            language, source, definition, analysis,
+                            new DeclarationContext(declaringRoot, locals, parent))));
         }
-        pendingGroupClosures.add(
-                new PendingGroupClosure(
-                        definition,
-                        bindingAnalysisForNestedClosure(definition),
-                        nestedRoot,
-                        cell));
-        return cell;
+        return cells.get(index);
+    }
+
+    /* The plan of a callback literal's own root, in a group of its own. */
+    private static ProtosClosureExecutionPlan lowerDeclaredCallback(
+            ProtosLanguage language,
+            Source source,
+            CanonicalClosure definition,
+            CanonicalBindingAnalysis analysis,
+            DeclarationContext declaration) {
+        CanonicalToBytecodeLowerer lowerer =
+                new CanonicalToBytecodeLowerer(language, source, analysis, declaration);
+        ProtosBytecodeRootNode root = lowerer.lowerClosureActivationRoot(definition);
+        return ProtosClosureExecutionPlan.bytecode(
+                definition,
+                language,
+                source,
+                analysis,
+                root,
+                lowerer.compilationFacts.mayObserveReturnHome(definition));
     }
 
     /**
@@ -904,12 +910,12 @@ final class CanonicalToBytecodeLowerer {
                             builder -> {
                                 java.util.Set<CanonicalClosure> savedLoweredThisParse =
                                         closureRootsLoweredThisParse;
-                                java.util.Map<CanonicalClosure, java.util.List<DeclarationContext>>
-                                        savedDeclaredThisParse = declaredRootsLoweredThisParse;
+                                java.util.Map<CanonicalClosure, java.util.List<DeclarationSite>>
+                                        savedDeclaredThisParse = declaredSitesThisParse;
                                 closureRootsLoweredThisParse =
                                         java.util.Collections.newSetFromMap(
                                                 new java.util.IdentityHashMap<>());
-                                declaredRootsLoweredThisParse = new java.util.IdentityHashMap<>();
+                                declaredSitesThisParse = new java.util.IdentityHashMap<>();
                                 try {
                                     /*
                                      * Root-inside-Source is the Bytecode DSL
@@ -926,7 +932,7 @@ final class CanonicalToBytecodeLowerer {
                                     builder.endSource();
                                 } finally {
                                     closureRootsLoweredThisParse = savedLoweredThisParse;
-                                    declaredRootsLoweredThisParse = savedDeclaredThisParse;
+                                    declaredSitesThisParse = savedDeclaredThisParse;
                                 }
                             });
 
@@ -1189,7 +1195,7 @@ final class CanonicalToBytecodeLowerer {
             if (ownsScopedBindings
                     || !scopeForThisRoot.freeCells().isEmpty()
                     || (currentDeclarationContext != null
-                            && currentDeclarationContext.captureScopeLocal() != null)) {
+                            && currentDeclarationContext.locals().captureScope() != null)) {
                 currentRootScopeLocal = builder.createLocal(SCOPE_FRAME_LOCAL_NAME, Boolean.TRUE);
             }
         }
@@ -2700,11 +2706,13 @@ final class CanonicalToBytecodeLowerer {
     private void emitDeclarationScope(ProtosBytecodeRootNodeGen.Builder builder) {
         if (currentDeclarationContext == null) {
             builder.emitDeclarationScope();
-        } else if (currentDeclarationContext.captureScopeLocal() == null) {
+        } else if (currentDeclarationContext.locals().captureScope() == null) {
             builder.emitNoScope();
         } else {
-            emitLoadMaterialized(builder, new MaterializedAccess(
-                    currentDeclarationContext.captureScopeLocal(), 1));
+            builder.emitLoadDeclaredLocal(
+                    currentDeclarationContext.root(),
+                    currentDeclarationContext.locals().captureScope(),
+                    1);
         }
     }
 
@@ -2768,7 +2776,7 @@ final class CanonicalToBytecodeLowerer {
             return region.local();
         }
         if (physicalStorageOf(identity) != CanonicalLexicalScope.Storage.LOCAL
-                || materializedAccessOrNull(identity) != null) {
+                || declaredLocalOrNull(identity) != null) {
             return null;
         }
         BytecodeLocal local =
@@ -4371,15 +4379,23 @@ final class CanonicalToBytecodeLowerer {
 
     private static boolean hasSpreadArgument(
             java.util.List<CanonicalExpression> arguments) {
-        return arguments.stream()
-                .anyMatch(CanonicalSpread.class::isInstance);
+        for (CanonicalExpression argument : arguments) {
+            if (argument instanceof CanonicalSpread) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** I143: labels explicitly supplied at a source call site. */
     private static boolean hasNamedArgument(
             java.util.List<CanonicalExpression> arguments) {
-        return arguments.stream()
-                .anyMatch(CanonicalNamedArgument.class::isInstance);
+        for (CanonicalExpression argument : arguments) {
+            if (argument instanceof CanonicalNamedArgument) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Either form requires the source-ordered argument vector. */
@@ -5960,7 +5976,8 @@ final class CanonicalToBytecodeLowerer {
      * (a LOCAL binding's frame local) is non-null.
      */
     private record BindingStorage(
-            ScopedAccess scoped, BytecodeLocal local, MaterializedAccess materialized) {
+            ScopedAccess scoped, BytecodeLocal local,
+            DeclaredLocal declared) {
         BindingStorage(ScopedAccess scoped, BytecodeLocal local) {
             this(scoped, local, null);
         }
@@ -5971,34 +5988,72 @@ final class CanonicalToBytecodeLowerer {
     }
 
     /*
-     * a LOCAL binding of an enclosing root (or of one of its
-     * inline regions) reached from the nested root of a callback literal on
-     * the slow path: the enclosing root's local, read and written through the
-     * declaration frame {@code depth} links out (Bytecode DSL LoadLocalMaterialized/StoreLocalMaterialized).
+     * The locals a declared callback can read in one declaration frame: its
+     * bindings by identity and the local holding the innermost scope frame,
+     * or null, all as local offsets.
      */
-    private record MaterializedAccess(BytecodeLocal local, int depth) {}
+    private record DeclaredLocals(
+            java.util.Map<CanonicalBindingIdentity, Integer> bindings,
+            Integer captureScope) {}
+
+    /* Local {@code offset} of the frame {@code depth} declaration links out. */
+    private record DeclaredLocal(ProtosBytecodeRootNode owner, int offset, int depth) {}
 
     /*
-     * the bindings of the frame a callback literal is declared over,
-     * fixed at its creation point: the declaring root's LOCAL bindings and
-     * those of its enclosing inline regions, the local holding the innermost
-     * scope frame there, and the declaring root's own declaration context
-     * when it is itself such a callback root.
+     * Where the callback literal being lowered as its own root is declared:
+     * the root owning the declaration frame and its locals visible there. The
+     * root itself may be a declared callback, whose own context is its parent.
      */
     private record DeclarationContext(
-            java.util.Map<CanonicalBindingIdentity, BytecodeLocal> locals,
-            BytecodeLocal captureScopeLocal,
+            ProtosBytecodeRootNode root,
+            DeclaredLocals locals,
             DeclarationContext parent) {}
 
-    private static void emitLoadMaterialized(
-            ProtosBytecodeRootNodeGen.Builder builder, MaterializedAccess access) {
-        builder.beginLoadLocalMaterialized(access.local());
-        builder.emitLoadDeclarationFrame(access.depth());
-        builder.endLoadLocalMaterialized();
+    /*
+     * One emission point of a callback literal in the root being lowered:
+     * the root's LOCAL bindings and those of its enclosing inline regions,
+     * the local holding the innermost scope frame there, and the declaration
+     * context of the root itself. Equal sites read the same storage.
+     */
+    private record DeclarationSite(
+            java.util.IdentityHashMap<CanonicalBindingIdentity, BytecodeLocal> bindings,
+            BytecodeLocal captureScope,
+            DeclarationContext parent) {
+
+        private boolean sameAs(DeclarationSite other) {
+            return captureScope == other.captureScope
+                    && parent == other.parent
+                    && bindings.equals(other.bindings);
+        }
+
+        private DeclaredLocals declaredLocals() {
+            java.util.IdentityHashMap<CanonicalBindingIdentity, Integer> offsets =
+                    new java.util.IdentityHashMap<>();
+            bindings.forEach((identity, local) ->
+                    offsets.put(identity, local.getLocalOffset()));
+            return new DeclaredLocals(
+                    offsets, captureScope == null ? null : captureScope.getLocalOffset());
+        }
     }
 
-    /* The materialized access of {@code identity} from the root being lowered, or null. */
-    private MaterializedAccess materializedAccessOrNull(CanonicalBindingIdentity identity) {
+    private static int indexOfSite(
+            java.util.List<DeclarationSite> sites, DeclarationSite sought) {
+        for (int index = 0; index < sites.size(); index++) {
+            if (sites.get(index).sameAs(sought)) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    private static void emitLoadDeclared(
+            ProtosBytecodeRootNodeGen.Builder builder, DeclaredLocal declared) {
+        builder.emitLoadDeclaredLocal(declared.owner(), declared.offset(), declared.depth());
+    }
+
+    /* The declared local of {@code identity} read by the root being lowered, or null. */
+    private DeclaredLocal declaredLocalOrNull(
+            CanonicalBindingIdentity identity) {
         if (identity == null) {
             return null;
         }
@@ -6006,20 +6061,17 @@ final class CanonicalToBytecodeLowerer {
         for (DeclarationContext context = currentDeclarationContext;
                 context != null;
                 context = context.parent(), depth++) {
-            BytecodeLocal local = context.locals().get(identity);
-            if (local != null) {
-                return new MaterializedAccess(local, depth);
+            Integer offset = context.locals().bindings().get(identity);
+            if (offset != null) {
+                return new DeclaredLocal(context.root(), offset, depth);
             }
         }
         return null;
     }
 
-    /*
-     * The declaration context of a callback literal created at the current
-     * emission point of this root.
-     */
-    private DeclarationContext declarationContextHere() {
-        java.util.Map<CanonicalBindingIdentity, BytecodeLocal> locals =
+    /* The declaration site of a callback literal at the current emission point. */
+    private DeclarationSite declarationSiteHere() {
+        java.util.IdentityHashMap<CanonicalBindingIdentity, BytecodeLocal> locals =
                 new java.util.IdentityHashMap<>();
         if (currentRootTopScope != null
                 && currentRootTopScope.kind() == CanonicalLexicalScope.Kind.CLOSURE) {
@@ -6040,10 +6092,8 @@ final class CanonicalToBytecodeLowerer {
                 }
             }
         }
-        return new DeclarationContext(
-                java.util.Collections.unmodifiableMap(locals),
-                currentCaptureScopeLocal,
-                currentDeclarationContext);
+        return new DeclarationSite(
+                locals, currentCaptureScopeLocal, currentDeclarationContext);
     }
 
     /*
@@ -6087,9 +6137,9 @@ final class CanonicalToBytecodeLowerer {
         if (region != null) {
             return region;
         }
-        MaterializedAccess materialized = materializedAccessOrNull(identity);
-        if (materialized != null) {
-            return new BindingStorage(null, null, materialized);
+        DeclaredLocal declared = declaredLocalOrNull(identity);
+        if (declared != null) {
+            return new BindingStorage(null, null, declared);
         }
         ScopedAccess scoped = scopedAccessOrNull(identity);
         if (scoped != null) {
@@ -6239,15 +6289,15 @@ final class CanonicalToBytecodeLowerer {
             BindingStorage storage,
             BindingValue value,
             BytecodeLocal result) {
-        MaterializedAccess materialized = storage.materialized();
-        if (materialized != null) {
+        DeclaredLocal declared = storage.declared();
+        if (declared != null) {
             BytecodeLocal completed =
                     result != null ? result : builder.createLocal("declaredStoreValue", null);
             emitBindingValueToLocal(builder, value, completed);
-            builder.beginStoreLocalMaterialized(materialized.local());
-            builder.emitLoadDeclarationFrame(materialized.depth());
+            builder.beginStoreDeclaredLocal(
+                    declared.owner(), declared.offset(), declared.depth());
             builder.emitLoadLocal(completed);
-            builder.endStoreLocalMaterialized();
+            builder.endStoreDeclaredLocal();
             if (result == null) {
                 builder.emitClearLocal(completed);
             }
@@ -9779,10 +9829,10 @@ final class CanonicalToBytecodeLowerer {
             emitLoadScoped(builder, scoped);
             return;
         }
-        MaterializedAccess materialized =
-                enclosingRegionStorageOrNull(identity) == null ? materializedAccessOrNull(identity) : null;
-        if (materialized != null) {
-            emitLoadMaterialized(builder, materialized);
+        DeclaredLocal declared =
+                enclosingRegionStorageOrNull(identity) == null ? declaredLocalOrNull(identity) : null;
+        if (declared != null) {
+            emitLoadDeclared(builder, declared);
             return;
         }
         builder.emitLoadLocal(ownLocalOrNull(identity));
@@ -9843,11 +9893,11 @@ final class CanonicalToBytecodeLowerer {
                 }
                 return;
             }
-            MaterializedAccess materialized = materializedAccessOrNull(identity);
-            if (materialized != null
+            DeclaredLocal declared = declaredLocalOrNull(identity);
+            if (declared != null
                     && access == CanonicalBindingAnalysis.LexicalAccess.DIRECT) {
                 // A provably PRESENT binding of the declaration frame.
-                emitLoadMaterialized(builder, materialized);
+                emitLoadDeclared(builder, declared);
                 return;
             }
             ScopedAccess scoped = scopedAccessOrNull(identity);

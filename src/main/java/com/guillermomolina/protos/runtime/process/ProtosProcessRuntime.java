@@ -17,6 +17,7 @@
 package com.guillermomolina.protos.runtime;
 
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.io.ProtosHostPathsValue;
 import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -114,6 +115,7 @@ public final class ProtosProcessRuntime {
     private EnvironmentSnapshotState environmentSnapshotState =
             EnvironmentSnapshotState.UNESTABLISHED;
     private ProtosEnvironmentValue environmentSnapshot;
+    private ProtosHostPathsValue rootHostPaths;
     private boolean standardStreamsEstablished;
     private ProtosProcessStandardStreamBinding stdinBinding;
     private ProtosProcessStandardStreamBinding stdoutBinding;
@@ -419,6 +421,20 @@ public final class ProtosProcessRuntime {
     /** Optional default Filesystem authority granted only to the RootActor initial module. */
     public Optional<ProtosFilesystemValue> rootFilesystemForRuntime() {
         return Optional.ofNullable(rootFilesystem);
+    }
+
+    /** Establishes the optional {@code hostPaths} grant once, before the initial module exists. */
+    public synchronized void establishHostPathsForRuntime(ProtosHostPathsValue hostPaths) {
+        Objects.requireNonNull(hostPaths, "hostPaths");
+        if (rootHostPaths != null) {
+            throw new IllegalStateException("Process host paths are already established");
+        }
+        rootHostPaths = hostPaths;
+    }
+
+    /** Optional {@code hostPaths} authority granted only to the RootActor initial module. */
+    public synchronized Optional<ProtosHostPathsValue> rootHostPathsForRuntime() {
+        return Optional.ofNullable(rootHostPaths);
     }
 
     /** Optional default Network authority granted only to the RootActor initial module. */

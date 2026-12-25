@@ -21,6 +21,7 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosEncodingValue;
 import com.guillermomolina.protos.runtime.ProtosEnvironmentValue;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.io.ProtosHostPathsValue;
 import com.guillermomolina.protos.runtime.ProtosNetworkCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosMapValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -286,6 +287,47 @@ public final class ProtosStandaloneProcessBootstrap {
             ProtosClockCapabilityValue defaultClock,
             ProtosExternalExecutionCapabilityValue defaultExecution,
             ProtosTimingCapabilityValue defaultTiming) {
+        return create(
+                prelude,
+                applicationArguments,
+                environmentNameDomain,
+                environmentEntries,
+                stdinBackend,
+                stdoutBackend,
+                stderrBackend,
+                stdinEncoding,
+                stdoutEncoding,
+                stderrEncoding,
+                defaultFilesystem,
+                defaultNetwork,
+                defaultResolver,
+                defaultEntropy,
+                defaultClock,
+                defaultExecution,
+                defaultTiming,
+                null);
+    }
+
+    /** As the overload without it, with an optional {@code hostPaths} grant. */
+    static Result create(
+            ProtosPrelude prelude,
+            List<String> applicationArguments,
+            ProtosEnvironmentValue.NativeNameDomain environmentNameDomain,
+            List<ProtosEnvironmentValue.NativeEntry> environmentEntries,
+            ProtosProcessStandardStreamBinding.ReadableBackend stdinBackend,
+            ProtosProcessStandardStreamBinding.WritableBackend stdoutBackend,
+            ProtosProcessStandardStreamBinding.WritableBackend stderrBackend,
+            ProtosEncodingValue stdinEncoding,
+            ProtosEncodingValue stdoutEncoding,
+            ProtosEncodingValue stderrEncoding,
+            ProtosFilesystemValue defaultFilesystem,
+            ProtosNetworkCapabilityValue defaultNetwork,
+            ProtosResolverCapabilityValue defaultResolver,
+            ProtosEntropyCapabilityValue defaultEntropy,
+            ProtosClockCapabilityValue defaultClock,
+            ProtosExternalExecutionCapabilityValue defaultExecution,
+            ProtosTimingCapabilityValue defaultTiming,
+            ProtosHostPathsValue defaultHostPaths) {
         return createInternal(
                 prelude,
                 applicationArguments,
@@ -301,7 +343,8 @@ public final class ProtosStandaloneProcessBootstrap {
                 defaultNetwork,
                 null,
                 defaultResolver,
-                defaultEntropy, defaultClock, defaultExecution, defaultTiming);
+                defaultEntropy, defaultClock, defaultExecution, defaultTiming,
+                defaultHostPaths);
     }
 
     static Result createWithRootResources(
@@ -337,6 +380,7 @@ public final class ProtosStandaloneProcessBootstrap {
                 null,
                 null,
                 null,
+                null,
                 null);
     }
 
@@ -358,7 +402,8 @@ public final class ProtosStandaloneProcessBootstrap {
             ProtosEntropyCapabilityValue defaultEntropy,
             ProtosClockCapabilityValue defaultClock,
             ProtosExternalExecutionCapabilityValue defaultExecution,
-            ProtosTimingCapabilityValue defaultTiming) {
+            ProtosTimingCapabilityValue defaultTiming,
+            ProtosHostPathsValue defaultHostPaths) {
         ProtosProcessRuntime process;
         try {
             Objects.requireNonNull(prelude, "prelude");
@@ -410,6 +455,9 @@ public final class ProtosStandaloneProcessBootstrap {
         // initial Activation escapes, retire it so no unowned live backend survives; the Process
         // lifecycle and every other grant are left exactly as before.
         try {
+            if (defaultHostPaths != null) {
+                process.establishHostPathsForRuntime(defaultHostPaths);
+            }
             process.establishArgumentsForRuntime(List.copyOf(applicationArguments));
             process.establishEnvironmentForRuntime(
                     ProtosStandardEnvironmentProtocol.createPrototype(),

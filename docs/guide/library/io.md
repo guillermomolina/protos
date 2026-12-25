@@ -331,6 +331,35 @@ cancellation: `published` may be true even when completion was cancelled.
 cleanup failure. Cleanup never removes the destination; forced termination can
 prevent cleanup and outcome observation.
 
+## Files outside the launch directory: `hostPaths`
+
+A program started from the command line receives a `hostPaths` slot in its
+initial module (or select it with `--allow-host-paths`). It turns an ordinary
+path of your system into the two values that `std:io/files` needs:
+
+```text
+source: hostPaths.locate("../reports/june.csv").value()
+Files.readAllText(source.filesystem, source.path, Encoding.UTF8).value()
+```
+
+- `source.filesystem` can read and write the **whole directory** that contains the
+  file, not only the file. Pass it only to code that may use that directory.
+- Relative text starts at the directory where you started `protos`. `~`, variables
+  and wildcards are not expanded.
+- The parent directory must exist. The file may be absent, so you can locate it
+  and then create it. `locate` itself creates nothing.
+- A final link is not followed, and `std:io/files` does not open links. Pass
+  `followLink: true` to locate its target.
+- `/`, `..` and any text that ends with `/` denote a directory: the Filesystem is
+  that directory and `path` is empty. To name a new directory, as in the target of
+  `copyTree`, write it without the final `/`.
+- Invalid text fails with `InvalidIOArgument`; a missing parent, with `IOError`.
+
+Do not select pseudo filesystems such as `/proc`. Paths on Windows and macOS have
+not been verified yet.
+
+Example: [`examples/filesystem/host-paths.protos`](../../../protos/examples/filesystem/host-paths.protos).
+
 ## Process text streams: `std:io/process_streams`
 
 ```protos

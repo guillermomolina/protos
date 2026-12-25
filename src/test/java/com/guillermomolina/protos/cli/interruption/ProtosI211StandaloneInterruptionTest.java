@@ -53,13 +53,27 @@ final class ProtosI211StandaloneInterruptionTest {
     static Object call(Object policy, String name, Object... args) {
         try {
             Method method = POLICY.getDeclaredMethod(name,
-                    args.length == 0 ? new Class<?>[0] : new Class<?>[] {ProtosTask.class});
+                    args.length == 0 ? new Class<?>[0]
+                            : new Class<?>[] {args[0] instanceof Integer ? int.class : ProtosTask.class});
             method.setAccessible(true);
             return method.invoke(policy, args);
         } catch (InvocationTargetException failure) {
             if (failure.getCause() instanceof RuntimeException runtime) throw runtime;
             if (failure.getCause() instanceof Error error) throw error;
             throw new AssertionError(failure.getCause());
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    /** Makes the later restoration of the SIGINT handler fail; other signals are unaffected. */
+    @SuppressWarnings("unchecked")
+    private static void loseInterruptHandler(Object policy) {
+        try {
+            var previous = POLICY.getDeclaredField("previousHandlers");
+            previous.setAccessible(true);
+            ((java.util.Map<sun.misc.Signal, sun.misc.SignalHandler>) previous.get(policy))
+                    .replace(new sun.misc.Signal("INT"), null);
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError(failure);
         }
@@ -73,9 +87,10 @@ final class ProtosI211StandaloneInterruptionTest {
 
     static ExecutableResult executable(
             Path directory, java.util.List<String> jvmOptions, String... arguments) throws Exception {
-        Path root = Path.of("").toAbsolutePath();
-        Path output = java.nio.file.Files.createTempFile("protos-executable-", ".out");
-        Path error = java.nio.file.Files.createTempFile("protos-executable-", ".err");
+        return execute(directory, command(jvmOptions, arguments));
+    }
+
+    static java.util.List<String> command(java.util.List<String> jvmOptions, String... arguments) {
         var command = new java.util.ArrayList<String>();
         command.add(Path.of(System.getProperty("java.home"), "bin/java").toString());
         command.add("--enable-native-access=ALL-UNNAMED");
@@ -88,6 +103,13 @@ final class ProtosI211StandaloneInterruptionTest {
                 .collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator)));
         command.add(ProtosCli.class.getName());
         command.addAll(java.util.List.of(arguments));
+        return command;
+    }
+
+    static ExecutableResult execute(Path directory, java.util.List<String> command) throws Exception {
+        Path root = Path.of("").toAbsolutePath();
+        Path output = java.nio.file.Files.createTempFile("protos-executable-", ".out");
+        Path error = java.nio.file.Files.createTempFile("protos-executable-", ".err");
         ProcessBuilder builder = new ProcessBuilder(command).directory(
                 (directory == null ? root : directory).toFile())
                 .redirectOutput(output.toFile()).redirectError(error.toFile());
@@ -115,8 +137,8 @@ final class ProtosI211StandaloneInterruptionTest {
     @Test
     void earlyRequestUsesExactTaskFirstExecutionAndRepeatedRequestsAreIdempotent() throws Exception {
         Object policy = policy();
-        call(policy, "request");
-        call(policy, "request");
+        call(policy, "request", 130);
+        call(policy, "request", 130);
         ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
         ProtosTask root = domain.runFreshRootTaskDirectly(
                 task -> fail("ordinary first instruction must not run"),
@@ -139,7 +161,7 @@ final class ProtosI211StandaloneInterruptionTest {
         Thread sender = new Thread(() -> {
             try {
                 assertTrue(beforeAssociation.await(5, TimeUnit.SECONDS));
-                call(policy, "request");
+                call(policy, "request", 130);
             } catch (Throwable problem) {
                 failure.set(problem);
             } finally {
@@ -176,7 +198,7 @@ final class ProtosI211StandaloneInterruptionTest {
         Thread sender = new Thread(() -> {
             try {
                 assertTrue(associated.await(5, TimeUnit.SECONDS));
-                call(policy, "request");
+                call(policy, "request", 130);
             } catch (Throwable problem) { failure.set(problem); }
             finally { requested.countDown(); }
         });
@@ -214,7 +236,7 @@ final class ProtosI211StandaloneInterruptionTest {
         CountDownLatch start = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         java.util.List<Runnable> actions = java.util.List.of(
-                () -> call(policy, "associate", task), () -> call(policy, "request"));
+                () -> call(policy, "associate", task), () -> call(policy, "request", 130));
         java.util.List<Thread> threads = new java.util.ArrayList<>();
         for (Runnable action : actions) {
             Thread thread = new Thread(() -> {
@@ -250,7 +272,7 @@ final class ProtosI211StandaloneInterruptionTest {
                 Path.of("protos/lib/core"),
                 new com.guillermomolina.protos.execution.ProtosStandardLibraryModuleResolver(Path.of("protos/lib")));
         Object policy = policy();
-        call(policy, "request");
+        call(policy, "request", 130);
         try (var first = com.guillermomolina.protos.execution.ProtosPolyglotExecutionContext.open(
                         java.io.InputStream.nullInputStream(), java.io.OutputStream.nullOutputStream(),
                         java.io.OutputStream.nullOutputStream());
@@ -285,8 +307,8 @@ final class ProtosI211StandaloneInterruptionTest {
             }));
         }, task -> call(policy, "associate", task));
         assertEquals(ProtosTask.State.SUSPENDED, consumer.state());
-        call(policy, "request");
-        call(policy, "request");
+        call(policy, "request", 130);
+        call(policy, "request", 130);
         assertEquals(ProtosTask.State.RUNNABLE, consumer.state());
         domain.dispatchUntilTerminal(consumer, () -> false);
         assertEquals(ProtosTask.State.CANCELLED, consumer.state());
@@ -302,7 +324,7 @@ final class ProtosI211StandaloneInterruptionTest {
         Object policy = policy();
         ProtosTask completed = new ProtosActorExecutionDomain().runFreshRootTaskDirectly(
                 task -> task.complete(42L), task -> call(policy, "associate", task));
-        call(policy, "request");
+        call(policy, "request", 130);
         call(policy, "seal");
         assertEquals(ProtosTask.State.COMPLETED, completed.state());
         assertEquals(42L, completed.result().orElseThrow());
@@ -311,8 +333,8 @@ final class ProtosI211StandaloneInterruptionTest {
         assertThrows(IllegalStateException.class, () -> call(policy, "associate", other));
         Object sealed = policy();
         call(sealed, "seal");
-        call(sealed, "request");
-        assertEquals(false, call(sealed, "requested"));
+        call(sealed, "request", 130);
+        assertEquals(0, call(sealed, "requestedExitCode"));
         assertEquals(0, status(sealed, ProtosExecutionOutcome.completed(7L), new ByteArrayOutputStream()));
         assertEquals(1, status(sealed, ProtosExecutionOutcome.cancelled(), new ByteArrayOutputStream()));
     }
@@ -320,7 +342,7 @@ final class ProtosI211StandaloneInterruptionTest {
     @Test
     void guestFailureAlwaysPrevailsAndRetainsItsDiagnostic() throws Exception {
         Object policy = policy();
-        call(policy, "request");
+        call(policy, "request", 130);
         ProtosObjectValue error = new ProtosObjectValue(ProtosObjectValue.rootObject());
         ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
         assertEquals(1, status(policy, ProtosExecutionOutcome.failed(error), diagnostics));
@@ -332,12 +354,14 @@ final class ProtosI211StandaloneInterruptionTest {
     void acceptedInterruptionPrevailsOverTheSelectedExitCode() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 java.nio.file.Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required");
-        ExecutableResult result = executable(null, "--cooperative-interrupt", "-e", """
+        for (String signal : java.util.List.of("INT", "TERM")) {
+            ExecutableResult result = executable(null, "--cooperative-interrupt", "-e", """
                 process.setExitCode(5)
-                child: execution.start("/bin/sh", ["-c", "kill -INT $PPID; /bin/sleep 20"], Map(), null).value()
+                child: execution.start("/bin/sh", ["-c", "kill -%s $PPID; /bin/sleep 20"], Map(), null).value()
                 child.wait().value()
-                """);
-        assertEquals(130, result.code(), result.stderr());
+                """.formatted(signal));
+            assertEquals(signal.equals("INT") ? 130 : 143, result.code(), result.stderr());
+        }
     }
 
     @Test
@@ -373,10 +397,10 @@ final class ProtosI211StandaloneInterruptionTest {
         var domain = activation.executionDomain();
         com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
         assertEquals(2, body.waiterCountForTesting());
-        call(policy, "request");
+        call(policy, "request", 130);
         com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
         assertEquals(1, cleanup.waiterCountForTesting());
-        call(policy, "request");
+        call(policy, "request", 130);
         com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
         assertTrue(future.isPending());
         assertEquals(com.guillermomolina.protos.runtime.ProtosFutureValue.State.PENDING, body.state());
@@ -411,7 +435,7 @@ final class ProtosI211StandaloneInterruptionTest {
         Thread sender = new Thread(() -> {
             try {
                 assertTrue(running.await(5, TimeUnit.SECONDS));
-                call(policy, "request");
+                call(policy, "request", 130);
             } catch (Throwable failure) { senderFailure.set(failure); }
             finally { accepted.countDown(); }
         });
@@ -426,7 +450,7 @@ final class ProtosI211StandaloneInterruptionTest {
             assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state());
             assertEquals("10000", com.guillermomolina.protos.runtime.ProtosNumericValueSupport
                     .integerDecimalText(outcome.value()));
-            assertEquals(true, call(policy, "requested"));
+            assertEquals(130, call(policy, "requestedExitCode"));
             assertEquals(ProtosTask.State.COMPLETED, ((ProtosTask) call(policy, "target")).state());
         } finally {
             running.countDown();
@@ -466,7 +490,7 @@ final class ProtosI211StandaloneInterruptionTest {
             assertEquals(ProtosTask.State.SUSPENDED, task.state());
             assertEquals(ProtosTask.CancellationPhase.NONE, task.cancellationPhase());
             assertEquals(1, gate.waiterCountForTesting());
-            call(policy, "request");
+            call(policy, "request", 130);
             com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
             assertEquals(ProtosTask.State.CANCELLED, task.state());
             assertEquals(false, com.guillermomolina.protos.execution.ProtosTestExecutionSupport.evaluate(
@@ -513,12 +537,8 @@ final class ProtosI211StandaloneInterruptionTest {
                     @Override public void write(int value) {
                         if (observed.compareAndSet(false, true)) {
                             target.set((ProtosTask) call(policy, "target"));
-                            try {
-                                var previous = POLICY.getDeclaredField("previousHandler");
-                                previous.setAccessible(true);
-                                previous.set(policy, null);
-                            } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
-                            if (mode.equals("cancelled")) call(policy, "request");
+                            loseInterruptHandler(policy);
+                            if (mode.equals("cancelled")) call(policy, "request", 130);
                         }
                     }
                 });
@@ -559,9 +579,7 @@ final class ProtosI211StandaloneInterruptionTest {
             // workspace launcher's resource extent, rather than a direct exit-helper invocation.
             Object policy = policy();
             call(policy, "install");
-            var previous = POLICY.getDeclaredField("previousHandler");
-            previous.setAccessible(true);
-            previous.set(policy, null);
+            loseInterruptHandler(policy);
             IllegalStateException primary = new IllegalStateException("primary setup failure");
             ProtosCli cli = new ProtosCli(ignored -> { throw primary; });
             Method workspace = ProtosCli.class.getDeclaredMethod("runWorkspaceApplication", Path.class,
@@ -765,6 +783,8 @@ final class ProtosI211StandaloneInterruptionTest {
         sun.misc.Signal signal = new sun.misc.Signal("INT");
         sun.misc.SignalHandler sentinel = ignored -> {};
         sun.misc.SignalHandler original = sun.misc.Signal.handle(signal, sentinel);
+        sun.misc.Signal termination = new sun.misc.Signal("TERM");
+        sun.misc.SignalHandler originalTermination = sun.misc.Signal.handle(termination, sentinel);
         try {
             Object policy = policy();
             call(policy, "install");
@@ -773,6 +793,16 @@ final class ProtosI211StandaloneInterruptionTest {
             if (sun.misc.Signal.handle(signal, sentinel) != sentinel) {
                 throw new AssertionError("previous handler was not restored exactly");
             }
+            assertSame(sentinel, sun.misc.Signal.handle(termination, sentinel));
+            // The VM reserves SIGSEGV, so the host refuses the second registration.
+            Object refused = policy();
+            Method register = POLICY.getDeclaredMethod("registerHandlers", String[].class);
+            register.setAccessible(true);
+            var refusal = assertThrows(InvocationTargetException.class,
+                    () -> register.invoke(refused, (Object) new String[] {"INT", "SEGV"}));
+            assertInstanceOf(IllegalArgumentException.class, refusal.getCause());
+            call(refused, "close");
+            assertSame(sentinel, sun.misc.Signal.handle(signal, sentinel));
             String platform = System.getProperty("os.name");
             try {
                 System.setProperty("os.name", "unsupported");
@@ -782,9 +812,7 @@ final class ProtosI211StandaloneInterruptionTest {
             }
             Object broken = policy();
             call(broken, "install");
-            var previous = POLICY.getDeclaredField("previousHandler");
-            previous.setAccessible(true);
-            previous.set(broken, null);
+            loseInterruptHandler(broken);
             ByteArrayOutputStream diagnostic = new ByteArrayOutputStream();
             assertEquals(1, status(broken, ProtosExecutionOutcome.failed(
                     new ProtosObjectValue(ProtosObjectValue.rootObject())), diagnostic));
@@ -793,9 +821,12 @@ final class ProtosI211StandaloneInterruptionTest {
             assertTrue(call(broken, "restorationFailed").equals(true));
             assertTrue(failure.getMessage().contains("cannot restore standalone SIGINT handler"));
             assertTrue(diagnostic.toString().startsWith("Error:"));
+            assertSame(sentinel, sun.misc.Signal.handle(termination, sentinel),
+                    "a failed SIGINT restoration must not prevent the SIGTERM one");
             call(broken, "close");
             System.out.println("HANDLER-LIFECYCLE-PASS");
         } finally {
+            sun.misc.Signal.handle(termination, originalTermination);
             sun.misc.Signal.handle(signal, original);
         }
     }

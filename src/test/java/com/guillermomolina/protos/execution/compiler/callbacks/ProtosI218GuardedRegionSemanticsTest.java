@@ -18,10 +18,20 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -158,6 +168,129 @@ final class ProtosI218GuardedRegionSemanticsTest {
                 """, module);
         assertEquals("6", run(module, "run([1, 2])"));
         assertEquals("14", run(module, "run(bag)"));
+    }
+
+    @Test
+    void nestedSlowPathCallbacksReadAndWriteEveryDeclarationFrame() throws Exception {
+        ProtosActivation module = module();
+        ProtosTestExecutionSupport.evaluate("""
+                bag: { each: (callback) => { callback(5)
+                    callback(6) } }
+                custom: { ifTrue: (callback) => callback() }
+                run: (r, c) => {
+                    total: 0
+                    r.each((v) => {
+                        part: v
+                        r.each((w) => {
+                            c.ifTrue(() => {
+                                part = part + w
+                                total = total + part + v
+                            })
+                        })
+                    })
+                    total
+                }
+                """, module);
+        // v=5: 10+5, 16+5; v=6: 11+6, 17+6.
+        for (int repeat = 0; repeat < 3; repeat++) {
+            assertEquals("76", run(module, "run([5, 6], true)"));
+            assertEquals("76", run(module, "run(bag, true)"));
+            assertEquals("76", run(module, "run([5, 6], custom)"));
+            assertEquals("76", run(module, "run(bag, custom)"));
+        }
+    }
+
+    @Test
+    void slowPathCallbackSeesEveryKindOfDeclaredLocal() throws Exception {
+        ProtosActivation module = module();
+        ProtosTestExecutionSupport.evaluate("""
+                custom: { ifTrue: (callback) => callback() }
+                keep: (c, first, second) => {
+                    value: first
+                    seen: null
+                    c.ifTrue(() => {
+                        seen = value
+                        value = second
+                    })
+                    [seen, value]
+                }
+                check: (c, first, second) => {
+                    pair: keep(c, first, second)
+                    ((pair[0] == first) && (pair[1] == second)).ifTrueIfFalse(() => 1, () => 0)
+                }
+                all: (c) => {
+                    check(c, 1, 2) + check(c, 1.5, 2.5) + check(c, "a", "b") +
+                        check(c, 1, "b") + check(c, "a", 2) + check(c, 2.5, 3)
+                }
+                """, module);
+        for (int repeat = 0; repeat < 50; repeat++) {
+            assertEquals("6", run(module, "all(custom)"));
+            assertEquals("6", run(module, "all(true)"));
+        }
+    }
+
+    @Test
+    void slowPathCallbackOutlivesTheActivationThatDeclaredIt() throws Exception {
+        ProtosActivation module = module();
+        ProtosTestExecutionSupport.evaluate("""
+                keeper: {
+                    kept: null
+                    ifTrue: (callback) => {
+                        this.kept = callback
+                        0
+                    }
+                }
+                run: (c, start) => {
+                    x: start
+                    c.ifTrue(() => {
+                        x = x + 1
+                        x
+                    })
+                    0
+                }
+                run(keeper, 40)
+                first: keeper.kept
+                run(keeper, 70)
+                second: keeper.kept
+                """, module);
+        assertEquals("41", run(module, "first()"));
+        assertEquals("71", run(module, "second()"));
+        assertEquals("42", run(module, "first()"));
+    }
+
+    @Test
+    void concurrentFirstUseLowersADeclaredCallbackOnce() throws Exception {
+        AtomicInteger lowerings = new AtomicInteger();
+        ProtosClosureExecutionPlan plan = anyPlan();
+        ProtosClosureExecutionPlanCell cell =
+                ProtosClosureExecutionPlanCell.declaredCallback(root -> {
+                    lowerings.incrementAndGet();
+                    return plan;
+                });
+        int threads = 8;
+        CyclicBarrier start = new CyclicBarrier(threads);
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<ProtosClosureExecutionPlan>> results = new ArrayList<>();
+            for (int index = 0; index < threads; index++) {
+                results.add(executor.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    return cell.planDeclaredOver(null);
+                }));
+            }
+            for (Future<ProtosClosureExecutionPlan> result : results) {
+                assertSame(plan, result.get(10, TimeUnit.SECONDS));
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertEquals(1, lowerings.get());
+    }
+
+    private static ProtosClosureExecutionPlan anyPlan() throws Exception {
+        ProtosActivation module = module();
+        Object closure = ProtosTestExecutionSupport.evaluate("() => 1", module);
+        return ((ProtosClosureValue) closure).executionPlanForRuntimeInvocation();
     }
 
     @Test

@@ -841,6 +841,22 @@ according to what the host provisioned.
 Redirection changes the resource behind the capability; it does not change the
 portable byte protocol.
 
+### When a write to a standard stream fails
+
+A standard stream can stop accepting data while the program runs, for example
+when the disk is full or the reader of a pipe has closed. The write then fails
+with an `IOError`, like any other failed write:
+
+```protos
+IOError.handle(() => {
+    print("result")
+}, (error) => {
+    process.stderr().write(Encoding.UTF8.encode("cannot write the result\n")).value()
+})
+```
+
+If the program does not handle it, the `protos` command ends with status `1`.
+
 ## Standard-stream encodings are explicit associations
 
 The corresponding text associations are:
@@ -1804,9 +1820,10 @@ Process. For the D247-C CLI interface (older releases do not provide these optio
 | `ProtosRootActorServiceSession.open` (RootActor message-service entry) | Bound | Only with a `FilesystemGrant` directory | Only with `NetworkGrant.HOST_NETWORK` | Only with `ResolverGrant.HOST_RESOLVER` | Only with `EntropyGrant.HOST_ENTROPY` | Only with `ClockGrant.HOST_CLOCK` | Only with `TimingGrant.HOST_TIMING` |
 
 The Native and portable JVM command lines use the same explicit CLI authority
-contract. `execution` follows the same rows as `timing`: bound by default for an
-ordinary command-line program, otherwise only with `--allow-execution`, and never
-for a service that does not list it. Naming any capability option replaces the
+contract. `execution` and `hostPaths` follow the same rows as `timing`: bound by
+default for an ordinary command-line program, otherwise only with
+`--allow-execution` or `--allow-host-paths`, and never for a service that does
+not list them. Embedding does not provide `hostPaths`. Naming any capability option replaces the
 default with exactly the options given ([details](tools/cli.md#permissions-of-a-local-program)).
 `--allow-network` grants only initial TCP authority,
 `--allow-filesystem=<dir>` grants only one confined Filesystem, and

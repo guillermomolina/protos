@@ -20,6 +20,7 @@
 
 CSV: import("std:csv/csv")
 Arrays: import("std:collections/array")
+Text: import("std:text")
 
 input: "product,category,quantity\r\nPen,office,12\r\n\"Paper, A4\",office,5\r\nMug,kitchen,3\r\nKettle,kitchen,1\r\n"
 
@@ -53,12 +54,9 @@ for(record in records) {
 print(totals["office"])                  // 17
 print(totals["kitchen"])                 // 4
 
-joinNames: (selected) => {
-    Arrays.reduce(Arrays.map(selected, (record) => { record[0] }),
-        (names, name) => { names + ";" + name })
-}
 summaryRows: Arrays.map(order, (category) => {
-    Array(category, joinNames(Arrays.filter(records, (record) => { record[1] == category })))
+    selected: Arrays.filter(records, (record) => { record[1] == category })
+    Array(category, Text.join(Arrays.map(selected, (record) => { record[0] }), ";"))
 })
 summary: CSV.encode(Array(Array("category", "products"), ...summaryRows))
 print(summary)

@@ -35,6 +35,7 @@ probe_source="${tmp_dir}/guest-jit.protos"
 dap_log="${tmp_dir}/dap.log"
 lsp_log="${tmp_dir}/lsp.log"
 regex_log="${tmp_dir}/regex.log"
+text_log="${tmp_dir}/text.log"
 inspect_source="${tmp_dir}/inspect.protos"
 
 # Native guest JIT: the executable must compile guest code with Truffle Tier 2.
@@ -287,6 +288,12 @@ regex_status=$?
 
 PROTOS_HOME="${root}" \
     "${native_bin}" \
+    test --file "${root}/protos/tests/conformance/library/text/TextTest.protos" \
+    >"${text_log}" 2>&1
+text_status=$?
+
+PROTOS_HOME="${root}" \
+    "${native_bin}" \
     -Dpolyglot.engine.AllowExperimentalOptions=true \
     -Dpolyglot.engine.TraceCompilation=true \
     -Dpolyglot.engine.CompileImmediately=true \
@@ -460,6 +467,8 @@ run_execution_case DEFAULT_GRANTED 0 'true' -e "${execution_probe}"
 run_execution_case RESTRICTED_DENIED 0 'false' --restricted -e "${execution_probe}"
 run_execution_case OTHERS_DENIED 0 'false' --allow-clock --allow-entropy -e "${execution_probe}"
 run_execution_case GRANTED 0 'true' --allow-execution -e "${execution_probe}"
+run_execution_case HOST_PATHS_DIRECTORY 0 'true' --allow-host-paths -e 'print(hostPaths.locate("/").value().path == Path.relative())'
+run_execution_case HOST_PATHS_ENTRY 0 'true' --allow-host-paths -e 'print(hostPaths.locate("/tmp/../absent").value().path == Path.relative().child("absent"))'
 run_execution_case SPAWNED_NOT_INHERITED 0 'false' --allow-execution "${execution_spawn}"
 if [[ -x /bin/echo ]]; then
     run_execution_case LAUNCH_AND_STREAMS 0 $'true\ntrue' --allow-execution -e "${execution_launch}"
@@ -519,6 +528,30 @@ if [[ -x /bin/sh ]]; then
     run_execution_case CHILD_EXIT_CODE_PASSED_ON 143 '' --allow-execution -e \
 'child: execution.start("/bin/sh", ["-c", "exit 143"], Map(), null).value()
 process.setExitCode(child.wait().value().exitCode())'
+fi
+# SIGTERM under --cooperative-interrupt: a child signals the program, whose cleanup
+# suspends, survives a later SIGINT and completes. An inherited ignored SIGTERM
+# stays ignored and does not refuse the policy.
+execution_termination='signalParent: (script) => {
+    execution.start("/bin/sh", ["-c", script], Map(), null).value()
+}
+(() => {
+    signalParent("kill -TERM $PPID; exec /bin/sleep 20").wait().value()
+    print("not cancelled")
+}).ensure(() => {
+    signalParent("kill -INT $PPID").wait().value()
+    print("cleaned")
+})'
+execution_ignored_termination='execution.start("/bin/sh", ["-c", "kill -TERM $PPID"], Map(), null).value().wait().value()
+(() => null).future().value()
+print("completed")'
+if [[ -x /bin/sh && -x /bin/sleep ]]; then
+    run_execution_case COOPERATIVE_TERMINATION 143 'cleaned' \
+        --cooperative-interrupt --allow-execution -e "${execution_termination}"
+    trap '' TERM
+    run_execution_case IGNORED_TERMINATION 0 'completed' \
+        --cooperative-interrupt --allow-execution -e "${execution_ignored_termination}"
+    trap - TERM
 fi
 # LIB027: the source-backed std:io/commands library over the Native POSIX provider,
 # one independently diagnosable case per property. Importing grants nothing. The
@@ -1521,6 +1554,7 @@ cat "${dap_log}"
 echo "NATIVE_DAP_STACKTRACE_STATUS=${dap_status}"
 echo "NATIVE_LSP_WORKSPACE_SYMBOLS_STATUS=${lsp_status}"
 echo "NATIVE_REGEX_STATUS=${regex_status}"
+echo "NATIVE_TEXT_STATUS=${text_status}"
 echo "NATIVE_INSPECT_FAILURES=${inspect_failures}"
 echo "NATIVE_RESOLVER_CASES=${resolver_cases}"
 echo "NATIVE_RESOLVER_FAILURES=${resolver_failures}"
@@ -1699,6 +1733,11 @@ elif [[ "${regex_status}" -ne 0 ]] || \
      ! grep -Eq '^[[:space:]]*[1-9][0-9]* passed, 0 failed[[:space:]]*$' "${regex_log}"; then
     cat "${regex_log}" >&2
     echo "NATIVE_REGEX=FAIL" >&2
+    false
+elif [[ "${text_status}" -ne 0 ]] || \
+     ! grep -Eq '^[[:space:]]*[1-9][0-9]* passed, 0 failed[[:space:]]*$' "${text_log}"; then
+    cat "${text_log}" >&2
+    echo "NATIVE_TEXT=FAIL" >&2
     false
 elif [[ "${native_hmac_status}" -ne 0 ]] || \
      [[ "${native_hmac_cases}" -ne 3 ]]; then

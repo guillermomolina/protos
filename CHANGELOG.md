@@ -16,6 +16,58 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.381
+
+- BUG068: The CLI guide and the I/O guide now explain that a failed write to
+  standard output or standard error signals an `IOError`, and how to handle it.
+
+## 0.4.380
+
+- Remove the unused CPU SIMD diagnostics for `Vector` and `Matrix`: two standalone probes and their Java test classes.
+- Keep their unique checks in the permanent linear algebra tests: rectangular Float `matmul`, infinity times zero, and products that underflow to a subnormal value.
+
+## 0.4.379
+
+- Extend the reinforced Linux Filesystem grant tests: FIFOs and Unix sockets are
+  refused in every open mode without effects, a name alternating with a FIFO only
+  yields the regular file, and a missing FIFO fixture now fails instead of
+  passing silently.
+
+## 0.4.378
+
+- **I226 / D314-B:** With `--cooperative-interrupt`, a standalone program (SOURCE, `-e` or `run`) now also runs its `ensure` cleanup when the host sends SIGTERM, and ends with status 143. SIGINT still gives 130. The first accepted signal selects the status, and later signals do not cut cleanup short.
+- With this option, a program that does not reach a suspension no longer ends on SIGTERM and needs SIGKILL. Programs that do not use the option behave as before.
+
+## 0.4.377
+
+- Add `std:text`, a Standard Library module written in Protos with `slice`,
+  `indexOf`, `startsWith`, `endsWith`, `split`, `splitFirst`, `lines`, `trim` and
+  `join`.
+- Use it in the Test Tool, the Package Tool and the formatter instead of their
+  private text helpers. Lock-file lines, path components and Test Tool manifest
+  fields that start with U+FEFF now keep that character.
+
+## 0.4.376
+
+- Lower the separate root of an inline callback literal only when a receiver first selects another behavior, instead of lowering one for every declaration context in advance.
+
+- Reduce the work of lowering source to bytecode by comparing callback declaration contexts by their distinguishing locals first and checking argument forms without streams.
+
+## 0.4.375
+
+- A local program can now use files outside its launch directory. `hostPaths.locate("/etc/hosts").value()` answers an object with a `filesystem` over the containing directory and the `path` of the file in it, ready for `std:io/files`. Absolute and relative host paths work, including `..` and links in the parent; a final link is followed only with `followLink: true`.
+- **New default slot:** programs started without permission options receive `hostPaths` as well. A script that declares its own top-level `hostPaths` now fails because the name is taken: rename it or select the permissions explicitly. `--allow-host-paths` selects only this capability; `--restricted` and any other permission option remove it, and services receive it only with the option.
+
+## 0.4.374
+
+- GITHUB037: The integration coordinator now rebases one Pull Request at a time.
+  It waits until the CI run of the current candidate ends, with any result,
+  before it rebases the next one, and a Pull Request that failed its FULL
+  validation goes after the others. Every wait has a limit, and an execution
+  every 30 minutes recovers from missed events. A finalized Pull Request whose
+  acceptance failed, or one that GitHub does not allow the coordinator to
+  update, no longer stops the rest of the queue.
+
 ## 0.4.373
 
 - GITHUB037: Only one FULL CI validation now runs at a time; the others wait in

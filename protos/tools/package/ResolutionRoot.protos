@@ -16,6 +16,7 @@
 Schema: import("./ManifestSchemaV1.protos")
 Version: import("./ReleaseVersion.protos")
 Constraint: import("./DependencyConstraint.protos")
+Text: import("std:text")
 
 readTextAt: (projectTreeFilesystem, path) => {
     file: projectTreeFilesystem.open(path).value()
@@ -43,20 +44,12 @@ readTextAt: (projectTreeFilesystem, path) => {
 }
 
 splitPath: (text, allowNavigation) => {
-    source: Encoding.UTF8.encode(text)
-    if(source.size() == 0) {
-        fail()
-    }
+    components: Text.split(text, "/")
 
-    result: Array()
-    current: Encoding.UTF8.encode("")
-
-    appendCurrent: () => {
-        if(current.size() == 0) {
+    for(component in components) {
+        if(component == "") {
             fail()
         }
-
-        component: Encoding.UTF8.decode(current)
 
         allowNavigation.ifFalse(() => {
             if(component == ".") {
@@ -66,38 +59,9 @@ splitPath: (text, allowNavigation) => {
                 fail()
             }
         })
-
-        result = Array(...result, component)
-        current = Encoding.UTF8.encode("")
     }
 
-    for(octet in source) {
-        if(octet == 47) {
-            appendCurrent()
-        }
-
-        (octet == 47).ifFalse(() => {
-            current.add(octet)
-        })
-    }
-
-    appendCurrent()
-    result
-}
-
-joinComponents: (components) => {
-    result: ""
-    index: 0
-
-    for(component in components) {
-        if(index > 0) {
-            result = result + "/"
-        }
-        result = result + component
-        index = index + 1
-    }
-
-    result
+    components
 }
 
 popComponent: (components) => {
@@ -120,7 +84,7 @@ popComponent: (components) => {
 }
 
 canonicalMemberLocation: (text) => {
-    joinComponents(splitPath(text, false))
+    Text.join(splitPath(text, false), "/")
 }
 
 memberDirectoryPath: (location) => {
@@ -181,7 +145,7 @@ resolvePathDependency: (
         })
     }
 
-    targetLocation: joinComponents(components)
+    targetLocation: Text.join(components, "/")
     targetPackageId: null
 
     if(targetLocation == "") {

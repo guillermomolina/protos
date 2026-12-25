@@ -526,11 +526,11 @@ final class ProtosLm009DPublicDebugCliTest {
                 all: initial.hasSlot("filesystem") && initial.hasSlot("network") &&
                     initial.hasSlot("resolver") && initial.hasSlot("entropy") &&
                     initial.hasSlot("clock") && initial.hasSlot("timing") &&
-                    initial.hasSlot("execution")
+                    initial.hasSlot("execution") && initial.hasSlot("hostPaths")
                 any: initial.hasSlot("filesystem") || initial.hasSlot("network") ||
                     initial.hasSlot("resolver") || initial.hasSlot("entropy") ||
                     initial.hasSlot("clock") || initial.hasSlot("timing") ||
-                    initial.hasSlot("execution")
+                    initial.hasSlot("execution") || initial.hasSlot("hostPaths")
                 if(all) { print("debug-all") }
                 if(!any) { print("debug-none") }
                 """);

@@ -54,6 +54,7 @@ public final class ProtosPrelude {
     private final ProtosObjectValue runtimeIpAddressPrototype;
     private final ProtosObjectValue runtimeIpEndpointPrototype;
     private final ProtosClosureValue runtimeFilesystemOpenMethod;
+    private ProtosClosureValue runtimeHostPathsLocateMethod;
     private final ProtosObjectValue runtimeEntropyPrototype;
     private final ProtosObjectValue runtimeClockPrototype;
     private final ProtosObjectValue runtimeTimingPrototype;
@@ -1079,6 +1080,27 @@ public final class ProtosPrelude {
                     "this prelude does not retain the source-backed Filesystem open method");
         }
         return runtimeFilesystemOpenMethod;
+    }
+
+    /**
+     * Binds, exactly once during bootstrap, the source-backed {@code hostPaths.locate} method. Not
+     * part of the public Prelude meaning.
+     */
+    public synchronized void bindHostPathsLocateMethodForRuntime(ProtosClosureValue method) {
+        Objects.requireNonNull(method, "method");
+        if (runtimeHostPathsLocateMethod != null) {
+            throw new IllegalStateException("host path locate method is already bound");
+        }
+        runtimeHostPathsLocateMethod = method;
+    }
+
+    /** Runtime-only method that a host-provisioned {@code hostPaths} binds as {@code locate}. */
+    public synchronized ProtosClosureValue hostPathsLocateMethodForRuntime() {
+        if (runtimeHostPathsLocateMethod == null) {
+            throw new IllegalStateException(
+                    "this prelude does not retain the source-backed host path locate method");
+        }
+        return runtimeHostPathsLocateMethod;
     }
 
     /** Runtime-only exact TcpAcceptor protocol prototype omitted from public Prelude bindings. */

@@ -22,6 +22,10 @@
 # finalization calculated by tools/merge_metadata/finalize.py. Without that
 # verified evidence nothing is published. Native Auto-merge and the
 # lightweight required protos-pr-exhaustive acceptance decide integration.
+# FULL validations run one at a time, so the next stale PR is rebased only
+# when no current one is waiting or running (GITHUB037). Every end of a CI run
+# therefore starts the coordinator, whatever its conclusion, and the periodic
+# sweep recovers from a missed event; an execution without work is a no-op.
 # workflow_run completions of CI are only hints: the coordinator re-reads the
 # run, attempt, workflow, PR and artifacts through the read-only evidence
 # verifier, using the separately scoped read-only Actions token.
@@ -38,6 +42,8 @@ on:
     branches:
       - main
   workflow_dispatch:
+  schedule:
+    - cron: '17,47 * * * *'
   workflow_run:
     workflows:
       - CI
@@ -73,7 +79,6 @@ jobs:
         github.event.pull_request.user.login == 'guillermomolina')) &&
       (github.event_name != 'workflow_run' || (
         github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.path == '.github/workflows/tests.yml' &&
         github.event.workflow_run.repository.full_name == 'protoslang/protos' &&
         github.event.workflow_run.head_repository.full_name == 'protoslang/protos'))
@@ -83,7 +88,7 @@ jobs:
       group: auto-rebase-main
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     environment: auto-rebase
     steps:
       - name: Check out trusted main

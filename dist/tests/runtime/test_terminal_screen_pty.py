@@ -947,16 +947,19 @@ class TestToolTuiPlanTest(unittest.TestCase):
                     self.assertTrue(result.problems)
 
     def test_signal_interruption_targets_only_the_isolated_child_group(self) -> None:
-        for group, own, delivered in ((4242, 1, True), (4242, 4242, False), (17, 1, False)):
-            with self.subTest(group=group, own=own):
+        sigint, sigterm = self.harness.signal.SIGINT, self.harness.signal.SIGTERM
+        for route, sent, group, own, delivered in (
+                ("signal", sigint, 4242, 1, True), ("terminate", sigterm, 4242, 1, True),
+                ("signal", sigint, 4242, 4242, False), ("signal", sigint, 17, 1, False)):
+            with self.subTest(route=route, group=group, own=own):
                 result, session = self.interrupt_session()
                 with mock.patch.object(self.harness.os, "getpgid", return_value=group), \
                         mock.patch.object(self.harness.os, "getpgrp", return_value=own), \
                         mock.patch.object(self.harness.os, "killpg") as killpg, \
                         mock.patch.object(session, "pump"):
-                    self.assertEqual(delivered, session.interrupt("signal"))
+                    self.assertEqual(delivered, session.interrupt(route))
                 if delivered:
-                    killpg.assert_called_once_with(4242, self.harness.signal.SIGINT)
+                    killpg.assert_called_once_with(4242, sent)
                     self.assertEqual([], result.problems)
                 else:
                     killpg.assert_not_called()
@@ -1918,6 +1921,12 @@ class StandaloneInterruptionHarnessTest(unittest.TestCase):
             self.assertTrue(any("unselected SIGINT did not terminate" in item for item in
                                 self.harness.standalone_problems(
                                     session, result, None, "no-tty", True)))
+        session.route = "terminate"
+        for code, accepted in ((-15, True), (143, True), (130, False), (0, False)):
+            result.returncode = code
+            self.assertEqual(accepted, not self.harness.standalone_problems(
+                session, result, None, "no-tty", True))
+        session.route = "signal"
         result.returncode = 130
         result.stages.append("closed")
         self.assertTrue(any("standalone stages" in item for item in

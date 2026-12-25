@@ -285,7 +285,7 @@ final class ProtosFilesystemLibraryConformanceTest {
             constructor.setAccessible(true);
             Object policy = constructor.newInstance();
             var associate = policyClass.getDeclaredMethod("associate", com.guillermomolina.protos.runtime.ProtosTask.class);
-            var request = policyClass.getDeclaredMethod("request");
+            var request = policyClass.getDeclaredMethod("request", int.class);
             associate.setAccessible(true);
             request.setAccessible(true);
             var applicationTask = root.producerTask().orElseThrow();
@@ -301,8 +301,8 @@ final class ProtosFilesystemLibraryConformanceTest {
                 assertSame(applicationTask, publicationTask.parent().orElseThrow());
                 assertTrue(producer.get().producerTask().isEmpty());
                 assertTrue(producer.get().isPending());
-                request.invoke(policy);
-                request.invoke(policy);
+                request.invoke(policy, 130);
+                request.invoke(policy, 130);
                 com.guillermomolina.protos.execution.ProtosTestExecutionSupport.dispatchUntilIdle(domain);
                 if (!beforeEffect) {
                     assertTrue(producer.get().isPending(), "committed producer custody must remain observable");
