@@ -27,6 +27,54 @@
       "pe_reachability": "BOUNDARY_CUT"
     },
     {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
+      "class": "ProtosBytecodeRootNode.LoadDeclaredLocal",
+      "method": "doRecordedKind(ProtosBytecodeRootNode,int,int,VirtualFrame)",
+      "family": "BytecodeNode",
+      "operation": "getLocalValue",
+      "arity": 3,
+      "arguments": "BYTECODE_INDEX=0, LOCAL_OFFSET=offset",
+      "occurrence": 0,
+      "provenance": "BYTECODE_INDEX=INT_CONSTANT;LOCAL_OFFSET=OPERAND_CONSTANT",
+      "pe_reachability": "PE_REACHABLE_PROVEN"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
+      "class": "ProtosBytecodeRootNode.LoadDeclaredLocal",
+      "method": "doRecordedKind(ProtosBytecodeRootNode,int,int,VirtualFrame)",
+      "family": "BytecodeNode",
+      "operation": "setLocalValue",
+      "arity": 4,
+      "arguments": "BYTECODE_INDEX=0, LOCAL_OFFSET=offset",
+      "occurrence": 0,
+      "provenance": "BYTECODE_INDEX=INT_CONSTANT;LOCAL_OFFSET=OPERAND_CONSTANT",
+      "pe_reachability": "PE_REACHABLE_PROVEN"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
+      "class": "ProtosBytecodeRootNode.LoadDeclaredLocal",
+      "method": "readFrameKind(ProtosBytecodeRootNode,int,MaterializedFrame)",
+      "family": "BytecodeNode",
+      "operation": "getLocalValue",
+      "arity": 3,
+      "arguments": "BYTECODE_INDEX=0, LOCAL_OFFSET=offset",
+      "occurrence": 0,
+      "provenance": "BYTECODE_INDEX=INT_CONSTANT;LOCAL_OFFSET=HELPER_PARAMETER",
+      "pe_reachability": "BOUNDARY_CUT"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
+      "class": "ProtosBytecodeRootNode.StoreDeclaredLocal",
+      "method": "perform(ProtosBytecodeRootNode,int,int,Object,VirtualFrame)",
+      "family": "BytecodeNode",
+      "operation": "setLocalValue",
+      "arity": 4,
+      "arguments": "BYTECODE_INDEX=0, LOCAL_OFFSET=offset",
+      "occurrence": 0,
+      "provenance": "BYTECODE_INDEX=INT_CONSTANT;LOCAL_OFFSET=OPERAND_CONSTANT",
+      "pe_reachability": "PE_REACHABLE_PROVEN"
+    },
+    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeTagTreeNodeExports.java",
       "class": "ProtosBytecodeTagTreeNodeExports",
       "method": "normalInlineCallbackBindings(TagTreeNode,MaterializedFrame,int)",

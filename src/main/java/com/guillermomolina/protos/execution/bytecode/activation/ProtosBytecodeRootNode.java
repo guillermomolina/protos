@@ -105,6 +105,7 @@ import com.oracle.truffle.api.dsl.NonIdempotent;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.FrameDescriptor;
+import com.oracle.truffle.api.frame.FrameSlotTypeException;
 import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.profiles.ConditionProfile;
@@ -754,10 +755,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     /*
      * the root of a callback literal declared over the
      * materialized frame of its declaring root. It reads that root's locals
-     * through LoadLocalMaterialized, so it exists only in the declaring
-     * root's group and is never lowered again in isolation from its
-     * template. Its prepublication lowering keeps the ordinary sends, which
-     * remain correct after publication.
+     * through LoadDeclaredLocal, whose coordinates its template does not
+     * hold, so it is never lowered again from its template alone. Its
+     * prepublication lowering keeps the ordinary sends, which remain correct
+     * after publication.
      */
     @CompilationFinal private transient boolean declaredOverMaterializedFrame;
 
@@ -1556,7 +1557,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             ProtosActivation inline = PublishInlineCallbackContextSupport.materialize(
                     declaration, bytecode.getBytecodeLocation(bytecodeIndex),
                     layout, parameters, ownLocals,
-                    MaterializeClosure.create(definition, executionPlanCell, creator, declaration),
+                    MaterializeClosure.create(
+                            definition, executionPlanCell.planDeclaredOver(root), creator,
+                            declaration),
                     creator);
             activationCache.setObject(bytecode, frame, inline);
             return inline;
@@ -7198,9 +7201,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * that this root runs as an inline region, created only on the slow path,
      * when the receiver of the standard construct selects another behavior.
      * Its declaration frame is this root's own frame, materialized here
-     *; the Closure's root reads and
+     *; the Closure's root is lowered on first use, and reads and
      * writes this root's locals and inline-region locals through it with
-     * {@code LoadLocalMaterialized}/{@code StoreLocalMaterialized}. The
+     * {@link LoadDeclaredLocal}/{@link StoreDeclaredLocal}. The
      * frame is first bound to its frame-backed view so sites that select a
      * binding by name reach the same locals. Never executed while the
      * standard behavior is selected.
@@ -7220,28 +7223,87 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind("$bytecodeIndex") int bytecodeIndex) {
             root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, activation);
             return MaterializeClosure.create(
-                    definition, executionPlanCell, activation, frame.materialize());
+                    definition, executionPlanCell.planDeclaredOver(root), activation,
+                    frame.materialize());
         }
     }
 
     /**
-     * the declaration frame {@code depth} links out of this activation
-     * (depth 1 is the frame the invoked Closure was declared in). Each link
-     * follows argument 0 of the frame reached so far to its Closure's
-     * declaration frame.
+     * The frame {@code depth} declaration links out of this activation: depth
+     * 1 is the frame the invoked Closure was declared in.
+     */
+    @ExplodeLoop
+    static MaterializedFrame declarationFrame(int depth, VirtualFrame frame) {
+        MaterializedFrame declaration =
+                ProtosFrameArguments.declarationFrame(frame.getArguments());
+        for (int link = 1; link < depth; link++) {
+            declaration = ProtosFrameArguments.declarationFrame(declaration.getArguments());
+        }
+        return declaration;
+    }
+
+    /**
+     * Reads local {@code offset} of the declaration frame {@code depth} links
+     * out, whose layout {@code owner} defines. Locals have no block scoping,
+     * so any bytecode index selects the same slot.
+     *
+     * <p>Split copies of the owner share its frame layout but not the slot
+     * kinds each has observed. Compiled code trusts the kind this owner
+     * recorded; when the frame disagrees, the read settles on the frame's own
+     * kind.
      */
     @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = ProtosBytecodeRootNode.class, name = "owner")
+    @ConstantOperand(type = int.class, name = "offset")
     @ConstantOperand(type = int.class, name = "depth")
-    public static final class LoadDeclarationFrame {
-        @Specialization
-        @ExplodeLoop
-        public static MaterializedFrame perform(int depth, @Bind VirtualFrame frame) {
-            MaterializedFrame declaration =
-                    ProtosFrameArguments.declarationFrame(frame.getArguments());
-            for (int link = 1; link < depth; link++) {
-                declaration = ProtosFrameArguments.declarationFrame(declaration.getArguments());
+    public static final class LoadDeclaredLocal {
+        @Specialization(rewriteOn = FrameSlotTypeException.class)
+        public static Object doRecordedKind(
+                ProtosBytecodeRootNode owner, int offset, int depth, @Bind VirtualFrame frame)
+                throws FrameSlotTypeException {
+            MaterializedFrame declaration = declarationFrame(depth, frame);
+            BytecodeNode bytecode = owner.getBytecodeNode();
+            boolean compiled = CompilerDirectives.inCompiledCode();
+            Object value = bytecode.getLocalValue(0, declaration, offset);
+            if (value == null || (compiled && CompilerDirectives.inInterpreter())) {
+                // Nothing recorded, or the read left compiled code on another kind.
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw new FrameSlotTypeException();
             }
-            return declaration;
+            if (CompilerDirectives.inInterpreter()) {
+                // Records the observed kind for compiled code.
+                bytecode.setLocalValue(0, declaration, offset, value);
+            }
+            return value;
+        }
+
+        @Specialization(replaces = "doRecordedKind")
+        public static Object doFrameKind(
+                ProtosBytecodeRootNode owner, int offset, int depth, @Bind VirtualFrame frame) {
+            return readFrameKind(owner, offset, declarationFrame(depth, frame));
+        }
+
+        /* Outside compiled code, the read selects by the frame's own kind. */
+        @TruffleBoundary
+        private static Object readFrameKind(
+                ProtosBytecodeRootNode owner, int offset, MaterializedFrame declaration) {
+            BytecodeNode bytecode = owner.getBytecodeNode();
+            return bytecode.getLocalValue(0, declaration, offset);
+        }
+    }
+
+    /** Writes the local that {@link LoadDeclaredLocal} reads. */
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = ProtosBytecodeRootNode.class, name = "owner")
+    @ConstantOperand(type = int.class, name = "offset")
+    @ConstantOperand(type = int.class, name = "depth")
+    public static final class StoreDeclaredLocal {
+        @Specialization
+        public static void perform(
+                ProtosBytecodeRootNode owner, int offset, int depth, Object value,
+                @Bind VirtualFrame frame) {
+            BytecodeNode bytecode = owner.getBytecodeNode();
+            bytecode.setLocalValue(0, declarationFrame(depth, frame), offset, value);
         }
     }
 
@@ -7265,12 +7327,13 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 ProtosActivation activation,
                 Object declarationScope) {
-            return create(definition, executionPlanCell, activation, scopeOrNull(declarationScope));
+            return create(
+                    definition, executionPlanCell.plan(), activation, scopeOrNull(declarationScope));
         }
 
         static ProtosClosureValue create(
                 CanonicalClosure definition,
-                ProtosClosureExecutionPlanCell executionPlanCell,
+                ProtosClosureExecutionPlan executionPlan,
                 ProtosActivation activation,
                 MaterializedFrame declarationFrame) {
             return new ProtosClosureValue(
@@ -7280,7 +7343,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     activation.methodHomeOrNullForRuntime(),
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
+                    executionPlan,
                     activation.currentModuleKeyOrNullForRuntime(),
                     declarationFrame);
         }
