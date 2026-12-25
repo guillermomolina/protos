@@ -533,6 +533,17 @@ def mouse_modes(output: bytes) -> tuple[int | None, bool]:
     return tracking, sgr
 
 
+def mouse_disabled(output: bytes) -> bool:
+    """Whether physical output ever disabled a mouse tracking mode or SGR encoding.
+
+    A terminal may forget a held button when tracking is disabled, even if it
+    is enabled again at once, and then never report the release. The harness
+    writes releases itself, so only the emitted sequences can show this.
+    """
+    return any({b"1000", b"1002", b"1003", b"1006"}.intersection(match[1].split(b";"))
+               for match in re.finditer(rb"\x1b\[\?([0-9;]+)l", output))
+
+
 def forbidden_modes(output: bytes) -> set[int]:
     """Private modes outside every Screen profile that physical output enabled."""
     found: set[int] = set()
@@ -567,6 +578,7 @@ class _Session:
         self.mouse_deadline: float | None = None
         self.mouse_close_offset: int | None = None
         self.drag_open_offset: int | None = None
+        self.drag_established_offset: int | None = None
         self.drag_unwind_offset: int | None = None
         # Whether close() had to kill a child that had not exited by itself.
         self.forced_kill = False
@@ -780,6 +792,7 @@ class _Session:
             self.acknowledge(b"drag-open\n")
         elif name == "drag-before-present":
             self.require_reporting(1002)
+            self.drag_established_offset = len(self.result.screen)
             self.send(b"".join(b"\x1b[<" + report for report in
                                (b"0;13;6M", b"32;14;6M", b"32;14;6M", b"0;14;6m")))
         elif name in ("drag-after-render", "drag-after-redraw", "drag-after-forced"):
@@ -800,6 +813,10 @@ class _Session:
             self.require_reporting(1002)
             self.send(b"".join(b"\x1b[<" + report for report in DRAG_INVALID) + DRAG_PROBE)
         elif name == "drag-interrupt":
+            # Covers ordinary, forced and resized presentations before close.
+            self.pump(0)
+            if mouse_disabled(self.result.screen[self.drag_established_offset or 0:]):
+                self.problem("a presentation disabled mouse reporting")
             self.send(b"\x1b[<32;13;\x1bOP\x1b[<34;13;6M")
         elif name in ("drag-closed", "drag-unwind-closed"):
             self.require_reporting(None)
@@ -2132,7 +2149,7 @@ class _UiSession(_Session):
             # frame; stdout completion alone cannot prove PTY delivery.
             frame_offset = self.offset
             self.wait_for(b"\x1b[2J")
-            self.wait_for(b"\x1b[?1000l\x1b[?1002h")
+            self.wait_for(b"\x1b[?1002h")
             self.offset = frame_offset
             self.frame_complete = True
         elif name.startswith("finite-region-") and name.endswith("-drawn"):
@@ -2231,6 +2248,9 @@ class _UiSession(_Session):
                 self.pump(0)
                 if mouse_modes(self.result.screen) != (1002, True):
                     self.problem(f"drag profile not effective after desktop redraw at {name}")
+                entered = max(self.result.screen.rfind(ALTERNATE_SCREEN_ENTER), 0)
+                if mouse_disabled(self.result.screen[entered:]):
+                    self.problem(f"desktop presentation disabled mouse reporting at {name}")
                 if forbidden_modes(self.result.screen):
                     self.problem(f"unselected mouse modes at {name}")
             elif kind == "restored":
