@@ -1,0 +1,1 @@
+- Reduce the work of lowering source to bytecode by comparing callback declaration contexts by their distinguishing locals first and checking argument forms without streams.

@@ -772,7 +772,7 @@ final class CanonicalToBytecodeLowerer {
         DeclarationContext declaration = declarationContextHere();
         java.util.List<DeclarationContext> seen = declaredRootsLoweredThisParse
                 .computeIfAbsent(definition, ignored -> new java.util.ArrayList<>());
-        int index = seen.indexOf(declaration);
+        int index = indexOfDeclaration(seen, declaration);
         boolean loweredInThisParse = index >= 0;
         if (!loweredInThisParse) {
             index = seen.size();
@@ -4371,15 +4371,23 @@ final class CanonicalToBytecodeLowerer {
 
     private static boolean hasSpreadArgument(
             java.util.List<CanonicalExpression> arguments) {
-        return arguments.stream()
-                .anyMatch(CanonicalSpread.class::isInstance);
+        for (CanonicalExpression argument : arguments) {
+            if (argument instanceof CanonicalSpread) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** I143: labels explicitly supplied at a source call site. */
     private static boolean hasNamedArgument(
             java.util.List<CanonicalExpression> arguments) {
-        return arguments.stream()
-                .anyMatch(CanonicalNamedArgument.class::isInstance);
+        for (CanonicalExpression argument : arguments) {
+            if (argument instanceof CanonicalNamedArgument) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Either form requires the source-ordered argument vector. */
@@ -5986,9 +5994,34 @@ final class CanonicalToBytecodeLowerer {
      * when it is itself such a callback root.
      */
     private record DeclarationContext(
-            java.util.Map<CanonicalBindingIdentity, BytecodeLocal> locals,
+            java.util.IdentityHashMap<CanonicalBindingIdentity, BytecodeLocal> locals,
             BytecodeLocal captureScopeLocal,
-            DeclarationContext parent) {}
+            DeclarationContext parent) {
+
+        /*
+         * Whether both contexts read the same declaration locals. Contexts of
+         * different roots normally differ in their scope local or parent, so
+         * the binding maps are compared last.
+         */
+        private boolean sameAs(DeclarationContext other) {
+            return this == other
+                    || (captureScopeLocal == other.captureScopeLocal
+                            && (parent == null
+                                    ? other.parent == null
+                                    : other.parent != null && parent.sameAs(other.parent))
+                            && locals.equals(other.locals));
+        }
+    }
+
+    private static int indexOfDeclaration(
+            java.util.List<DeclarationContext> contexts, DeclarationContext sought) {
+        for (int index = 0; index < contexts.size(); index++) {
+            if (contexts.get(index).sameAs(sought)) {
+                return index;
+            }
+        }
+        return -1;
+    }
 
     private static void emitLoadMaterialized(
             ProtosBytecodeRootNodeGen.Builder builder, MaterializedAccess access) {
@@ -6019,7 +6052,7 @@ final class CanonicalToBytecodeLowerer {
      * emission point of this root.
      */
     private DeclarationContext declarationContextHere() {
-        java.util.Map<CanonicalBindingIdentity, BytecodeLocal> locals =
+        java.util.IdentityHashMap<CanonicalBindingIdentity, BytecodeLocal> locals =
                 new java.util.IdentityHashMap<>();
         if (currentRootTopScope != null
                 && currentRootTopScope.kind() == CanonicalLexicalScope.Kind.CLOSURE) {
@@ -6041,7 +6074,7 @@ final class CanonicalToBytecodeLowerer {
             }
         }
         return new DeclarationContext(
-                java.util.Collections.unmodifiableMap(locals),
+                locals,
                 currentCaptureScopeLocal,
                 currentDeclarationContext);
     }
