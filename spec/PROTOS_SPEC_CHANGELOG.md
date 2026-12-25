@@ -35,6 +35,15 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.545] - 2026-12-25
+
+### D314-B — Cooperative cleanup on SIGTERM
+
+- `io/PROCESS_IO.md` §28.1: `--cooperative-interrupt` also accepts SIGTERM, which requests the same cooperative cancellation of the application RootTask as SIGINT.
+- `io/PROCESS_IO.md` §28.1: the first accepted signal selects the exit status, 130 for SIGINT and 143 for SIGTERM. Later signals of either kind change nothing. 143 has the precedence of 130.
+- `io/PROCESS_IO.md` §28.1: a signal inherited as ignored stays ignored without an error. If the host refuses a registration, the program fails before application execution and no handler stays installed.
+- **Compatibility:** programs that do not select the option are unaffected. With the option, SIGTERM no longer ends a program that does not reach a suspension; SIGKILL does.
+
 ## [0.1.544] - 2026-12-25
 
 ### D318-E — Standard Library text operations

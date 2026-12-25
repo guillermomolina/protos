@@ -16,6 +16,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.378
+
+- **I226 / D314-B:** With `--cooperative-interrupt`, a standalone program (SOURCE, `-e` or `run`) now also runs its `ensure` cleanup when the host sends SIGTERM, and ends with status 143. SIGINT still gives 130. The first accepted signal selects the status, and later signals do not cut cleanup short.
+- With this option, a program that does not reach a suspension no longer ends on SIGTERM and needs SIGKILL. Programs that do not use the option behave as before.
+
 ## 0.4.377
 
 - Add `std:text`, a Standard Library module written in Protos with `slice`,
