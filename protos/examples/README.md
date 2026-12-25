@@ -108,7 +108,7 @@ instead.
 | Dispatch requests by method and path with captured parameters (`std:http/router`) | `io/http-router.protos` |
 | Make one HTTPS request to a URL (`std:http/url_client`, requires `network` and `resolver`, manual) | `io/http-url-client.protos` |
 | Resolve a hostname without TCP (`--allow-resolver`, manual) | `io/resolver-only.protos` |
-| Launch programs directly, read stdout/stderr as Bytes, feed stdin, terminate and wait (`--allow-execution`, manual) | `io/external-execution.protos` |
+| Launch programs directly, read stdout/stderr as Bytes, feed stdin, terminate, wait and end a process group (`--allow-execution`, manual) | `io/external-execution.protos` |
 | Run one external command from a frozen description and report its verified exit status (`std:io/commands`, `--allow-execution`, manual) | `io/external-command.protos` |
 | Read a secret from the environment or a hidden terminal prompt (`--allow-execution`, manual terminal, Linux with `bash`) | `io/hidden-secret.protos` |
 | Stream a multi-stage byte pipeline to the raw Process stdout with separate stderr routes (`std:io/commands`, `--allow-execution`, manual) | `io/byte-pipeline.protos` |

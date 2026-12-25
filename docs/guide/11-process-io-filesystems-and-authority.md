@@ -407,6 +407,54 @@ and then sends EOF to the child; closing an endpoint never terminates the child.
 `child.terminate()` submits a best-effort termination request. Exit is not EOF:
 output produced before the exit can still be read afterwards.
 
+**Ending a program and everything it started.** `terminate()` reaches only the
+direct child, and a program can ignore it. When you need to end its descendants
+too, launch it with `execution.startGroup`, which takes the same four arguments
+as `start` but puts the child in a process group of its own:
+
+```protos
+child: execution.startGroup("/bin/sh", ["-c", "make test"], environment, null).value()
+// ... later:
+child.endGroup().value()
+```
+
+`child.endGroup()` forces the end of the group at once, without asking first. It
+works even when the direct child has already exited, and its Future resolves to
+`null` only when no member of the group is executing. You can repeat it.
+Cancelling its Future after the request was sent does not undo it. To give the
+program a chance to finish first, ask, wait for as long as you choose, and then
+force (this needs the `timing` capability):
+
+```protos
+child.terminate().value()
+deadline: timing.monotonicNanoseconds() + 5000000000
+DeadlineExceeded.handle(() => {
+    timing.observeUntil(child.wait(), deadline).value()
+}, (error) => { null })
+child.endGroup().value()
+```
+
+Know the limits:
+
+- a group is not every descendant. A program that moves to another group or
+  session, or that another service starts, is not reached;
+- `endGroup()` on a child of `start` fails with `InvalidIOArgument`;
+- where groups are not supported, `startGroup` fails with `IOError` and starts
+  nothing. The current provider supports Linux only, and Contexts embedded in
+  Java do not support groups;
+- a child in its own group does not receive Ctrl+C from the terminal, and the
+  group can stay alive if the Protos host itself is killed;
+- a group whose descendants are still running keeps its place among the 16
+  children that a Process may have, even after the direct child exits.
+
+The end of an Actor does not end a group. When the Process terminates, the host
+requests the termination of the direct child and then forces the end of the whole
+group.
+
+`std:io/commands` calls only `start` on the object it receives. To run its
+commands in groups, pass it an adapter object whose `start` calls `startGroup`
+and keeps each child.
+
 **Custody.** The Process, not the guest object, owns each child. Losing the last
 reference never leaves a child unmanaged. When the Process terminates, guest
 access ends at once, live children receive a termination request, endpoint
@@ -526,9 +574,9 @@ Check `status` before using `line`:
 - anything else: there is no secret. The user cancelled, for example with
   Ctrl+D, or there is no terminal. The recipe never falls back to visible input.
 
-Use `execution.start` for this. A future `startGroup` operation is planned to
-run its child in a separate process group, outside the terminal's foreground
-group, and the system normally stops such a process when it uses the terminal.
+Use `execution.start` for this, not `startGroup`: the child of `startGroup` is
+outside the terminal's foreground group, and the system normally stops such a
+process when it uses the terminal.
 
 Limits:
 

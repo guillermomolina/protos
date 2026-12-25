@@ -57,8 +57,8 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
     private final Lock executionLock = lifecycle.readLock();
     private final Lock closeLock = lifecycle.writeLock();
     private final Runnable closedCallback;
-    /** True only when this host built the Context with its native POSIX process handler. */
-    private final boolean nativeProcessProvider;
+    /** The native POSIX process handler this host built the Context with, or null. */
+    private final ProtosPosixProcessHandler processProvider;
     private volatile boolean closeRequested;
     private volatile boolean closed;
     /** A close disposition exists: an attempt finished, or the close was refused before one. */
@@ -77,9 +77,9 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
             Context context,
             ProtosSourceReadabilityAuthority sourceReadability,
             Runnable closedCallback,
-            boolean nativeProcessProvider) {
+            ProtosPosixProcessHandler processProvider) {
         this.context = Objects.requireNonNull(context, "context");
-        this.nativeProcessProvider = nativeProcessProvider;
+        this.processProvider = processProvider;
         this.sourceReadability = Objects.requireNonNull(sourceReadability, "sourceReadability");
         this.closedCallback = Objects.requireNonNull(closedCallback, "closedCallback");
     }
@@ -162,7 +162,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
             context.initialize(ProtosLanguage.ID);
             ProtosPolyglotExecutionContext host =
                     new ProtosPolyglotExecutionContext(
-                            context, sourceReadability, closedCallback, processProvider != null);
+                            context, sourceReadability, closedCallback, processProvider);
             /*
              * The wrapper is bound to its Context's ProtosLanguageContext once, so bounded
              * Context-local platform services such as PLAT022 admission reach this wrapper on any
@@ -588,7 +588,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                     ProtosExternalExecutionHostFacility.hostLauncher(
                             env,
                             Path.of("").toAbsolutePath().toString(),
-                            nativeProcessProvider));
+                            processProvider));
         } finally {
             context.leave();
         }

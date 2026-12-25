@@ -510,6 +510,25 @@ print((killed.exited() == false) && (killed.exitCode() === null) && killed.signa
 if [[ -x /bin/sh ]]; then
     run_execution_case EXIT_STATUS 0 $'true\ntrue\ntrue' --allow-execution -e "${execution_status}"
 fi
+# An owned group: a descendant that ignores the termination request and outlives the direct
+# child is ended, which closes the last writer of the output endpoint.
+execution_group='child: execution.startGroup("/bin/sh",
+    ["-c", "trap \"\" TERM; /bin/sleep 60 & echo ready; exit 5"], Map(), null).value()
+child.stdin().close().value()
+status: child.wait().value()
+print(status.exitCode() == 5)
+print(child.endGroup().value() === null)
+print(child.endGroup().value() === null)
+text: ""
+chunk: child.stdout().read(65536).value()
+while(chunk !== null) {
+    text = text + Encoding.UTF8.decode(chunk)
+    chunk = child.stdout().read(65536).value()
+}
+print(text == "ready\n")'
+if [[ -x /bin/sh && -x /bin/sleep ]]; then
+    run_execution_case OWNED_GROUP 0 $'true\ntrue\ntrue\ntrue' --allow-execution -e "${execution_group}"
+fi
 # LIB027: the source-backed std:io/commands library over the Native POSIX provider,
 # one independently diagnosable case per property. Importing grants nothing. The
 # sinks keep chunk references and never close; outputs after a failure-triggered

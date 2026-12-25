@@ -1173,8 +1173,8 @@ public final class ProtosCoreBootstrap {
 
     private static final Map<String, List<String>> EXECUTION_PROTOCOL_SELECTORS =
             Map.of(
-                    "Execution", List.of("start"),
-                    "ChildProcess", List.of("stdin", "stdout", "stderr", "wait", "terminate"),
+                    "Execution", List.of("start", "startGroup"),
+                    "ChildProcess", List.of("stdin", "stdout", "stderr", "wait", "terminate", "endGroup"),
                     "ExitStatus", List.of("exited", "exitCode", "signaled"),
                     "ChildStdin", List.of("write", "close"),
                     "ChildOutput", List.of("read", "close"));

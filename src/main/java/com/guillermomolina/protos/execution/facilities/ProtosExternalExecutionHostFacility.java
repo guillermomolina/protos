@@ -53,6 +53,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -67,18 +68,24 @@ import java.util.function.BooleanSupplier;
 public final class ProtosExternalExecutionHostFacility {
     public static final String BOOTSTRAP_SLOT = "_coreExecutionBridge";
 
+    /** First delay between two observations of an owned group; it doubles up to the limit. */
+    private static final long GROUP_POLL_MILLIS = 20;
+    private static final long GROUP_POLL_LIMIT_MILLIS = 1000;
+
     private ProtosExternalExecutionHostFacility() {}
 
     public static ProtosObjectValue createBridge() {
         ProtosObjectValue bridge = new ProtosObjectValue(ProtosObjectValue.rootObject());
 
         operation(bridge, "failed", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_FAILED, 1, ProtosHttpAsyncFacility::failed);
-        operation(bridge, "start", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_START, 5, ProtosExternalExecutionHostFacility::start);
+        operation(bridge, "start", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_START, 5, (a, s) -> start(a, s, false));
+        operation(bridge, "startGroup", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_START_GROUP, 5, (a, s) -> start(a, s, true));
         operation(bridge, "childStdin", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_STDIN, 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDIN));
         operation(bridge, "childStdout", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_STDOUT, 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDOUT));
         operation(bridge, "childStderr", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_STDERR, 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDERR));
         operation(bridge, "childWait", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_WAIT, 1, ProtosExternalExecutionHostFacility::childWait);
         operation(bridge, "childTerminate", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_TERMINATE, 1, ProtosExternalExecutionHostFacility::childTerminate);
+        operation(bridge, "childEndGroup", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_END_GROUP, 1, ProtosExternalExecutionHostFacility::childEndGroup);
         operation(bridge, "endpointRead", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_ENDPOINT_READ, 2, ProtosExternalExecutionHostFacility::endpointRead);
         operation(bridge, "endpointWrite", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_ENDPOINT_WRITE, 2, ProtosExternalExecutionHostFacility::endpointWrite);
         operation(bridge, "endpointClose", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_ENDPOINT_CLOSE, 1, ProtosExternalExecutionHostFacility::endpointClose);
@@ -121,20 +128,20 @@ public final class ProtosExternalExecutionHostFacility {
     @TruffleBoundary
     public static ProtosExternalExecutionCapabilityValue.Launcher hostLauncher(
             TruffleLanguage.Env env, String hostDirectory) {
-        return hostLauncher(env, hostDirectory, false);
+        return hostLauncher(env, hostDirectory, null);
     }
 
     /**
-     * As {@link #hostLauncher(TruffleLanguage.Env, String)}. {@code nativeStatusProvider} is a
-     * fact of the host configuration: it is {@code true} only when the host that built this
-     * Context installed the native POSIX process handler itself, so the decorated
+     * As {@link #hostLauncher(TruffleLanguage.Env, String)}. {@code nativeProvider} is a
+     * fact of the host configuration: it is non-null only when the host that built this
+     * Context installed that native POSIX process handler itself, so the decorated
      * {@link Process#exitValue()} carries the normalized POSIX return code (a non-negative exit
      * status, or a negated terminating signal). Otherwise the provider is unverifiable and
-     * every terminal outcome stays UNKNOWN.
+     * every terminal outcome stays UNKNOWN, and a launch in an owned group fails.
      */
     @TruffleBoundary
     public static ProtosExternalExecutionCapabilityValue.Launcher hostLauncher(
-            TruffleLanguage.Env env, String hostDirectory, boolean nativeStatusProvider) {
+            TruffleLanguage.Env env, String hostDirectory, ProtosPosixProcessHandler nativeProvider) {
         Objects.requireNonNull(env, "env");
         TruffleFile captured;
         try {
@@ -155,7 +162,7 @@ public final class ProtosExternalExecutionHostFacility {
                     ProtosExternalExecutionCapabilityValue.NativeCustody custody)
                     throws IOException {
                 return launchWithTruffle(
-                        env, defaultDirectory, transport, nativeStatusProvider, request, custody);
+                        env, defaultDirectory, transport, nativeProvider, request, custody);
             }
 
             @Override
@@ -177,7 +184,7 @@ public final class ProtosExternalExecutionHostFacility {
             TruffleLanguage.Env env,
             TruffleFile defaultDirectory,
             ProtosNioProcessPipeBackend transport,
-            boolean nativeStatusProvider,
+            ProtosPosixProcessHandler nativeProvider,
             LaunchRequest request,
             ProtosExternalExecutionCapabilityValue.NativeCustody custody)
             throws IOException {
@@ -188,6 +195,47 @@ public final class ProtosExternalExecutionHostFacility {
         List<String> command = new ArrayList<>(request.arguments().size() + 1);
         command.add(request.executable());
         command.addAll(request.arguments());
+        HostChild child =
+                request.ownGroup()
+                        ? startGroup(env, defaultDirectory, nativeProvider, command, request)
+                        : startChild(env, defaultDirectory, nativeProvider, command, request);
+        custody.admit(child);
+        child.startSupervision();
+        child.attachTransport(transport);
+        return child;
+    }
+
+    /**
+     * Launches directly through the native provider: the Truffle process builder can neither
+     * request a group nor expose it on the process it answers. The same Context permission is
+     * required, and a host without the native provider launches nothing.
+     */
+    private static HostChild startGroup(
+            TruffleLanguage.Env env,
+            TruffleFile defaultDirectory,
+            ProtosPosixProcessHandler nativeProvider,
+            List<String> command,
+            LaunchRequest request)
+            throws IOException {
+        if (nativeProvider == null || !env.isCreateProcessAllowed()) {
+            throw new IOException("the host does not support process groups");
+        }
+        String directory =
+                request.defaultWorkingDirectory()
+                        ? defaultDirectory.getPath()
+                        : request.workingDirectory();
+        ProtosPosixProcessHandler.NativeProcess leader =
+                nativeProvider.startGroup(command, directory, request.environment());
+        return new HostChild(leader, true, leader);
+    }
+
+    private static HostChild startChild(
+            TruffleLanguage.Env env,
+            TruffleFile defaultDirectory,
+            ProtosPosixProcessHandler nativeProvider,
+            List<String> command,
+            LaunchRequest request)
+            throws IOException {
         TruffleProcessBuilder builder = env.newProcessBuilder(command.toArray(String[]::new));
         builder.redirectInput(Redirect.PIPE);
         builder.redirectOutput(Redirect.PIPE);
@@ -199,11 +247,7 @@ public final class ProtosExternalExecutionHostFacility {
         builder.clearEnvironment(true);
         builder.environment(request.environment());
         // A start failure is reported only after the provider has reclaimed any created child.
-        HostChild child = new HostChild(builder.start(), nativeStatusProvider);
-        custody.admit(child);
-        child.startSupervision();
-        child.attachTransport(transport);
-        return child;
+        return new HostChild(builder.start(), nativeProvider != null, null);
     }
 
     /**
@@ -215,18 +259,27 @@ public final class ProtosExternalExecutionHostFacility {
      * remains UNKNOWN and every guest wait fails with IOError instead of fabricating an
      * ExitStatus. An exceptional
      * completion is a supervision failure, never evidence of reap. No additional supervisor
-     * is installed here.
+     * is installed here. The leader of an owned group is the provider's own process, undecorated;
+     * its reap follows the end of its group.
      */
     private static final class HostChild implements ProtosExternalChildValue.NativeChild {
         private final Process process;
         private final boolean nativeStatusProvider;
+        /** The process itself when it leads an owned group, otherwise null. */
+        private final ProtosPosixProcessHandler.NativeProcess group;
+        /** Completes once the exited leader of an owned group was reaped after the group ended. */
+        private final CompletableFuture<Void> groupReaped = new CompletableFuture<>();
         private final CompletableFuture<TerminalOutcome> termination = new CompletableFuture<>();
         private final CompletableFuture<Void> transportRetired = new CompletableFuture<>();
         private final CompletableFuture<Boolean>[] nativeReleases = newReleases();
         private volatile ProtosNioProcessPipeBackend.ChildPipes pipes;
 
         /** Holds the started process only; starts nothing that could fail. */
-        HostChild(Process process, boolean nativeStatusProvider) {
+        HostChild(
+                Process process,
+                boolean nativeStatusProvider,
+                ProtosPosixProcessHandler.NativeProcess group) {
+            this.group = group;
             this.process = process;
             this.nativeStatusProvider = nativeStatusProvider;
         }
@@ -251,6 +304,9 @@ public final class ProtosExternalExecutionHostFacility {
                                 (exited, failure) -> {
                                     if (failure == null) {
                                         completeReaped();
+                                        if (group != null) {
+                                            awaitGroupReap(GROUP_POLL_MILLIS);
+                                        }
                                     } else {
                                         termination.completeExceptionally(failure);
                                     }
@@ -361,10 +417,11 @@ public final class ProtosExternalExecutionHostFacility {
          */
         @Override
         public CompletionStage<Void> transportRetired() {
-            if (pipes == null) {
-                return CompletableFuture.completedFuture(null);
-            }
-            return transportRetired;
+            CompletionStage<Void> transport =
+                    pipes == null ? CompletableFuture.completedFuture(null) : transportRetired;
+            return group == null
+                    ? transport
+                    : transport.thenCombine(groupReaped, (retired, reaped) -> null);
         }
 
         @Override
@@ -374,7 +431,70 @@ public final class ProtosExternalExecutionHostFacility {
 
         @Override
         public void requestForcedTermination() {
+            if (group != null) {
+                endGroup();
+            }
             process.destroyForcibly();
+        }
+
+        @Override
+        public boolean leadsGroup() {
+            return group != null;
+        }
+
+        @Override
+        public CompletionStage<Void> endGroup() {
+            CompletableFuture<Void> ended = new CompletableFuture<>();
+            forceGroupEnd(ended, GROUP_POLL_MILLIS);
+            return ended;
+        }
+
+        /** Submits the forced end and verifies it, now and then after growing delays. */
+        private void forceGroupEnd(CompletableFuture<Void> ended, long delayMillis) {
+            boolean finished;
+            try {
+                finished = pollGroup(true);
+            } catch (IOException | RuntimeException | Error failure) {
+                ended.completeExceptionally(failure);
+                return;
+            }
+            if (finished) {
+                ended.complete(null);
+            } else {
+                later(delayMillis, () -> forceGroupEnd(ended, nextDelay(delayMillis)));
+            }
+        }
+
+        /**
+         * After the leader's exit, watches for the end of the group without forcing it. A failed
+         * observation establishes nothing, so the obligation is kept and observed again.
+         */
+        private void awaitGroupReap(long delayMillis) {
+            try {
+                pollGroup(false);
+            } catch (IOException | RuntimeException unverified) {
+                // Observed again below.
+            }
+            if (!groupReaped.isDone()) {
+                later(delayMillis, () -> awaitGroupReap(nextDelay(delayMillis)));
+            }
+        }
+
+        /** Never completes {@link #groupReaped} while holding a monitor of the native process. */
+        private boolean pollGroup(boolean force) throws IOException {
+            boolean ended = group.pollGroup(force);
+            if (group.groupReaped()) {
+                groupReaped.complete(null);
+            }
+            return ended;
+        }
+
+        private static long nextDelay(long delayMillis) {
+            return Math.min(2 * delayMillis, GROUP_POLL_LIMIT_MILLIS);
+        }
+
+        private static void later(long delayMillis, Runnable action) {
+            CompletableFuture.delayedExecutor(delayMillis, TimeUnit.MILLISECONDS).execute(action);
         }
     }
 
@@ -393,7 +513,8 @@ public final class ProtosExternalExecutionHostFacility {
                         }));
     }
 
-    private static Object start(ProtosActivation activation, List<?> supplied) {
+    private static Object start(
+            ProtosActivation activation, List<?> supplied, boolean ownGroup) {
         ProtosExternalExecutionCapabilityValue grant = grantedOrNull(activation, supplied.get(0));
         if (grant == null) {
             return failedFuture(activation, ProtosCoreErrors.StandardError.INVALID_I_O_ARGUMENT);
@@ -404,7 +525,8 @@ public final class ProtosExternalExecutionHostFacility {
                         supplied.get(1),
                         supplied.get(2),
                         supplied.get(3),
-                        supplied.get(4));
+                        supplied.get(4),
+                        ownGroup);
         if (request == null) {
             return failedFuture(activation, ProtosCoreErrors.StandardError.INVALID_I_O_ARGUMENT);
         }
@@ -663,6 +785,47 @@ public final class ProtosExternalExecutionHostFacility {
         return operation.future();
     }
 
+    /**
+     * Commits when the forced request is submitted, so a later cancellation cannot undo it, and
+     * publishes once no member of the group executes (EXTERNAL_PROCESS.md §7.1).
+     */
+    private static Object childEndGroup(ProtosActivation activation, List<?> supplied) {
+        ProtosExternalChildValue child = childOrNull(activation, supplied.get(0));
+        if (child == null || !child.nativeChildForRuntime().leadsGroup()) {
+            return failedFuture(activation, ProtosCoreErrors.StandardError.INVALID_I_O_ARGUMENT);
+        }
+        if (!child.guestOperableForRuntime()) {
+            return failedFuture(activation, ProtosCoreErrors.StandardError.I_O_LIFECYCLE_ERROR);
+        }
+        ProtosIoOperation operation = beginOperation(child, activation);
+        if (!operation.future().isPending()) {
+            return operation.future();
+        }
+        Runnable submit =
+                () -> {
+                    if (!operation.commit()) {
+                        return;
+                    }
+                    child.nativeChildForRuntime()
+                            .endGroup()
+                            .whenComplete(
+                                    (ended, failure) ->
+                                            publish(
+                                                    activation,
+                                                    operation,
+                                                    () ->
+                                                            failure == null
+                                                                    ? operation.resolve(ProtosNullValue.INSTANCE)
+                                                                    : operation.fail(ioError(activation))));
+                };
+        try {
+            child.ioExecutorForRuntime().execute(submit);
+        } catch (java.util.concurrent.RejectedExecutionException exhausted) {
+            operation.fail(ioError(activation));
+        }
+        return operation.future();
+    }
+
     private static Object endpointRead(ProtosActivation activation, List<?> supplied) {
         ProtosExternalChildValue.Endpoint endpoint = endpointOrNull(activation, supplied.get(0));
         if (endpoint == null || !endpoint.readableForRuntime()) {
@@ -715,7 +878,8 @@ public final class ProtosExternalExecutionHostFacility {
             Object executable,
             Object arguments,
             Object environment,
-            Object workingDirectory) {
+            Object workingDirectory,
+            boolean ownGroup) {
         String program = nativeText(executable);
         if (program == null || program.isEmpty()) {
             return null;
@@ -765,7 +929,7 @@ public final class ProtosExternalExecutionHostFacility {
                 return null;
             }
         }
-        return new LaunchRequest(program, argumentList, entries, directory);
+        return new LaunchRequest(program, argumentList, entries, directory, ownGroup);
     }
 
     /** A String losslessly representable natively: no NUL and no unpaired surrogate. */

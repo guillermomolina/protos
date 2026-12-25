@@ -490,7 +490,11 @@ are judged by the host's native name equivalence, the same one that governs
 `process.environment()`. `null` selects the grant's default working directory:
 the Context's current working directory, captured once when the grant is
 provisioned and applied explicitly to every such launch. Children expose
-`stdin()`, `stdout()`, `stderr()`, `wait()` and `terminate()`.
+`stdin()`, `stdout()`, `stderr()`, `wait()`, `terminate()` and `endGroup()`.
+
+`execution.startGroup(...)` takes the same arguments but needs the process
+provider of the Protos host. In an embedding Context it fails with `IOError` and
+starts nothing, also when you install `ProtosPosixProcessHandler` yourself.
 
 **Custody.** The Process keeps each child until three things are true: the
 native supervisor confirmed that the child was reaped, the release of each of
