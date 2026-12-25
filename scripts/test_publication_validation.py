@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -601,6 +602,68 @@ require(true)
             data = HELPER._impact_contract.Selection(profile, "ALL", "invalid scope", False, libraries).to_dict()
             with self.assertRaises(HELPER.PublicationValidationError):
                 HELPER.parse_selector_result(__import__("json").dumps(data))
+
+
+@unittest.skipUnless(Path("/proc/self/stat").exists(), "requires Linux /proc")
+class ValidationChildInterruptionTest(unittest.TestCase):
+    """BUG069: an interrupted validation leaves no process of its group."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def wait_until(self, condition):
+        deadline = time.monotonic() + 10
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, "timed out")
+            time.sleep(0.02)
+
+    def interrupt(self, script, grace, running=True):
+        """Interrupt the script once it has written its group to ``ready``."""
+        ready = self.root / "ready"
+        groups = []
+
+        def interrupted_wait(*_args):
+            self.wait_until(
+                lambda: ready.exists() and ready.read_text().endswith("\n"))
+            group = int(ready.read_text())
+            groups.append(group)
+            self.wait_until(
+                lambda: HELPER._group_is_running(group) == running)
+            raise KeyboardInterrupt("original")
+
+        with mock.patch.object(HELPER, "CHILD_TERMINATION_SECONDS", grace), \
+                mock.patch.object(HELPER.os, "waitid", interrupted_wait):
+            with self.assertRaisesRegex(KeyboardInterrupt, "original"):
+                HELPER.run_validation_child(["/bin/sh", "-c", script], self.root)
+        self.assertFalse(HELPER._group_is_running(groups[0]))
+
+    def test_descendant_ignoring_sigterm_is_killed(self):
+        self.interrupt(
+            "(trap '' TERM; echo $$ > ready; exec sleep 60) & wait", grace=1.0)
+
+    def test_descendant_can_finish_cleanup_after_direct_child_exits(self):
+        started = time.monotonic()
+        self.interrupt(
+            "(trap 'sleep 0.3; echo > cleaned; exit 0' TERM; echo $$ > ready;"
+            " while :; do sleep 0.05; done) & wait", grace=30.0)
+        self.assertTrue((self.root / "cleaned").exists())
+        self.assertLess(time.monotonic() - started, 30.0)
+
+    def test_group_that_already_ended_is_not_an_error(self):
+        self.interrupt("echo $$ > ready", grace=1.0, running=False)
+
+    def test_reaped_child_group_is_never_signalled(self):
+        child = subprocess.Popen(["/bin/sh", "-c", ":"], start_new_session=True)
+        child.wait()
+        with mock.patch.object(HELPER.os, "killpg") as killpg:
+            HELPER._terminate_group(child)
+        killpg.assert_not_called()
+
+    def test_uninterrupted_child_reports_its_exit_status(self):
+        self.assertEqual(
+            HELPER.run_validation_child(["/bin/sh", "-c", "exit 7"], self.root), 7)
 
 
 class _Capture(object):

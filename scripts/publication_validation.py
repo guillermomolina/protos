@@ -43,6 +43,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ElementTree
 
 
@@ -55,6 +56,7 @@ PRIVATE_MAVEN_PREFIX = "protos-validation-m2-"
 PRIVATE_MAVEN_OWNER = "OWNER.json"
 SHARED_MAVEN_REPOSITORY_ENV = "PROTOS_SHARED_MAVEN_REPOSITORY"
 CHILD_TERMINATION_SECONDS = 10.0
+GROUP_POLL_SECONDS = 0.05
 MAX_REPORTED_PATHS = 20
 
 
@@ -412,6 +414,10 @@ def run_validation_child(command, cwd):
     """Run the validation in its own process group; never leak it."""
     child = subprocess.Popen(command, cwd=str(cwd), start_new_session=True)
     try:
+        # Popen.wait may reap the child while handling KeyboardInterrupt, which
+        # would release the group identifier that _terminate_group relies on.
+        if hasattr(os, "waitid"):
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
         return child.wait()
     except BaseException:
         _terminate_group(child)
@@ -419,16 +425,60 @@ def run_validation_child(command, cwd):
 
 
 def _terminate_group(child):
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(child.pid, sig)
-        except ProcessLookupError:
-            return
+    """End every process in the child's group, not only the child itself.
+
+    The child stays unreaped until the end: its PID, which is also the group
+    identifier, then cannot be reused, so no unrelated group can be signalled.
+    """
+    if child.returncode is not None:
+        return
+    try:
+        _signal_group(child.pid, signal.SIGTERM)
+        _wait_for_group(child.pid)
+    finally:
+        # Also reached when a second interruption cuts the grace period short.
+        _signal_group(child.pid, signal.SIGKILL)
+        _wait_for_group(child.pid)
         try:
             child.wait(timeout=CHILD_TERMINATION_SECONDS)
-            return
         except subprocess.TimeoutExpired:
+            pass
+
+
+def _signal_group(group, sig):
+    try:
+        os.killpg(group, sig)
+    except (ProcessLookupError, PermissionError):
+        # Some systems report EPERM for a group that only contains zombies.
+        pass
+
+
+def _wait_for_group(group):
+    deadline = time.monotonic() + CHILD_TERMINATION_SECONDS
+    while _group_is_running(group) and time.monotonic() < deadline:
+        time.sleep(GROUP_POLL_SECONDS)
+
+
+def _group_is_running(group):
+    """Whether the group has a non-zombie member; True when /proc cannot tell."""
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return True
+    inspected = False
+    for entry in entries:
+        if not entry.isdigit():
             continue
+        try:
+            stat = Path("/proc", entry, "stat").read_bytes()
+        except OSError:
+            continue
+        inspected = True
+        # The parenthesized command name may itself contain spaces or ")".
+        state, _parent, process_group = stat.rpartition(b")")[2].split()[:3]
+        if int(process_group) == group and state not in (b"Z", b"X"):
+            return True
+    return not inspected
 
 
 def run(repo, base, head, top_level_closure=False, exhaustive=False):
