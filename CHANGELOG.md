@@ -16,6 +16,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.383
+
+- BUG072: A Screen acquired with `mouse: "drag"` no longer turns mouse reporting
+  off and on again at every `present()`. Some terminals, such as the VS Code
+  integrated terminal, forgot the held button and never reported its release,
+  so targets activated on release, such as `std:ui/terminal` menu entries, did
+  not respond when the program repainted after the press.
+
 ## 0.4.382
 
 - GITHUB037: A FULL validation checks again, after its preparation and before
