@@ -593,7 +593,7 @@ External OS children created under `EXTERNAL_PROCESS.md` expose stdin/stdout/std
 
 Termination of a persistent CLI REPL session (`:quit`, `:exit` or end of command input) follows `../concurrency/FUTURES_AND_TASKS.md` §29 (Persistent CLI REPL execution and suspension): no new ordinary guest execution is admitted except the required cancellation and cleanup of the RootActor incarnation's root asynchronous scope, a suspended submitted unit is invalidated and never resumed, guest cleanup that already committed is not undone, and residual host resource custody follows this section unchanged. This introduces no arbitrary preemption and no new interrupt policy.
 
-### 28.1. Opt-in standalone cooperative interruption (D297-C1-R1)
+### 28.1. Opt-in standalone cooperative interruption (D297-C1-R1, D314-B)
 
 The standalone executable provides the valueless, default-off option
 `--cooperative-interrupt`, accepted once before a direct SOURCE filename, before
@@ -604,34 +604,40 @@ Duplicates, attached values and incompatible modes are usage errors (status 2).
 The policy excludes programmatic CLI calls, Polyglot embedding, RootActor
 service mode, REPL, Debug Adapter, bundled Tools, help and version.
 
-Initial support is Linux x86-64 on JVM and Native distributions. The host source
-is SIGINT, including Ctrl+C from a real controlling terminal and external SIGINT
-without a controlling terminal. Explicit selection that cannot be established
-fails visibly before application execution, without fallback.
+Initial support is Linux x86-64 on JVM and Native distributions. The host sources
+are SIGINT, including Ctrl+C from a real controlling terminal and external SIGINT
+without a controlling terminal, and SIGTERM. Both request the same interruption.
+A signal that the program inherits as ignored stays ignored, which is not an
+error. Any other selection that cannot be established fails visibly before
+application execution, without fallback and with no handler left installed.
 
 Acceptance begins after ordinary host preparation, application provisioning and
 package preflight, before the first guest expression. The exact existing
 application RootTask is associated before its first ordinary guest instruction.
 At most one accepted interruption before association is retained and delivered
 through existing pre-start cancellation. An accepted interruption requests only
-that Task's existing cooperative cancellation. Repeated interruption is idempotent:
-it adds no stronger request, timeout, escalation, Task, scheduler or Actor.
+that Task's existing cooperative cancellation. Repeated interruption, by the same
+or the other signal, is idempotent: it adds no stronger request, timeout,
+escalation, Task, scheduler or Actor, does not cut cleanup short and does not
+change the exit status selected by the first accepted signal. Before acceptance
+begins, the ordinary host behavior of each signal applies.
 
 The launcher-side application execution boundary seals acceptance when observing
 the terminal application outcome, before Process, Context, RuntimeHost and package
 resource retirement; exceptional exit seals the extent as well. A request accepted
 after Task terminalization but before sealing may affect launcher status without
 rewriting the Task outcome. Requests after sealing are ignored throughout
-retirement until the exact previous host handler is restored, once, including
-exceptional exit paths.
+retirement until the exact previous host handlers are restored, once, including
+exceptional exit paths. The request is not forwarded to external children.
 
 Exit status is 0 for ordinary completion without accepted interruption; 1 for an
 ordinary application, provisioning or cleanup failure, or unrelated cancellation;
 2 for usage; 70 for internal toolchain failure, including failure to restore the
-previous handler; and 130 for accepted interruption with completed or cancelled
-guest outcome and no prevailing failure. A failed guest outcome always retains
+previous handlers; and, for accepted interruption with completed or cancelled
+guest outcome and no prevailing failure, 130 when the first accepted signal was
+SIGINT and 143 when it was SIGTERM. A failed guest outcome always retains
 failure precedence, Error identity and terminal diagnostic trace. A restoration
-failure preserves earlier diagnostics. Status 130 is a launcher classification,
+failure preserves earlier diagnostics. Statuses 130 and 143 are launcher classifications,
 not a new Future state or proof of operating-system signal termination.
 
 The policy grants no Filesystem, Entropy, Clock, Timing, Network, Screen,
@@ -656,7 +662,8 @@ Screen and Clipboard restoration remain ordinary application cleanup under
 remain governed by `FILESYSTEM.md`. Interruption provides no implicit close,
 rollback, retry, autosave, deadline, forced termination or guaranteed cleanup.
 Non-suspending CPU execution and unfinished cleanup have no bounded liveness
-promise. External interruption is distinct from an application's normal Quit
+promise: with this option SIGTERM does not end such a program, and only SIGKILL,
+which allows no cleanup, does. External interruption is distinct from an application's normal Quit
 confirmation and may abandon unsaved in-memory data without reversing committed
 effects. This bounded launcher policy does not change the distinction between
 Protos Process termination and operating-system process control, and is not a
