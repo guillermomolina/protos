@@ -41,6 +41,7 @@ class ValidationImpactTest(unittest.TestCase):
 
     def test_external_interoperability_infrastructure_requires_full(self):
         for path in (".github/workflows/interop.yml", ".github/workflows/tests.yml",
+                     ".github/workflows/validation.yml",
                      "tools/ci_interop/artifacts.py", "tools/ci_interop/wayland.py",
                      "tools/ci_interop/java_build.py",
                      "scripts/native-test.sh",

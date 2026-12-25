@@ -289,6 +289,10 @@ class EvidenceTests(unittest.TestCase):
         github = self.github(result, "workflow_dispatch", self.integrated, self.integrated, "aggregate")
         record = evidence.verify_recovery(github, self.repo.root, PR, self.integrated, RUN, ATTEMPT)
         self.assertEqual(record["validatedSha"], record["integratedSha"])
+        serialized = self.github(result, "workflow_dispatch", self.integrated, self.integrated,
+                                 "validation / aggregate")
+        self.assertEqual(record["aggregateJobId"], evidence.verify_recovery(
+            serialized, self.repo.root, PR, self.integrated, RUN, ATTEMPT)["aggregateJobId"])
         # A newer main run is not evidence of the selected revision.
         with self.assertRaises(evidence.EvidenceError):
             evidence.verify_recovery(github, self.repo.root, PR, self.head, RUN, ATTEMPT)
@@ -595,6 +599,47 @@ class ProspectiveEvidenceTests(unittest.TestCase):
         github = self.github(jobs=[{"id": 3, "name": "protos-pr-validation", "status": "completed",
                                     "conclusion": "success", "run_attempt": 2}])
         self.rejects(github, "another attempt")
+
+    def test_serialized_validation_names_identify_the_same_single_aggregate(self):
+        def job(name, number=3):
+            return {"id": number, "name": name, "status": "completed", "conclusion": "success",
+                    "run_attempt": 1, "completed_at": FULL_DONE}
+
+        serialized = job("validation / protos-pr-validation")
+        self.assertEqual(self.validated, self.find(self.github(jobs=[serialized]))["validatedCommit"])
+        for jobs in ([serialized, job("protos-pr-validation", 4)],
+                     [job("other / protos-pr-validation")],
+                     [job("validation / aggregate")],
+                     [dict(serialized, conclusion="skipped")]):
+            with self.subTest(jobs=jobs):
+                self.rejects(self.github(jobs=jobs), "protos-pr-validation")
+        # The required acceptance is never a job of the serialized validation.
+        finalized, candidate = self.publish()
+        github, _ = self.merged_github(finalized, candidate,
+                                       job_name="validation / protos-pr-exhaustive")
+        with self.assertRaises(evidence.EvidenceError):
+            evidence.verify_pull_request(github, self.repo.root, PR, ACCEPT_RUN, 1)
+
+    def test_admission_requires_the_current_open_candidate(self):
+        def github(state="open", head=None, branch="main", tip=None):
+            return FakeGitHub({
+                REPO + "/pulls/%d" % PR: {"number": PR, "state": state,
+                                          "head": {"sha": head or self.head},
+                                          "base": {"ref": branch, "sha": "f" * 40}},
+                REPO + "/git/ref/heads/" + branch: {"object": {"sha": tip or self.base}}}, {})
+
+        for branch in ("main", "topic/base"):
+            admitted = evidence.admit(github(branch=branch), PR, self.base, self.head)
+            self.assertEqual("ADMITTED", admitted["verdict"])
+        for label, state, contains in (
+                ("closed", github(state="closed"), "no longer open"),
+                ("newer head", github(head="a" * 40), "head moved"),
+                ("newer base", github(tip="b" * 40), "main moved"),
+                ("unreadable", FakeGitHub({}, {}), "404")):
+            with self.subTest(label=label):
+                with self.assertRaises(evidence.EvidenceError) as raised:
+                    evidence.admit(state, PR, self.base, self.head)
+                self.assertIn(contains, str(raised.exception))
 
     def test_acceptance_requires_matching_evidence_and_runs_no_tests(self):
         finalized, candidate = self.publish()

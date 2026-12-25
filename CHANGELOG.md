@@ -16,6 +16,17 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.373
+
+- GITHUB037: Only one FULL CI validation now runs at a time; the others wait in
+  a queue without replacing each other, and any failure, cancellation or
+  timeout lets the next one start. The lightweight acceptance of finalized Pull
+  Requests stays outside the queue. A new push cancels the earlier run of the
+  same Pull Request, and a candidate whose Pull Request was closed or whose
+  head or base moved while it waited fails before any test starts. The FULL
+  lanes moved to `.github/workflows/validation.yml`, with a time limit of 30
+  minutes or less for each lane defined there.
+
 ## 0.4.372
 
 - A program started through a symbolic link now finds its `./` and `../` imports next to the real file, so a link such as `~/bin/myscript -> ~/project/main.protos` works. Importing the real file returns the running entry instance. Diagnostics and the debugger keep showing the link. This applies to `protos <file>`, `debug`, `--service` and the Java sessions.

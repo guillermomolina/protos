@@ -81,6 +81,14 @@ final class ProtosTestToolJClosureReconciliationTest {
             return;
         }
 
+        // GITHUB037: the lanes live in the workflow called by CI.
+        assertTrue(workflow.contains("    uses: ./.github/workflows/validation.yml\n"),
+                "CI must call the serialized validation workflow");
+        workflow =
+                Files.readString(
+                        Path.of(".github", "workflows", "validation.yml"),
+                        StandardCharsets.UTF_8);
+
         // GITHUB026: independent lanes retain Makefile execution ownership.
         String[] requiredLanes = {
             "prepare", "compilerability", "java-parallel", "java-serial",

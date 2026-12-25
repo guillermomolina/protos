@@ -309,7 +309,8 @@ temporary workflow and branch afterward; never publish it.
 
 ### Diagnostic CI
 
-`CI` (`.github/workflows/tests.yml`) is the mandatory acceptance workflow.
+`CI` (`.github/workflows/tests.yml`) is the mandatory acceptance workflow; its
+FULL lanes live in `.github/workflows/validation.yml`, which only `CI` calls.
 `CI Diagnostics` (`.github/workflows/ci-diagnostics.yml`) is an isolated,
 non-authoritative aid for reproducing individual CI problems. It never
 aggregates, never claims repository coverage, never publishes anything and
@@ -652,6 +653,45 @@ Validation happens before publication (GITHUB034):
   validation remain available.
 - Public releases remain independent, explicitly authorized operations
   (`AGENTS.work/RELEASE.md`).
+
+#### Serialized FULL validation
+
+At most one FULL validation runs at a time in the repository (GITHUB037), so
+its parallel lanes do not compete with another candidate for runners. The
+`validation` job of `CI` holds the concurrency group `protos-full-validation`
+while it runs `.github/workflows/validation.yml`; Pull Request, manual and
+weekly runs all use it. GitHub therefore shows the aggregate check as
+`validation / protos-pr-validation`. `CI Diagnostics` is manual, accepts
+nothing and does not use the slot.
+
+- **Dependencies.** `classify` → `validation` (slot) → evidence → coordinator
+  finalization → new run: `classify` → `acceptance` → Auto-merge. A run that
+  holds the slot waits only for its own jobs. `classify`, `acceptance` and the
+  coordinator never enter the group, so a finalized candidate and the
+  coordinator progress while other validations wait, run or fail.
+- **Order.** Waiting candidates do not replace each other. GitHub normally
+  starts them in the order in which they began to wait, without guaranteeing
+  it; nothing depends on that order. At most 100 can wait, and GitHub cancels
+  the excess. A cancelled run is not evidence: re-run it.
+- **Release.** Success, failure, cancellation and timeout all free the slot.
+  A failed validation is never retried automatically.
+- **Superseded candidates.** A new push to a Pull Request cancels only that
+  Pull Request's earlier run. When a candidate obtains the slot, its
+  `admission` job reads the Pull Request again and fails, without starting any
+  lane, if the Pull Request is closed or its head or base branch has moved.
+  After each merge, the validations still waiting on the previous `main`
+  therefore end in failure without having run a test. The coordinator rebases
+  the Pull Requests in its queue, which requests their validation again;
+  update any other Pull Request yourself. Re-running the old run cannot
+  succeed, because it keeps the old base.
+- **Bounds.** The job timeouts add up to about two hours on the longest path;
+  a validation normally takes much less. Time spent waiting for a GitHub
+  runner is not covered by those timeouts.
+- **Recovery.** If a run is stuck, cancel it (`gh run cancel <RUN>`, or
+  `gh run cancel <RUN> --force` if it does not respond); the next candidate
+  then starts. If an event was missed, dispatch the coordinator manually.
+  Neither action accepts a candidate or weakens protection. During a GitHub
+  Actions outage nothing progresses until the service recovers.
 
 Stale or premature finalization recovery (for example after `main` moved
 past a finalized Pull Request, or for a branch finalized under the earlier
