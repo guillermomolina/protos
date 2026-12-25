@@ -128,6 +128,9 @@ public final class ProtosProcessRuntime {
     private ProtosEncodingValue stdoutEncoding;
     private ProtosEncodingValue stderrEncoding;
     private ProtosProcessExecutionHost executionHost;
+    /** RootTask whose extent may select the exit code, or null when the host admits no selection. */
+    private ProtosTask exitCodeTask;
+    private int exitCode;
 
     /**
      * Creates one Process incarnation together with its unique RootActor and no optional
@@ -773,6 +776,31 @@ public final class ProtosProcessRuntime {
                     "Process arguments bootstrap snapshot is not established");
         }
         return Optional.ofNullable(argumentsSnapshot);
+    }
+
+    /**
+     * Lets the RootActor select the exit code of a standalone program until {@code rootTask} is
+     * terminal. A host that never calls this method admits no selection.
+     */
+    public synchronized void admitExitCodeForRuntime(ProtosTask rootTask) {
+        exitCodeTask = Objects.requireNonNull(rootTask, "rootTask");
+    }
+
+    /** Records the exit code selected by code running in {@code domain}; the last one wins. */
+    public synchronized void setExitCodeForRuntime(ProtosActorExecutionDomain domain, int code) {
+        if (exitCodeTask == null || domain != exitCodeTask.owner()) {
+            throw new IllegalStateException("exit code selection is not admitted here");
+        }
+        switch (exitCodeTask.state()) {
+            case COMPLETED, FAILED, CANCELLED ->
+                    throw new IllegalStateException("the root task is already terminal");
+            default -> exitCode = code;
+        }
+    }
+
+    /** The selected exit code, or 0 when none was selected. */
+    public synchronized int exitCodeForRuntime() {
+        return exitCode;
     }
 
     private static boolean isUnicodeScalarString(String value) {

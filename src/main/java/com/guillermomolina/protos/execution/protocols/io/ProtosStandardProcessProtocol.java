@@ -20,6 +20,8 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
+import com.guillermomolina.protos.runtime.ProtosNullValue;
+import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosProcessCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
@@ -33,9 +35,9 @@ import java.util.Optional;
  * Public standard Process capability selector bridge.
  *
  * <p>The Process prototype identity is source-backed and carries no authority. Java retains one
- * audited Closure-construction helper for the eight runtime/capability accessors because each
- * operation must validate an actual represented Process capability and synchronously observe the
- * already-established Process bootstrap state. No accessor performs host discovery or waiting.
+ * audited Closure-construction helper for the eight runtime/capability accessors and the exit code
+ * selection because each operation must validate an actual represented Process capability and
+ * synchronously observe or record Process state. None performs host discovery or waiting.
  */
 public final class ProtosStandardProcessProtocol {
     private enum Accessor {
@@ -46,7 +48,8 @@ public final class ProtosStandardProcessProtocol {
         STDOUT("stdout", ProtosBuiltinDeclaration.PROCESS_STDOUT),
         STDOUT_ENCODING("stdoutEncoding", ProtosBuiltinDeclaration.PROCESS_STDOUT_ENCODING),
         STDERR("stderr", ProtosBuiltinDeclaration.PROCESS_STDERR),
-        STDERR_ENCODING("stderrEncoding", ProtosBuiltinDeclaration.PROCESS_STDERR_ENCODING);
+        STDERR_ENCODING("stderrEncoding", ProtosBuiltinDeclaration.PROCESS_STDERR_ENCODING),
+        SET_EXIT_CODE("setExitCode", ProtosBuiltinDeclaration.PROCESS_SET_EXIT_CODE);
 
         private final ProtosBuiltinDeclaration declaration;
 
@@ -77,7 +80,7 @@ public final class ProtosStandardProcessProtocol {
         return ProtosClosureValue.nativeClosure(
                 accessor.declaration,
                 (activation, supplied) -> {
-                    if (!supplied.isEmpty()) {
+                    if (supplied.size() != (accessor == Accessor.SET_EXIT_CODE ? 1 : 0)) {
                         throw error(activation);
                     }
                     ProtosProcessRuntime process = requireProcess(activation);
@@ -131,8 +134,18 @@ public final class ProtosStandardProcessProtocol {
                                                 process.stderrEncodingStateForRuntime(),
                                                 process.stderrEncodingForRuntime(),
                                                 activation);
+                                case SET_EXIT_CODE -> {
+                                    Object code = supplied.get(0);
+                                    if (!ProtosNumericValueSupport.isUnsignedIntegerWithin(code, 8)) {
+                                        throw error(activation);
+                                    }
+                                    process.setExitCodeForRuntime(
+                                            activation.executionDomain(),
+                                            ProtosNumericValueSupport.exactInt(code));
+                                    yield ProtosNullValue.INSTANCE;
+                                }
                             };
-                        } catch (IllegalStateException invalidBootstrapState) {
+                        } catch (IllegalStateException invalidState) {
                             throw error(activation);
                         }
                     }

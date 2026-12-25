@@ -565,7 +565,8 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                         "stdout",
                         "stdoutEncoding",
                         "stderr",
-                        "stderrEncoding"));
+                        "stderrEncoding",
+                        "setExitCode"));
         assertNativeSelectors(
                 "TextReader",
                 ordinaryBinding(prelude, "TextReader"),

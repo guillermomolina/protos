@@ -771,10 +771,22 @@ refused grant (status `1`) never publishes it.
 
 | Status | Meaning |
 |---|---|
-| `0` | The program completed |
-| `1` | Syntax error, uncaught Error (`Runtime error: ...` on stderr), unreadable source file, or a `--allow-filesystem` directory that cannot be provisioned (with or without the publication assurance) |
+| `0` | The program completed without selecting another status |
+| `0`–`255` | The program completed and selected this status with `process.setExitCode(code)` |
+| `1` | Syntax error, uncaught Error (`Error: ...` on stderr), unreadable source file, or a `--allow-filesystem` directory that cannot be provisioned (with or without the publication assurance) |
 | `2` | Command-line usage error (`protos: <message>` and `Try 'protos --help'.` on stderr) |
 | `70` | Internal error in the toolchain itself |
+| `130` | The program was interrupted under `--cooperative-interrupt` and did not fail |
+
+A program selects its own status and then finishes normally:
+
+```protos
+process.setExitCode(main(process.args()))
+```
+
+An uncaught Error, an accepted interruption or an internal error still decides the
+status, whatever the program selected. See
+[Choose the exit status](../11-process-io-filesystems-and-authority.md#choose-the-exit-status).
 
 ## `protos format`
 

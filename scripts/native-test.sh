@@ -510,6 +510,16 @@ print((killed.exited() == false) && (killed.exitCode() === null) && killed.signa
 if [[ -x /bin/sh ]]; then
     run_execution_case EXIT_STATUS 0 $'true\ntrue\ntrue' --allow-execution -e "${execution_status}"
 fi
+# I223: the program selects its own status; an uncaught Error still prevails.
+run_execution_case SELECTED_EXIT_CODE 23 'after' --restricted \
+    -e $'process.setExitCode(23)\nprint("after")'
+run_execution_case SELECTED_EXIT_CODE_FAILURE 1 '' --restricted \
+    -e $'process.setExitCode(23)\nError().signal()'
+if [[ -x /bin/sh ]]; then
+    run_execution_case CHILD_EXIT_CODE_PASSED_ON 143 '' --allow-execution -e \
+'child: execution.start("/bin/sh", ["-c", "exit 143"], Map(), null).value()
+process.setExitCode(child.wait().value().exitCode())'
+fi
 # LIB027: the source-backed std:io/commands library over the Native POSIX provider,
 # one independently diagnosable case per property. Importing grants nothing. The
 # sinks keep chunk references and never close; outputs after a failure-triggered

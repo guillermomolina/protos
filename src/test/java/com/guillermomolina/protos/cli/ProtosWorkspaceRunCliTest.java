@@ -503,6 +503,20 @@ final class ProtosWorkspaceRunCliTest {
     }
 
     @Test
+    void workspaceRunEndsWithTheExitCodeSelectedByItsEntry() throws Exception {
+        Path project = materializeProject();
+        assumeSecureConfinement(project);
+        Files.writeString(project.resolve("Main/module.protos"), "process.setExitCode(12)\n");
+        Result selected = runWorkspace(project, "Main");
+        assertEquals(12, selected.code(), selected.stderr());
+
+        Files.writeString(
+                project.resolve("Main/module.protos"),
+                "process.setExitCode(12)\nError().signal()\n");
+        assertEquals(1, runWorkspace(project, "Main").code());
+    }
+
+    @Test
     void workspaceRunReceivesOnlyTheExplicitFilesystemGrant() throws Exception {
         Path project = materializeProject();
         assumeSecureConfinement(project);
