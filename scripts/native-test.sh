@@ -35,6 +35,7 @@ probe_source="${tmp_dir}/guest-jit.protos"
 dap_log="${tmp_dir}/dap.log"
 lsp_log="${tmp_dir}/lsp.log"
 regex_log="${tmp_dir}/regex.log"
+text_log="${tmp_dir}/text.log"
 inspect_source="${tmp_dir}/inspect.protos"
 
 # Native guest JIT: the executable must compile guest code with Truffle Tier 2.
@@ -284,6 +285,12 @@ PROTOS_HOME="${root}" \
     test --file "${root}/protos/tests/library/regex/compile.protos" \
     >"${regex_log}" 2>&1
 regex_status=$?
+
+PROTOS_HOME="${root}" \
+    "${native_bin}" \
+    test --file "${root}/protos/tests/conformance/library/text/TextTest.protos" \
+    >"${text_log}" 2>&1
+text_status=$?
 
 PROTOS_HOME="${root}" \
     "${native_bin}" \
@@ -1513,6 +1520,7 @@ cat "${dap_log}"
 echo "NATIVE_DAP_STACKTRACE_STATUS=${dap_status}"
 echo "NATIVE_LSP_WORKSPACE_SYMBOLS_STATUS=${lsp_status}"
 echo "NATIVE_REGEX_STATUS=${regex_status}"
+echo "NATIVE_TEXT_STATUS=${text_status}"
 echo "NATIVE_INSPECT_FAILURES=${inspect_failures}"
 echo "NATIVE_RESOLVER_CASES=${resolver_cases}"
 echo "NATIVE_RESOLVER_FAILURES=${resolver_failures}"
@@ -1691,6 +1699,11 @@ elif [[ "${regex_status}" -ne 0 ]] || \
      ! grep -Eq '^[[:space:]]*[1-9][0-9]* passed, 0 failed[[:space:]]*$' "${regex_log}"; then
     cat "${regex_log}" >&2
     echo "NATIVE_REGEX=FAIL" >&2
+    false
+elif [[ "${text_status}" -ne 0 ]] || \
+     ! grep -Eq '^[[:space:]]*[1-9][0-9]* passed, 0 failed[[:space:]]*$' "${text_log}"; then
+    cat "${text_log}" >&2
+    echo "NATIVE_TEXT=FAIL" >&2
     false
 elif [[ "${native_hmac_status}" -ne 0 ]] || \
      [[ "${native_hmac_cases}" -ne 3 ]]; then

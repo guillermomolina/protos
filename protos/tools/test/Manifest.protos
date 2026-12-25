@@ -15,6 +15,7 @@
 
 
 ArrayAccumulator: import("./ArrayAccumulator.protos")
+Text: import("std:text")
 
 // Rest capture is a fresh frozen standard Array. D2 uses that existing Core
 // semantic to materialize inert plan data without Java-owned CaseSpec/TestPlan
@@ -23,26 +24,8 @@ frozenTuple: (...items) => {
     items
 }
 
-splitFields: (line) => {
-    source: Encoding.UTF8.encode(line)
-    fields: Array()
-    field: Encoding.UTF8.encode("")
-
-    for(octet in source) {
-        if(octet == 9) {
-            fields = Array(...fields, Encoding.UTF8.decode(field))
-            field = Encoding.UTF8.encode("")
-        }
-        (octet == 9).ifFalse(() => {
-            field.add(octet)
-        })
-    }
-
-    Array(...fields, Encoding.UTF8.decode(field))
-}
-
 fieldArray: (line) => {
-    fields: splitFields(line)
+    fields: Text.split(line, "\t")
     (fields.size() == 3).ifFalse(() => {
         fail()
     })
@@ -50,7 +33,7 @@ fieldArray: (line) => {
 }
 
 packageTomlFieldArray: (line) => {
-    fields: splitFields(line)
+    fields: Text.split(line, "\t")
     (fields.size() == 2).ifFalse(() => {
         fail()
     })
@@ -588,7 +571,7 @@ parseProjectTreeCaseLine: (line, caseNamespace) => {
 
     result: null
     ignore.ifFalse(() => {
-        result = projectTreeCaseSpec(splitFields(line), caseNamespace)
+        result = projectTreeCaseSpec(Text.split(line, "\t"), caseNamespace)
     })
     result
 }
@@ -619,7 +602,7 @@ loadProjectTreeCases: (filesystem, caseNamespace) => {
 // generic and contains no Package Tool names. Duplicate logical CaseIds
 // fail closed.
 caseOutcomeFieldArray: (line) => {
-    fields: splitFields(line)
+    fields: Text.split(line, "\t")
     (fields.size() == 2).ifFalse(() => {
         fail()
     })

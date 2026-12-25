@@ -35,6 +35,17 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.544] - 2026-12-25
+
+### D318-E — Standard Library text operations
+
+- Define the `std:text` module in `VALUES_AND_COLLECTIONS.md`, with exactly nine
+  operations: `slice`, `indexOf`, `startsWith`, `endsWith`, `split`,
+  `splitFirst`, `lines`, `trim` and `join`.
+- Positions are Unicode scalar offsets, invalid arguments signal `Error`, and an
+  empty separator is rejected when splitting. `TEXT_IO.md` keeps ownership of
+  line framing. Core `String` does not change.
+
 ## [0.1.543] - 2026-12-25
 
 ### D310-G — Host path locator

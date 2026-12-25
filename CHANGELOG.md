@@ -16,6 +16,15 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.377
+
+- Add `std:text`, a Standard Library module written in Protos with `slice`,
+  `indexOf`, `startsWith`, `endsWith`, `split`, `splitFirst`, `lines`, `trim` and
+  `join`.
+- Use it in the Test Tool, the Package Tool and the formatter instead of their
+  private text helpers. Lock-file lines, path components and Test Tool manifest
+  fields that start with U+FEFF now keep that character.
+
 ## 0.4.376
 
 - Lower the separate root of an inline callback literal only when a receiver first selects another behavior, instead of lowering one for every declaration context in advance.

@@ -1,6 +1,7 @@
-# Text styling and encodings: `std:text`
+# Text operations, styling and encodings: `std:text`
 
-`std:text` groups independent text modules:
+`std:text` is a module of [text operations](#text-operations). The names under
+it are independent modules:
 
 - **graphemes** — Unicode 17 extended grapheme boundaries in scalar offsets;
 - **styling** — `Style`, `StyledText`, `ANSI`, and `ColorMode` describe
@@ -10,6 +11,55 @@
 
 The doc comments under [`protos/lib/text/`](../../../protos/lib/text/) are the
 exact contract.
+
+## Text operations
+
+`std:text` cuts, searches, splits and joins Strings. It needs no authority.
+
+| Operation | Answers |
+|---|---|
+| `slice(text, start, end)` | The text from `start` up to, but not including, `end` |
+| `indexOf(text, sought, from: 0)` | The first position of `sought` at or after `from`, or `null` |
+| `startsWith(text, prefix)` / `endsWith(text, suffix)` | A Boolean |
+| `split(text, separator)` | An Array of every field, including empty ones |
+| `splitFirst(text, separator)` | `[before, after]`, or `null` when the separator is absent |
+| `lines(text)` | An Array of lines without their LF, CR or CRLF |
+| `trim(text)` | The text without whitespace at either end |
+| `join(parts, separator)` | One String from an Array of Strings |
+
+```protos
+Text: import("std:text")
+
+Text.slice("package.toml", 0, 7)       // "package"
+Text.indexOf("banana", "an", 2)        // 3
+Text.endsWith("package.toml", ".toml") // true
+Text.split(",a,,", ",")                // ["", "a", "", ""]
+Text.splitFirst("key=a=b", "=")        // ["key", "a=b"]
+Text.lines("one\r\ntwo\n")             // ["one", "two"]
+Text.trim("  hello\n")                 // "hello"
+Text.join(["a", "b", "c"], "-")        // "a-b-c"
+```
+
+- Positions count Unicode scalars, as `text[index]` does. A cut can therefore
+  separate a letter from its combining accent; use
+  [grapheme boundaries](#grapheme-boundaries) when that matters.
+- Nothing is converted. A wrong type, a negative or out-of-range position, or an
+  empty separator in `split` or `splitFirst` signals an Error.
+- `lines` gives the same lines as repeated `readLine()` calls, so a final line
+  ending adds no empty line.
+- `trim` removes every Unicode whitespace character, including the no-break
+  space.
+
+Some common needs are combinations of these operations:
+
+```protos
+Text.join(Text.split("a.b.c", "."), "/")  // replace: "a/b/c"
+Text.indexOf("banana", "nan") !== null    // contains: true
+```
+
+To split on a pattern, such as a run of spaces, use
+[regular expressions](regex.md). The exact contract is in
+[VALUES_AND_COLLECTIONS.md](../../../spec/semantics/VALUES_AND_COLLECTIONS.md#standard-library-text-operations).
 
 ## Styling
 
