@@ -19,6 +19,7 @@
 SuiteGraph: import("./SuiteGraph.protos")
 RepositoryTestOwnership: import("./RepositoryTestOwnership.protos")
 Arrays: import("std:collections/array")
+Text: import("std:text")
 ArrayAccumulator: import("./ArrayAccumulator.protos")
 
 root: SuiteGraph.suite(
@@ -451,28 +452,6 @@ httpProgressGroupName: (casePath) => {
     name
 }
 
-// No Standard Library String prefix facility exists, so the scalar comparison
-// mirrors FileSelection.pathWithinDirectory.
-hasPrefix: (text, prefix) => {
-    matches: text.size() >= prefix.size()
-    index: 0
-    while(matches && (index < prefix.size())) {
-        matches = text[index] == prefix[index]
-        index = index + 1
-    }
-    matches
-}
-
-substringFrom: (text, start) => {
-    result: ""
-    index: start
-    while(index < text.size()) {
-        result = result + text[index]
-        index = index + 1
-    }
-    result
-}
-
 // An ordinary repository leaf presents under its SuiteId without the exact
 // "protos/" prefix.
 ordinaryProgressGroupName: (leaf) => {
@@ -480,10 +459,10 @@ ordinaryProgressGroupName: (leaf) => {
     (id.size() > repositoryLeafIdPrefix.size()).ifFalse(() => {
         policyError()
     })
-    hasPrefix(id, repositoryLeafIdPrefix).ifFalse(() => {
+    Text.startsWith(id, repositoryLeafIdPrefix).ifFalse(() => {
         policyError()
     })
-    substringFrom(id, repositoryLeafIdPrefix.size())
+    Text.slice(id, repositoryLeafIdPrefix.size(), id.size())
 }
 
 // A conformance casePath must contain a non-empty directory.
@@ -533,20 +512,14 @@ selectorDirectory: (selector) => {
 // The authoritative filename of casePath, in `directory`, without its exact
 // ".protos" suffix.
 sourceBasename: (casePath, directory) => {
-    filename: substringFrom(casePath, directory.size() + 1)
+    filename: Text.slice(casePath, directory.size() + 1, casePath.size())
     (filename.size() > sourceExtension.size()).ifFalse(() => {
         policyError()
     })
-    (substringFrom(filename, filename.size() - sourceExtension.size()) == sourceExtension).ifFalse(() => {
+    Text.endsWith(filename, sourceExtension).ifFalse(() => {
         policyError()
     })
-    basename: ""
-    index: 0
-    while(index < (filename.size() - sourceExtension.size())) {
-        basename = basename + filename[index]
-        index = index + 1
-    }
-    basename
+    Text.slice(filename, 0, filename.size() - sourceExtension.size())
 }
 
 // The selector-independent presentation of one source: its layout position
@@ -564,7 +537,7 @@ sourcePresentationRecord: (position, name, selectorBase) => {
 coreSourcePresentation: (directory) => {
     matches: Arrays.filter(coreProgressGroups, (group) => {
         Arrays.any(group.subtrees, (subtree) => {
-            (directory == subtree) || hasPrefix(directory, subtree + "/")
+            (directory == subtree) || Text.startsWith(directory, subtree + "/")
         })
     })
     (matches.size() == 1).ifFalse(() => {
@@ -587,7 +560,7 @@ librarySourcePresentation: (owner, casePath, directory) => {
                 sourcePresentationRecord(presentationLayout.ownerPositions[owner], ordinaryName, null)
         }
         inOfficial: directory == official.directory
-        if(official.subtree && hasPrefix(directory, official.directory + "/")) {
+        if(official.subtree && Text.startsWith(directory, official.directory + "/")) {
             inOfficial = true
         }
         if(inOfficial && official.sourceSubdivided) {
@@ -648,7 +621,7 @@ dedicatedSourcePresentation: (leaf, casePath) => {
     label: ordinaryProgressGroupName(leaf)
     owner: RepositoryTestOwnership.classify(leaf.corpus, casePath)
     if(owner === null) {
-        if(hasPrefix(label, libraryDirectoryPrefix)) {
+        if(Text.startsWith(label, libraryDirectoryPrefix)) {
             policyError()
         }
     } else {

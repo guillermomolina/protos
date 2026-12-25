@@ -116,6 +116,7 @@ instead.
 | Authenticate TLS over a TCP connection and send one HTTP request (`std:tls/client`, requires `network` and `resolver`, manual) | `io/tls-client-over-tcp.protos` |
 | Write, append to and list application data under an explicit directory grant (requires `--allow-filesystem`) | `filesystem/cli-confined-data.protos` |
 | Create directories, write and copy exclusively, glob, create temporary resources and set descriptor timestamps (`std:io/files`, requires `--allow-filesystem` and `--allow-entropy`; timestamps need `--filesystem-mode=reinforced`) | `filesystem/library-files.protos` |
+| Copy a file named by any host path into another directory (`hostPaths`, no option needed) | `filesystem/host-paths.protos` |
 | Import a neighboring SOURCE context and pass output behavior explicitly | `modules/direct-file-import/main.protos` |
 | Publish a pricing MODULE with an encapsulated discount helper | `modules/public-module-pricing/` (`protos run Main`) |
 | Test a package project with registered test groups, captured output and per-source progress (Test Tool, package project) | [`modules/public-module-pricing/`](modules/public-module-pricing/README.md#testing-the-package) (`protos test --project .`) |

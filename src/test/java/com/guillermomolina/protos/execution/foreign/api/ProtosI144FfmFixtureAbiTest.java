@@ -2175,7 +2175,7 @@ class ProtosI144FfmFixtureAbiTest {
      */
     private static final java.util.Set<String> FILESYSTEM_SHAPES =
             java.util.Set.of(
-                    "P(P,P,P,P,P)", "L(P,I,P,L)", "L(P,P,L)",
+                    "P(P,P,P,P,P,I)", "L(P,I,P,L)", "L(P,P,L)",
                     "L(L,L,L,L,L,L,L)@1+captureCallState");
 
     private static final Path METADATA =

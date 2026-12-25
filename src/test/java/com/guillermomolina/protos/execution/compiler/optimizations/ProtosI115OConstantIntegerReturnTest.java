@@ -83,9 +83,9 @@ final class ProtosI115OConstantIntegerReturnTest {
                     session.prepareTopLevel("run");
             ProtosBytecodeRootNode run = selectedRoot(prepared);
             Census before = census("perf041v", run);
-            // I218: the guarded ordinary-send path declares its callback root
-            // in the same group (module, run, callback).
-            assertEquals(3, before.rootCount());
+            // Module and run only: the callback has no root of its own until
+            // the guarded ordinary-send path first needs one.
+            assertEquals(2, before.rootCount());
             // I115: the dynamic receiver keeps its guarded ordinary-send path; the
             // instruction budget of this root is owned by the size phase.
             assertEquals(List.of(1L), before.guestIntegers());

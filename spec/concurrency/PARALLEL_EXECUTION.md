@@ -813,6 +813,7 @@ caller-held reference:
 -   Process, Node, Cluster, placement, lifecycle, or administrative authority
 -   open filesystem, network, process, terminal, or other I/O capabilities
 -   a concrete Entropy grant; completed `Bytes` are ordinary isolated value data, not authority
+-   a `hostPaths` grant (`../io/FILESYSTEM.md` §20.6)
 -   an external execution grant, child capability or child endpoint (`../io/EXTERNAL_PROCESS.md` §9)
 -   any capability whose operation would use the caller Actor's identity or
     mutate/observe caller-local mutable runtime state

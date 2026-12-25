@@ -91,7 +91,9 @@ class ProtosCoreSourceNamingArchitectureTest {
                     "Range.protos",
                     // D241-B / I148: the private source Filesystem open method; it owns no
                     // prototype and is bound per host-provisioned capability.
-                    "filesystem/Open.protos");
+                    "filesystem/Open.protos",
+                    // I222: the private source hostPaths locate method, bound the same way.
+                    "filesystem/HostPaths.protos");
 
     private static final Set<String> NETWORK_SOURCE_NAMES =
             Set.of(

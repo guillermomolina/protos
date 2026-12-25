@@ -133,6 +133,7 @@ public final class ProtosCli {
             "--assure-filesystem-ordinary-access-profile";
     private static final String FILESYSTEM_ASSURANCE_PREFIX =
             FILESYSTEM_ASSURANCE_OPTION + "=";
+    private static final String ALLOW_HOST_PATHS_OPTION = "--allow-host-paths";
     /** Replaces the default application grants with only those the invocation selects. */
     private static final String RESTRICTED_OPTION = "--restricted";
     private static final String RESTRICTED_PREFIX = RESTRICTED_OPTION + "=";
@@ -239,6 +240,7 @@ public final class ProtosCli {
                             || value.equals("--allow-timing")
                             || value.equals("--allow-execution")
                             || value.startsWith("--allow-execution=")
+                            || isHostPathsOption(value)
                             || value.equals(ALLOW_LIBRARY_OPTION)
                             || isFilesystemOption(value)
                             || isRestrictedOption(value)
@@ -307,6 +309,7 @@ public final class ProtosCli {
             boolean allowClock = false;
             boolean allowTiming = false;
             boolean allowExecution = false;
+            boolean allowHostPaths = false;
             boolean restricted = false;
             Path grantedFilesystemRoot = null;
             // Provider-policy selection of the Filesystem grant; null means unspecified.
@@ -328,6 +331,7 @@ public final class ProtosCli {
                             || args[first].equals("--allow-timing")
                             || args[first].equals("--allow-execution")
                             || args[first].startsWith("--allow-execution=")
+                            || isHostPathsOption(args[first])
                             || isFilesystemOption(args[first])
                             || isRestrictedOption(args[first])
                             || args[first].equals("--service")
@@ -461,6 +465,15 @@ public final class ProtosCli {
                     first++;
                     continue;
                 }
+                if (isHostPathsOption(args[first])) {
+                    String invalid = hostPathsOptionError(args[first], allowHostPaths);
+                    if (invalid != null) {
+                        return usage(err, invalid);
+                    }
+                    allowHostPaths = true;
+                    first++;
+                    continue;
+                }
                 if (args[first].equals(ALLOW_LIBRARY_OPTION)) {
                     if (first + 1 >= args.length) {
                         return usage(err, ALLOW_LIBRARY_OPTION + " requires alias=target");
@@ -558,6 +571,7 @@ public final class ProtosCli {
                     && !args[0].equals("run")
                     && (allowResolver || allowNetwork
                             || allowEntropy || allowClock || allowTiming || allowExecution
+                            || allowHostPaths
                             || restricted
                             || grantedFilesystemRoot != null
                             || filesystemMode != null
@@ -575,6 +589,7 @@ public final class ProtosCli {
                                                     && value.equals("--allow-timing"))
                                             || value.equals("--allow-execution")
                                             || value.startsWith("--allow-execution=")
+                                            || isHostPathsOption(value)
                                             || value.equals(ALLOW_LIBRARY_OPTION)
                                             || isFilesystemOption(value)
                                             || isRestrictedOption(value)
@@ -587,6 +602,7 @@ public final class ProtosCli {
 
             if ((allowResolver || allowNetwork || allowEntropy || allowClock || allowTiming
                     || allowExecution
+                    || allowHostPaths
                     || restricted
                     || grantedFilesystemRoot != null
                     || filesystemMode != null
@@ -612,6 +628,9 @@ public final class ProtosCli {
                 }
                 filesystemGrant = filesystemGrant(
                         grantedFilesystemRoot, filesystemMode, ordinaryAccessProfileAssured, err);
+                if (allowHostPaths) {
+                    filesystemGrant = filesystemGrant.withHostPaths(invocationDirectory);
+                }
                 boolean applicationEntry =
                         args.length == 0
                                 || args[0].equals("-e")
@@ -659,6 +678,7 @@ public final class ProtosCli {
                                 || args[entry].equals("--allow-timing")
                                 || args[entry].equals("--allow-execution")
                                 || args[entry].startsWith("--allow-execution=")
+                                || isHostPathsOption(args[entry])
                                 || isFilesystemOption(args[entry])
                                 || isRestrictedOption(args[entry])
                                 || args[entry].equals("--service")
@@ -755,6 +775,12 @@ public final class ProtosCli {
                             return usage(err, "--allow-execution may be given only once");
                         }
                         allowExecution = true;
+                    } else if (isHostPathsOption(args[entry])) {
+                        String invalid = hostPathsOptionError(args[entry], allowHostPaths);
+                        if (invalid != null) {
+                            return usage(err, invalid);
+                        }
+                        allowHostPaths = true;
                     } else {
                         if (requestedService != null) {
                             return usage(err, "--service may be given only once");
@@ -806,6 +832,9 @@ public final class ProtosCli {
                 }
                 filesystemGrant = filesystemGrant(
                         grantedFilesystemRoot, filesystemMode, ordinaryAccessProfileAssured, err);
+                if (allowHostPaths) {
+                    filesystemGrant = filesystemGrant.withHostPaths(invocationDirectory);
+                }
                 if (!restricted && requestedService == null) {
                     selectDefaultGrantsUnlessSelected(invocationDirectory, err);
                 }
@@ -907,6 +936,19 @@ public final class ProtosCli {
                 || value.startsWith("--cooperative-interrupt=");
     }
 
+    private static boolean isHostPathsOption(String value) {
+        return value.equals(ALLOW_HOST_PATHS_OPTION)
+                || value.startsWith(ALLOW_HOST_PATHS_OPTION + "=");
+    }
+
+    /** The usage diagnostic of one {@code --allow-host-paths}, or {@code null} when valid. */
+    private static String hostPathsOptionError(String option, boolean alreadyGiven) {
+        if (!option.equals(ALLOW_HOST_PATHS_OPTION)) {
+            return ALLOW_HOST_PATHS_OPTION + " accepts no value";
+        }
+        return alreadyGiven ? ALLOW_HOST_PATHS_OPTION + " may be given only once" : null;
+    }
+
     private static boolean isRestrictedOption(String value) {
         return value.equals(RESTRICTED_OPTION) || value.startsWith(RESTRICTED_PREFIX);
     }
@@ -932,7 +974,8 @@ public final class ProtosCli {
                 || clockAuthorized
                 || timingAuthorized
                 || executionAuthorized
-                || filesystemGrant.granted()) {
+                || filesystemGrant.granted()
+                || filesystemGrant.hostPathsGranted()) {
             return;
         }
         networkAuthorized = true;
@@ -954,7 +997,8 @@ public final class ProtosCli {
                         reason ->
                                 err.println(
                                         "protos: default filesystem grant is unavailable: "
-                                                + reason));
+                                                + reason))
+                        .withHostPaths(invocationDirectory);
     }
 
     private static boolean isFilesystemGrantOption(String value) {
@@ -1422,7 +1466,7 @@ public final class ProtosCli {
             reportUncaughtError(outcome, err);
             return 1;
         }
-        if (interruption.requested()) return INTERRUPTED_EXIT_CODE;
+        if (interruption.requestedExitCode() != 0) return interruption.requestedExitCode();
         if (outcome.state() == ProtosExecutionOutcome.State.CANCELLED) {
             err.println("Runtime error: application root task was cancelled before entry completion");
             return 1;
@@ -1685,20 +1729,22 @@ public final class ProtosCli {
     }
 
     /**
-     * Invocation-local SIGINT custody. Requests and association share one monitor, while Task
+     * Invocation-local SIGINT and SIGTERM custody. The first accepted signal selects the exit
+     * status and later ones change nothing. Requests and association share one monitor, while Task
      * cancellation runs outside it. Sealing precedes retirement; restoration follows retirement.
      */
     private static final class StandaloneInterruption implements AutoCloseable {
         private ProtosTask rootTask;
-        private boolean requested;
+        /** The exit status of the first accepted signal; zero while none was accepted. */
+        private int requestedExitCode;
         private boolean sealed;
-        private boolean handlerInstalled;
         private boolean restorationFailed;
-        private sun.misc.SignalHandler previousHandler;
+        private final Map<sun.misc.Signal, sun.misc.SignalHandler> previousHandlers =
+                new LinkedHashMap<>();
 
         @TruffleBoundary
         synchronized void install() {
-            if (handlerInstalled || sealed) {
+            if (!previousHandlers.isEmpty() || sealed) {
                 throw new IllegalStateException("standalone interruption extent already started");
             }
             String architecture = System.getProperty("os.arch", "");
@@ -1707,8 +1753,19 @@ public final class ProtosCli {
                 throw new IllegalArgumentException(
                         "--cooperative-interrupt requires Linux x86-64");
             }
-            previousHandler = sun.misc.Signal.handle(new sun.misc.Signal("INT"), signal -> request());
-            handlerInstalled = true;
+            registerHandlers("INT", "TERM");
+        }
+
+        /**
+         * A refused registration propagates; closing then restores the handlers already replaced.
+         * The host keeps a signal inherited as ignored in that state and reports no failure.
+         */
+        private synchronized void registerHandlers(String... signalNames) {
+            for (String signalName : signalNames) {
+                sun.misc.Signal signal = new sun.misc.Signal(signalName);
+                previousHandlers.put(signal, sun.misc.Signal.handle(
+                        signal, received -> request(128 + received.getNumber())));
+            }
         }
 
         void associate(ProtosTask task) {
@@ -1719,16 +1776,16 @@ public final class ProtosCli {
                     throw new IllegalStateException("standalone RootTask association is closed");
                 }
                 rootTask = task;
-                cancel = requested;
+                cancel = requestedExitCode != 0;
             }
             if (cancel) task.requestCancellation();
         }
 
-        void request() {
+        void request(int exitCode) {
             ProtosTask target;
             synchronized (this) {
-                if (sealed || requested) return;
-                requested = true;
+                if (sealed || requestedExitCode != 0) return;
+                requestedExitCode = exitCode;
                 target = rootTask;
             }
             if (target != null) target.requestCancellation();
@@ -1738,8 +1795,8 @@ public final class ProtosCli {
             sealed = true;
         }
 
-        synchronized boolean requested() {
-            return requested;
+        synchronized int requestedExitCode() {
+            return requestedExitCode;
         }
 
         synchronized boolean restorationFailed() {
@@ -1750,34 +1807,38 @@ public final class ProtosCli {
             return rootTask;
         }
 
-        /** Retirement has finished; restore the exact handler once, including on failure. */
+        /**
+         * Retirement has finished; restore every exact handler once, including on failure and after
+         * a partial registration. One failed restoration does not prevent the others.
+         */
         @Override
         @TruffleBoundary
         public void close() {
-            sun.misc.SignalHandler previous;
+            Map<sun.misc.Signal, sun.misc.SignalHandler> previous;
             synchronized (this) {
                 sealed = true;
-                if (!handlerInstalled) {
-                    rootTask = null;
-                    return;
-                }
-                handlerInstalled = false;
-                previous = previousHandler;
-                previousHandler = null;
+                previous = new LinkedHashMap<>(previousHandlers);
+                previousHandlers.clear();
             }
-            try {
-                sun.misc.Signal.handle(new sun.misc.Signal("INT"),
-                        Objects.requireNonNull(previous, "previous SIGINT handler"));
-            } catch (RuntimeException | Error failure) {
-                synchronized (this) {
-                    restorationFailed = true;
-                }
-                throw new IllegalStateException("cannot restore standalone SIGINT handler", failure);
-            } finally {
-                synchronized (this) {
-                    rootTask = null;
+            IllegalStateException failed = null;
+            for (Map.Entry<sun.misc.Signal, sun.misc.SignalHandler> entry : previous.entrySet()) {
+                try {
+                    sun.misc.Signal.handle(entry.getKey(),
+                            Objects.requireNonNull(entry.getValue(), "previous signal handler"));
+                } catch (RuntimeException | Error failure) {
+                    if (failed == null) {
+                        failed = new IllegalStateException("cannot restore standalone "
+                                + entry.getKey() + " handler", failure);
+                    } else {
+                        failed.addSuppressed(failure);
+                    }
                 }
             }
+            synchronized (this) {
+                rootTask = null;
+                if (failed != null) restorationFailed = true;
+            }
+            if (failed != null) throw failed;
         }
     }
 
@@ -3978,18 +4039,18 @@ public final class ProtosCli {
     private static void help(PrintStream out) {
         out.println(
                 "Usage:\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <file> [args...]\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] -e <source> [args...]\n"
-                        + "  protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] <file> [args...]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--service=<binding>] <file> [args...]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] -e <source> [args...]\n"
+                        + "  protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] <file> [args...]\n"
                         + "  protos language-server\n"
-                        + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <entry> [args...]\n"
+                        + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths] [--service=<binding>] <entry> [args...]\n"
                         + "  protos package [args...]\n"
                         + "  protos test [--jobs N] [args...]\n"
                         + "  protos [--foreign-provider-path <paths>] test --tui [--jobs N] [args...]\n"
                         + "  protos test --project <dir> [--group <name>] [--allow-timing] [--allow-network] [--allow-resolver] [--fixtures <dir>] [--show-output] [args...]\n"
                         + "  protos format [<file>]\n"
                         + "  protos lint [--output text|json] [--fail-on-warning] [<file>]\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-host-paths]\n"
                         + "  protos --allow-filesystem=<dir> <file> [args...]\n"
                         + "  protos --allow-filesystem=<dir> -e <source> [args...]\n"
                         + "  protos --allow-filesystem=<dir>\n"
@@ -4010,19 +4071,21 @@ public final class ProtosCli {
                         + "  protos --restricted [--allow-...] <file> [args...]\n\n"
                         + "Permissions:\n"
                         + "  A file, -e, REPL, run or debug program given no --allow-... capability option\n"
-                        + "  receives network, resolver, entropy, clock, timing, execution, and filesystem\n"
-                        + "  over the current directory, so run only code you trust with your user account.\n"
+                        + "  receives network, resolver, entropy, clock, timing, execution, hostPaths, and\n"
+                        + "  filesystem over the current directory, so run only code you trust with your user account.\n"
                         + "  Any such option replaces that default with exactly the capabilities listed.\n"
                         + "  --restricted starts from none. Neither is an operating-system sandbox.\n"
                         + "  Services (--service) and bundled Tools never receive the default.\n\n"
                         + "Options:\n"
                         + "  --cooperative-interrupt (default off; valueless; executable SOURCE, -e or ordinary run only)\n"
                         + "      Select once before entry; for run, before or after the subcommand.\n"
-                        + "      After entry it is an application argument. Linux x86-64 JVM/Native SIGINT.\n"
+                        + "      After entry it is an application argument. Linux x86-64 JVM/Native SIGINT and SIGTERM.\n"
                         + "      Requests existing cooperative RootTask cancellation at existing boundaries;\n"
                         + "      grants no authority and cannot force CPU-bound execution or cleanup to end.\n"
-                        + "      Accepted interruption returns 130 unless application/provision/cleanup failure\n"
-                        + "      prevails (1); usage is 2, internal/handler restoration failure is 70.\n"
+                        + "      The first accepted signal returns 130 (SIGINT) or 143 (SIGTERM) unless\n"
+                        + "      application/provision/cleanup failure prevails (1); usage is 2,\n"
+                        + "      internal/handler restoration failure is 70. A program that reaches no\n"
+                        + "      suspension then needs SIGKILL.\n"
                         + "      Unavailable to REPL, debug, services, Tools, help/version and programmatic CLI.\n"
                         + "  -e <source> [args...]\n"
                         + "  --foreign-provider-path <paths> (before <file>, -e, REPL, or the run/debug entry)\n"
@@ -4038,6 +4101,9 @@ public final class ProtosCli {
                         + "      one-shot timers and Future deadline observation; independent of --allow-clock)\n"
                         + "  --allow-execution (initial application RootActor only; direct OS child launch,\n"
                         + "      no shell, no Filesystem or other authority; before <file>, -e, REPL or the run/debug entry)\n"
+                        + "  --allow-host-paths (initial application RootActor only; hostPaths.locate turns any\n"
+                        + "      host path into a writable Filesystem over its directory; before <file>, -e,\n"
+                        + "      REPL or the run/debug entry)\n"
                         + "  --allow-filesystem=<dir> (application RootActor only; one existing "
                         + "directory)\n"
                         + "  --filesystem-mode=portable|reinforced (with --allow-filesystem only; "

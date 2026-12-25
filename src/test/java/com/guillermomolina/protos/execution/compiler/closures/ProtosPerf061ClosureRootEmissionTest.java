@@ -229,8 +229,9 @@ final class ProtosPerf061ClosureRootEmissionTest {
             GroupGraph main = GroupGraph.inspect(entry);
             main.report("SCANNER");
             main.assertOneRootPerDefinition();
-            // I218: each declaration context owns its callback root, so plan
-            // cells are no longer necessarily referenced repeatedly.
+            // Callback literals contribute no root until their slow path runs.
+            assertTrue(main.declaredCallbackCells > 0);
+            assertEquals(1 + main.definitionCount(), main.group.count());
             assertEquals(0, main.rootsOutsideObservedGraph());
             assertSerializerReplay(main);
             System.out.println("SCANNER_SERIALIZER_REPLAY=PASS");
@@ -507,10 +508,10 @@ final class ProtosPerf061ClosureRootEmissionTest {
         final List<ProtosClosureExecutionPlanCell> cells = new ArrayList<>();
         final Map<ProtosClosureExecutionPlanCell, Integer> operands = new IdentityHashMap<>();
         /*
-         * I218 (option 2): a callback literal of a standard construct has one
-         * root per declaring root (each reads its own declaration frame), so a
-         * definition may own several plans; each plan still has one root.
+         * PLAT089: a callback literal of a standard construct has no root in
+         * its declaring group; the slow path lowers one on first use.
          */
+        int declaredCallbackCells;
         final Map<CanonicalClosure, Set<ProtosClosureExecutionPlan>> plansByDefinition =
                 new IdentityHashMap<>();
         final Set<ProtosClosureExecutionPlan> distinctPlans = identitySet();
@@ -562,7 +563,10 @@ final class ProtosPerf061ClosureRootEmissionTest {
                         }
                         Object constant = argument.asConstant();
                         if (constant instanceof ProtosClosureExecutionPlanCell cell) {
-                            outgoing.add(graph.attributeCell(cell));
+                            ProtosBytecodeRootNode target = graph.attributeCell(cell);
+                            if (target != null) {
+                                outgoing.add(target);
+                            }
                         } else if (constant instanceof ProtosClosureExecutionPlan plan
                                 && plan.bytecodeActivationRootForTesting().getRootNodes()
                                         == graph.group) {
@@ -590,6 +594,12 @@ final class ProtosPerf061ClosureRootEmissionTest {
             planCellOperands++;
             if (operands.merge(cell, 1, Integer::sum) == 1) {
                 cells.add(cell);
+                if (cell.isDeclaredCallback()) {
+                    declaredCallbackCells++;
+                }
+            }
+            if (cell.isDeclaredCallback()) {
+                return null;
             }
             ProtosClosureExecutionPlan plan = cell.plan();
             ProtosClosureExecutionPlan previousPlan = planByCell.putIfAbsent(cell, plan);
@@ -705,6 +715,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
             System.out.println(label + " ROOTS=" + group.count());
             System.out.println(label + " PLAN_CELL_OPERANDS=" + planCellOperands);
             System.out.println(label + " UNIQUE_CELLS=" + cells.size());
+            System.out.println(label + " DECLARED_CALLBACK_CELLS=" + declaredCallbackCells);
             System.out.println(label + " UNIQUE_DEFINITIONS=" + plansByDefinition.size());
             System.out.println(label + " REFERENCED_ROOTS=" + referencedRoots.size());
             System.out.println(label + " REACHABLE_ROOTS=" + reachableRoots().size());

@@ -125,7 +125,7 @@ see the [tutorial overview](../../protos/tutorials/README.md).
 - [Regular expressions](library/regex.md) — `std:regex/regex`.
 - [Dates, times, and durations](library/datetime.md) — `std:datetime/*`.
 - [Structured logging](library/logging.md) — `std:logging/*`.
-- [Text styling and encodings](library/text.md) — `std:text/*`.
+- [Text operations, styling and encodings](library/text.md) — `std:text` and `std:text/*`.
 - [Cryptography: SHA-256, HMAC-SHA256 and passwords](library/crypto.md) — exact Bytes,
   keyed full-tag verification, limits, and key handling.
 - [Semantic versions](library/semver.md) — `std:semver/sem_ver`.

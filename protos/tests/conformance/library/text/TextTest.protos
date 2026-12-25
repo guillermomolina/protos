@@ -1,0 +1,257 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/protoslang/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Public contract of std:text (D318-E).
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Text: import("std:text")
+Regex: import("std:regex/regex")
+
+same: (actual, expected) => {
+    Assertions.require(Array.recognizes(actual))
+    Assertions.require(actual.size() == expected.size())
+    index: 0
+    while(index < expected.size()) {
+        Assertions.require(actual[index] == expected[index])
+        index = index + 1
+    }
+}
+
+rejects: (body) => {
+    error: Assertions.signals(Error, body)
+    Assertions.require(error.parent() === Error)
+}
+
+nonStrings: [null, true, 1, 1.0, [], {}, String]
+
+// The lines that successive readLine() calls answer for `text`.
+linesRead: (text) => {
+    pending: Encoding.UTF8.encode(text)
+    source: {
+        read: (maximum) => {
+            chunk: pending
+            pending = null
+            if(chunk !== null) {
+                if(chunk.size() == 0) {
+                    chunk = null
+                }
+            }
+            (() => { chunk }).future()
+        }
+    }
+    reader: TextReader(source, Encoding.UTF8)
+    result: []
+    line: reader.readLine().value()
+    while(line !== null) {
+        result = Array(...result, line)
+        line = reader.readLine().value()
+    }
+    result
+}
+
+tests: [
+    Test("exactly the nine functions are exported", () => {
+        names: [
+            "slice", "indexOf", "startsWith", "endsWith", "split",
+            "splitFirst", "lines", "trim", "join"
+        ]
+        Assertions.require(Text === import("std:text"))
+        Assertions.require(Text.slotNames().size() == names.size())
+        for(name in names) {
+            Assertions.require(Text.hasSlot(name))
+        }
+        null
+    }),
+    Test("slice answers a half-open scalar range", () => {
+        Assertions.require(Text.slice("abcde", 1, 4) == "bcd")
+        Assertions.require(Text.slice("abc", 0, 3) == "abc")
+        Assertions.require(Text.slice("abc", 3, 3) == "")
+        Assertions.require(Text.slice("", 0, 0) == "")
+        Assertions.require(Text.slice("a\u{1F600}b", 1, 2) == "\u{1F600}")
+        Assertions.require(Text.slice("e\u{301}", 1, 2) == "\u{301}")
+        Assertions.require(Text.slice("a\u{FEFF}b", 1, 3) == "\u{FEFF}b")
+    }),
+    Test("slice rejects invalid ranges without conversion", () => {
+        rejects(() => Text.slice("abc", -1, 2))
+        rejects(() => Text.slice("abc", 2, 1))
+        rejects(() => Text.slice("abc", 0, 4))
+        rejects(() => Text.slice("abc", 4, 4))
+        rejects(() => Text.slice("abc", 0.0, 2))
+        rejects(() => Text.slice("abc", 0, 2.0))
+        rejects(() => Text.slice("abc", 0, null))
+        rejects(() => Text.slice("abc", 0, 100000000000000000000))
+    }),
+    Test("indexOf finds the first occurrence at or after from", () => {
+        Assertions.require(Text.indexOf("banana", "an") == 1)
+        Assertions.require(Text.indexOf("banana", "an", 2) == 3)
+        Assertions.require(Text.indexOf("banana", "an", 4) === null)
+        Assertions.require(Text.indexOf("banana", "x") === null)
+        Assertions.require(Text.indexOf("ab", "abc") === null)
+        Assertions.require(Text.indexOf("aab", "ab") == 1)
+        Assertions.require(Text.indexOf("\u{1F600}\u{1F601}x", "x") == 2)
+        Assertions.require(Text.indexOf("\u{E9}", "e") === null)
+        Assertions.require(Text.indexOf("abc", "", 0) == 0)
+        Assertions.require(Text.indexOf("abc", "", 2) == 2)
+        Assertions.require(Text.indexOf("abc", "", 3) == 3)
+        Assertions.require(Text.indexOf("", "") == 0)
+        rejects(() => Text.indexOf("abc", "a", -1))
+        rejects(() => Text.indexOf("abc", "a", 4))
+        rejects(() => Text.indexOf("abc", "a", 1.0))
+        rejects(() => Text.indexOf("abc", "a", null))
+    }),
+    Test("startsWith and endsWith compare exactly", () => {
+        Assertions.require(Text.startsWith("package.toml", "package"))
+        Assertions.require(Text.startsWith("abc", "abc"))
+        Assertions.require(Text.startsWith("abc", ""))
+        Assertions.require(Text.startsWith("", ""))
+        Assertions.require(!Text.startsWith("ab", "abc"))
+        Assertions.require(!Text.startsWith("abc", "bc"))
+        Assertions.require(!Text.startsWith("Abc", "a"))
+        Assertions.require(Text.endsWith("package.toml", ".toml"))
+        Assertions.require(Text.endsWith("abc", "abc"))
+        Assertions.require(Text.endsWith("abc", ""))
+        Assertions.require(Text.endsWith("", ""))
+        Assertions.require(!Text.endsWith("bc", "abc"))
+        Assertions.require(!Text.endsWith("abc", "ab"))
+        Assertions.require(Text.endsWith("a\u{1F600}", "\u{1F600}"))
+    }),
+    Test("split keeps every field", () => {
+        same(Text.split("", ","), [""])
+        same(Text.split("abc", ","), ["abc"])
+        same(Text.split(",a,,", ","), ["", "a", "", ""])
+        same(Text.split("a--b--c", "--"), ["a", "b", "c"])
+        same(Text.split("aaa", "aa"), ["", "a"])
+        same(Text.split("a\u{1F600}b", "\u{1F600}"), ["a", "b"])
+        same(Text.split("a,\u{FEFF}b", ","), ["a", "\u{FEFF}b"])
+        rejects(() => Text.split("abc", ""))
+        rejects(() => Text.split("", ""))
+    }),
+    Test("splitFirst divides at the first separator only", () => {
+        same(Text.splitFirst("k=v=w", "="), ["k", "v=w"])
+        same(Text.splitFirst("=v", "="), ["", "v"])
+        same(Text.splitFirst("k=", "="), ["k", ""])
+        same(Text.splitFirst("a::b", "::"), ["a", "b"])
+        same(Text.splitFirst("k=\u{FEFF}v", "="), ["k", "\u{FEFF}v"])
+        Assertions.require(Text.splitFirst("kv", "=") === null)
+        Assertions.require(Text.splitFirst("", "=") === null)
+        rejects(() => Text.splitFirst("abc", ""))
+        rejects(() => Text.splitFirst("", ""))
+    }),
+    Test("lines ends a line at LF, CR and CRLF", () => {
+        same(Text.lines(""), [])
+        same(Text.lines("abc"), ["abc"])
+        same(Text.lines("a\n\n"), ["a", ""])
+        same(Text.lines("a\nb\rc\r\nd"), ["a", "b", "c", "d"])
+        same(Text.lines("\r\r\n\n"), ["", "", ""])
+        same(Text.lines("a\n\u{FEFF}b"), ["a", "\u{FEFF}b"])
+        same(Text.lines("a\u{85}b\u{2028}c"), ["a\u{85}b\u{2028}c"])
+    }),
+    Test("lines agrees with successive readLine calls", () => {
+        samples: [
+            "", "abc", "abc\n", "abc\r", "abc\r\n", "abc\n\n", "\n", "\r\n",
+            "a\nb", "a\rb", "a\r\nb", "\n\r", "\r\r\n\n", "a\r\n\r\nb\n\u{1F600}"
+        ]
+        for(sample in samples) {
+            same(Text.lines(sample), linesRead(sample))
+        }
+        null
+    }),
+    Test("trim removes White_Space from both ends only", () => {
+        Assertions.require(Text.trim("") == "")
+        Assertions.require(Text.trim(" \t\r\n ") == "")
+        Assertions.require(Text.trim("abc") == "abc")
+        Assertions.require(Text.trim("  a b\n") == "a b")
+        Assertions.require(Text.trim("\u{A0}a\u{A0}") == "a")
+        Assertions.require(Text.trim(" \u{FEFF}a ") == "\u{FEFF}a")
+        Assertions.require(Text.trim("\u{200B}a\u{200B}") == "\u{200B}a\u{200B}")
+    }),
+    Test("trim uses the set that Regex matches as whitespace", () => {
+        space: Regex.compile("\\s")
+        spaces:
+            "\u{9}\u{A}\u{B}\u{C}\u{D}\u{20}\u{85}\u{A0}\u{1680}" +
+            "\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}" +
+            "\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}" +
+            "\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}"
+        others:
+            "\u{0}\u{8}\u{E}\u{1C}\u{1F}!\u{84}\u{86}\u{9F}\u{A1}\u{180E}" +
+            "\u{200B}\u{200D}\u{2027}\u{202A}\u{2060}\u{3001}\u{FEFF}"
+        Assertions.require(spaces.size() == 25)
+        for(scalar in spaces) {
+            Assertions.require(space.fullMatch(scalar) !== null)
+            Assertions.require(Text.trim(scalar + "x" + scalar) == "x")
+        }
+        for(scalar in others) {
+            Assertions.require(space.fullMatch(scalar) === null)
+            Assertions.require(Text.trim(scalar) == scalar)
+        }
+        null
+    }),
+    Test("join puts the separator between the parts", () => {
+        Assertions.require(Text.join([], ",") == "")
+        Assertions.require(Text.join(["a"], ",") == "a")
+        Assertions.require(Text.join(["a", "b", "c"], ", ") == "a, b, c")
+        Assertions.require(Text.join(["", "", ""], ",") == ",,")
+        Assertions.require(Text.join(["a", "b"], "") == "ab")
+        Assertions.require(Text.join(["\u{FEFF}a", "\u{1F600}"], "\u{FEFF}") == "\u{FEFF}a\u{FEFF}\u{1F600}")
+        rejects(() => Text.join("abc", ","))
+        rejects(() => Text.join(null, ","))
+        rejects(() => Text.join(Array {}, ","))
+        rejects(() => Text.join(["a", 1], ","))
+        rejects(() => Text.join(["a", null], ","))
+        rejects(() => Text.join([], null))
+    }),
+    Test("non-String arguments signal ordinary Error", () => {
+        for(value in nonStrings) {
+            rejects(() => Text.slice(value, 0, 0))
+            rejects(() => Text.indexOf(value, "a"))
+            rejects(() => Text.indexOf("a", value))
+            rejects(() => Text.startsWith(value, "a"))
+            rejects(() => Text.startsWith("a", value))
+            rejects(() => Text.endsWith(value, "a"))
+            rejects(() => Text.endsWith("a", value))
+            rejects(() => Text.split(value, ","))
+            rejects(() => Text.split("a", value))
+            rejects(() => Text.splitFirst(value, ","))
+            rejects(() => Text.splitFirst("a", value))
+            rejects(() => Text.lines(value))
+            rejects(() => Text.trim(value))
+            rejects(() => Text.join(["a"], value))
+        }
+        null
+    }),
+    Test("returned Arrays are new and open", () => {
+        for(make in [
+            () => Text.split("a,b", ","),
+            () => Text.splitFirst("a,b", ","),
+            () => Text.lines("a\nb")
+        ]) {
+            one: make()
+            Assertions.require(one !== make())
+            one[0] = "changed"
+            one.createSlot("note", "open")
+            Assertions.require(one[0] == "changed")
+            Assertions.require(make()[0] == "a")
+        }
+        null
+    }),
+    Test("many fields and lines survive a round trip", () => {
+        parts: ["", "a", "\u{1F600}"]
+        while(parts.size() < 3000) {
+            parts = Array(...parts, ...parts)
+        }
+        same(Text.split(Text.join(parts, ","), ","), parts)
+        same(Text.lines(Text.join(parts, "\r\n") + "\n"), parts)
+    })
+]

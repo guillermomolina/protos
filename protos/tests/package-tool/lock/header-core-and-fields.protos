@@ -31,6 +31,22 @@ tests: [
         (lines[3] == "").ifFalse(() => { ok = false })
         Assertions.require(ok)
     }),
+    Test("terminated-lines-keep-initial-feff", () => {
+        Syntax: import("tool-source:package/LockSyntax.protos")
+        lines: Syntax.terminatedLines("a\n\u{FEFF}b\n\n")
+        ok: lines.size() == 3
+        (lines[0] == "a").ifFalse(() => { ok = false })
+        (lines[1] == "\u{FEFF}b").ifFalse(() => { ok = false })
+        (lines[2] == "").ifFalse(() => { ok = false })
+        Assertions.require(ok)
+    }),
+    Test("terminated-lines-reject-cr-and-missing-lf", () => {
+        Syntax: import("tool-source:package/LockSyntax.protos")
+        for(text in ["", "a", "a\nb", "a\r\n", "a\rb\n"]) {
+            Assertions.signals(Error, () => { Syntax.terminatedLines(text) })
+        }
+        null
+    }),
     Test("header-lock-format-line", () => {
         Syntax: import("tool-source:package/LockSyntax.protos")
         parsed: Syntax.parseLockFormatLine("lock-format 1")

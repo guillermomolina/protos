@@ -160,10 +160,10 @@ evaluation initializes the Process and its RootActor and executes the
 RootActor's initial module.
 
 Only that initial module receives the bootstrap-local slots defined in this
-section: `process` always, and `filesystem`, `network`, `resolver`, `entropy`, `clock`, `timing` and `execution` only
+section: `process` always, and `filesystem`, `network`, `resolver`, `entropy`, `clock`, `timing`, `execution` and `hostPaths` only
 when the corresponding independent authority is granted, under Root filesystem
 capability provisioning, Root network capability provisioning and Root resolver
-capability provisioning, Root entropy capability provisioning, Root Clock capability provisioning, Root Timing capability provisioning and Root external execution capability provisioning. Later host entries do not receive implicit duplicates
+capability provisioning, Root entropy capability provisioning, Root Clock capability provisioning, Root Timing capability provisioning, Root external execution capability provisioning and Root host path capability provisioning. Later host entries do not receive implicit duplicates
 of those slots.
 
 Process arguments, environment, and standard streams are derived from the
@@ -593,7 +593,7 @@ External OS children created under `EXTERNAL_PROCESS.md` expose stdin/stdout/std
 
 Termination of a persistent CLI REPL session (`:quit`, `:exit` or end of command input) follows `../concurrency/FUTURES_AND_TASKS.md` §29 (Persistent CLI REPL execution and suspension): no new ordinary guest execution is admitted except the required cancellation and cleanup of the RootActor incarnation's root asynchronous scope, a suspended submitted unit is invalidated and never resumed, guest cleanup that already committed is not undone, and residual host resource custody follows this section unchanged. This introduces no arbitrary preemption and no new interrupt policy.
 
-### 28.1. Opt-in standalone cooperative interruption (D297-C1-R1)
+### 28.1. Opt-in standalone cooperative interruption (D297-C1-R1, D314-B)
 
 The standalone executable provides the valueless, default-off option
 `--cooperative-interrupt`, accepted once before a direct SOURCE filename, before
@@ -604,34 +604,40 @@ Duplicates, attached values and incompatible modes are usage errors (status 2).
 The policy excludes programmatic CLI calls, Polyglot embedding, RootActor
 service mode, REPL, Debug Adapter, bundled Tools, help and version.
 
-Initial support is Linux x86-64 on JVM and Native distributions. The host source
-is SIGINT, including Ctrl+C from a real controlling terminal and external SIGINT
-without a controlling terminal. Explicit selection that cannot be established
-fails visibly before application execution, without fallback.
+Initial support is Linux x86-64 on JVM and Native distributions. The host sources
+are SIGINT, including Ctrl+C from a real controlling terminal and external SIGINT
+without a controlling terminal, and SIGTERM. Both request the same interruption.
+A signal that the program inherits as ignored stays ignored, which is not an
+error. Any other selection that cannot be established fails visibly before
+application execution, without fallback and with no handler left installed.
 
 Acceptance begins after ordinary host preparation, application provisioning and
 package preflight, before the first guest expression. The exact existing
 application RootTask is associated before its first ordinary guest instruction.
 At most one accepted interruption before association is retained and delivered
 through existing pre-start cancellation. An accepted interruption requests only
-that Task's existing cooperative cancellation. Repeated interruption is idempotent:
-it adds no stronger request, timeout, escalation, Task, scheduler or Actor.
+that Task's existing cooperative cancellation. Repeated interruption, by the same
+or the other signal, is idempotent: it adds no stronger request, timeout,
+escalation, Task, scheduler or Actor, does not cut cleanup short and does not
+change the exit status selected by the first accepted signal. Before acceptance
+begins, the ordinary host behavior of each signal applies.
 
 The launcher-side application execution boundary seals acceptance when observing
 the terminal application outcome, before Process, Context, RuntimeHost and package
 resource retirement; exceptional exit seals the extent as well. A request accepted
 after Task terminalization but before sealing may affect launcher status without
 rewriting the Task outcome. Requests after sealing are ignored throughout
-retirement until the exact previous host handler is restored, once, including
-exceptional exit paths.
+retirement until the exact previous host handlers are restored, once, including
+exceptional exit paths. The request is not forwarded to external children.
 
 Exit status is 0 for ordinary completion without accepted interruption; 1 for an
 ordinary application, provisioning or cleanup failure, or unrelated cancellation;
 2 for usage; 70 for internal toolchain failure, including failure to restore the
-previous handler; and 130 for accepted interruption with completed or cancelled
-guest outcome and no prevailing failure. A failed guest outcome always retains
+previous handlers; and, for accepted interruption with completed or cancelled
+guest outcome and no prevailing failure, 130 when the first accepted signal was
+SIGINT and 143 when it was SIGTERM. A failed guest outcome always retains
 failure precedence, Error identity and terminal diagnostic trace. A restoration
-failure preserves earlier diagnostics. Status 130 is a launcher classification,
+failure preserves earlier diagnostics. Statuses 130 and 143 are launcher classifications,
 not a new Future state or proof of operating-system signal termination.
 
 The policy grants no Filesystem, Entropy, Clock, Timing, Network, Screen,
@@ -656,7 +662,8 @@ Screen and Clipboard restoration remain ordinary application cleanup under
 remain governed by `FILESYSTEM.md`. Interruption provides no implicit close,
 rollback, retry, autosave, deadline, forced termination or guaranteed cleanup.
 Non-suspending CPU execution and unfinished cleanup have no bounded liveness
-promise. External interruption is distinct from an application's normal Quit
+promise: with this option SIGTERM does not end such a program, and only SIGKILL,
+which allows no cleanup, does. External interruption is distinct from an application's normal Quit
 confirmation and may abandon unsaved in-memory data without reversing committed
 effects. This bounded launcher policy does not change the distinction between
 Protos Process termination and operating-system process control, and is not a
@@ -891,6 +898,26 @@ Process termination revokes the grant and every child and endpoint access
 derived from it, under §28 and `EXTERNAL_PROCESS.md` §8. Revocation affects no
 independent grant of another Process or Context.
 
+### Root host path capability provisioning (D310-G)
+
+`FILESYSTEM.md` §20.6 owns the `hostPaths` capability. Only when the host grants
+it, the host installs it as the local slot `hostPaths` of the initial RootActor
+module, SOURCE or MODULE, before its first expression. In a MODULE it belongs to
+the private initializer context. Without the grant the slot is absent, not bound
+to `null`.
+
+The slot is bootstrap-local, not a prelude/global binding, import effect,
+service locator or public module export. Imported modules, other Actors,
+isolated P and other Processes do not receive it. No other grant implies it, and
+it implies none of them. In particular it does not change the `filesystem` grant
+or its provider policy.
+
+The standalone CLI selects it with the valueless option `--allow-host-paths`,
+given at most once and recognized only where the other capability options are;
+without any selection, Standalone CLI default application grants apply. Embedding
+and bundled Tools do not provide it. Process termination revokes it with every
+Filesystem located through it.
+
 ### Standalone CLI default application grants (D307-C)
 
 The standalone `protos` command line trusts the local program its user starts.
@@ -903,14 +930,16 @@ them, as if each had been granted individually:
 
 - `filesystem`, over the directory in which `protos` was invoked, with the
   portable policy;
-- `network`, `resolver`, `entropy`, `clock`, `timing` and `execution`.
+- `network`, `resolver`, `entropy`, `clock`, `timing` and `execution`; and
+- `hostPaths`, whose relative text starts at that same directory.
 
 The set is closed. A capability introduced later is not granted by default
 unless this section is changed to include it.
 
 **Explicit selection.** Selecting any capability of the set, with
 `--allow-filesystem=<directory>`, `--allow-network`, `--allow-resolver`,
-`--allow-entropy`, `--allow-clock`, `--allow-timing` or `--allow-execution`,
+`--allow-entropy`, `--allow-clock`, `--allow-timing`, `--allow-execution` or
+`--allow-host-paths`,
 replaces the default: the application receives exactly the capabilities it
 lists. `--filesystem-mode` and
 `--assure-filesystem-ordinary-access-profile` keep requiring an explicit
@@ -957,7 +986,7 @@ require isolation established outside Protos.
 
 ### Host grants and trusted native libraries (D259-B2+A)
 
-Filesystem, Network, Resolver, Entropy, Clock, Timing, external execution, and other
+Filesystem, Network, Resolver, Entropy, Clock, Timing, external execution, host path, and other
 capability grants govern the corresponding Protos APIs of a Protos Process.
 They do not confine a C library the host explicitly authorized as
 `TRUSTED_IN_PROCESS` (`../semantics/FFI.md`): such a library runs with the
@@ -982,13 +1011,13 @@ When the host explicitly selects the optional RootActor message-service bootstra
 entry (`../concurrency/ACTORS.md` §32), the RootActor's initial module receives
 exactly the bootstrap-local capabilities that an ordinary initial RootActor
 module receives under the same host grants: `process` always, and each of
-`filesystem`, `network`, `resolver`, `entropy`, `clock`, `timing`, `execution` and, where applicable, `resources` only when
+`filesystem`, `network`, `resolver`, `entropy`, `clock`, `timing`, `execution`, `hostPaths` and, where applicable, `resources` only when
 the existing host policy provisions it, under Root bootstrap acquisition, Root
 filesystem capability provisioning, Root network capability provisioning, Root
-resolver capability provisioning, Root entropy capability provisioning, Root Clock capability provisioning, Root Timing capability provisioning and Root external execution capability provisioning. These grants remain independent of one another.
+resolver capability provisioning, Root entropy capability provisioning, Root Clock capability provisioning, Root Timing capability provisioning, Root external execution capability provisioning and Root host path capability provisioning. These grants remain independent of one another.
 
 Selecting the message-service entry is not itself a grant. In particular it is
-not authorization to grant Network, Resolver, Entropy, Clock, Timing or external execution, it creates no capability that the
+not authorization to grant Network, Resolver, Entropy, Clock, Timing, external execution or host paths, it creates no capability that the
 host policy would not otherwise provision, and it does not imply any other grant.
 The standalone CLI does not apply its default application grants to this entry
 (Standalone CLI default application grants).

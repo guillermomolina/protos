@@ -3046,6 +3046,50 @@ segmenter or builder are exported. This changes neither Core String indexing
 nor its scalar size. Screen and Editor consume this same segmentation contract;
 terminal representability remains separately owned by `../io/TERMINAL.md`.
 
+### Standard Library text operations
+
+`std:text` exports exactly `slice`, `indexOf`, `startsWith`, `endsWith`, `split`,
+`splitFirst`, `lines`, `trim` and `join` (D318-E). Import is inert, requires no
+authority and follows ordinary MODULE caching. Core `String` does not change.
+
+Every `text`, `sought`, `prefix`, `suffix` and `separator` must be a semantic
+String. `start`, `end` and `from` must be semantic Integers and are Unicode
+scalar offsets, as in `String.at`. An argument of the wrong type or outside its
+range signals an ordinary `Error`. There are no negative offsets and no
+conversions.
+
+Text is compared exactly, scalar by scalar. Searches proceed from left to right
+and their matches do not overlap. The operations invoke no user behavior, do not
+suspend, perform no normalization and depend on no locale. A result may divide a
+grapheme cluster. Every returned Array is a new open standard Array.
+
+| Operation | Result |
+|---|---|
+| `slice(text, start, end)` | The String of the scalars at `[start, end)`, with `0 <= start <= end <= text.size()` |
+| `indexOf(text, sought, from: 0)` | The first offset at or after `from` where `sought` occurs, or `null`, with `0 <= from <= text.size()`. An empty `sought` occurs at `from` |
+| `startsWith(text, prefix)` | Whether `text` begins with `prefix`. An empty prefix always matches |
+| `endsWith(text, suffix)` | Whether `text` ends with `suffix`. An empty suffix always matches |
+| `split(text, separator)` | An Array of every field between separators, including empty fields. `n` separators give `n + 1` fields |
+| `splitFirst(text, separator)` | An Array of the text before and the text after the first separator, or `null` when there is no separator |
+| `lines(text)` | An Array of the Strings that successive `readLine()` calls answer when the decoded input is exactly `text` |
+| `trim(text)` | `text` without its leading and trailing scalars that have the Unicode 17.0.0 `White_Space` property |
+| `join(parts, separator)` | The Strings of `parts` in order, with `separator` between each two. `parts` must be a standard Array whose elements are all semantic Strings |
+
+An empty `separator` signals `Error` in `split` and `splitFirst`; `join` accepts
+it. Line terminators and the treatment of a final unterminated line are owned by
+section 16 of `../io/TEXT_IO.md`. `White_Space` includes U+00A0 but neither
+U+FEFF nor U+200B.
+
+```protos
+Text: import("std:text")
+
+Text.split("", ",")       // [""]
+Text.split(",a,,", ",")   // ["", "a", "", ""]
+Text.lines("")            // []
+Text.lines("a\n\n")       // ["a", ""]
+Text.join([], ",")        // ""
+```
+
 ### Exact String semantic value and identity
 
 A Core `String` semantic value is exactly a finite sequence of Unicode scalar
