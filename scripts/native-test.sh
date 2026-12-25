@@ -209,6 +209,20 @@ test_tool_context_teardown_failures="$(
         || true
 )"
 
+# A failed write to a standard stream must reach the program (BUG068).
+stream_failures=0
+if [[ -c /dev/full ]]; then
+    stream_log="${tmp_dir}/stream-failure.log"
+    PROTOS_HOME="${root}" timeout -k 3s 20s "${native_bin}" -e 'print("lost")' \
+        >/dev/full 2>"${stream_log}"
+    stream_status=$?
+    if [[ "${stream_status}" -ne 1 ]] || ! grep -q '^Error: ' "${stream_log}"; then
+        cat "${stream_log}" >&2
+        stream_failures=1
+    fi
+    echo "NATIVE_STREAM_FAILURE_STATUS=${stream_status}"
+fi
+
 # I115-S97: the fallback runtime must preserve the exact caller when a
 # compact Closure materializes its activation. A READ_ONLY stack walk that
 # compares cloned B5 arguments by identity fails these three cases.
@@ -1661,6 +1675,9 @@ if [[ "${resolver_failures}" -ne 0 ]]; then
     false
 elif [[ "${execution_failures}" -ne 0 ]]; then
     echo "NATIVE_EXTERNAL_EXECUTION=FAIL" >&2
+    false
+elif [[ "${stream_failures}" -ne 0 ]]; then
+    echo "NATIVE_STREAM_FAILURE=FAIL" >&2
     false
 elif [[ "${timing_failures}" -ne 0 ]]; then
     echo "NATIVE_TIMING=FAIL" >&2
