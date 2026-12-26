@@ -50,6 +50,21 @@ RUN curl --fail --location --silent --show-error \
     && gh --version \
     && rm /tmp/gh.tar.gz
 
+# Released Protos for repository automation, separate from the checkout's
+# bin/protos. Run as root, the official installer uses /usr/local. Its script is
+# pinned to the release commit, and it verifies the published archive checksum.
+ARG PROTOS_VERSION=0.4.387
+ARG PROTOS_INSTALLER_COMMIT=06e9eab7b6d6c502698003b9532ece6e320e0264
+ARG PROTOS_INSTALLER_SHA256=4e025df0531fc21f7c307261e88b09f54872a3bd0981ab70f9ec571a29a7c172
+
+RUN curl --fail --location --silent --show-error \
+        "https://raw.githubusercontent.com/protoslang/protos/${PROTOS_INSTALLER_COMMIT}/dist/install.sh" \
+        --output /tmp/protos-install.sh \
+    && echo "${PROTOS_INSTALLER_SHA256}  /tmp/protos-install.sh" | sha256sum --check --strict - \
+    && sh /tmp/protos-install.sh --native --tag "v${PROTOS_VERSION}" \
+    && test "$(/usr/local/bin/protos --version)" = "Protos ${PROTOS_VERSION}" \
+    && rm /tmp/protos-install.sh
+
 RUN useradd --create-home --shell /bin/bash vscode \
     && echo "vscode ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/vscode \
     && chmod 0440 /etc/sudoers.d/vscode

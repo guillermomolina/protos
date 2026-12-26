@@ -62,7 +62,7 @@ jobs:
         run: |
           docker run --rm             --volume "${GITHUB_WORKSPACE}:/workspaces/protos"             --workdir /workspaces/protos             "${IMAGE_NAME}:sha-${GITHUB_SHA}"             bash -lc 'python3 tools/verify_toolchain.py --mode check --scope development'
 
-          docker run --rm             "${IMAGE_NAME}:sha-${GITHUB_SHA}"             bash -lc 'java --version && mvn --version && python3 --version && make --version && git --version && gh --version'
+          docker run --rm             "${IMAGE_NAME}:sha-${GITHUB_SHA}"             bash -lc 'java --version && mvn --version && python3 --version && make --version && git --version && gh --version && protos --version'
 
       - name: Publish immutable CI image
         run: |
