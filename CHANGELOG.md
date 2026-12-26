@@ -16,6 +16,16 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.390
+
+- The development and CI image now includes the released Protos 0.4.387 Native
+  executable as `/usr/local/bin/protos`, installed by the official installer at
+  a pinned version. It is meant for repository automation; `bin/protos` still
+  runs the checkout. Python stays in the image.
+- Added `tools/unicode/generate_grapheme_unicode17_data.protos`, a Protos port of
+  the generator of the grapheme and width tables. The Python generator remains
+  the reference.
+
 ## 0.4.389
 
 - `GITHUB039`: a Pull Request can now open the next implementation minor
