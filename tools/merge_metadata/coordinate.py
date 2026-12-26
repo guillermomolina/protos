@@ -566,7 +566,8 @@ class Coordinator:
             if path not in finalize.MODIFIABLE:
                 raise CoordinationError(f"refusing to modify unexpected path {path}")
         for path in change.additions:
-            if finalize.SPECIFICATION_ARCHIVE_RE.fullmatch(path) is None:
+            if (finalize.SPECIFICATION_ARCHIVE_RE.fullmatch(path) is None
+                    and finalize.IMPLEMENTATION_ARCHIVE_RE.fullmatch(path) is None):
                 raise CoordinationError(f"refusing to create unexpected path {path}")
             if finalize.git(self.root, "cat-file", "-e", f"{head}:{path}",
                             check=False).returncode == 0:

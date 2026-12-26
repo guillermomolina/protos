@@ -616,6 +616,15 @@ python3 tools/merge_metadata/finalize.py preview --base <main SHA> --head <PR he
 python3 tools/merge_metadata/finalize.py apply --base <main SHA> --head <PR head SHA>
 ```
 
+A Pull Request opens the next implementation minor series only when it adds
+`changelog/pending/NEXT_SERIES`, whose only content is one line with the first
+version of that series, such as `0.5.0`. Only the project
+owner can approve it, by integrating that version in
+`tools/merge_metadata/approved_series.txt` beforehand; any other request makes
+the Pull Request unfinalizable. Finalization then sets that version instead of
+incrementing PATCH and archives the closed series in
+`changelog/CHANGELOG-X.Y.md` (`AGENTS.work/VERSIONING.md`).
+
 Validation happens before publication (GITHUB034):
 
 - On every `pull_request` run the lightweight `classify` job of `CI`

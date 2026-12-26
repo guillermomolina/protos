@@ -554,7 +554,7 @@ class CoordinationTests(unittest.TestCase):
         github = FakeGitHub(self.repo, self.repo.base, [node(1, self.branch("one"))])
         coordinator = self.coordinator(github)
         selected = coordinator.select(github.main, coordinate.queue(github.pull_requests())[0])
-        for path in ("src/extra.txt", "spec/changelog/notes.md"):
+        for path in ("src/extra.txt", "spec/changelog/notes.md", "changelog/notes.md"):
             change = dataclasses.replace(selected.change, additions={path: b"x\n"})
             forged = coordinate.Selection(selected.main, selected.node, coordinate.FINALIZE, change)
             with self.subTest(path=path), \
@@ -572,6 +572,15 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual("finalized", coordinator.run())
         paths = {a["path"] for a in github.mutations[0][1]["input"]["fileChanges"]["additions"]}
         self.assertIn("spec/changelog/PROTOS_SPEC_CHANGELOG-0.1.400-0.1.499.md", paths)
+
+    def test_minor_series_transition_is_committed(self):
+        github = FakeGitHub(self.repo, self.repo.base, [node(1, self.repo.series())])
+        self.assertEqual("finalized", self.coordinator(github).run())
+        data = github.mutations[0][1]["input"]
+        self.assertEqual("Finalize integration metadata for 0.5.0", data["message"]["headline"])
+        self.assertIn("changelog/CHANGELOG-0.4.md",
+                      {a["path"] for a in data["fileChanges"]["additions"]})
+        self.assertIn({"path": finalize.SERIES_REQUEST}, data["fileChanges"]["deletions"])
 
     def test_missing_or_failed_evidence_publishes_nothing(self):
         head = self.branch("one")
