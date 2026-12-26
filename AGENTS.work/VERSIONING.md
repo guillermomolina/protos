@@ -14,7 +14,9 @@ version changes only through:
 - that per-integration finalization (`tools/merge_metadata/finalize.py`);
 - the existing release-candidate transition `V-SNAPSHOT` → `V`, applied to the
 candidate only (`AGENTS.work/RELEASE.md`); and
-- an explicitly owner-approved major/minor transition migration.
+- an owner-approved minor series transition, performed by the same finalization
+  ("Opening a minor series" below). A major transition has no tool and needs an
+  explicitly owner-approved migration.
 
 Ordinary development MUST NOT modify `pom.xml` to advance the version, MUST
 NOT reserve or predict future versions, and MUST NOT edit the root
@@ -88,6 +90,30 @@ an unfinalized, invalid, stale or unproven candidate. No metadata commit is
 ever created on `main`, and integration into `main` runs no further test
 suite.
 
+### Opening a minor series
+<!-- GITHUB039 -->
+
+A Pull Request opens the next implementation minor series only when it adds
+`changelog/pending/NEXT_SERIES`, whose only content is one line with the first
+version of that series, such as `0.5.0`. Only the owner can approve it. The
+approval is the version in `tools/merge_metadata/approved_series.txt` on `main`:
+finalization reads it from the Pull Request base, so it must be integrated
+earlier and a Pull Request cannot approve itself. Agents MUST NOT change that
+file or add a request without an explicit owner decision.
+
+The Pull Request still needs an ordinary fragment. Its finalization, with the
+same prospective validation, evidence and acceptance as any other:
+
+- sets `MAJOR.(MINOR+1).0-SNAPSHOT`;
+- moves all sections of the closed series unchanged to a new
+  `changelog/CHANGELOG-X.Y.md` and links it from the root `CHANGELOG.md`;
+- starts the root `CHANGELOG.md` with the `X.(Y+1).0` section; and
+- deletes the request together with the fragments.
+
+A malformed or unapproved request, one for any other version, one that `main`
+has already satisfied, or an existing archive fails closed and changes nothing.
+The next ordinary Pull Request becomes `X.(Y+1).1`.
+
 ### Implementation changelog archive discipline
 
 The root `CHANGELOG.md` is the only live consolidated implementation
@@ -103,14 +129,11 @@ changelog-archive maintenance task whose purpose includes that historical edit.
 The archive layout follows implementation version series:
 
 - `CHANGELOG.md` contains the current implementation series;
-- `changelog/CHANGELOG-0.2.md` contains the closed `0.2.x` series; and
-- `changelog/CHANGELOG-0.1.md` contains the closed `0.1.x` series.
+- each `changelog/CHANGELOG-X.Y.md` contains the closed `X.Y.x` series.
 
-When an explicitly approved implementation major/minor transition closes the
-current series, archive that closed series as a whole under
-`changelog/CHANGELOG-X.Y.md` and leave the root `CHANGELOG.md` as the live file
-for the new series. Do not move or rewrite historical entries as part of
-unrelated work.
+The finalization that opens a minor series archives the closed one as a whole
+and leaves the root `CHANGELOG.md` as the live file for the new series. Do not
+move or rewrite historical entries as part of unrelated work.
 
 Because fragments are independent files, concurrent changes need no
 changelog reconciliation during development: a change adds its fragment

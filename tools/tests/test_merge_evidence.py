@@ -453,7 +453,11 @@ class ProspectiveEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.repo = Repository(self)
         self.base = self.repo.base
-        self.head = self.repo.substantive()
+        self.validate(self.repo.substantive())
+
+    def validate(self, head):
+        """Record a successful prospective FULL run of head."""
+        self.head = head
         self.head_tree = self.repo.git("rev-parse", self.head + "^{tree}")
         self.candidate = self.repo.candidate(self.base, self.head)
         self.change, self.validated, self.tree = finalize.prospective_commit(
@@ -472,7 +476,7 @@ class ProspectiveEvidenceTests(unittest.TestCase):
                 "eventCandidate": {"commit": self.candidate, "tree": self.head_tree,
                                    "parents": [self.base, self.head]},
                 "validatedCommit": self.validated, "validatedTree": self.tree,
-                "validatedParents": [self.head], "implementationVersion": "0.4.289-SNAPSHOT",
+                "validatedParents": [self.head], "implementationVersion": self.change.version,
                 "validationProfile": "FULL", "verdict": "pass"}}
 
     def github(self, result=None, run=None, jobs=None, content=None, members=None):
@@ -704,6 +708,15 @@ class ProspectiveEvidenceTests(unittest.TestCase):
         github.responses[REPO + "/git/ref/heads/main"] = {"object": {"sha": finalized}}
         with self.assertRaises(evidence.EvidenceError):
             evidence.accept(github, self.repo.root, PR, self.base, finalized, candidate, ACCEPT_RUN, 1)
+
+    def test_minor_series_transition_is_accepted(self):
+        self.repo.checkout(self.base)
+        self.validate(self.repo.series())
+        finalized, candidate = self.publish()
+        record = evidence.accept(self.full, self.repo.root, PR, self.base, finalized, candidate,
+                                 ACCEPT_RUN, 1)
+        self.assertEqual(("ACCEPTED", "0.5.0-SNAPSHOT"),
+                         (record["verdict"], record["implementationVersion"]))
 
     def test_evidence_must_predate_metadata_publication(self):
         finalized, candidate = self.publish()

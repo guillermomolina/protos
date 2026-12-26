@@ -29,6 +29,14 @@ python3 tools/merge_metadata/finalize.py preview --base <main SHA> --head <PR he
 python3 tools/merge_metadata/finalize.py apply --base <main SHA> --head <PR head SHA>
 ```
 
+A Pull Request opens the next implementation minor series only when it adds
+`changelog/pending/NEXT_SERIES`, whose only content is one line with the first
+version of that series, such as `0.5.0`. The file is not a fragment: the
+Pull Request still needs one. Only the owner can approve a series, beforehand,
+in `tools/merge_metadata/approved_series.txt` on `main`; without that approval
+the Pull Request cannot be finalized. See "Opening a minor series" in
+`AGENTS.work/VERSIONING.md`.
+
 This README is never consumed.
 
 See `AGENTS.work/VERSIONING.md` for the complete policy.

@@ -47,6 +47,8 @@ POM = """<?xml version="1.0" encoding="UTF-8"?>
 def implementation_changelog(newest="0.4.287"):
     old = finalize.INTRODUCTION_MIGRATIONS[finalize.IMPLEMENTATION_CHANGELOG][0]
     return ("# Protos Implementation Changelog\n\n" + old
+            + "\nHistorical implementation changelogs:\n\n"
+              "- [0.3.x](changelog/CHANGELOG-0.3.md)\n"
             + "\n## %s\n\n- Historical entry.\n\n## 0.4.286\n\n- Older entry.\n" % newest)
 
 
@@ -97,6 +99,7 @@ class Repository:
         self.write("changelog/CHANGELOG-0.3.md", "# Archived 0.3\n")
         self.write("changelog/pending/README.md", "Implementation fragments.\n")
         self.write("spec/changelog/pending/README.md", "Specification fragments.\n")
+        self.write(finalize.SERIES_APPROVAL, "0.5.0\n")
         self.write("src/code.txt", "code\n")
         self.base = self.commit("Initial")
 
@@ -130,6 +133,11 @@ class Repository:
         if spec:
             self.write("spec/changelog/pending/%s.md" % name, "- Specify %s.\n" % name)
         return self.commit("Substantive " + name)
+
+    def series(self, request="0.5.0\n", name="series"):
+        """A substantive change that also asks to open a minor series."""
+        self.write(finalize.SERIES_REQUEST, request)
+        return self.substantive(name)
 
     def finalize(self, base, head):
         self.checkout(head)
@@ -462,6 +470,134 @@ class MetadataTests(unittest.TestCase):
                                            "--base", self.repo.base, "--head", head]))
         self.assertEqual(1, finalize.main(["--root", str(self.repo.root), "preview",
                                            "--base", "main", "--head", head]))
+
+
+class MinorSeriesTests(unittest.TestCase):
+    """GITHUB039: a Pull Request opens the next implementation minor series."""
+
+    ARCHIVE = "changelog/CHANGELOG-0.4.md"
+
+    def setUp(self):
+        self.repo = Repository(self)
+        self.base = self.repo.base
+
+    def rejected(self, base, head, contains):
+        with self.assertRaises(finalize.FinalizationError) as raised:
+            finalize.calculate(self.repo.root, base, head)
+        self.assertIn(contains, str(raised.exception))
+        with self.assertRaises(finalize.FinalizationError):
+            finalize.classify(self.repo.root, "pull_request", base, head,
+                              self.repo.candidate(base, head))
+
+    def test_transition_archives_the_closed_series_byte_for_byte(self):
+        head = self.repo.series()
+        change = finalize.calculate(self.repo.root, self.base, head)
+        self.assertEqual("0.5.0-SNAPSHOT", change.version)
+        self.assertEqual("Finalize integration metadata for 0.5.0", change.headline)
+        self.assertEqual((POM % "0.5.0-SNAPSHOT").encode(), change.files["pom.xml"])
+        self.assertEqual({"changelog/pending/series.md", finalize.SERIES_REQUEST},
+                         set(change.deletions))
+        before = implementation_changelog()
+        history = before[before.index("## 0.4.287"):]
+        self.assertEqual({self.ARCHIVE: (
+            "# Protos Implementation Changelog — 0.4.x\n\n"
+            "Archived from [`../CHANGELOG.md`](../CHANGELOG.md).\n\n" + history).encode()},
+            change.additions)
+        live = change.files["CHANGELOG.md"].decode()
+        self.assertTrue(live.endswith(
+            "- [0.4.x](changelog/CHANGELOG-0.4.md)\n- [0.3.x](changelog/CHANGELOG-0.3.md)\n\n"
+            "## 0.5.0\n\n- Add series.\n"))
+        self.assertNotIn("## 0.4.", live)
+
+    def test_prospective_published_and_accepted_like_a_patch_increment(self):
+        head = self.repo.series()
+        identity = finalize.classify(self.repo.root, "pull_request", self.base, head,
+                                     self.repo.candidate(self.base, head))
+        self.assertEqual(("prospective", "0.5.0-SNAPSHOT"), (identity["mode"], identity["version"]))
+        published = self.repo.finalize(self.base, head)
+        self.assertEqual(identity["validatedTree"], finalize.tree(self.repo.root, published))
+        self.assertIn("ALREADY_FINALIZED", finalize.apply(self.repo.root, self.base, head))
+        verified = finalize.verify_pr(self.repo.root, self.base, published,
+                                      self.repo.candidate(self.base, published))
+        self.assertEqual("0.5.0-SNAPSHOT", verified.version)
+        # Altered history is not the calculated archive.
+        self.repo.checkout(head)
+        finalize.apply(self.repo.root, self.base, head)
+        self.repo.write(self.ARCHIVE, "# Tampered\n")
+        forged = self.repo.commit("Forged")
+        with self.assertRaises(finalize.FinalizationError):
+            finalize.verify_finalization(self.repo.root, self.base, forged)
+        # Recovery restores the request, so the head can be finalized again.
+        self.repo.checkout(published)
+        self.repo.git("revert", "--no-edit", published)
+        self.assertEqual(finalize.tree(self.repo.root, head),
+                         finalize.tree(self.repo.root, self.repo.git("rev-parse", "HEAD")))
+
+    def test_ordinary_pr_after_the_transition(self):
+        opened = self.repo.finalize(self.base, self.repo.series())
+        change = finalize.calculate(self.repo.root, opened, self.repo.substantive("next"))
+        self.assertEqual("0.5.1-SNAPSHOT", change.version)
+        self.assertEqual({}, change.additions)
+        self.assertTrue(change.files["CHANGELOG.md"].decode().endswith(
+            "\n\n## 0.5.1\n\n- Add next.\n\n## 0.5.0\n\n- Add series.\n"))
+
+    def test_stale_base_and_satisfied_request(self):
+        head = self.repo.series()
+        self.repo.checkout(self.base)
+        moved = self.repo.finalize(self.base, self.repo.substantive("other"))
+        self.rejected(moved, head, "not an ancestor")
+        # Updated with the new main, the same request still opens the series.
+        self.repo.checkout(moved)
+        opened = self.repo.finalize(moved, self.repo.series())
+        self.assertIn("## 0.4.289\n\n- Add other.", self.repo.text(opened, self.ARCHIVE))
+        # Another Pull Request with the same request never opens a second series.
+        self.rejected(opened, self.repo.series(name="late"), "already at 0.5.0-SNAPSHOT")
+
+    def test_existing_archive_or_foreign_section_is_rejected(self):
+        self.repo.write(self.ARCHIVE, "# Existing\n")
+        base = self.repo.commit("Existing archive")
+        self.rejected(base, self.repo.series(), "already exists")
+        self.repo.checkout(self.base)
+        self.repo.write("CHANGELOG.md", implementation_changelog() + "\n## 0.3.9\n\n- Old.\n")
+        base = self.repo.commit("Foreign section")
+        self.rejected(base, self.repo.series(), "0.3.9")
+
+    def test_malformed_requests_are_rejected(self):
+        for request, contains in (("", "exactly one line"), ("0.5.0", "exactly one line"),
+                                  ("0.5\n", "exactly one line"), ("0.5.1\n", "exactly one line"),
+                                  ("0.05.0\n", "exactly one line"),
+                                  ("0.5.0\n0.6.0\n", "exactly one line"),
+                                  ("0.4.0\n", "already at"), ("0.6.0\n", "starts at 0.5.0"),
+                                  ("1.0.0\n", "starts at 0.5.0")):
+            with self.subTest(request=request):
+                self.repo.checkout(self.base)
+                self.rejected(self.base, self.repo.series(request), contains)
+        # A misspelled name is an invalid pending entry, never an ordinary fragment.
+        self.repo.checkout(self.base)
+        self.repo.write("changelog/pending/NEXT-SERIES", "0.5.0\n")
+        self.rejected(self.base, self.repo.substantive(), "must be a .md file")
+        # The request does not replace the ordinary fragment.
+        self.repo.checkout(self.base)
+        self.repo.write(finalize.SERIES_REQUEST, "0.5.0\n")
+        self.rejected(self.base, self.repo.substantive(fragment=False), "no implementation")
+
+    def test_only_an_approval_in_the_base_counts(self):
+        self.repo.write(finalize.SERIES_APPROVAL, "0.4.0\n")
+        base = self.repo.commit("Not approved")
+        self.rejected(base, self.repo.series(), "owner approval")
+        # The Pull Request approves itself.
+        self.repo.checkout(base)
+        self.repo.write(finalize.SERIES_APPROVAL, "0.5.0\n")
+        self.rejected(base, self.repo.series(), "owner approval")
+        self.repo.checkout(base)
+        self.repo.remove(finalize.SERIES_APPROVAL)
+        base = self.repo.commit("No approval file")
+        self.rejected(base, self.repo.series(), "is missing")
+
+    def test_request_inherited_from_the_base_is_rejected(self):
+        self.repo.write(finalize.SERIES_REQUEST, "0.5.0\n")
+        base = self.repo.commit("Inherited request")
+        self.rejected(base, self.repo.substantive(), "already present in the base")
 
 
 class ProspectiveCandidateTests(unittest.TestCase):

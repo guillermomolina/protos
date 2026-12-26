@@ -34,6 +34,15 @@ required exhaustive remote PR validation:
   ``spec/AGENTS.md`` archive discipline); archiving alone assigns no revision;
 - consumed fragments are deleted; both pending README files remain.
 
+A Pull Request that adds ``changelog/pending/NEXT_SERIES`` asks to open the
+next implementation minor series (GITHUB039). Its only content is the first
+version of that series, ``X.(Y+1).0``. Only the owner can approve it, in
+``tools/merge_metadata/approved_series.txt``, and the approval is read from the
+PR base, so a Pull Request can never approve itself. The version then becomes
+``X.(Y+1).0-SNAPSHOT``, the sections of the closed series move, byte for byte,
+to the new archive ``changelog/CHANGELOG-X.Y.md``, and the request is consumed
+with the fragments. Any other request fails closed.
+
 Ordinary Pull Requests may not modify, remove or create changelog archives;
 only the calculated archive addition may create one.
 
@@ -115,6 +124,14 @@ ARCHIVE_DIRECTORIES = ("changelog", SPECIFICATION_ARCHIVE_DIRECTORY)
 SPECIFICATION_ARCHIVE_RE = re.compile(
     r"spec/changelog/PROTOS_SPEC_CHANGELOG-([0-9]+)\.([0-9]+)\.([0-9]+)"
     r"-([0-9]+)\.([0-9]+)\.([0-9]+)\.md")
+IMPLEMENTATION_ARCHIVE_RE = re.compile(r"changelog/CHANGELOG-[0-9]+\.[0-9]+\.md")
+IMPLEMENTATION_ARCHIVE_LINK_RE = re.compile(
+    r"^- \[[0-9]+\.[0-9]+\.x\]\(changelog/CHANGELOG-[0-9]+\.[0-9]+\.md\)$", re.MULTILINE)
+# Request for a new minor series and its owner approval. Both files contain
+# exactly one line with the first version of the series.
+SERIES_REQUEST = IMPLEMENTATION_PENDING + "/NEXT_SERIES"
+SERIES_APPROVAL = "tools/merge_metadata/approved_series.txt"
+SERIES_RE = re.compile(r"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.0)\n")
 SPECIFICATION_SECTION_RE = re.compile(r"^## \[([0-9]+)\.([0-9]+)\.([0-9]+)\]", re.MULTILINE)
 LEVEL_TWO_HEADING_RE = re.compile(r"^## ", re.MULTILINE)
 ARCHIVE_LINK_RE = re.compile(r"^- \[[^\]]+\]\(changelog/PROTOS_SPEC_CHANGELOG-[^)]+\.md\)$",
@@ -301,6 +318,35 @@ def next_patch_version(snapshot: str) -> str:
     return f"{major}.{minor}.{int(patch) + 1}-SNAPSHOT"
 
 
+def series_version(root: Path, revision: str, path: str) -> str:
+    match = SERIES_RE.fullmatch(text_at(root, revision, path))
+    if match is None:
+        fail(f"{path} at {revision} must contain exactly one line MAJOR.MINOR.0")
+    return match.group(1)
+
+
+def requested_series_version(root: Path, base: str, head: str, base_version: str) -> str | None:
+    """Return the approved first snapshot of the series that head opens, if any."""
+    if SERIES_REQUEST not in entries(root, head, IMPLEMENTATION_PENDING):
+        return None
+    if SERIES_REQUEST in entries(root, base, IMPLEMENTATION_PENDING):
+        fail(f"{SERIES_REQUEST} is already present in the base; only the Pull Request that "
+             "opens the series may add it")
+    requested = series_version(root, head, SERIES_REQUEST)
+    major, minor, _ = version_key(base_version)
+    if version_key(requested) <= (major, minor, 0):
+        fail(f"{SERIES_REQUEST} requests {requested}, but main is already at {base_version}; "
+             "remove the request")
+    if version_key(requested) != (major, minor + 1, 0):
+        fail(f"{SERIES_REQUEST} requests {requested}, but the next minor series after "
+             f"{base_version} starts at {major}.{minor + 1}.0")
+    approved = series_version(root, base, SERIES_APPROVAL)
+    if approved != requested:
+        fail(f"{SERIES_REQUEST} requests {requested}, but the owner approval in "
+             f"{SERIES_APPROVAL} of the base is {approved}")
+    return requested + "-SNAPSHOT"
+
+
 def root_version(pom: str, label: str) -> str:
     try:
         version = _pom_version_from_text(pom)
@@ -332,7 +378,7 @@ def pending_fragments(root: Path, base: str, head: str, directory: str) -> list[
             fail(f"inherited pending fragment changed or removed: {path}")
     fragments = []
     for path in sorted(head_entries, key=os.fsencode):
-        if path == readme:
+        if path in (readme, SERIES_REQUEST):
             continue
         mode, kind, oid = head_entries[path]
         if kind != "blob" or mode != REGULAR_FILE_MODE:
@@ -457,6 +503,36 @@ def newest_implementation_section(changelog: str) -> str | None:
     return match.group(1) if match else None
 
 
+def archive_closed_series(root: Path, head: str, changelog: str,
+                          closed: str) -> tuple[str, dict[str, bytes]]:
+    """Move every section of the closed series, byte for byte, to its new archive.
+
+    Return the remaining introduction, which links the archive, and the archive.
+    """
+    series = version_key(closed)[:2]
+    name = f"{series[0]}.{series[1]}"
+    path = f"changelog/CHANGELOG-{name}.md"
+    if path in entries(root, head, "changelog"):
+        fail(f"archive {path} already exists while its series remains live")
+    headings = list(IMPLEMENTATION_HEADING_RE.finditer(changelog))
+    foreign = [m.group(1) for m in headings if version_key(m.group(1))[:2] != series]
+    if not headings or foreign:
+        fail(f"{IMPLEMENTATION_CHANGELOG} must contain only sections of the closed {name}.x "
+             "series: " + (", ".join(foreign) or "no section found"))
+    start = headings[0].start()
+    introduction, sections = changelog[:start], changelog[start:]
+    first = IMPLEMENTATION_ARCHIVE_LINK_RE.search(introduction)
+    if first is None:
+        fail("no historical implementation changelog index found")
+    if f"({path})" in introduction:
+        fail(f"{IMPLEMENTATION_CHANGELOG} already links {path}")
+    introduction = (introduction[:first.start()] + f"- [{name}.x]({path})\n"
+                    + introduction[first.start():])
+    archive = (f"# Protos Implementation Changelog — {name}.x\n\n"
+               "Archived from [`../CHANGELOG.md`](../CHANGELOG.md).\n\n" + sections)
+    return introduction, {path: archive.encode("utf-8")}
+
+
 def version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.removesuffix("-SNAPSHOT").split("."))
 
@@ -485,7 +561,8 @@ def calculate(root: Path, base: str, head: str) -> Transformation:
         fail(f"unfinalized head project version {head_version} differs from base "
              f"{base_version}: the head already carries a version change or stale "
              "finalization; follow the recovery procedure in CONTRIBUTING.md")
-    version = next_patch_version(base_version)
+    series = requested_series_version(root, base, head, base_version)
+    version = series or next_patch_version(base_version)
 
     changelogs = {}
     for path in CHANGELOGS:
@@ -515,9 +592,14 @@ def calculate(root: Path, base: str, head: str) -> Transformation:
     new_pom = increment_pom(head_pom, version, "finalized pom.xml")
     revision = None
     spec_changelog = changelogs[SPECIFICATION_CHANGELOG]
+    additions: dict[str, bytes] = {}
+    body = render_body(implementation)
     try:
-        updated, label = consolidate_implementation(
-            changelog, render_body(implementation), new_pom)
+        if series:
+            introduction, additions = archive_closed_series(root, head, changelog, base_version)
+            updated, label = f"{introduction}## {public}\n\n{body}", public
+        else:
+            updated, label = consolidate_implementation(changelog, body, new_pom)
         if label != public:
             fail(f"consolidated section {label} does not match {public}")
         files[IMPLEMENTATION_CHANGELOG] = updated.encode("utf-8")
@@ -526,11 +608,14 @@ def calculate(root: Path, base: str, head: str) -> Transformation:
                 spec_changelog, render_body(specification), committer_date(root, head))
     except ConsolidationError as exc:
         fail(str(exc))
-    spec_changelog, additions = archive_completed_blocks(root, head, spec_changelog)
+    spec_changelog, spec_additions = archive_completed_blocks(root, head, spec_changelog)
+    additions = {**additions, **spec_additions}
     if spec_changelog != text_at(root, head, SPECIFICATION_CHANGELOG):
         files[SPECIFICATION_CHANGELOG] = spec_changelog.encode("utf-8")
     files[POM] = new_pom.encode("utf-8")
     deletions = tuple(path for path, _ in implementation + specification)
+    if series:
+        deletions += (SERIES_REQUEST,)
     return Transformation(base, head, base_version, version, revision, files, deletions, additions)
 
 
