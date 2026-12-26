@@ -238,7 +238,8 @@ protos -e 'print(process.args().size())' a b c
   fallback and no implicit `.protos` extension.
 
 `print(value)` is a host-provided convenience installed only in the initial
-CLI entry context. It writes a line to Process stdout and is not a Core or
+CLI entry context, including the initial module of a source file started with
+`--service=<binding>`. It writes a line to Process stdout and is not a Core or
 standard Prelude binding. Closures defined in that context can capture it
 through ordinary lexical lookup. Imported SOURCEs and MODULE initializers have
 their own contexts and do not automatically receive the caller's local

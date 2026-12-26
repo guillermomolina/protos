@@ -99,6 +99,7 @@ public final class ProtosActorBootstrap {
                         canonicalModuleKey,
                         bindingName,
                         transferredArguments,
+                        Map.of(),
                         null,
                         null);
         return sequence.runSynchronously();
@@ -123,6 +124,26 @@ public final class ProtosActorBootstrap {
             String bindingName,
             List<?> transferredArguments,
             CompletableFuture<Boolean> outcome) {
+        return controlTurn(
+                actor,
+                scheduler,
+                prelude,
+                canonicalModuleKey,
+                bindingName,
+                transferredArguments,
+                Map.of(),
+                outcome);
+    }
+
+    private Runnable controlTurn(
+            ProtosActor actor,
+            ProtosActorScheduler scheduler,
+            ProtosPrelude prelude,
+            ProtosModuleKey canonicalModuleKey,
+            String bindingName,
+            List<?> transferredArguments,
+            Map<String, ?> hostLocals,
+            CompletableFuture<Boolean> outcome) {
         Objects.requireNonNull(scheduler, "scheduler");
         Sequence sequence =
                 new Sequence(
@@ -132,6 +153,7 @@ public final class ProtosActorBootstrap {
                         canonicalModuleKey,
                         bindingName,
                         transferredArguments,
+                        hostLocals,
                         scheduler,
                         outcome);
         return new ProtosActorScheduler.HostEntryFailureAwareControl() {
@@ -174,6 +196,8 @@ public final class ProtosActorBootstrap {
         private final ProtosModuleKey canonicalModuleKey;
         private final String bindingName;
         private final List<?> transferredArguments;
+        /** Host-supplied local slots of a RootActor service's initial module; otherwise empty. */
+        private final Map<String, ?> hostLocals;
         private final ProtosActorScheduler scheduler;
         private final CompletableFuture<Boolean> outcome;
         private ProtosObjectValue bootstrapContext;
@@ -200,6 +224,7 @@ public final class ProtosActorBootstrap {
                 ProtosModuleKey canonicalModuleKey,
                 String bindingName,
                 List<?> transferredArguments,
+                Map<String, ?> hostLocals,
                 ProtosActorScheduler scheduler,
                 CompletableFuture<Boolean> outcome) {
             this.moduleRuntime = Objects.requireNonNull(moduleRuntime, "moduleRuntime");
@@ -210,6 +235,7 @@ public final class ProtosActorBootstrap {
             this.bindingName = Objects.requireNonNull(bindingName, "bindingName");
             this.transferredArguments =
                     Objects.requireNonNull(transferredArguments, "transferredArguments");
+            this.hostLocals = Map.copyOf(hostLocals);
             this.scheduler = scheduler;
             this.outcome = outcome;
         }
@@ -646,9 +672,24 @@ public final class ProtosActorBootstrap {
                             canonicalModuleKey,
                             activation,
                             actor.isRootActorForRuntime()
-                                    ? rootBootstrapLocals(actor, prelude)
+                                    ? initialModuleLocals()
                                     : Map.of());
             return new ProtosPreparedCalls.ModuleInitializationCall(initialModule);
+        }
+
+        private Map<String, ?> initialModuleLocals() {
+            Map<String, Object> locals = rootBootstrapLocals(actor, prelude);
+            if (hostLocals.isEmpty()) {
+                return locals;
+            }
+            Map<String, Object> combined = new LinkedHashMap<>(locals);
+            for (Map.Entry<String, ?> entry : hostLocals.entrySet()) {
+                if (combined.putIfAbsent(entry.getKey(), entry.getValue()) != null) {
+                    throw new IllegalStateException(
+                            "duplicate RootActor bootstrap local: " + entry.getKey());
+                }
+            }
+            return combined;
         }
 
         private ProtosCallRequest prepareBinding(Object moduleResult) {
@@ -791,7 +832,18 @@ public final class ProtosActorBootstrap {
             ProtosPrelude prelude,
             ProtosModuleKey canonicalModuleKey,
             String bindingName) {
+        return startRootService(process, prelude, canonicalModuleKey, bindingName, Map.of());
+    }
+
+    /** As the overload without host locals, adding {@code hostLocals} to the initial module. */
+    static CompletableFuture<Boolean> startRootService(
+            ProtosProcessRuntime process,
+            ProtosPrelude prelude,
+            ProtosModuleKey canonicalModuleKey,
+            String bindingName,
+            Map<String, ?> hostLocals) {
         Objects.requireNonNull(process, "process");
+        Objects.requireNonNull(hostLocals, "hostLocals");
         Objects.requireNonNull(prelude, "prelude");
         Objects.requireNonNull(canonicalModuleKey, "canonicalModuleKey");
         Objects.requireNonNull(bindingName, "bindingName");
@@ -821,6 +873,7 @@ public final class ProtosActorBootstrap {
                         canonicalModuleKey,
                         bindingName,
                         List.of(),
+                        hostLocals,
                         outcome);
         scheduler.attach(root);
         try {

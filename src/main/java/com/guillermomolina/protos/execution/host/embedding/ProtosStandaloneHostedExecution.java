@@ -1157,6 +1157,20 @@ public final class ProtosStandaloneHostedExecution {
             ProtosModuleKey entryModule,
             String bootstrapBinding)
             throws IOException {
+        return bootstrapRootActorService(bootstrap, entryModule, bootstrapBinding, Map.of());
+    }
+
+    /**
+     * As the overload without host locals, additionally giving the RootActor's initial module the
+     * local slots {@code hostLocals}. A name that is already a bootstrap-local slot is a host
+     * failure.
+     */
+    static boolean bootstrapRootActorService(
+            ProtosStandaloneProcessBootstrap.Result bootstrap,
+            ProtosModuleKey entryModule,
+            String bootstrapBinding,
+            Map<String, ?> hostLocals)
+            throws IOException {
         Objects.requireNonNull(bootstrap, "bootstrap");
         Objects.requireNonNull(entryModule, "entryModule");
         Objects.requireNonNull(bootstrapBinding, "bootstrapBinding");
@@ -1170,7 +1184,7 @@ public final class ProtosStandaloneHostedExecution {
                                                 "RootActor service bootstrap requires an owning Core prelude"));
         CompletableFuture<Boolean> outcome =
                 ProtosActorBootstrap.startRootService(
-                        process, prelude, entryModule, bootstrapBinding);
+                        process, prelude, entryModule, bootstrapBinding, hostLocals);
         /*
          * I158 / D251-A1: synchronous for the host only. The guest initialization may suspend in
          * pending Future.value() calls; it then holds no scheduler carrier, and this host thread
