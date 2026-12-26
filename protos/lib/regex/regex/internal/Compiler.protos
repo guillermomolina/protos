@@ -18,7 +18,7 @@
 CompilerTokens: import("./CompilerTokens.protos")
 CompilerClasses: import("./CompilerClasses.protos")
 
-create: (sized, accumulators, singleton, union, intersect, complement, subtract, fromPairs, maxScalar, scalarSet, propertySet, isLineTerminator, digitSet, spaceSet, wordSet, dotSet, lineTerminatorSet, caseFolder, isAsciiLetter, isAsciiDigit, hexValue, isPatternWhiteSpace, decodeScalars, newPattern) => {
+create: (sized, accumulators, singleton, unionAll, intersect, complement, subtract, fromPairs, maxScalar, scalarSet, propertySet, isLineTerminator, digitSet, spaceSet, wordSet, dotSet, lineTerminatorSet, caseFolder, isAsciiLetter, isAsciiDigit, hexValue, isPatternWhiteSpace, decodeScalars, newPattern) => {
     compileSource: (source, flags) => {
         String.recognizes(source).ifFalse(() => {
             Error().signal()
@@ -283,7 +283,7 @@ create: (sized, accumulators, singleton, union, intersect, complement, subtract,
         parseProperty: tokens.slotValue("parseProperty")
         parseEscape: tokens.slotValue("parseEscape")
         skipIgnorable: tokens.slotValue("skipIgnorable")
-        classes: CompilerClasses.create(scalarAt, () => position, (value) => { position = value }, caseFold, singleton, fromPairs, union, intersect, subtract, complement, extended, isPatternWhiteSpace, parseEscape, sized, accumulators)
+        classes: CompilerClasses.create(scalarAt, () => position, (value) => { position = value }, caseFold, singleton, fromPairs, unionAll, intersect, subtract, complement, extended, isPatternWhiteSpace, parseEscape, sized, accumulators)
         literalSet: classes.slotValue("literalSet")
         newClassFrame: classes.slotValue("newClassFrame")
         addNested: classes.slotValue("addNested")

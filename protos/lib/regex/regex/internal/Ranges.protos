@@ -352,6 +352,28 @@ create: (Arrays) => {
         result
     }
 
+    // Answers the union of the first `count` entries of `sets`, at least one,
+    // by balanced pairwise unions, so no accumulated prefix is copied once per
+    // set. The entries of `sets` are overwritten.
+    unionAll: (sets, count) => {
+        remaining: count
+        while(remaining > 1) {
+            merged: 0
+            index: 0
+            while(index < remaining) {
+                if((index + 1) < remaining) {
+                    sets[merged] = union(sets[index], sets[index + 1])
+                } else {
+                    sets[merged] = sets[index]
+                }
+                merged = merged + 1
+                index = index + 2
+            }
+            remaining = merged
+        }
+        sets[0]
+    }
+
     intersect: (left, right) => {
         leftSize: left.size()
         rightSize: right.size()
@@ -547,6 +569,7 @@ create: (Arrays) => {
         newRangeWriter: newRangeWriter
         singleton: singleton
         union: union
+        unionAll: unionAll
         intersect: intersect
         complement: complement
         subtract: subtract

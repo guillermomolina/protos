@@ -1,0 +1,165 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/protoslang/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Opt-in Regex diagnostic benchmark. Run from the repository root:
+//
+//     protos protos/benchmarks/regex/Run.protos [workload] [lines] [rounds]
+//
+// The subject repeats one ASCII line of 93 scalars and is built before its
+// measurement; patterns are compiled before it too. Round 0 of a workload is
+// its first use in the process only when that workload is the only one
+// selected, so select one per process to measure what a short script pays.
+// Under `--restricted` the harness still validates every result and reports
+// zero durations.
+
+Regex: import("std:regex/regex")
+JSON: import("std:json/json")
+
+writer: TextWriter(process.stdout(), process.stdoutEncoding())
+timed: context.hasSlot("timing")
+
+line: "- PERF068: Keep the reader bounded while it copies 42 records, and report each failure once."
+
+// Decimal text of an Integer through the canonical JSON number encoding.
+decimal: (value) => {
+    JSON.encode(JSON.number(value, 0))
+}
+
+sample: () => {
+    result: 0
+    if(timed) {
+        result = timing.monotonicNanoseconds()
+    }
+    result
+}
+
+parseCount: (text) => {
+    value: 0
+    for(octet in Encoding.UTF8.encode(text)) {
+        ((octet >= 48) && (octet <= 57)).ifFalse(() => {
+            Error().signal()
+        })
+        value = (value * 10) + (octet - 48)
+    }
+    if(value < 1) {
+        Error().signal()
+    }
+    value
+}
+
+repeated: (text, count) => {
+    result: ""
+    unit: text
+    rest: count
+    while(rest > 0) {
+        if((rest % 2) == 1) {
+            result = result + unit
+        }
+        unit = unit + unit
+        rest = rest.div(2)
+    }
+    result
+}
+
+findAll: (pattern, text, lines) => {
+    pattern.findAll(text).size()
+}
+
+// Decodes the subject and gives up at its first scalar.
+rejectFirst: (pattern, text, lines) => {
+    result: 0
+    (pattern.fullMatch(text) === null).ifFalse(() => {
+        result = 1
+    })
+    result
+}
+
+splitFields: (pattern, text, lines) => {
+    pattern.split(text).size() - 1
+}
+
+// One search per short subject, as a script that reads a file by lines does.
+searchLines: (pattern, text, lines) => {
+    result: 0
+    index: 0
+    while(index < lines) {
+        (pattern.search(line) === null).ifFalse(() => {
+            result = result + 1
+        })
+        index = index + 1
+    }
+    result
+}
+
+// Name, pattern, operation, and expected results per line. Comparing them
+// attributes the cost: `decode` is the subject alone, the `absent` pair adds
+// start threads that never survive, and the others add surviving threads and
+// match construction.
+workloads: Array(
+    Array("decode", "~", rejectFirst, 0),
+    Array("absent-literal", "~", findAll, 0),
+    Array("absent-sequence", "~+[0-9][0-9][0-9]", findAll, 0),
+    Array("selective", "[A-Z]+[0-9][0-9][0-9]", findAll, 1),
+    Array("alternatives", "Keep|records|once", findAll, 3),
+    Array("words", "\\b[a-z]+\\b", findAll, 12),
+    Array("broad", "[^\\n]+", findAll, 1),
+    Array("split", "\\n", splitFields, 1),
+    Array("short-lines", "^- ([A-Z]+[0-9]+): (.*)$", searchLines, 1),
+    Array("short-lines-absent", "~+[0-9][0-9][0-9]", searchLines, 0)
+)
+
+arguments: process.args()
+selected: "all"
+lines: 1024
+rounds: 3
+if(arguments.size() > 0) {
+    selected = arguments[0]
+}
+if(arguments.size() > 1) {
+    lines = parseCount(arguments[1])
+}
+if(arguments.size() > 2) {
+    rounds = parseCount(arguments[2])
+}
+
+text: repeated(line + "\n", lines)
+measured: 0
+
+for(workload in workloads) {
+    (name, source, operation, perLine): workload
+    if((selected == "all") || (selected == name)) {
+        pattern: Regex.compile(source)
+        round: 0
+        while(round < rounds) {
+            before: sample()
+            results: operation(pattern, text, lines)
+            after: sample()
+            (results == (perLine * lines)).ifFalse(() => {
+                Error().signal()
+            })
+            measured = measured + 1
+            writer.writeLine("regex workload=" + name + " scalars=" + decimal(text.size()) +
+                " round=" + decimal(round) + " results=" + decimal(results) +
+                " micros=" + decimal((after - before).div(1000))).value()
+            round = round + 1
+        }
+    }
+}
+
+// An unknown workload name measures nothing.
+if(measured == 0) {
+    Error().signal()
+}
+measured

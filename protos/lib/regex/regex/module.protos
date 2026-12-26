@@ -113,6 +113,7 @@ this.compileWithFlags: ((unicode, transfer) => {
     accumulators: ranges.slotValue("accumulators")
     singleton: ranges.slotValue("singleton")
     union: ranges.slotValue("union")
+    unionAll: ranges.slotValue("unionAll")
     intersect: ranges.slotValue("intersect")
     complement: ranges.slotValue("complement")
     subtract: ranges.slotValue("subtract")
@@ -146,13 +147,13 @@ this.compileWithFlags: ((unicode, transfer) => {
     MatchOperations: MatchSource.create(transfer)
     newMatch: MatchOperations.slotValue("newMatch")
     MatcherSource: import("./internal/Matcher.protos")
-    MatcherOperations: MatcherSource.create(sized, accumulators, contains, isLineTerminator)
+    MatcherOperations: MatcherSource.create(sized, accumulators, unionAll, contains, isLineTerminator)
     newMatcher: MatcherOperations.slotValue("newMatcher")
     PatternSource: import("./internal/Pattern.protos")
     PatternOperations: PatternSource.create(sized, accumulators, decodeScalars, appendScalar, newOutput, decodeOutput, newInput, newMatch, newMatcher, transfer)
     newPattern: PatternOperations.slotValue("newPattern")
     CompilerSource: import("./internal/Compiler.protos")
-    CompilerOperations: CompilerSource.create(sized, accumulators, singleton, union, intersect, complement, subtract, fromPairs, maxScalar, scalarSet, propertySet, isLineTerminator, digitSet, spaceSet, wordSet, dotSet, lineTerminatorSet, caseFolder, isAsciiLetter, isAsciiDigit, hexValue, isPatternWhiteSpace, decodeScalars, newPattern)
+    CompilerOperations: CompilerSource.create(sized, accumulators, singleton, unionAll, intersect, complement, subtract, fromPairs, maxScalar, scalarSet, propertySet, isLineTerminator, digitSet, spaceSet, wordSet, dotSet, lineTerminatorSet, caseFolder, isAsciiLetter, isAsciiDigit, hexValue, isPatternWhiteSpace, decodeScalars, newPattern)
     compileSource: CompilerOperations.slotValue("compileSource")
 
     // Destination-local construction for values transferred into this Actor or

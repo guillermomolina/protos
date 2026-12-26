@@ -15,7 +15,7 @@
 
 //! Private Regex compilerclasses implementation.
 
-create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, union, intersect, subtract, complement, extended, isPatternWhiteSpace, parseEscape, sized, accumulators) => {
+create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, unionAll, intersect, subtract, complement, extended, isPatternWhiteSpace, parseEscape, sized, accumulators) => {
     newAccumulator: accumulators.slotValue("create")
     add: accumulators.slotValue("add")
     get: accumulators.slotValue("get")
@@ -44,9 +44,8 @@ create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, uni
     }
 
     // The literal pairs are normalized and case-folded first; nested sets
-    // already carry their own folding. All of them are then combined by
-    // balanced pairwise unions, so no accumulated prefix is copied once per
-    // nested set. The operand storage is reused by the next operand.
+    // already carry their own folding. The operand storage is reused by the
+    // next operand.
     finishOperand: (classFrame) => {
         nestedCount: sizeOf(classFrame.nested)
         if((sizeOf(classFrame.pairs) + nestedCount) == 0) {
@@ -60,21 +59,7 @@ create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, uni
             sets[index + 1] = get(classFrame.nested, index)
             index = index + 1
         }
-        while(count > 1) {
-            merged: 0
-            index = 0
-            while(index < count) {
-                if((index + 1) < count) {
-                    sets[merged] = union(sets[index], sets[index + 1])
-                } else {
-                    sets[merged] = sets[index]
-                }
-                merged = merged + 1
-                index = index + 2
-            }
-            count = merged
-        }
-        operand: sets[0]
+        operand: unionAll(sets, count)
         clear(classFrame.pairs)
         clear(classFrame.nested)
         if(classFrame.operator === null) {

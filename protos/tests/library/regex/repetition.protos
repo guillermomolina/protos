@@ -118,6 +118,27 @@ tests: [
         requireSpan(Regex.compile("(?:a*?){4,}?b").search("aab"), 0, 3)
         requireSpan(Regex.compile("(?:(?:a?)*){7}").search("aa"), 0, 2)
     }),
+    Test("+ repeats bodies that consume and bodies that may be empty", () => {
+        for(source in Array("(a|b)+", "(a|b){1,}")) {
+            repeated: Regex.compile(source).search("xabac")
+            requireSpan(repeated, 1, 4)
+            Assertions.require(repeated.start(1) == 3)
+        }
+        lazy: Regex.compile("(a|b)+?c").search("xabac")
+        requireSpan(lazy, 1, 5)
+        Assertions.require(lazy.group(1) == "a")
+        nested: Regex.compile("((a*)b)+").fullMatch("aabbab")
+        Assertions.require((nested.start(1) == 4) && (nested.group(2) == "a"))
+        inner: Regex.compile("(?:(a?)*b)+").fullMatch("abb")
+        Assertions.require((inner.start(1) == 2) && (inner.end(1) == 2))
+        first: Regex.compile("(|a)+").search("a")
+        requireSpan(first, 0, 0)
+        Assertions.require(first.group(1) == "")
+        requireSpan(Regex.compile("(?:|a)+b").fullMatch("aab"), 0, 3)
+        requireSpan(Regex.compile("(?:a+b+)+").search("xaabbabc"), 1, 7)
+        requireSpan(Regex.compile("(?:a+){2}").fullMatch("aaa"), 0, 3)
+        Assertions.require(Regex.compile("(?:a+){4}").fullMatch("aaa") === null)
+    }),
     Test("bounds beyond signed 64 bits and several active counters", () => {
         requireSpan(Regex.compile("a{0,18446744073709551616}").search("aaa"), 0, 3)
         requireSpan(Regex.compile("(?:a{0,99999999999999999999999}b){2}").search("abb"), 0, 3)
