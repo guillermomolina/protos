@@ -101,6 +101,22 @@ tests: [
         captured: Regex.compile(repeated("(a)", 7)).fullMatch(repeated("a", 7))
         Assertions.require((captured.start(128) == 127) && (captured.group(128) == "a"))
     }),
+    Test("deeply nested alternations and sequences of empty items stay exact", () => {
+        nested: "a"
+        depth: 0
+        while(depth < 200) {
+            nested = "(?:" + nested + "|b(?:))"
+            depth = depth + 1
+        }
+        found: Regex.compile("x" + nested + "+y").search("--xabbay")
+        Assertions.require((found.start(0) == 2) && (found.end(0) == 8))
+        empties: Regex.compile(repeated("(?:)", 9) + "a{0}(b)" + repeated("(?:)", 9)).search("ab")
+        Assertions.require((empties.start(0) == 1) && (empties.end(1) == 2))
+        Assertions.require(Regex.compile(repeated("(?:)", 9)).fullMatch("").end(0) == 0)
+        // The mandatory iteration of a `{1}` that may be empty.
+        single: Regex.compile("(?:(a*){1}b)*").fullMatch("aabb")
+        Assertions.require((single.start(1) == 3) && (single.end(1) == 3))
+    }),
     Test("counters and nullable markers stay exact on longer subjects", () => {
         subject: ""
         count: 0

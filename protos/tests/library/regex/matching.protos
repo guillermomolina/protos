@@ -77,6 +77,23 @@ tests: [
         requireSpan(Regex.compile("a*?b|a").search("xaab"), 1, 4, "aab")
         requireSpan(Regex.compile("c|b|a").search("xyabc"), 2, 3, "a")
     }),
+    Test("search finds every scalar that can begin a match", () => {
+        requireSpan(Regex.compile("a?b").search("xxb"), 2, 3, "b")
+        requireSpan(Regex.compile("a?b").search("xxab"), 2, 4, "ab")
+        requireSpan(Regex.compile("(?:a*|b)(?:c{0,2}d|e)").search("--e"), 2, 3, "e")
+        requireSpan(Regex.compile("(?:a*|b)(?:c{0,2}d|e)").search("--bccd"), 2, 6, "bccd")
+        requireSpan(Regex.compile("(?:x{0}y){2,}").search("xyxyy"), 3, 5, "yy")
+        requireSpan(Regex.compile("\\bfoo").search("xfoo foo"), 5, 8, "foo")
+        requireSpan(Regex.compile("[^a]b").search("abbb"), 1, 3, "bb")
+        requireSpan(Regex.compile("cat|\\d+|😀").search("ca 😀 7"), 3, 4, "😀")
+        requireSpan(Regex.compileWithFlags("k", "i").search("xy\u{212a}"), 2, 3, "\u{212a}")
+        requireSpan(Regex.compileWithFlags("^b", "m").search("ab\nb"), 3, 4, "b")
+        requireSpan(Regex.compile("a+b").searchFrom("abaab", 1), 2, 5, "aab")
+        requireSpan(Regex.compile("a*$").search("xyz"), 3, 3, "")
+        Assertions.require(Regex.compile("[a&&b]").search("ab") === null)
+        Assertions.require(Regex.compile("a").search("") === null)
+        Assertions.require(Regex.compile("a").search("xyz") === null)
+    }),
     Test("search follows ordered alternation and greedy or lazy priority", () => {
         requireSpan(Regex.compile("a|aa").search("aa"), 0, 1, "a")
         requireSpan(Regex.compile("aa|a").search("aa"), 0, 2, "aa")

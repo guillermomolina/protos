@@ -110,6 +110,30 @@ The 6932- and 1550857-byte sizes reproduce payload sizes reported during
 website acceptance; their contents are the deterministic pattern, not the
 website files.
 
+## Regex diagnostic benchmark
+
+`regex/Run.protos` is an opt-in diagnostic for `std:regex/regex`. It is not part
+of the portable correctness corpus or of the integrated test suite. Run it from
+the repository root:
+
+    protos protos/benchmarks/regex/Run.protos [workload] [lines] [rounds]
+
+The defaults are `all`, 1024 lines of 93 scalars, and 3 rounds. Select one
+workload per process when the first round matters: with `all`, later workloads
+run on code that earlier ones already warmed up. Every round validates its
+result count. There are no timing thresholds.
+
+| Workload | Isolates |
+|---|---|
+| `decode` | Decoding the subject, with no search |
+| `absent-literal`, `absent-sequence` | Start positions where no match can begin |
+| `selective` | A narrow set of first scalars, one match per line |
+| `alternatives` | Three literal alternatives |
+| `words` | Word boundaries and many short matches |
+| `broad` | A thread active at almost every position |
+| `split` | Field construction without captures |
+| `short-lines`, `short-lines-absent` | One search per 92-scalar subject |
+
 ## Long-line desktop workloads
 
 `ui/LongLine.protos` draws one document holding a single long logical line in a
