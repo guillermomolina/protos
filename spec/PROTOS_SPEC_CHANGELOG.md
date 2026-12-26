@@ -35,6 +35,17 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.548] - 2026-12-26
+
+### PERF092 — Reflective admission in Array range operations
+
+- `semantics/VALUES_AND_COLLECTIONS.md`: `slice`, `take`, `drop` and `zip` of
+  `std:collections/array` may send `parent()` to a source Array that has no
+  local `parent` slot. An override of `parent` inherited from a descendant Array
+  factory may run, and one that hides overrides of `at` or `size` is outside the
+  guarantee that overriding slots does not change the result. Local slots of the
+  source still never affect the result.
+
 ## [0.1.547] - 2026-12-25
 
 ### D312-B — Program-selected exit status
