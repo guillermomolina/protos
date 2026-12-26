@@ -966,6 +966,14 @@ slots such as `size`, `at`, or `each` on a source Array does not change the
 result. A violated domain or bound signals an ordinary `Error` before any
 result is exposed.
 
+Reflective admission. `slice`, `take`, `drop`, and `zip` may send the ordinary
+`parent()` message to a source Array that has no local `parent` slot, to
+establish that it uses the standard indexed behavior. An override of `parent`
+inherited from a descendant Array factory may therefore run. If that override
+answers `Array` while the factory also overrides `at` or `size`, the preceding
+guarantee about overriding slots does not apply to these four operations.
+Local slots of the source, whatever their names, never affect the result.
+
 Default `sort` comparator. `sort(array, less)` gains the default parameter
 `less: (left, right) => left < right`. The default applies only when the
 argument is absent under ordinary Closure parameter binding
@@ -1040,8 +1048,9 @@ truncation or host-width coercion. Oversized counts, including arbitrarily
 large positive Integers, saturate at the source length rather than signal.
 A wrong count type or a negative count signals an ordinary `Error`. Empty,
 full and no-op results are still fresh Arrays, never views or shared indexed
-storage; nested elements preserve their original references. Source Arrays
-remain unchanged. Extra supplied arguments follow ordinary flexible Closure
+storage; nested elements preserve their original references. Both operations
+are subject to the reflective admission rule of the copy/edit operations
+above. Source Arrays remain unchanged. Extra supplied arguments follow ordinary flexible Closure
 binding and are ignored.
 
 ## Standard Library Array bulk transformations (D213 / LIB023-C)
@@ -1064,7 +1073,8 @@ imitate indexed methods are not. Any invalid Array input signals an ordinary
 source slots that override `size`, `at`, or `each`. All resulting Arrays,
 including inner pairs and buckets, are fresh, open standard base Arrays with
 independent indexed storage. Every retained element preserves its exact
-original identity; nested objects are not cloned. Input Arrays are not
+original identity; nested objects are not cloned. `zip` is subject to the
+reflective admission rule of the copy/edit operations above. Input Arrays are not
 mutated by the library operations themselves.
 
 - `flatMap(array, transform)` invokes `transform(element)` once for each

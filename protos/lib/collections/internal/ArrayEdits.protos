@@ -15,6 +15,24 @@
 
 //! Private Array edits algorithms.
 
+/// Answers an Array with the elements of recognized `array` whose `at` and
+/// `size` are the standard ones: `array` itself when possible, otherwise a
+/// complete copy. Callers must only read it and must not expose it.
+readable: (array) => {
+    // Composition copies local slots without sending messages to `array`.
+    // `hasSlot` comes first so no composed slot can shadow `Object` here.
+    own: {
+        hasSlot: Object.slotValue("hasSlot")
+        ...array
+    }
+    if(!((own.hasSlot("at") || own.hasSlot("size")) || own.hasSlot("parent"))) {
+        if(array.parent() === Array) {
+            ^array
+        }
+    }
+    Array(...array)
+}
+
 append: (array, value) => {
     Array.recognizes(array).ifFalse(() => {
         Error().signal()
@@ -43,8 +61,8 @@ slice: (array, start, end) => {
         Error().signal()
     })
 
-    snapshot: Array(...array)
-    size: snapshot.size()
+    source: readable(array)
+    size: source.size()
 
     (((0 <= start) && (start <= end)) && (end <= size)).ifFalse(() => {
         Error().signal()
@@ -68,7 +86,7 @@ slice: (array, start, end) => {
     result: sized(count)
     index: 0
     while(index < count) {
-        result[index] = snapshot[start + index]
+        result[index] = source[start + index]
         index = index + 1
     }
     result
@@ -170,12 +188,11 @@ take: (slice, array, count) => {
         Error().signal()
     })
 
-    snapshot: Array(...array)
-    n: snapshot.size()
-    if(count >= n) {
-        ^snapshot
+    source: readable(array)
+    if(count >= source.size()) {
+        ^Array(...source)
     }
-    slice(snapshot, 0, count)
+    slice(source, 0, count)
 }
 
 drop: (slice, array, count) => {
@@ -189,13 +206,13 @@ drop: (slice, array, count) => {
         Error().signal()
     })
 
-    snapshot: Array(...array)
-    n: snapshot.size()
+    source: readable(array)
+    n: source.size()
     if(count == 0) {
-        ^snapshot
+        ^Array(...source)
     }
     if(count >= n) {
         ^Array()
     }
-    slice(snapshot, count, n)
+    slice(source, count, n)
 }

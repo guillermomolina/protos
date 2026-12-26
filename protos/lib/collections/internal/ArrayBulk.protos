@@ -16,6 +16,8 @@
 //! Internal Protos-first bulk algorithms for std:collections/Array.
 //! Not a separate supported Standard Library API.
 
+ArrayEdits: import("./ArrayEdits.protos")
+
 // Allocate a fresh base Array with count indexed null placeholders.
 sized: null
 sized = (count) => {
@@ -77,8 +79,8 @@ zip: (left, right) => {
         Error().signal()
     })
 
-    a: Array(...left)
-    b: Array(...right)
+    a: ArrayEdits.readable(left)
+    b: ArrayEdits.readable(right)
     count: a.size()
     if(b.size() < count) {
         count = b.size()

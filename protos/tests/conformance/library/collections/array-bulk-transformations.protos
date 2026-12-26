@@ -119,6 +119,20 @@ tests: Array(
         Assertions.require(Arrays.zip(Array(), Array()).size() == 0)
     }),
 
+    Test("array zip ignores own and inherited indexed protocol slots", () => {
+        MyArray: Array {
+            size: () => 99
+            at: (index) => 99
+        }
+        left: Array(1, 2, 3)
+        left.size: () => 99
+        left.at: (index) => 99
+        result: Arrays.zip(left, MyArray(10, 20))
+        Assertions.require(result.size() == 2)
+        Assertions.require(sameElements(result[0], 1, 10))
+        Assertions.require(sameElements(result[1], 2, 20))
+    }),
+
     Test("array zip results and pairs have independent storage", () => {
         source: Array(1, 2)
         result: Arrays.zip(source, source)
