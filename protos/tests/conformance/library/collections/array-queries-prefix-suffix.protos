@@ -327,6 +327,18 @@ tests: Array(
         Assertions.require(sameElements(Arrays.drop(source, 2), 3))
     }),
 
+    Test("array take and drop ignore inherited indexed protocol slots", () => {
+        MyArray: Array {
+            size: () => 99
+            at: (index) => 99
+        }
+        source: MyArray(1, 2, 3)
+        Assertions.require(sameElements(Arrays.take(source, 2), 1, 2))
+        Assertions.require(sameElements(Arrays.take(source, 50), 1, 2, 3))
+        Assertions.require(sameElements(Arrays.drop(source, 2), 3))
+        Assertions.require(sameElements(Arrays.drop(source, 50)))
+    }),
+
     Test("array queries and copies accept descendant arrays", () => {
         MyArray: Array { label: 9 }
         source: MyArray(1, 2, 3)

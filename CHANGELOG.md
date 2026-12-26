@@ -16,6 +16,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.392
+
+- `PERF092`: `slice`, `take` and `drop` of `std:collections/array` no longer copy
+  the whole source Array to read a part of it. Their cost now depends on the size
+  of the result, and the cost of `zip` on the shorter Array. Arrays made by a
+  descendant of `Array`, and Arrays with their own `at`, `size` or `parent` slot,
+  are still copied in full. Results are still fresh, open and shallow.
+
 ## 0.4.391
 
 - PERF091: Add an opt-in Regex benchmark, `protos/benchmarks/regex/Run.protos`,
