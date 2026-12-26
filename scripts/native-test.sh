@@ -470,6 +470,20 @@ run_execution_case GRANTED 0 'true' --allow-execution -e "${execution_probe}"
 run_execution_case HOST_PATHS_DIRECTORY 0 'true' --allow-host-paths -e 'print(hostPaths.locate("/").value().path == Path.relative())'
 run_execution_case HOST_PATHS_ENTRY 0 'true' --allow-host-paths -e 'print(hostPaths.locate("/tmp/../absent").value().path == Path.relative().child("absent"))'
 run_execution_case SPAWNED_NOT_INHERITED 0 'false' --allow-execution "${execution_spawn}"
+# BUG073: the initial module of a direct SOURCE service receives print, also after READY.
+service_print="${tmp_dir}/service-print.protos"
+printf '%s\n' 'service: () => {
+    print("binding")
+    Actor.current().send("finish")
+    {
+        finish: () => {
+            print("behavior")
+            Actor.current().stop()
+            null
+        }
+    }
+}' >"${service_print}"
+run_execution_case SERVICE_PRINT 0 $'binding\nbehavior' --service=service "${service_print}"
 # I223: the program selects its own status; an uncaught Error still prevails.
 run_execution_case SELECTED_EXIT_CODE 23 'after' --restricted \
     -e $'process.setExitCode(23)\nprint("after")'

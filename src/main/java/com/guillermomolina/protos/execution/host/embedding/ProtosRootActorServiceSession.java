@@ -24,6 +24,7 @@ import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.Exec
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.execution.ProtosWorkspacePackageApplicationExecution.NetworkGrant;
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,6 +32,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -782,7 +784,13 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
                 bootstrapHook);
     }
 
-    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    /**
+     * As the overload without a Timing selection, with an explicit {@link TimingGrant}.
+     *
+     * <p>{@code bootstrapHook} runs once, before any guest code. The service module executes in its
+     * own context, so every local slot the hook adds to the context of the activation it receives
+     * is provided to the RootActor's initial module, and to no other module or Actor.
+     */
     public static ProtosRootActorServiceSession openWithHost(
             Path coreRoot,
             Path sourceFile,
@@ -857,9 +865,14 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
             ProtosPolyglotProcessContext processContext =
                     ProtosStandaloneHostedExecution.bindProcess(
                             bootstrap, runtimeHost, in, out, err);
+            ProtosObjectValue initialContext = bootstrap.activation().context();
+            Map<String, Object> provisioned = initialContext.localSlotsSnapshot();
             bootstrapHook.accept(bootstrap.activation(), process);
+            Map<String, Object> hostLocals =
+                    new LinkedHashMap<>(initialContext.localSlotsSnapshot());
+            hostLocals.keySet().removeAll(provisioned.keySet());
             if (!ProtosStandaloneHostedExecution.bootstrapRootActorService(
-                    bootstrap, resolver.entryModule(), bootstrapBinding)) {
+                    bootstrap, resolver.entryModule(), bootstrapBinding, hostLocals)) {
                 throw new InitializationFailedException(bootstrapBinding);
             }
             return new ProtosRootActorServiceSession(

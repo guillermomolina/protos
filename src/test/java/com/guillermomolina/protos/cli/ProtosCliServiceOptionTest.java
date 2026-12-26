@@ -87,6 +87,87 @@ final class ProtosCliServiceOptionTest {
     }
 
     @Test
+    void bug073InitialModulePrintsFromTopLevelBindingAndBehavior() throws Exception {
+        Path file = source("""
+                print("top")
+                service: () => {
+                    print("binding")
+                    behavior: {
+                        finish: () => {
+                            print("behavior")
+                            Actor.current().stop()
+                            null
+                        }
+                    }
+                    Actor.current().send("finish")
+                    behavior
+                }
+                """);
+
+        Result result = run("--service=service", file.toString());
+
+        assertEquals(0, result.code(), result.stderr());
+        assertEquals("top\nbinding\nbehavior\n", result.stdout());
+    }
+
+    @Test
+    void bug073ImportedSourceOfAServiceDoesNotReceivePrint() throws Exception {
+        Files.writeString(
+                directory.resolve("helper.protos"),
+                "visible: context.hasSlot(\"print\")\n",
+                StandardCharsets.UTF_8);
+        Path file = source("""
+                visible: context.hasSlot("print")
+                helper: import("./helper.protos")
+                service: () => {
+                    print(visible)
+                    print(helper.visible)
+                    behavior: {
+                        finish: () => {
+                            Actor.current().stop()
+                            null
+                        }
+                    }
+                    Actor.current().send("finish")
+                    behavior
+                }
+                """);
+
+        Result result = run("--service=service", file.toString());
+
+        assertEquals(0, result.code(), result.stderr());
+        assertEquals("true\nfalse\n", result.stdout());
+    }
+
+    @Test
+    void bug073SpawnedActorOfAServiceDoesNotReceivePrint() throws Exception {
+        Path file = source("""
+                visible: context.hasSlot("print")
+                worker: () => {
+                    behavior: { sees: () => visible }
+                    behavior
+                }
+                service: () => {
+                    print(visible)
+                    print(Actor.spawn("./service.protos", "worker").request("sees").value())
+                    behavior: {
+                        finish: () => {
+                            Actor.current().stop()
+                            null
+                        }
+                    }
+                    Actor.current().send("finish")
+                    behavior
+                }
+                """);
+
+        Result result = run("--service=service", file.toString());
+
+        assertEquals(0, result.code(), result.stderr());
+        assertEquals("true\nfalse\n", result.stdout());
+    }
+
+    @Test
     void serviceSelectionDoesNotGrantNetwork() throws Exception {
         Path file = source("""
                 service: () => {
